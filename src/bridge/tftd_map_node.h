@@ -31,6 +31,8 @@ private:
     tftd::MapData _map_data;
     std::vector<tftd::ResolvedMcd> _mcd_table;
     std::vector<Node3D *> _level_roots;
+    String _alien_race = "AQUA";
+    String _xcom_armour = "TDXCOM_0";
     std::vector<TftdUnitNode *> _units;
     int _visible_level = 0;
     TftdUnitNode *_selected_unit = nullptr;
@@ -85,6 +87,14 @@ public:
     Vector3i pick_tile(const Vector3 &ray_origin, const Vector3 &ray_dir) const;
     Vector3 tile_to_world(const Vector3i &tile) const;
     Vector3 unit_world_pos(const Vector3i &tile) const;
+
+    // Keys of UNIT_TYPES; used the next time units are placed.
+    void set_alien_race(const String &key) { _alien_race = key; }
+    String get_alien_race() const { return _alien_race; }
+    void set_xcom_armour(const String &key) { _xcom_armour = key; }
+    String get_xcom_armour() const { return _xcom_armour; }
+    // A new unit of the given type with its weapon, not yet part of the battle.
+    TftdUnitNode *create_unit(const String &key, const Vector3i &tile, int facing);
 
     // A mesh of the named item (see get_item_table), muzzle toward -z and grip at the origin.
     Ref<ArrayMesh> get_item_mesh(const String &name);

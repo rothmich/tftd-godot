@@ -40,7 +40,7 @@ std::vector<tftd::UnitVoxelBox> TftdMapNode::unit_boxes() const {
         const TftdUnitNode *u = _units[i];
         const Vector3i pos = u->get_grid_pos();
         boxes.push_back({i, pos, std::max(0, -pf.tile_t_level(pos)),
-            static_cast<uint8_t>(u->is_aquatoid() ? 2 : 3), 22, u->is_alive()});
+            u->get_loft_id(), u->get_stand_height(), u->is_alive()});
     }
     return boxes;
 }

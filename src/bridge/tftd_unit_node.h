@@ -2,6 +2,7 @@
 
 #include "loaders/tftd_formats.h"
 
+#include "game/unit_types.h"
 #include "mesh/item_model_builder.h"
 #include "mesh/unit_model_builder.h"
 
@@ -50,7 +51,8 @@ private:
     int _health = 40;
     int _max_health = 40;
 
-    bool _is_aquatoid = false;
+    uint8_t _loft_id = 3;
+    int _stand_height = 22;
     int _armor = 12;
     int _firing_accuracy = 65;
     int _reactions = 45;
@@ -76,7 +78,7 @@ public:
     TftdUnitNode() = default;
     ~TftdUnitNode() override = default;
 
-    void setup_from_model(const tftd::UnitModel &model, const Vector3i &grid_pos, int facing, bool aquatoid);
+    void setup_from_model(const tftd::UnitModel &model, const Vector3i &grid_pos, int facing, const tftd::UnitType &type);
 
     void set_held_item(const tftd::ItemModel &item);
     // Brings the weapon to bear at once and holds it there for a moment; returns the muzzle.
@@ -84,7 +86,6 @@ public:
 
     void _process(double delta) override;
 
-    void set_stats(int faction, int max_tu, int max_health);
     int get_faction() const { return _faction; }
     int get_tu() const { return _tu; }
     int get_max_tu() const { return _max_tu; }
@@ -98,7 +99,8 @@ public:
     void cancel_path();
     bool next_tile(Vector3i &out) const;
     void set_grid_pos(const Vector3i &pos) { _grid_pos = pos; }
-    bool is_aquatoid() const { return _is_aquatoid; }
+    uint8_t get_loft_id() const { return _loft_id; }
+    int get_stand_height() const { return _stand_height; }
     bool is_alive() const { return !_dead && !_dying && _health > 0; }
     int get_armor() const { return _armor; }
     int get_firing_accuracy() const { return _firing_accuracy; }

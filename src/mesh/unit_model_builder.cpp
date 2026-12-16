@@ -1,5 +1,6 @@
 #include "mesh/unit_model_builder.h"
 #include "mesh/unit_sculpt_mesher.h"
+#include "mesh/unit_sculpt_more.h"
 
 #include <algorithm>
 #include <array>
@@ -1231,10 +1232,27 @@ static UnitModel build_sculpted_model(UnitKind kind) {
     model.back_depth = -body.position.z - 0.05f;
     model.material.instantiate();
     model.material->set_shader(ResourceLoader::get_singleton()->load("res://shaders/unit_sculpt.gdshader"));
-    if (!diver) model.material->set_shader_parameter("col_lamp", Vector3(0.95f, 0.28f, 0.02f));
+    if (const UnitShape *sh = shape_of(kind)) {
+        model.right_palm = Vector3(sh->palm.x, sh->palm.y, -sh->palm.z);
+        model.hold = Vector3(sh->hold.x, sh->hold.y, -sh->hold.z);
+        model.height = sh->height;
+        const std::pair<const char *, Vector3> colours[] = {
+            {"col_cloth", sh->cloth}, {"col_hard", sh->hard}, {"col_rubber", sh->rubber}, {"col_metal", sh->metal},
+            {"col_glass", sh->glass}, {"col_lamp", sh->lamp}, {"col_skin", sh->skin}, {"col_skin_dark", sh->skin_dark},
+            {"col_darkskin", sh->darkskin}, {"col_claw", sh->claw}};
+        for (const auto &[name, colour] : colours) model.material->set_shader_parameter(name, colour);
+    } else if (!diver) {
+        model.material->set_shader_parameter("col_lamp", Vector3(0.95f, 0.28f, 0.02f));
+    }
     model.valid = true;
     return model;
 }
+
+static const std::unordered_map<std::string, UnitKind> SCULPTED = {
+    {"TDXCOM_0", UnitKind::Aquanaut}, {"TDXCOM_1", UnitKind::AquaPlastic}, {"TDXCOM_2", UnitKind::IonArmour},
+    {"AQUA", UnitKind::Aquatoid}, {"GILLMAN", UnitKind::Gillman}, {"LOBSTER", UnitKind::Lobsterman},
+    {"TASOTHS", UnitKind::Tasoth}, {"CALCIN", UnitKind::Calcinite}, {"DEEPONE", UnitKind::DeepOne},
+};
 
 static std::unordered_map<std::string, UnitModel> &model_cache() {
     static std::unordered_map<std::string, UnitModel> cache;
@@ -1255,9 +1273,8 @@ const UnitModel &get_cached_unit_model(
     if (it != cache.end()) {
         return it->second;
     }
-    UnitModel model = cache_key == "TDXCOM_0" ? build_sculpted_model(UnitKind::Aquanaut)
-        : cache_key == "AQUA" ? build_sculpted_model(UnitKind::Aquatoid)
-        : build_unit_model(sprites, mirror_arms);
+    const auto kind = SCULPTED.find(cache_key);
+    UnitModel model = kind != SCULPTED.end() ? build_sculpted_model(kind->second) : build_unit_model(sprites, mirror_arms);
     auto [ins, _] = cache.emplace(cache_key, model);
     return ins->second;
 }

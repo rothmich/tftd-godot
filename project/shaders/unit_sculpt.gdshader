@@ -8,6 +8,8 @@ uniform vec3 col_rubber = vec3(0.03, 0.04, 0.05);
 uniform vec3 col_metal = vec3(0.42, 0.48, 0.52);
 uniform vec3 col_glass = vec3(0.02, 0.14, 0.20);
 uniform vec3 col_lamp = vec3(0.95, 0.65, 0.15);
+uniform vec3 col_skin = vec3(0.025, 0.56, 0.42);
+uniform vec3 col_skin_dark = vec3(0.006, 0.20, 0.26); // blotches and back
 uniform vec3 col_darkskin = vec3(0.02, 0.14, 0.14);
 uniform vec3 col_claw = vec3(0.76, 0.74, 0.58);
 uniform float wetness : hint_range(0.0, 1.0) = 0.75;
@@ -148,11 +150,11 @@ void fragment() {
 	// Blotches, and a darker back than belly
 	float blotch = value_noise(v_rest_pos.xy * 9.0 + v_rest_pos.z * 5.0) * 0.6 + value_noise(v_rest_pos.zy * 21.0) * 0.4;
 	float back = smoothstep(-0.2, 0.9, v_rest_normal.z) * 0.35 + smoothstep(0.2, 1.0, v_rest_normal.y) * 0.1;
-	vec3 col_skin     = mix(vec3(0.025, 0.56, 0.42), vec3(0.006, 0.20, 0.26), clamp(smoothstep(0.45, 0.75, blotch) * 0.75 + back, 0.0, 1.0)) * mix(0.90, 1.10, h_skin);
+	vec3 skin = mix(col_skin, col_skin_dark, clamp(smoothstep(0.45, 0.75, blotch) * 0.75 + back, 0.0, 1.0)) * mix(0.90, 1.10, h_skin);
 
 	vec3 albedo = w_cloth * col_cloth * mix(0.90, 1.10, h_cloth) + w_hard * col_hard + w_rubber * col_rubber
 	            + w_metal * col_metal * mix(0.85, 1.15, h_metal) + w_glass * col_glass + w_lamp * col_lamp
-	            + w_skin * col_skin + w_darkskin * col_darkskin + w_claw * col_claw;
+	            + w_skin * skin + w_darkskin * col_darkskin + w_claw * col_claw;
 
 	float rough = w_cloth * 0.68 + w_hard * 0.28 + w_rubber * 0.58 + w_metal * mix(0.22, 0.42, h_metal)
 	            + w_glass * 0.06 + w_lamp * 0.15 + (w_skin + w_darkskin) * 0.28 + w_claw * 0.40;
@@ -172,7 +174,7 @@ void fragment() {
 
 	if ((w_skin + w_darkskin) > 0.05) {
 		SSS_STRENGTH = w_skin * 0.45;
-		BACKLIGHT = col_skin * (w_skin * 0.30);
+		BACKLIGHT = skin * (w_skin * 0.30);
 	}
 
 	float fresnel = pow(1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 3.2);

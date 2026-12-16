@@ -29,6 +29,13 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("pick_tile", "ray_origin", "ray_dir"), &TftdMapNode::pick_tile);
     ClassDB::bind_method(D_METHOD("tile_to_world", "tile"), &TftdMapNode::tile_to_world);
     ClassDB::bind_method(D_METHOD("unit_world_pos", "tile"), &TftdMapNode::unit_world_pos);
+    ClassDB::bind_method(D_METHOD("set_alien_race", "key"), &TftdMapNode::set_alien_race);
+    ClassDB::bind_method(D_METHOD("get_alien_race"), &TftdMapNode::get_alien_race);
+    ADD_PROPERTY(PropertyInfo(Variant::STRING, "alien_race"), "set_alien_race", "get_alien_race");
+    ClassDB::bind_method(D_METHOD("set_xcom_armour", "key"), &TftdMapNode::set_xcom_armour);
+    ClassDB::bind_method(D_METHOD("get_xcom_armour"), &TftdMapNode::get_xcom_armour);
+    ADD_PROPERTY(PropertyInfo(Variant::STRING, "xcom_armour"), "set_xcom_armour", "get_xcom_armour");
+    ClassDB::bind_method(D_METHOD("create_unit", "key", "tile", "facing"), &TftdMapNode::create_unit);
     ClassDB::bind_method(D_METHOD("get_item_mesh", "name"), &TftdMapNode::get_item_mesh);
     ClassDB::bind_method(D_METHOD("get_item_material", "name"), &TftdMapNode::get_item_material);
     ClassDB::bind_method(D_METHOD("is_standable", "tile"), &TftdMapNode::is_standable);
@@ -207,26 +214,29 @@ void TftdMapNode::load_map_block(
     }
 }
 
+TftdUnitNode *TftdMapNode::create_unit(const String &key, const Vector3i &tile, int facing) {
+    const tftd::UnitType *type = tftd::find_unit_type(key.utf8().get_data());
+    if (!type) {
+        UtilityFunctions::push_error("Unknown unit type: ", key);
+        return nullptr;
+    }
+    static const std::vector<tftd::Sprite32x40> no_sprites; // all types are sculpted
+    auto *unit = memnew(TftdUnitNode);
+    unit->set_name(type->name);
+    unit->setup_from_model(tftd::get_cached_unit_model(type->key, no_sprites, false), tile, facing, *type);
+    if (*type->item) {
+        if (const auto *item = item_model(type->item)) unit->set_held_item(*item);
+    }
+    return unit;
+}
+
 void TftdMapNode::spawn_demo_units(const String &map_name) {
     if (_tftd_root.empty() || _map_data.tiles.empty()) return;
 
     const std::string map_file = map_name.utf8().get_data();
     try {
         auto rmp_nodes = tftd::load_rmp(_tftd_root + "/ROUTES/" + map_file + ".RMP", _map_data.levels);
-        auto xcom_sprites = tftd::load_pck(
-            _tftd_root + "/UNITS/TDXCOM_0.PCK",
-            _tftd_root + "/UNITS/TDXCOM_0.TAB",
-            _palette
-        );
-        auto aqua_sprites = tftd::load_pck(
-            _tftd_root + "/UNITS/AQUA.PCK",
-            _tftd_root + "/UNITS/AQUA.TAB",
-            _palette
-        );
-
         // Filter valid in-bounds RMP nodes with unique tile coordinates
-        const tftd::UnitModel &xcom_model = tftd::get_cached_unit_model("TDXCOM_0", xcom_sprites, false);
-        const tftd::UnitModel &aqua_model = tftd::get_cached_unit_model("AQUA", aqua_sprites, true);
         std::vector<Vector3i> valid_tiles;
         for (const auto &n : rmp_nodes) {
             if (n.x < 0 || n.x >= _map_data.cols ||
@@ -256,32 +266,15 @@ void TftdMapNode::spawn_demo_units(const String &map_name) {
         if (valid_tiles.size() > 8) valid_tiles.erase(valid_tiles.begin() + 4, valid_tiles.end() - 4);
 
         int spawned_xcom = 0;
-        int spawned_aqua = 0;
+        int spawned_aliens = 0;
 
-        for (size_t i = 0; i < valid_tiles.size() && (spawned_xcom < 4 || spawned_aqua < 4); ++i) {
+        for (size_t i = 0; i < valid_tiles.size() && (spawned_xcom < 4 || spawned_aliens < 4); ++i) {
             const Vector3i tile = valid_tiles[i];
             const bool is_xcom = (spawned_xcom < 4);
-            auto *unit = memnew(TftdUnitNode);
-
-            if (is_xcom) {
-                unit->set_name(String("Aquanaut_") + String::num_int64(spawned_xcom));
-                unit->setup_from_model(xcom_model, tile, 3, false);
-                if (const auto *gun = item_model("gauss rifle")) unit->set_held_item(*gun);
-                ++spawned_xcom;
-            } else {
-                unit->set_name(String("Aquatoid_") + String::num_int64(spawned_aqua));
-                unit->setup_from_model(aqua_model, tile, 7, true);
-                if (const auto *gun = item_model("sonic-blasta rifle")) unit->set_held_item(*gun);
-                ++spawned_aqua;
-            }
-
-            if (is_xcom) {
-                unit->set_stats(0, 60, 40);
-            } else {
-                unit->set_stats(1, 54, 30);
-            }
-
-            unit->set_reactions(is_xcom ? 45 : 40);
+            TftdUnitNode *unit = create_unit(is_xcom ? _xcom_armour : _alien_race, tile, is_xcom ? 3 : 7);
+            if (!unit) break;
+            int &number = is_xcom ? spawned_xcom : spawned_aliens;
+            unit->set_name(unit->get_name() + String("_") + String::num_int64(number++));
             unit->set_position(unit_world_pos(tile));
             _level_roots[tile.z]->add_child(unit);
             _units.push_back(unit);
@@ -293,7 +286,7 @@ void TftdMapNode::spawn_demo_units(const String &map_name) {
 
         UtilityFunctions::print(
             "Spawned units from ", map_name, ".RMP (", (int64_t)rmp_nodes.size(), " nodes): ",
-            spawned_xcom, " Aquanauts, ", spawned_aqua, " Aquatoids"
+            spawned_xcom, " Aquanauts, ", spawned_aliens, " ", _alien_race
         );
     } catch (const std::exception &e) {
         UtilityFunctions::push_error("Unit spawn failed: ", e.what());

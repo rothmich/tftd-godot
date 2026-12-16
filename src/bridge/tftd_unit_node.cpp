@@ -43,12 +43,18 @@ void TftdUnitNode::setup_from_model(
     const tftd::UnitModel &model,
     const Vector3i &grid_pos,
     int facing,
-    bool aquatoid
+    const tftd::UnitType &type
 ) {
     _grid_pos = grid_pos;
     _facing = ((facing % 8) + 8) % 8;
-    _is_aquatoid = aquatoid;
-    _armor = aquatoid ? 4 : 12; // front armour from armors.rul
+    _faction = type.faction;
+    _tu = _max_tu = type.tu;
+    _health = _max_health = type.health;
+    _reactions = type.reactions;
+    _firing_accuracy = type.firing_accuracy;
+    _armor = type.front_armor;
+    _stand_height = type.stand_height;
+    _loft_id = type.loft_id;
     _back_depth = model.back_depth;
     _body_height = model.height;
     _current_yaw = -static_cast<float>(_facing) * (PI_F / 4.0f);
@@ -212,14 +218,6 @@ void TftdUnitNode::animate(float dt) {
     }
     _bob = bob;
     pose_arms(swing, std::min(1.0f, dt * 14.0f));
-}
-
-void TftdUnitNode::set_stats(int faction, int max_tu, int max_health) {
-    _faction = faction;
-    _max_tu = max_tu;
-    _tu = max_tu;
-    _max_health = max_health;
-    _health = max_health;
 }
 
 void TftdUnitNode::spend_tu(int amount) {

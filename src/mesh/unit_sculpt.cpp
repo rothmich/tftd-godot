@@ -1,5 +1,6 @@
 #include "mesh/unit_sculpt.h"
 #include "mesh/sculpt_ops.h"
+#include "mesh/unit_sculpt_more.h"
 
 namespace tftd {
 
@@ -499,7 +500,41 @@ static SculptSample sculpt_sonic_blasta(const Vector3 &p) {
 
 } // namespace
 
+const UnitShape *shape_of(UnitKind kind) {
+    switch (kind) {
+        case UnitKind::AquaPlastic: return &shape_aquaplastic();
+        case UnitKind::IonArmour: return &shape_ionarmour();
+        case UnitKind::Gillman: return &shape_gillman();
+        case UnitKind::Lobsterman: return &shape_lobsterman();
+        case UnitKind::Tasoth: return &shape_tasoth();
+        case UnitKind::Calcinite: return &shape_calcinite();
+        case UnitKind::DeepOne: return &shape_deepone();
+        default: return nullptr;
+    }
+}
+
+// UnitShape::bounds lists the forearms before the legs.
+static int bounds_index_of(UnitPart part) {
+    switch (part) {
+        case UnitPart::LeftForearm:  return 3;
+        case UnitPart::RightForearm: return 4;
+        case UnitPart::LeftLeg:      return 5;
+        case UnitPart::RightLeg:     return 6;
+        default:                     return static_cast<int>(part);
+    }
+}
+
 SculptSample sculpt(UnitKind kind, UnitPart part, const Vector3 &p) {
+    switch (kind) {
+        case UnitKind::AquaPlastic: return sculpt_aquaplastic(part, p);
+        case UnitKind::IonArmour: return sculpt_ionarmour(part, p);
+        case UnitKind::Gillman: return sculpt_gillman(part, p);
+        case UnitKind::Lobsterman: return sculpt_lobsterman(part, p);
+        case UnitKind::Tasoth: return sculpt_tasoth(part, p);
+        case UnitKind::Calcinite: return sculpt_calcinite(part, p);
+        case UnitKind::DeepOne: return sculpt_deepone(part, p);
+        default: break;
+    }
     if (kind == UnitKind::GaussRifle) return sculpt_gauss_rifle(p);
     if (kind == UnitKind::SonicBlasta) return sculpt_sonic_blasta(p);
     if (kind == UnitKind::Aquanaut) {
@@ -527,6 +562,18 @@ SculptSample sculpt(UnitKind kind, UnitPart part, const Vector3 &p) {
 }
 
 Vector3 sculpt_pivot(UnitKind kind, UnitPart part) {
+    if (const UnitShape *sh = shape_of(kind)) {
+        const Vector3 mirror(-1.0f, 1.0f, 1.0f);
+        switch (part) {
+            case UnitPart::Torso:        return Vector3(0.0f, sh->hip.y, 0.0f);
+            case UnitPart::LeftArm:      return sh->shoulder * mirror;
+            case UnitPart::RightArm:     return sh->shoulder;
+            case UnitPart::LeftForearm:  return sh->elbow * mirror;
+            case UnitPart::RightForearm: return sh->elbow;
+            case UnitPart::LeftLeg:      return sh->hip * mirror;
+            case UnitPart::RightLeg:     return sh->hip;
+        }
+    }
     if (kind == UnitKind::GaussRifle || kind == UnitKind::SonicBlasta) return Vector3();
     if (kind == UnitKind::Aquanaut) {
         switch (part) {
@@ -553,6 +600,7 @@ Vector3 sculpt_pivot(UnitKind kind, UnitPart part) {
 }
 
 AABB sculpt_bounds(UnitKind kind, UnitPart part) {
+    if (const UnitShape *sh = shape_of(kind)) return sh->bounds[bounds_index_of(part)];
     auto make_aabb = [](const Vector3 &mn, const Vector3 &mx) {
         return AABB(mn, mx - mn);
     };
