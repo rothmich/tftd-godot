@@ -2,10 +2,10 @@
 
 #include "loaders/tftd_formats.h"
 
-#include <array>
-#include <godot_cpp/classes/image_texture.hpp>
+#include "mesh/unit_model_builder.h"
+
+#include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/classes/node3d.hpp>
-#include <godot_cpp/classes/sprite3d.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 #include <godot_cpp/variant/vector3i.hpp>
 #include <vector>
@@ -16,20 +16,26 @@ class TftdUnitNode : public Node3D {
     GDCLASS(TftdUnitNode, Node3D)
 
 private:
-    Sprite3D *_sprite = nullptr;
-    std::array<Ref<ImageTexture>, 8> _dir_textures;
+    Node3D *_body_pivot = nullptr;
+    MeshInstance3D *_torso = nullptr;
+    MeshInstance3D *_left_arm = nullptr;
+    MeshInstance3D *_right_arm = nullptr;
+    MeshInstance3D *_left_leg = nullptr;
+    MeshInstance3D *_right_leg = nullptr;
+    float _bob = 0.0f;
+    float _current_yaw = 0.0f;
+    float _walk_cycle = 0.0f;
+    float _back_depth = 0.0f;
+    float _body_height = 0.0f;
     int _facing = 4; // 0=N .. 7=NW
-    int _last_display_dir = -1;
     Vector3i _grid_pos = Vector3i(0, 0, 0);
 
-    std::array<std::array<Ref<ImageTexture>, 8>, 8> _walk_textures; // [dir][phase]
     int _faction = 0; // 0 = X-COM, 1 = Alien
     int _tu = 60;
     int _max_tu = 60;
     int _health = 40;
     int _max_health = 40;
 
-    std::array<Ref<ImageTexture>, 3> _death_textures;
     bool _is_aquatoid = false;
     int _armor = 12;
     int _firing_accuracy = 65;
@@ -44,8 +50,8 @@ private:
     size_t _path_idx = 0;
     float _step_progress = 0.0f;
     bool _moving = false;
-    Vector3 _last_cam_pos = Vector3(10.0f, 12.0f, 24.0f);
-    int _last_display_phase = -1;
+
+    void animate(float dt);
 
 protected:
     static void _bind_methods();
@@ -54,12 +60,7 @@ public:
     TftdUnitNode() = default;
     ~TftdUnitNode() override = default;
 
-    void setup_from_sprites(
-        const std::vector<tftd::Sprite32x40> &sprites,
-        const Vector3i &grid_pos,
-        int facing,
-        bool aquatoid = false
-    );
+    void setup_from_model(const tftd::UnitModel &model, const Vector3i &grid_pos, int facing, bool aquatoid);
 
     void _process(double delta) override;
 
@@ -90,8 +91,6 @@ public:
     void set_facing(int dir);
     int get_facing() const { return _facing; }
     Vector3i get_grid_pos() const { return _grid_pos; }
-
-    void update_billboard(const Vector3 &camera_world_pos);
 };
 
 } // namespace godot

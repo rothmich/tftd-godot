@@ -72,7 +72,6 @@ public:
     );
 
     void spawn_demo_units(const String &map_name);
-    void update_unit_billboards(const Vector3 &camera_world_pos);
 
     void set_visible_level(int max_level);
     int get_visible_level() const { return _visible_level; }

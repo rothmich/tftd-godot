@@ -20,7 +20,6 @@ void TftdMapNode::_bind_methods() {
         &TftdMapNode::load_map_block
     );
     ClassDB::bind_method(D_METHOD("spawn_demo_units", "map_name"), &TftdMapNode::spawn_demo_units);
-    ClassDB::bind_method(D_METHOD("update_unit_billboards", "camera_world_pos"), &TftdMapNode::update_unit_billboards);
     ClassDB::bind_method(D_METHOD("set_visible_level", "max_level"), &TftdMapNode::set_visible_level);
     ClassDB::bind_method(D_METHOD("get_visible_level"), &TftdMapNode::get_visible_level);
     ClassDB::bind_method(D_METHOD("get_level_count"), &TftdMapNode::get_level_count);
@@ -224,6 +223,8 @@ void TftdMapNode::spawn_demo_units(const String &map_name) {
         );
 
         // Filter valid in-bounds RMP nodes with unique tile coordinates
+        const tftd::UnitModel &xcom_model = tftd::get_cached_unit_model("TDXCOM_0", xcom_sprites, false);
+        const tftd::UnitModel &aqua_model = tftd::get_cached_unit_model("AQUA", aqua_sprites, true);
         std::vector<Vector3i> valid_tiles;
         for (const auto &n : rmp_nodes) {
             if (n.x < 0 || n.x >= _map_data.cols ||
@@ -262,11 +263,11 @@ void TftdMapNode::spawn_demo_units(const String &map_name) {
 
             if (is_xcom) {
                 unit->set_name(String("Aquanaut_") + String::num_int64(spawned_xcom));
-                unit->setup_from_sprites(xcom_sprites, tile, 3);
+                unit->setup_from_model(xcom_model, tile, 3, false);
                 ++spawned_xcom;
             } else {
                 unit->set_name(String("Aquatoid_") + String::num_int64(spawned_aqua));
-                unit->setup_from_sprites(aqua_sprites, tile, 7, true);
+                unit->setup_from_model(aqua_model, tile, 7, true);
                 ++spawned_aqua;
             }
 
@@ -292,14 +293,6 @@ void TftdMapNode::spawn_demo_units(const String &map_name) {
         );
     } catch (const std::exception &e) {
         UtilityFunctions::push_error("Unit spawn failed: ", e.what());
-    }
-}
-
-void TftdMapNode::update_unit_billboards(const Vector3 &camera_world_pos) {
-    for (TftdUnitNode *unit : _units) {
-        if (unit) {
-            unit->update_billboard(camera_world_pos);
-        }
     }
 }
 

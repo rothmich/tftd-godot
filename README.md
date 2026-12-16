@@ -42,6 +42,7 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 | `visibility_and_combat.gd -- <screenshot-prefix>` | Fog, line of sight, shooting, destruction |
 | `picking_and_chunks.gd` | Tile picking against real ray hits, stale chunks after destruction |
 | `mesh_performance.gd -- <screenshot-prefix>` | Vertex count, rebuild time, reference pictures |
+| `unit_models.gd -- <screenshot-prefix>` | The carved unit models from the original viewing angle |
 
 ## Credits
 

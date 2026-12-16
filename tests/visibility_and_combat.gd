@@ -149,10 +149,10 @@ func _initialize() -> void:
 		for i in 80: await process_frame
 		for u in us:
 			if not u.is_alive():
-				var sp = u.get_child(0); var tex = sp.texture
+				var body: Node3D = u.get_child(0); var pose := body.transform
 				for k in 4:
 					s.get_node("Camera3D").set("_yaw", k * 1.5); s.get_node("Camera3D").call("_update_camera_transform")
-				ck(sp.texture == tex, "corpse keeps its picture")
+				ck(body.transform == pose and absf(body.rotation.x) > 1.5, "corpse lies still")
 		var cam = s.get_node("Camera3D")
 		for u in us:
 			if not u.is_alive() and u.get_faction() == 1:

@@ -89,8 +89,6 @@ func _update_camera_transform() -> void:
 	) * _distance
 	global_position = _pivot + offset
 	look_at(_pivot, Vector3.UP)
-	if _map:
-		_map.update_unit_billboards(global_position)
 
 func _update_tile_hover(screen_pos: Vector2) -> void:
 	if not _map or not _cursor or not _cursor.is_inside_tree():
