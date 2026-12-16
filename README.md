@@ -36,6 +36,13 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 ```
 `autoplay.gd` plays a battle on all 13 coral maps and ends with `FAILS=0` when no rule was broken.
 
+| Script | Checks |
+|---|---|
+| `movement_and_turns.gd -- <map> <screenshot-prefix>` | Path rules on all maps, then walks and turns by mouse click |
+| `visibility_and_combat.gd -- <screenshot-prefix>` | Fog, line of sight, shooting, destruction |
+| `picking_and_chunks.gd` | Tile picking against real ray hits, stale chunks after destruction |
+| `mesh_performance.gd -- <screenshot-prefix>` | Vertex count, rebuild time, reference pictures |
+
 ## Credits
 
 Several game rules follow the source code and rulesets of [OpenXcom](https://github.com/OpenXcom/OpenXcom) (GPL-3.0).

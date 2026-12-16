@@ -266,7 +266,8 @@ bool TftdMapNode::apply_terrain_damage(const Vector3i &tile, int part, int damag
     slot = next < _mcd_table.size() ? static_cast<uint8_t>(next) : 0;
     if (part == 0 && tile.z == 0 && slot == 0) slot = 1; // ground level always keeps a floor (BLANKS 1, scorched earth)
 
-    rebuild_level_mesh(tile.z);
+    const bool top_layer_changed = mcd.rec.loft[11] != 0 || (slot != 0 && _mcd_table[slot].rec.loft[11] != 0);
+    rebuild_chunks_for_tile(tile, top_layer_changed);
     settle_units();
     return true;
 }
@@ -286,11 +287,39 @@ void TftdMapNode::settle_units() {
     }
 }
 
-void TftdMapNode::rebuild_level_mesh(int level) {
-    auto built = tftd::build_voxel_map(_map_data, _mcd_table, _loftemps, _sprites, level);
-    _level_meshes[level]->set_mesh(built.level_meshes[level]);
-    if (built.level_meshes[level]->get_surface_count() > 0) {
-        _level_meshes[level]->set_surface_override_material(0, _terrain_mat);
+void TftdMapNode::rebuild_chunk(int cx, int cy, int level) {
+    if (cx < 0 || cx >= _chunks_x || cy < 0 || cy >= _chunks_y ||
+        level < 0 || level >= _map_data.levels) {
+        return;
+    }
+    const size_t idx = (static_cast<size_t>(level) * _chunks_y + cy) * _chunks_x + cx;
+    MeshInstance3D *mesh_inst = _chunk_meshes[idx];
+    if (!mesh_inst) return;
+
+    auto mesh = tftd::build_chunk_mesh(_map_data, _mcd_table, _loftemps, _sprite_count, cx, cy, level);
+    mesh_inst->set_mesh(mesh);
+    if (mesh.is_valid() && mesh->get_surface_count() > 0) {
+        mesh_inst->set_surface_override_material(0, _terrain_mat);
+    }
+}
+
+void TftdMapNode::rebuild_chunks_for_tile(const Vector3i &tile, bool top_layer_changed) {
+    const int cx = tile.x / tftd::CHUNK_TILES;
+    const int cy = tile.y / tftd::CHUNK_TILES;
+    const int lx = tile.x % tftd::CHUNK_TILES;
+    const int ly = tile.y % tftd::CHUNK_TILES;
+
+    rebuild_chunk(cx, cy, tile.z);
+
+    if (lx == 0 && cx > 0) rebuild_chunk(cx - 1, cy, tile.z);
+    if (lx == tftd::CHUNK_TILES - 1 && cx + 1 < _chunks_x) rebuild_chunk(cx + 1, cy, tile.z);
+    if (ly == 0 && cy > 0) rebuild_chunk(cx, cy - 1, tile.z);
+    if (ly == tftd::CHUNK_TILES - 1 && cy + 1 < _chunks_y) rebuild_chunk(cx, cy + 1, tile.z);
+
+    // Top faces at level boundaries are always emitted, so level - 1 never changes.
+    // Level + 1 only changes if the old or the new part reaches voxel layer 11 (affecting -Y culling above).
+    if (top_layer_changed && tile.z + 1 < _map_data.levels) {
+        rebuild_chunk(cx, cy, tile.z + 1);
     }
 }
 

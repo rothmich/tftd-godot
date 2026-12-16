@@ -36,8 +36,10 @@ private:
     int _active_faction = 0; // 0 = X-COM, 1 = Alien
 
     std::vector<tftd::LoftSlice> _loftemps;
-    std::vector<tftd::Sprite32x40> _sprites;
-    std::vector<MeshInstance3D *> _level_meshes;
+    int _sprite_count = 0;
+    int _chunks_x = 0;
+    int _chunks_y = 0;
+    std::vector<MeshInstance3D *> _chunk_meshes; // (level * _chunks_y + cy) * _chunks_x + cx
     Ref<ShaderMaterial> _terrain_mat;
     Ref<Image> _fog_image;
     Ref<ImageTexture> _fog_texture;
@@ -50,7 +52,7 @@ private:
     bool check_reaction_fire(TftdUnitNode *mover);
     bool sees_any_enemy(TftdUnitNode *unit) const;
     bool _mover_saw_enemy = false; // did the walking unit see an enemy before it set off?
-    void rebuild_level_mesh(int level);
+    void rebuild_chunks_for_tile(const Vector3i &tile, bool top_layer_changed);
     void settle_units();
     void _on_unit_step(const Vector3i &tile, TftdUnitNode *unit);
     void _on_unit_finished(const Vector3i &tile, TftdUnitNode *unit);
@@ -78,6 +80,7 @@ public:
     int get_map_cols() const { return _map_data.cols; }
     int get_map_rows() const { return _map_data.rows; }
 
+    void rebuild_chunk(int cx, int cy, int level);
     Vector3i pick_tile(const Vector3 &ray_origin, const Vector3 &ray_dir) const;
     Vector3 tile_to_world(const Vector3i &tile) const;
     Vector3 unit_world_pos(const Vector3i &tile) const;

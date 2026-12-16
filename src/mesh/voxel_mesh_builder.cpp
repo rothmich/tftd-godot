@@ -1,6 +1,7 @@
 #include "mesh/voxel_mesh_builder.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/variant/array.hpp>
@@ -26,7 +27,6 @@ static Sprite32x40 bleed_opaque_edges(const Sprite32x40 &src, int passes = 2) {
             for (int x = 0; x < W; ++x) {
                 if (cur.pixels[y * W + x].a > 0) continue;
 
-                // Sample 4-connected opaque neighbors
                 static constexpr int dx[4] = {-1, 1, 0, 0};
                 static constexpr int dy[4] = {0, 0, -1, 1};
                 int r = 0, g = 0, b = 0, count = 0;
@@ -57,24 +57,13 @@ static Sprite32x40 bleed_opaque_edges(const Sprite32x40 &src, int passes = 2) {
     return cur;
 }
 
-static void atlas_dims(size_t count, int &cols, int &rows) {
-    cols = std::max(1, static_cast<int>(std::ceil(std::sqrt(static_cast<double>(count)))));
-    rows = std::max(1, static_cast<int>((count + cols - 1) / cols));
-}
-
-static Ref<ImageTexture> build_sprite_atlas(
-    const std::vector<Sprite32x40> &sprites,
-    int &out_cols,
-    int &out_rows
-) {
+static Ref<ImageTexture> build_sprite_atlas(const std::vector<Sprite32x40> &sprites) {
     if (sprites.empty()) {
-        out_cols = 1;
-        out_rows = 1;
         return Ref<ImageTexture>();
     }
 
-    atlas_dims(sprites.size(), out_cols, out_rows);
-
+    const int out_cols = static_cast<int>(std::ceil(std::sqrt(static_cast<double>(sprites.size()))));
+    const int out_rows = static_cast<int>((sprites.size() + out_cols - 1) / out_cols);
     const int atlas_w = out_cols * Sprite32x40::WIDTH;
     const int atlas_h = out_rows * Sprite32x40::HEIGHT;
 
@@ -104,92 +93,104 @@ static Ref<ImageTexture> build_sprite_atlas(
     return ImageTexture::create_from_image(img);
 }
 
-BuiltMap build_voxel_map(
+static inline bool uv_in_linear_range(float vx, float vy, float vz) {
+    const float u = 16.0f + (vx - vy);
+    const float v = 26.0f + 0.5f * (vx + vy) - 2.0f * vz;
+    return (u >= 0.5f && u <= 31.5f && v >= 0.5f && v <= 39.5f);
+}
+
+Ref<ArrayMesh> build_chunk_mesh(
     const MapData &map,
     const std::vector<ResolvedMcd> &mcd_table,
     const std::vector<LoftSlice> &loftemps,
-    const std::vector<Sprite32x40> &sprites,
-    int only_level
+    int sprite_count,
+    int cx,
+    int cy,
+    int level
 ) {
-    const int gx_size = map.cols * 16;
-    const int gy_size = map.rows * 16;
-    const int gz_size = map.levels * 12;
+    Ref<ArrayMesh> mesh;
+    mesh.instantiate();
 
-    std::vector<uint16_t> grid(static_cast<size_t>(gx_size) * gy_size * gz_size, EMPTY_VOXEL);
-
-    auto grid_idx = [&](int x, int y, int z) -> size_t {
-        return (static_cast<size_t>(z) * gy_size + y) * gx_size + x;
-    };
-
-    auto is_solid = [&](int x, int y, int z) -> bool {
-        if (x < 0 || x >= gx_size || y < 0 || y >= gy_size || z < 0 || z >= gz_size) {
-            return false;
-        }
-        return grid[grid_idx(x, y, z)] != EMPTY_VOXEL;
-    };
-
-    BuiltMap result;
-    int atlas_cols = 1;
-    int atlas_rows = 1;
-    if (only_level < 0) {
-        result.atlas = build_sprite_atlas(sprites, atlas_cols, atlas_rows);
-    } else {
-        atlas_dims(sprites.size(), atlas_cols, atlas_rows);
+    if (level < 0 || level >= map.levels || sprite_count <= 0) {
+        return mesh;
     }
 
-    // 1. Rasterize tiles into 3D voxel grid
-    for (int tz = 0; tz < map.levels; ++tz) {
-        if (only_level >= 0 && std::abs(tz - only_level) > 1) continue; // neighbours matter for culling
-        for (int ty = 0; ty < map.rows; ++ty) {
-            for (int tx = 0; tx < map.cols; ++tx) {
+    const int tx0 = cx * CHUNK_TILES;
+    const int ty0 = cy * CHUNK_TILES;
+    const int tx1 = std::min(static_cast<int>(map.cols), tx0 + CHUNK_TILES);
+    const int ty1 = std::min(static_cast<int>(map.rows), ty0 + CHUNK_TILES);
+    if (tx0 >= tx1 || ty0 >= ty1) {
+        return mesh;
+    }
+
+    // Padded local voxel grid: chunk voxels + 1-voxel border on all 6 sides
+    const int cw = (tx1 - tx0) * 16;
+    const int ch = (ty1 - ty0) * 16;
+    const int cd = 12;
+    const int px_size = cw + 2;
+    const int py_size = ch + 2;
+    const int pz_size = cd + 2;
+
+    const int gx_origin = tx0 * 16 - 1;
+    const int gy_origin = ty0 * 16 - 1;
+    const int gz_origin = level * 12 - 1;
+
+    std::vector<uint16_t> grid(static_cast<size_t>(px_size) * py_size * pz_size, EMPTY_VOXEL);
+
+    auto pad_idx = [&](int lx, int ly, int lz) -> size_t {
+        return (static_cast<size_t>(lz) * py_size + ly) * px_size + lx;
+    };
+
+    // 1. Rasterize chunk tiles plus only the 1-voxel border of neighboring tiles
+    const int r_tx0 = std::max(0, tx0 - 1);
+    const int r_tx1 = std::min(static_cast<int>(map.cols) - 1, tx1);
+    const int r_ty0 = std::max(0, ty0 - 1);
+    const int r_ty1 = std::min(static_cast<int>(map.rows) - 1, ty1);
+    const int r_tz0 = std::max(0, level - 1);
+    const int r_tz1 = std::min(static_cast<int>(map.levels) - 1, level + 1);
+
+    for (int tz = r_tz0; tz <= r_tz1; ++tz) {
+        const int vz_min = std::max(0, gz_origin - tz * 12);
+        const int vz_max = std::min(11, (gz_origin + pz_size - 1) - tz * 12);
+        if (vz_min > vz_max) continue;
+
+        for (int ty = r_ty0; ty <= r_ty1; ++ty) {
+            const int vy_min = std::max(0, gy_origin - ty * 16);
+            const int vy_max = std::min(15, (gy_origin + py_size - 1) - ty * 16);
+            if (vy_min > vy_max) continue;
+
+            for (int tx = r_tx0; tx <= r_tx1; ++tx) {
+                const int vx_min = std::max(0, gx_origin - tx * 16);
+                const int vx_max = std::min(15, (gx_origin + px_size - 1) - tx * 16);
+                if (vx_min > vx_max) continue;
+
                 const MapTile &tile = map.at(tx, ty, tz);
                 const uint8_t parts[4] = { tile.floor, tile.west_wall, tile.north_wall, tile.object };
 
                 for (int p = 0; p < 4; ++p) {
                     const uint8_t mcd_idx = parts[p];
-                    if (mcd_idx == 0 || mcd_idx >= mcd_table.size()) {
-                        continue;
-                    }
+                    if (mcd_idx == 0 || mcd_idx >= mcd_table.size()) continue;
                     const ResolvedMcd &rmcd = mcd_table[mcd_idx];
-                    const McdRecord &mcd = rmcd.rec;
 
-                    if (only_level < 0 && mcd.light_source > 0) {
-                        result.lights.push_back({
-                            Vector3(
-                                (tx + 0.5f) * TILE_XY,
-                                (tz + 0.5f) * TILE_Z,
-                                (ty + 0.5f) * TILE_XY
-                            ),
-                            1.5f + (mcd.light_source * 0.25f),
-                            6.0f + (mcd.light_source * 0.8f),
-                            tz
-                        });
-                    }
+                    uint32_t gspr = rmcd.sprite_offset + rmcd.rec.frame[0];
+                    if (gspr >= static_cast<uint32_t>(sprite_count)) gspr = 0;
+                    const uint16_t sprite_id = static_cast<uint16_t>(gspr);
 
-                    uint32_t global_sprite = rmcd.sprite_offset + mcd.frame[0];
-                    if (global_sprite >= sprites.size()) {
-                        global_sprite = 0;
-                    }
-                    const uint16_t sprite_id = static_cast<uint16_t>(global_sprite);
-
-                    for (int vz = 0; vz < 12; ++vz) {
-                        const uint8_t loft_idx = mcd.loft[vz];
-                        if (loft_idx == 0 || loft_idx >= loftemps.size()) {
-                            continue;
-                        }
+                    for (int vz = vz_min; vz <= vz_max; ++vz) {
+                        const uint8_t loft_idx = rmcd.rec.loft[vz];
+                        if (loft_idx == 0 || loft_idx >= loftemps.size()) continue;
                         const LoftSlice &slice = loftemps[loft_idx];
-                        const int gz = tz * 12 + vz;
+                        const int lz = (tz * 12 + vz) - gz_origin;
 
-                        for (int vy = 0; vy < 16; ++vy) {
+                        for (int vy = vy_min; vy <= vy_max; ++vy) {
                             if (slice.rows[vy] == 0) continue;
-                            const int gy = ty * 16 + vy;
-                            for (int vx = 0; vx < 16; ++vx) {
+                            const int ly = (ty * 16 + vy) - gy_origin;
+                            for (int vx = vx_min; vx <= vx_max; ++vx) {
                                 if (slice.is_solid(vx, vy)) {
-                                    const size_t idx = grid_idx(tx * 16 + vx, gy, gz);
-                                    // Preserve floor voxels when objects/walls share layer 0
-                                    if (p > 0 && grid[idx] != EMPTY_VOXEL) {
-                                        continue;
-                                    }
+                                    const int lx = (tx * 16 + vx) - gx_origin;
+                                    const size_t idx = pad_idx(lx, ly, lz);
+                                    // Earlier parts (floor -> west -> north -> object) are never overwritten
+                                    if (grid[idx] != EMPTY_VOXEL) continue;
                                     grid[idx] = sprite_id;
                                 }
                             }
@@ -200,159 +201,381 @@ BuiltMap build_voxel_map(
         }
     }
 
+    // 2. Greedy mesh per tile, per face direction, per sprite id.
     // Only a voxel of the same sprite hides a face: other sprites can have transparent
     // texels, and culling behind those leaves see-through holes (e.g. floor under rocks).
-    auto hidden_by = [&](int x, int y, int z, uint16_t spr) -> bool {
-        return is_solid(x, y, z) && grid[grid_idx(x, y, z)] == spr;
-    };
-
-    // 2. Emit one culled ArrayMesh per Z-level for instant elevation slicing
+    const int atlas_cols = static_cast<int>(std::ceil(std::sqrt(static_cast<double>(sprite_count))));
+    const int atlas_rows = (sprite_count + atlas_cols - 1) / atlas_cols;
     const float atlas_w = static_cast<float>(atlas_cols * Sprite32x40::WIDTH);
     const float atlas_h = static_cast<float>(atlas_rows * Sprite32x40::HEIGHT);
 
-    auto project_uv = [&](float vx, float vy, float vz, uint16_t sprite_id) -> Vector2 {
-        float u_px = 16.0f + (vx - vy);
-        float v_px = 26.0f + 0.5f * (vx + vy) - 2.0f * vz;
-
-        u_px = std::clamp(u_px, 0.5f, static_cast<float>(Sprite32x40::WIDTH) - 0.5f);
-        v_px = std::clamp(v_px, 0.5f, static_cast<float>(Sprite32x40::HEIGHT) - 0.5f);
-
-        const float cell_x = static_cast<float>((sprite_id % atlas_cols) * Sprite32x40::WIDTH);
-        const float cell_y = static_cast<float>((sprite_id / atlas_cols) * Sprite32x40::HEIGHT);
-
+    auto project_uv = [&](float vx, float vy, float vz, uint16_t spr) -> Vector2 {
+        const float u_px = std::clamp(16.0f + (vx - vy), 0.5f, 31.5f);
+        const float v_px = std::clamp(26.0f + 0.5f * (vx + vy) - 2.0f * vz, 0.5f, 39.5f);
+        const float cell_x = static_cast<float>((spr % atlas_cols) * Sprite32x40::WIDTH);
+        const float cell_y = static_cast<float>((spr / atlas_cols) * Sprite32x40::HEIGHT);
         return Vector2((cell_x + u_px) / atlas_w, (cell_y + v_px) / atlas_h);
     };
 
-    result.level_meshes.resize(map.levels);
+    PackedVector3Array vertices;
+    PackedVector3Array normals;
+    PackedVector2Array uvs;
+    PackedInt32Array indices;
 
-    for (int tz = 0; tz < map.levels; ++tz) {
-        if (only_level >= 0 && tz != only_level) continue;
-        PackedVector3Array vertices;
-        PackedVector3Array normals;
-        PackedVector2Array uvs;
-        PackedInt32Array indices;
+    auto emit_quad = [&](const Vector3 &v0, const Vector3 &v1, const Vector3 &v2, const Vector3 &v3,
+                         const Vector2 &uv0, const Vector2 &uv1, const Vector2 &uv2, const Vector2 &uv3,
+                         const Vector3 &normal) {
+        const int32_t base = static_cast<int32_t>(vertices.size());
+        vertices.push_back(v0);
+        vertices.push_back(v1);
+        vertices.push_back(v2);
+        vertices.push_back(v3);
 
-        auto emit_quad = [&](const Vector3 &v0, const Vector3 &v1, const Vector3 &v2, const Vector3 &v3,
-                             const Vector2 &uv0, const Vector2 &uv1, const Vector2 &uv2, const Vector2 &uv3,
-                             const Vector3 &normal) {
-            const int32_t base = static_cast<int32_t>(vertices.size());
-            vertices.push_back(v0);
-            vertices.push_back(v1);
-            vertices.push_back(v2);
-            vertices.push_back(v3);
+        uvs.push_back(uv0);
+        uvs.push_back(uv1);
+        uvs.push_back(uv2);
+        uvs.push_back(uv3);
 
-            uvs.push_back(uv0);
-            uvs.push_back(uv1);
-            uvs.push_back(uv2);
-            uvs.push_back(uv3);
+        for (int i = 0; i < 4; ++i) {
+            normals.push_back(normal);
+        }
 
-            for (int i = 0; i < 4; ++i) {
-                normals.push_back(normal);
-            }
+        // Clockwise winding for Godot front faces
+        indices.push_back(base + 0);
+        indices.push_back(base + 2);
+        indices.push_back(base + 1);
+        indices.push_back(base + 0);
+        indices.push_back(base + 3);
+        indices.push_back(base + 2);
+    };
 
-            // Clockwise winding for Godot front faces
-            indices.push_back(base + 0);
-            indices.push_back(base + 2);
-            indices.push_back(base + 1);
-            indices.push_back(base + 0);
-            indices.push_back(base + 3);
-            indices.push_back(base + 2);
-        };
+    struct MaskCell {
+        uint16_t spr = EMPTY_VOXEL;
+        bool mergeable = false;
+    };
 
-        const int gz_start = tz * 12;
-        const int gz_end = gz_start + 12;
+    // Generic 2D greedy sweep over a W x H mask (max 16x16)
+    auto greedy_sweep = [&](std::array<MaskCell, 256> &mask, int W, int H, auto &&emit_rect) {
+        for (int b = 0; b < H; ++b) {
+            for (int a = 0; a < W; ++a) {
+                const MaskCell cell = mask[b * W + a];
+                if (cell.spr == EMPTY_VOXEL) continue;
 
-        for (int gz = gz_start; gz < gz_end; ++gz) {
-            const float y0 = gz * VOXEL_Z;
-            const float y1 = y0 + VOXEL_Z;
-            const float lvz0 = static_cast<float>(gz - gz_start);
-            const float lvz1 = lvz0 + 1.0f;
+                int w = 1;
+                int h = 1;
 
-            for (int gy = 0; gy < gy_size; ++gy) {
-                const float z0 = gy * VOXEL_XY;
-                const float z1 = z0 + VOXEL_XY;
-                const float lvy0 = static_cast<float>(gy % 16);
-                const float lvy1 = lvy0 + 1.0f;
-
-                for (int gx = 0; gx < gx_size; ++gx) {
-                    const uint16_t spr = grid[grid_idx(gx, gy, gz)];
-                    if (spr == EMPTY_VOXEL) continue;
-
-                    const float x0 = gx * VOXEL_XY;
-                    const float x1 = x0 + VOXEL_XY;
-                    const float lvx0 = static_cast<float>(gx % 16);
-                    const float lvx1 = lvx0 + 1.0f;
-
-                    // +Y (Top): always emit at level boundary so sliced views stay capped
-                    if (gz + 1 == gz_end || !hidden_by(gx, gy, gz + 1, spr)) {
-                        emit_quad(
-                            {x0, y1, z0}, {x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0},
-                            project_uv(lvx0, lvy0, lvz1, spr), project_uv(lvx0, lvy1, lvz1, spr),
-                            project_uv(lvx1, lvy1, lvz1, spr), project_uv(lvx1, lvy0, lvz1, spr),
-                            {0, 1, 0}
-                        );
+                if (cell.mergeable) {
+                    while (a + w < W) {
+                        const MaskCell &nb = mask[b * W + (a + w)];
+                        if (nb.spr == cell.spr && nb.mergeable) {
+                            ++w;
+                        } else {
+                            break;
+                        }
                     }
-                    // -Y (Bottom)
-                    if (!hidden_by(gx, gy, gz - 1, spr)) {
-                        emit_quad(
-                            {x0, y0, z0}, {x1, y0, z0}, {x1, y0, z1}, {x0, y0, z1},
-                            project_uv(lvx0, lvy0, lvz0, spr), project_uv(lvx1, lvy0, lvz0, spr),
-                            project_uv(lvx1, lvy1, lvz0, spr), project_uv(lvx0, lvy1, lvz0, spr),
-                            {0, -1, 0}
-                        );
+
+                    bool can_grow = true;
+                    while (b + h < H && can_grow) {
+                        for (int k = 0; k < w; ++k) {
+                            const MaskCell &nb = mask[(b + h) * W + (a + k)];
+                            if (nb.spr != cell.spr || !nb.mergeable) {
+                                can_grow = false;
+                                break;
+                            }
+                        }
+                        if (can_grow) ++h;
                     }
-                    // +X (East)
-                    if (!hidden_by(gx + 1, gy, gz, spr)) {
-                        emit_quad(
-                            {x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}, {x1, y0, z1},
-                            project_uv(lvx1, lvy0, lvz0, spr), project_uv(lvx1, lvy0, lvz1, spr),
-                            project_uv(lvx1, lvy1, lvz1, spr), project_uv(lvx1, lvy1, lvz0, spr),
-                            {1, 0, 0}
-                        );
-                    }
-                    // -X (West)
-                    if (!hidden_by(gx - 1, gy, gz, spr)) {
-                        emit_quad(
-                            {x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0}, {x0, y0, z0},
-                            project_uv(lvx0, lvy1, lvz0, spr), project_uv(lvx0, lvy1, lvz1, spr),
-                            project_uv(lvx0, lvy0, lvz1, spr), project_uv(lvx0, lvy0, lvz0, spr),
-                            {-1, 0, 0}
-                        );
-                    }
-                    // +Z (South)
-                    if (!hidden_by(gx, gy + 1, gz, spr)) {
-                        emit_quad(
-                            {x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1},
-                            project_uv(lvx0, lvy1, lvz0, spr), project_uv(lvx1, lvy1, lvz0, spr),
-                            project_uv(lvx1, lvy1, lvz1, spr), project_uv(lvx0, lvy1, lvz1, spr),
-                            {0, 0, 1}
-                        );
-                    }
-                    // -Z (North)
-                    if (!hidden_by(gx, gy - 1, gz, spr)) {
-                        emit_quad(
-                            {x1, y0, z0}, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0},
-                            project_uv(lvx1, lvy0, lvz0, spr), project_uv(lvx0, lvy0, lvz0, spr),
-                            project_uv(lvx0, lvy0, lvz1, spr), project_uv(lvx1, lvy0, lvz1, spr),
-                            {0, 0, -1}
-                        );
+                }
+
+                emit_rect(a, b, a + w, b + h, cell.spr);
+
+                for (int y = b; y < b + h; ++y) {
+                    for (int x = a; x < a + w; ++x) {
+                        mask[y * W + x].spr = EMPTY_VOXEL;
                     }
                 }
             }
         }
+    };
 
-        Ref<ArrayMesh> mesh;
-        mesh.instantiate();
-        if (!vertices.is_empty()) {
-            Array arrays;
-            arrays.resize(Mesh::ARRAY_MAX);
-            arrays[Mesh::ARRAY_VERTEX] = vertices;
-            arrays[Mesh::ARRAY_NORMAL] = normals;
-            arrays[Mesh::ARRAY_TEX_UV] = uvs;
-            arrays[Mesh::ARRAY_INDEX]  = indices;
-            mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+    std::array<MaskCell, 256> mask{};
+
+    for (int ty = ty0; ty < ty1; ++ty) {
+        const float tile_z_world = static_cast<float>(ty) * TILE_XY;
+        const int py_base = (ty - ty0) * 16 + 1;
+
+        for (int tx = tx0; tx < tx1; ++tx) {
+            const float tile_x_world = static_cast<float>(tx) * TILE_XY;
+            const int px_base = (tx - tx0) * 16 + 1;
+            const float level_y_world = static_cast<float>(level) * TILE_Z;
+
+            // --- +Y (Top) & -Y (Bottom): 12 slices of 16x16 (a = lvx, b = lvy) ---
+            for (int lvz = 0; lvz < 12; ++lvz) {
+                const int pz = lvz + 1;
+
+                // +Y (Top) — always emit at level boundary (lvz == 11)
+                for (int lvy = 0; lvy < 16; ++lvy) {
+                    for (int lvx = 0; lvx < 16; ++lvx) {
+                        const uint16_t spr = grid[pad_idx(px_base + lvx, py_base + lvy, pz)];
+                        if (spr == EMPTY_VOXEL) {
+                            mask[lvy * 16 + lvx] = {};
+                            continue;
+                        }
+                        const bool emit = (lvz == 11) || (grid[pad_idx(px_base + lvx, py_base + lvy, pz + 1)] != spr);
+                        if (!emit) {
+                            mask[lvy * 16 + lvx] = {};
+                            continue;
+                        }
+                        const float fz = static_cast<float>(lvz + 1);
+                        const bool ok = uv_in_linear_range(lvx, lvy, fz) &&
+                                        uv_in_linear_range(lvx + 1, lvy, fz) &&
+                                        uv_in_linear_range(lvx, lvy + 1, fz) &&
+                                        uv_in_linear_range(lvx + 1, lvy + 1, fz);
+                        mask[lvy * 16 + lvx] = {spr, ok};
+                    }
+                }
+                greedy_sweep(mask, 16, 16, [&](int a0, int b0, int a1, int b1, uint16_t spr) {
+                    const float x0 = tile_x_world + a0 * VOXEL_XY;
+                    const float x1 = tile_x_world + a1 * VOXEL_XY;
+                    const float z0 = tile_z_world + b0 * VOXEL_XY;
+                    const float z1 = tile_z_world + b1 * VOXEL_XY;
+                    const float y  = level_y_world + (lvz + 1) * VOXEL_Z;
+                    const float fz = static_cast<float>(lvz + 1);
+                    emit_quad(
+                        {x0, y, z0}, {x0, y, z1}, {x1, y, z1}, {x1, y, z0},
+                        project_uv(a0, b0, fz, spr), project_uv(a0, b1, fz, spr),
+                        project_uv(a1, b1, fz, spr), project_uv(a1, b0, fz, spr),
+                        {0, 1, 0}
+                    );
+                });
+
+                // -Y (Bottom)
+                for (int lvy = 0; lvy < 16; ++lvy) {
+                    for (int lvx = 0; lvx < 16; ++lvx) {
+                        const uint16_t spr = grid[pad_idx(px_base + lvx, py_base + lvy, pz)];
+                        if (spr == EMPTY_VOXEL || grid[pad_idx(px_base + lvx, py_base + lvy, pz - 1)] == spr) {
+                            mask[lvy * 16 + lvx] = {};
+                            continue;
+                        }
+                        const float fz = static_cast<float>(lvz);
+                        const bool ok = uv_in_linear_range(lvx, lvy, fz) &&
+                                        uv_in_linear_range(lvx + 1, lvy, fz) &&
+                                        uv_in_linear_range(lvx, lvy + 1, fz) &&
+                                        uv_in_linear_range(lvx + 1, lvy + 1, fz);
+                        mask[lvy * 16 + lvx] = {spr, ok};
+                    }
+                }
+                greedy_sweep(mask, 16, 16, [&](int a0, int b0, int a1, int b1, uint16_t spr) {
+                    const float x0 = tile_x_world + a0 * VOXEL_XY;
+                    const float x1 = tile_x_world + a1 * VOXEL_XY;
+                    const float z0 = tile_z_world + b0 * VOXEL_XY;
+                    const float z1 = tile_z_world + b1 * VOXEL_XY;
+                    const float y  = level_y_world + lvz * VOXEL_Z;
+                    const float fz = static_cast<float>(lvz);
+                    emit_quad(
+                        {x0, y, z0}, {x1, y, z0}, {x1, y, z1}, {x0, y, z1},
+                        project_uv(a0, b0, fz, spr), project_uv(a1, b0, fz, spr),
+                        project_uv(a1, b1, fz, spr), project_uv(a0, b1, fz, spr),
+                        {0, -1, 0}
+                    );
+                });
+            }
+
+            // --- +X (East) & -X (West): 16 slices of 16x12 (a = lvy, b = lvz) ---
+            for (int lvx = 0; lvx < 16; ++lvx) {
+                const int px = px_base + lvx;
+
+                // +X (East)
+                for (int lvz = 0; lvz < 12; ++lvz) {
+                    for (int lvy = 0; lvy < 16; ++lvy) {
+                        const uint16_t spr = grid[pad_idx(px, py_base + lvy, lvz + 1)];
+                        if (spr == EMPTY_VOXEL || grid[pad_idx(px + 1, py_base + lvy, lvz + 1)] == spr) {
+                            mask[lvz * 16 + lvy] = {};
+                            continue;
+                        }
+                        const float fx = static_cast<float>(lvx + 1);
+                        const bool ok = uv_in_linear_range(fx, lvy, lvz) &&
+                                        uv_in_linear_range(fx, lvy + 1, lvz) &&
+                                        uv_in_linear_range(fx, lvy, lvz + 1) &&
+                                        uv_in_linear_range(fx, lvy + 1, lvz + 1);
+                        mask[lvz * 16 + lvy] = {spr, ok};
+                    }
+                }
+                greedy_sweep(mask, 16, 12, [&](int a0, int b0, int a1, int b1, uint16_t spr) {
+                    const float x  = tile_x_world + (lvx + 1) * VOXEL_XY;
+                    const float z0 = tile_z_world + a0 * VOXEL_XY;
+                    const float z1 = tile_z_world + a1 * VOXEL_XY;
+                    const float y0 = level_y_world + b0 * VOXEL_Z;
+                    const float y1 = level_y_world + b1 * VOXEL_Z;
+                    const float fx = static_cast<float>(lvx + 1);
+                    emit_quad(
+                        {x, y0, z0}, {x, y1, z0}, {x, y1, z1}, {x, y0, z1},
+                        project_uv(fx, a0, b0, spr), project_uv(fx, a0, b1, spr),
+                        project_uv(fx, a1, b1, spr), project_uv(fx, a1, b0, spr),
+                        {1, 0, 0}
+                    );
+                });
+
+                // -X (West)
+                for (int lvz = 0; lvz < 12; ++lvz) {
+                    for (int lvy = 0; lvy < 16; ++lvy) {
+                        const uint16_t spr = grid[pad_idx(px, py_base + lvy, lvz + 1)];
+                        if (spr == EMPTY_VOXEL || grid[pad_idx(px - 1, py_base + lvy, lvz + 1)] == spr) {
+                            mask[lvz * 16 + lvy] = {};
+                            continue;
+                        }
+                        const float fx = static_cast<float>(lvx);
+                        const bool ok = uv_in_linear_range(fx, lvy, lvz) &&
+                                        uv_in_linear_range(fx, lvy + 1, lvz) &&
+                                        uv_in_linear_range(fx, lvy, lvz + 1) &&
+                                        uv_in_linear_range(fx, lvy + 1, lvz + 1);
+                        mask[lvz * 16 + lvy] = {spr, ok};
+                    }
+                }
+                greedy_sweep(mask, 16, 12, [&](int a0, int b0, int a1, int b1, uint16_t spr) {
+                    const float x  = tile_x_world + lvx * VOXEL_XY;
+                    const float z0 = tile_z_world + a0 * VOXEL_XY;
+                    const float z1 = tile_z_world + a1 * VOXEL_XY;
+                    const float y0 = level_y_world + b0 * VOXEL_Z;
+                    const float y1 = level_y_world + b1 * VOXEL_Z;
+                    const float fx = static_cast<float>(lvx);
+                    emit_quad(
+                        {x, y0, z1}, {x, y1, z1}, {x, y1, z0}, {x, y0, z0},
+                        project_uv(fx, a1, b0, spr), project_uv(fx, a1, b1, spr),
+                        project_uv(fx, a0, b1, spr), project_uv(fx, a0, b0, spr),
+                        {-1, 0, 0}
+                    );
+                });
+            }
+
+            // --- +Z (South) & -Z (North): 16 slices of 16x12 (a = lvx, b = lvz) ---
+            for (int lvy = 0; lvy < 16; ++lvy) {
+                const int py = py_base + lvy;
+
+                // +Z (South)
+                for (int lvz = 0; lvz < 12; ++lvz) {
+                    for (int lvx = 0; lvx < 16; ++lvx) {
+                        const uint16_t spr = grid[pad_idx(px_base + lvx, py, lvz + 1)];
+                        if (spr == EMPTY_VOXEL || grid[pad_idx(px_base + lvx, py + 1, lvz + 1)] == spr) {
+                            mask[lvz * 16 + lvx] = {};
+                            continue;
+                        }
+                        const float fy = static_cast<float>(lvy + 1);
+                        const bool ok = uv_in_linear_range(lvx, fy, lvz) &&
+                                        uv_in_linear_range(lvx + 1, fy, lvz) &&
+                                        uv_in_linear_range(lvx, fy, lvz + 1) &&
+                                        uv_in_linear_range(lvx + 1, fy, lvz + 1);
+                        mask[lvz * 16 + lvx] = {spr, ok};
+                    }
+                }
+                greedy_sweep(mask, 16, 12, [&](int a0, int b0, int a1, int b1, uint16_t spr) {
+                    const float z  = tile_z_world + (lvy + 1) * VOXEL_XY;
+                    const float x0 = tile_x_world + a0 * VOXEL_XY;
+                    const float x1 = tile_x_world + a1 * VOXEL_XY;
+                    const float y0 = level_y_world + b0 * VOXEL_Z;
+                    const float y1 = level_y_world + b1 * VOXEL_Z;
+                    const float fy = static_cast<float>(lvy + 1);
+                    emit_quad(
+                        {x0, y0, z}, {x1, y0, z}, {x1, y1, z}, {x0, y1, z},
+                        project_uv(a0, fy, b0, spr), project_uv(a1, fy, b0, spr),
+                        project_uv(a1, fy, b1, spr), project_uv(a0, fy, b1, spr),
+                        {0, 0, 1}
+                    );
+                });
+
+                // -Z (North)
+                for (int lvz = 0; lvz < 12; ++lvz) {
+                    for (int lvx = 0; lvx < 16; ++lvx) {
+                        const uint16_t spr = grid[pad_idx(px_base + lvx, py, lvz + 1)];
+                        if (spr == EMPTY_VOXEL || grid[pad_idx(px_base + lvx, py - 1, lvz + 1)] == spr) {
+                            mask[lvz * 16 + lvx] = {};
+                            continue;
+                        }
+                        const float fy = static_cast<float>(lvy);
+                        const bool ok = uv_in_linear_range(lvx, fy, lvz) &&
+                                        uv_in_linear_range(lvx + 1, fy, lvz) &&
+                                        uv_in_linear_range(lvx, fy, lvz + 1) &&
+                                        uv_in_linear_range(lvx + 1, fy, lvz + 1);
+                        mask[lvz * 16 + lvx] = {spr, ok};
+                    }
+                }
+                greedy_sweep(mask, 16, 12, [&](int a0, int b0, int a1, int b1, uint16_t spr) {
+                    const float z  = tile_z_world + lvy * VOXEL_XY;
+                    const float x0 = tile_x_world + a0 * VOXEL_XY;
+                    const float x1 = tile_x_world + a1 * VOXEL_XY;
+                    const float y0 = level_y_world + b0 * VOXEL_Z;
+                    const float y1 = level_y_world + b1 * VOXEL_Z;
+                    const float fy = static_cast<float>(lvy);
+                    emit_quad(
+                        {x1, y0, z}, {x0, y0, z}, {x0, y1, z}, {x1, y1, z},
+                        project_uv(a1, fy, b0, spr), project_uv(a0, fy, b0, spr),
+                        project_uv(a0, fy, b1, spr), project_uv(a1, fy, b1, spr),
+                        {0, 0, -1}
+                    );
+                });
+            }
         }
-        result.level_meshes[tz] = mesh;
+    }
+
+    if (!vertices.is_empty()) {
+        Array arrays;
+        arrays.resize(Mesh::ARRAY_MAX);
+        arrays[Mesh::ARRAY_VERTEX] = vertices;
+        arrays[Mesh::ARRAY_NORMAL] = normals;
+        arrays[Mesh::ARRAY_TEX_UV] = uvs;
+        arrays[Mesh::ARRAY_INDEX]  = indices;
+        mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+    }
+
+    return mesh;
+}
+
+BuiltMap build_voxel_map(
+    const MapData &map,
+    const std::vector<ResolvedMcd> &mcd_table,
+    const std::vector<LoftSlice> &loftemps,
+    const std::vector<Sprite32x40> &sprites
+) {
+    BuiltMap result;
+    result.atlas = build_sprite_atlas(sprites);
+    result.chunks_x = (map.cols + CHUNK_TILES - 1) / CHUNK_TILES;
+    result.chunks_y = (map.rows + CHUNK_TILES - 1) / CHUNK_TILES;
+
+    // Collect MCD light sources
+    for (int tz = 0; tz < map.levels; ++tz) {
+        for (int ty = 0; ty < map.rows; ++ty) {
+            for (int tx = 0; tx < map.cols; ++tx) {
+                const MapTile &tile = map.at(tx, ty, tz);
+                const uint8_t parts[4] = { tile.floor, tile.west_wall, tile.north_wall, tile.object };
+                for (int p = 0; p < 4; ++p) {
+                    const uint8_t mcd_idx = parts[p];
+                    if (mcd_idx == 0 || mcd_idx >= mcd_table.size()) continue;
+                    const McdRecord &mcd = mcd_table[mcd_idx].rec;
+                    if (mcd.light_source > 0) {
+                        result.lights.push_back({
+                            Vector3((tx + 0.5f) * TILE_XY, (tz + 0.5f) * TILE_Z, (ty + 0.5f) * TILE_XY),
+                            1.5f + (mcd.light_source * 0.25f),
+                            6.0f + (mcd.light_source * 0.8f),
+                            tz
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    const int sprite_count = static_cast<int>(sprites.size());
+    result.chunks.reserve(static_cast<size_t>(map.levels) * result.chunks_y * result.chunks_x);
+
+    for (int z = 0; z < map.levels; ++z) {
+        for (int cy = 0; cy < result.chunks_y; ++cy) {
+            for (int cx = 0; cx < result.chunks_x; ++cx) {
+                result.chunks.push_back({
+                    cx, cy, z,
+                    build_chunk_mesh(map, mcd_table, loftemps, sprite_count, cx, cy, z)
+                });
+            }
+        }
     }
 
     return result;

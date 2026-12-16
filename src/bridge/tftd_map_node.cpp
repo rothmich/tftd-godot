@@ -26,6 +26,7 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_level_count"), &TftdMapNode::get_level_count);
     ClassDB::bind_method(D_METHOD("get_map_cols"), &TftdMapNode::get_map_cols);
     ClassDB::bind_method(D_METHOD("get_map_rows"), &TftdMapNode::get_map_rows);
+    ClassDB::bind_method(D_METHOD("rebuild_chunk", "cx", "cy", "level"), &TftdMapNode::rebuild_chunk);
     ClassDB::bind_method(D_METHOD("pick_tile", "ray_origin", "ray_dir"), &TftdMapNode::pick_tile);
     ClassDB::bind_method(D_METHOD("tile_to_world", "tile"), &TftdMapNode::tile_to_world);
     ClassDB::bind_method(D_METHOD("unit_world_pos", "tile"), &TftdMapNode::unit_world_pos);
@@ -86,7 +87,7 @@ void TftdMapNode::load_map_block(
     }
     _level_roots.clear();
     _units.clear();
-    _level_meshes.clear();
+    _chunk_meshes.clear();
     _selected_unit = nullptr;
     _turn_number = 1;
     _active_faction = 0;
@@ -130,7 +131,7 @@ void TftdMapNode::load_map_block(
         auto built = tftd::build_voxel_map(_map_data, mcd_table, loftemps, all_sprites);
 
         _loftemps = loftemps;
-        _sprites = all_sprites;
+        _sprite_count = static_cast<int>(all_sprites.size());
 
         _fog.assign(static_cast<size_t>(_map_data.cols) * _map_data.rows * _map_data.levels, 0);
         PackedByteArray fog_bytes;
@@ -150,20 +151,33 @@ void TftdMapNode::load_map_block(
         _terrain_mat->set_shader_parameter("map_rows", static_cast<int>(_map_data.rows));
         _terrain_mat->set_shader_parameter("map_levels", static_cast<int>(_map_data.levels));
 
+        _chunks_x = built.chunks_x;
+        _chunks_y = built.chunks_y;
+        _chunk_meshes.assign(
+            static_cast<size_t>(_map_data.levels) * _chunks_y * _chunks_x,
+            nullptr
+        );
+
         _level_roots.resize(_map_data.levels, nullptr);
         for (int z = 0; z < _map_data.levels; ++z) {
             auto *level_root = memnew(Node3D);
             level_root->set_name(String("Level_") + String::num_int64(z));
             add_child(level_root);
             _level_roots[z] = level_root;
+        }
 
+        for (const auto &ch : built.chunks) {
             auto *mesh_inst = memnew(MeshInstance3D);
-            mesh_inst->set_mesh(built.level_meshes[z]);
-            if (built.level_meshes[z].is_valid() && built.level_meshes[z]->get_surface_count() > 0) {
+            mesh_inst->set_name(
+                String("Chunk_") + String::num_int64(ch.cx) + "_" + String::num_int64(ch.cy)
+            );
+            mesh_inst->set_mesh(ch.mesh);
+            if (ch.mesh.is_valid() && ch.mesh->get_surface_count() > 0) {
                 mesh_inst->set_surface_override_material(0, _terrain_mat);
             }
-            level_root->add_child(mesh_inst);
-            _level_meshes.push_back(mesh_inst);
+            _level_roots[ch.level]->add_child(mesh_inst);
+            const size_t idx = (static_cast<size_t>(ch.level) * _chunks_y + ch.cy) * _chunks_x + ch.cx;
+            _chunk_meshes[idx] = mesh_inst;
         }
 
         for (const auto &l : built.lights) {
@@ -300,26 +314,138 @@ void TftdMapNode::set_visible_level(int max_level) {
 }
 
 Vector3i TftdMapNode::pick_tile(const Vector3 &ray_origin, const Vector3 &ray_dir) const {
-    if (_map_data.tiles.empty() || std::abs(ray_dir.y) < 1e-5f) {
+    if (_map_data.tiles.empty() || ray_dir.length_squared() < 1e-8f) {
         return Vector3i(-1, -1, -1);
     }
 
-    for (int z = _visible_level; z >= 0; --z) {
-        const float plane_y = static_cast<float>(z) * tftd::TILE_Z;
-        const float t = (plane_y - ray_origin.y) / ray_dir.y;
-        if (t < 0.0f) continue;
+    // 1. Clip ray to the AABB of currently visible levels
+    const Vector3 box_min(0.0f, 0.0f, 0.0f);
+    const Vector3 box_max(
+        static_cast<float>(_map_data.cols) * tftd::TILE_XY,
+        static_cast<float>(_visible_level + 1) * tftd::TILE_Z,
+        static_cast<float>(_map_data.rows) * tftd::TILE_XY
+    );
 
-        const Vector3 hit = ray_origin + ray_dir * t;
-        const int tx = static_cast<int>(std::floor(hit.x / tftd::TILE_XY));
-        const int ty = static_cast<int>(std::floor(hit.z / tftd::TILE_XY));
+    float t_min = 0.0f;
+    float t_max = 1e30f;
+    const float orig[3] = { ray_origin.x, ray_origin.y, ray_origin.z };
+    const float dir[3]  = { ray_dir.x, ray_dir.y, ray_dir.z };
+    const float bmin[3] = { box_min.x, box_min.y, box_min.z };
+    const float bmax[3] = { box_max.x, box_max.y, box_max.z };
 
-        if (tx >= 0 && tx < _map_data.cols && ty >= 0 && ty < _map_data.rows) {
-            const auto &tile = _map_data.at(tx, ty, z);
-            if (z == 0 || tile.floor != 0 || tile.west_wall != 0 || tile.north_wall != 0 || tile.object != 0) {
-                return Vector3i(tx, ty, z);
+    for (int i = 0; i < 3; ++i) {
+        if (std::abs(dir[i]) < 1e-7f) {
+            if (orig[i] < bmin[i] || orig[i] > bmax[i]) return Vector3i(-1, -1, -1);
+        } else {
+            float t1 = (bmin[i] - orig[i]) / dir[i];
+            float t2 = (bmax[i] - orig[i]) / dir[i];
+            if (t1 > t2) std::swap(t1, t2);
+            t_min = std::max(t_min, t1);
+            t_max = std::min(t_max, t2);
+            if (t_min > t_max) return Vector3i(-1, -1, -1);
+        }
+    }
+
+    // 2. Convert entry point & direction into 16x16x24 voxel coordinates (X=world X, Y=world Z, Z=world Y)
+    const float v_scale_xy = 16.0f / tftd::TILE_XY;
+    const float v_scale_z  = 24.0f / tftd::TILE_Z;
+
+    const Vector3 entry = ray_origin + ray_dir * (t_min + 1e-4f);
+    const float fx = entry.x * v_scale_xy;
+    const float fy = entry.z * v_scale_xy;
+    const float fz = entry.y * v_scale_z;
+
+    const float dx = ray_dir.x * v_scale_xy;
+    const float dy = ray_dir.z * v_scale_xy;
+    const float dz = ray_dir.y * v_scale_z;
+
+    const int max_vx = _map_data.cols * 16;
+    const int max_vy = _map_data.rows * 16;
+    const int max_vz = (_visible_level + 1) * 24;
+
+    int vx = std::clamp(static_cast<int>(std::floor(fx)), 0, max_vx - 1);
+    int vy = std::clamp(static_cast<int>(std::floor(fy)), 0, max_vy - 1);
+    int vz = std::clamp(static_cast<int>(std::floor(fz)), 0, max_vz - 1);
+
+    const int step_x = (dx >= 0.0f) ? 1 : -1;
+    const int step_y = (dy >= 0.0f) ? 1 : -1;
+    const int step_z = (dz >= 0.0f) ? 1 : -1;
+
+    constexpr float INF = 1e30f;
+    const float t_delta_x = (std::abs(dx) > 1e-7f) ? std::abs(1.0f / dx) : INF;
+    const float t_delta_y = (std::abs(dy) > 1e-7f) ? std::abs(1.0f / dy) : INF;
+    const float t_delta_z = (std::abs(dz) > 1e-7f) ? std::abs(1.0f / dz) : INF;
+
+    float t_max_x = (std::abs(dx) > 1e-7f)
+        ? (((step_x > 0) ? (std::floor(fx) + 1.0f - fx) : (fx - std::floor(fx))) / std::abs(dx))
+        : INF;
+    float t_max_y = (std::abs(dy) > 1e-7f)
+        ? (((step_y > 0) ? (std::floor(fy) + 1.0f - fy) : (fy - std::floor(fy))) / std::abs(dy))
+        : INF;
+    float t_max_z = (std::abs(dz) > 1e-7f)
+        ? (((step_z > 0) ? (std::floor(fz) + 1.0f - fz) : (fz - std::floor(fz))) / std::abs(dz))
+        : INF;
+
+    const int max_steps = max_vx + max_vy + max_vz + 8;
+
+    for (int step = 0; step < max_steps; ++step) {
+        if (vz < 0 && vx >= 0 && vx < max_vx && vy >= 0 && vy < max_vy) {
+            return Vector3i(vx / 16, vy / 16, 0); // fell through a gap in the ground floor
+        }
+        if (vx < 0 || vx >= max_vx || vy < 0 || vy >= max_vy || vz < 0 || vz >= max_vz) {
+            break;
+        }
+
+        const int tx = vx / 16;
+        const int ty = vy / 16;
+        const int tz = vz / 24;
+        const int lx = vx % 16;
+        const int ly = vy % 16;
+        const int lz = vz % 24;
+
+        const size_t v_idx = (static_cast<size_t>(tz) * _map_data.rows + ty) * _map_data.cols + tx;
+        const bool unseen = _fog[v_idx] == 0;
+
+        if (unseen) {
+            // Do not reveal unseen terrain: pick ground floor plane only
+            if (tz == 0 && lz == 0) {
+                return Vector3i(tx, ty, 0);
+            }
+        } else {
+            const tftd::MapTile &tile = _map_data.at(tx, ty, tz);
+            const uint8_t parts[4] = { tile.floor, tile.west_wall, tile.north_wall, tile.object };
+            const int loft_layer = lz / 2;
+
+            for (int p = 0; p < 4; ++p) {
+                const uint8_t mcd_idx = parts[p];
+                if (mcd_idx == 0 || mcd_idx >= _mcd_table.size()) continue;
+                const uint8_t loft_idx = _mcd_table[mcd_idx].rec.loft[loft_layer];
+                if (loft_idx == 0 || loft_idx >= _loftemps.size()) continue;
+                if (_loftemps[loft_idx].is_solid(lx, ly)) {
+                    return Vector3i(tx, ty, tz);
+                }
+            }
+        }
+
+        if (t_max_x < t_max_y) {
+            if (t_max_x < t_max_z) {
+                vx += step_x;
+                t_max_x += t_delta_x;
+            } else {
+                vz += step_z;
+                t_max_z += t_delta_z;
+            }
+        } else {
+            if (t_max_y < t_max_z) {
+                vy += step_y;
+                t_max_y += t_delta_y;
+            } else {
+                vz += step_z;
+                t_max_z += t_delta_z;
             }
         }
     }
+
     return Vector3i(-1, -1, -1);
 }
 
