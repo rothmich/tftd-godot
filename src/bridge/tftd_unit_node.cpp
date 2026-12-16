@@ -75,6 +75,11 @@ void TftdUnitNode::setup_from_model(
     auto add_part = [&](const char *name, const tftd::UnitPartMesh &pm) {
         MeshInstance3D *mi = add_mesh(_body_pivot, name, pm.mesh, pm.far_mesh, model.material);
         mi->set_position(pm.pivot);
+        // Skin patterns are laid over the whole body, not over each part.
+        mi->set_instance_shader_parameter("part_offset", pm.pivot);
+        if (auto *far = mi->get_node_or_null(NodePath("Far"))) {
+            static_cast<MeshInstance3D *>(far)->set_instance_shader_parameter("part_offset", pm.pivot);
+        }
         return mi;
     };
 

@@ -17,7 +17,12 @@ uniform float rim_strength : hint_range(0.0, 1.5) = 0.30;
 uniform float detail_depth = 0.006; // metres
 uniform vec3 rim_color : source_color = vec3(0.25, 0.72, 0.88);
 
+uniform float skin_scales : hint_range(0.0, 1.0) = 0.0;
+uniform float metal_wear : hint_range(0.0, 1.0) = 1.0; // 1: brushed and scratched, 0: stained
+instance uniform vec3 part_offset = vec3(0.0); // joint of this part, so that patterns run on over the joints
+
 varying vec3 v_rest_pos;
+varying vec3 v_body_pos;
 varying vec3 v_rest_normal;
 varying vec4 v_c0; // CLOTH, HARD, RUBBER, METAL
 varying vec4 v_c1; // GLASS, LAMP, SKIN, DARKSKIN
@@ -67,29 +72,111 @@ float metal_detail(vec2 p, float fp) {
 	return mix(0.5, brush * 0.5 + scratch * 0.5, aa);
 }
 
-// Organic pores & fine wet film micro-bumps
-float skin_detail(vec2 p, float fp) {
-	float aa_coarse = aa_filter(32.0, fp);
-	float aa_fine = aa_filter(85.0, fp);
-	float bumps = value_noise(p * 32.0);
-	float pores = value_noise(p * 85.0);
-	return mix(0.5, bumps, aa_coarse) * 0.65 + mix(0.5, pores, aa_fine) * 0.35;
-}
-
 float tri_cloth(vec3 p, vec3 b, float fp) {
 	return cloth_detail(p.zy, fp) * b.x + cloth_detail(p.xz, fp) * b.y + cloth_detail(p.xy, fp) * b.z;
 }
 
-float tri_metal(vec3 p, vec3 b, float fp) {
-	return metal_detail(p.zy, fp) * b.x + metal_detail(p.xz, fp) * b.y + metal_detail(p.xy, fp) * b.z;
+float hash31(vec3 p) {
+	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+	p += dot(p, p.yxz + 33.33);
+	return fract((p.x + p.y) * p.z);
 }
 
-float tri_skin(vec3 p, vec3 b, float fp) {
-	return skin_detail(p.zy, fp) * b.x + skin_detail(p.xz, fp) * b.y + skin_detail(p.xy, fp) * b.z;
+vec3 hash33(vec3 p) {
+	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+	p += dot(p, p.yxz + 33.33);
+	return fract((p.xxy + p.yxx) * p.zyx);
+}
+
+float value_noise3(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = fract(p);
+	vec3 u = f * f * (3.0 - 2.0 * f);
+
+	float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+	float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+	float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+	float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+	float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+	float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+	float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+	float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+
+	float nx00 = mix(n000, n100, u.x);
+	float nx10 = mix(n010, n110, u.x);
+	float nx01 = mix(n001, n101, u.x);
+	float nx11 = mix(n011, n111, u.x);
+	float nxy0 = mix(nx00, nx10, u.y);
+	float nxy1 = mix(nx01, nx11, u.y);
+	return mix(nxy0, nxy1, u.z);
+}
+
+// 3-octave 3D fBm, antialiased per octave by pixel footprint `fp`
+float fbm3(vec3 p, float base_freq, float fp) {
+	float sum = 0.0;
+	float amp = 0.55;
+	float wsum = 0.0;
+	float freq = base_freq;
+	for (int i = 0; i < 3; i++) {
+		float aa = aa_filter(freq, fp);
+		float n = mix(0.5, value_noise3(p * freq), aa);
+		sum += n * amp;
+		wsum += amp;
+		freq *= 2.07;
+		amp *= 0.5;
+	}
+	return sum / max(wsum, 1e-4);
+}
+
+// Rounded 3D Worley cell dome (0 at cell border, 1 at cell centre)
+float worley_scale3(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = fract(p);
+	float min_d2 = 8.0;
+	for (int z = -1; z <= 1; z++) {
+		for (int y = -1; y <= 1; y++) {
+			for (int x = -1; x <= 1; x++) {
+				vec3 g = vec3(float(x), float(y), float(z));
+				vec3 o = hash33(i + g) * 0.72 + 0.14;
+				vec3 r = g + o - f;
+				min_d2 = min(min_d2, dot(r, r));
+			}
+		}
+	}
+	return 1.0 - smoothstep(0.06, 0.68, sqrt(min_d2));
+}
+
+// 3D skin micro-relief: smooth organic bumps + optional 0.02 m rounded Worley scales
+float skin_detail3(vec3 bp, float fp) {
+	float bumps = fbm3(bp, 22.0, fp);
+	float scale_aa = aa_filter(50.0, fp); // 1 / 0.02 m = 50 cycles/m
+	float scales = mix(0.5, worley_scale3(bp * 50.0), scale_aa);
+	return mix(bumps, bumps * 0.35 + scales * 0.65, skin_scales);
+}
+
+// 3D metal detail: metal_wear == 1.0 keeps legacy brushed look; 0.0 uses soft stains + fine curved scratches
+float metal_detail3(vec3 p, vec3 n, vec3 blend, float fp) {
+	float legacy = metal_detail(p.zy, fp) * blend.x
+	             + metal_detail(p.xz, fp) * blend.y
+	             + metal_detail(p.xy, fp) * blend.z;
+	if (metal_wear >= 0.99) {
+		return legacy;
+	}
+	float stains = fbm3(p, 10.0, fp);
+	vec3 warp = p * 38.0 + vec3(
+		value_noise3(p * 14.0),
+		value_noise3(p * 14.0 + 19.3),
+		value_noise3(p * 14.0 + 41.7)
+	) * 2.2;
+	float sc_aa = aa_filter(42.0, fp);
+	float scratch = smoothstep(0.84, 0.95, value_noise3(vec3(warp.x * 2.5, warp.y * 0.45, warp.z * 2.5)));
+	float soft_m = stains * 0.72 + mix(0.0, scratch * 0.28, sc_aa);
+	return mix(soft_m, legacy, metal_wear);
 }
 
 void vertex() {
 	v_rest_pos = VERTEX;
+	v_body_pos = VERTEX + part_offset;
 	v_rest_normal = normalize(NORMAL);
 	v_c0 = CUSTOM0;
 	v_c1 = CUSTOM1;
@@ -123,8 +210,8 @@ void fragment() {
 	blend /= max(blend.x + blend.y + blend.z, 1e-4);
 
 	float h_cloth = tri_cloth(v_rest_pos, blend, fp);
-	float h_metal = tri_metal(v_rest_pos, blend, fp);
-	float h_skin = tri_skin(v_rest_pos, blend, fp);
+	float h_metal = metal_detail3(v_rest_pos, v_rest_normal, blend, fp);
+	float h_skin = w_skin + w_darkskin > 0.01 ? skin_detail3(v_body_pos, fp) : 0.5;
 
 	if (close_boost > 0.01) {
 		// Slope of the detail, measured on the surface itself (screen derivatives show 2x2 pixel blocks).
@@ -137,8 +224,8 @@ void fragment() {
 			q[i] += e;
 			float h1 = 0.0;
 			if (w.x > 0.01) h1 += w.x * tri_cloth(q, blend, fp); else h1 += w.x * h_cloth;
-			if (w.y > 0.01) h1 += w.y * tri_metal(q, blend, fp); else h1 += w.y * h_metal;
-			if (w.z > 0.01) h1 += w.z * tri_skin(q, blend, fp); else h1 += w.z * h_skin;
+			if (w.y > 0.01) h1 += w.y * metal_detail3(q, v_rest_normal, blend, fp); else h1 += w.y * h_metal;
+			if (w.z > 0.01) h1 += w.z * skin_detail3(q + v_body_pos - v_rest_pos, fp); else h1 += w.z * h_skin;
 			g[i] = (h1 - h0) / e * detail_depth;
 		}
 		g -= v_rest_normal * dot(g, v_rest_normal);
@@ -147,10 +234,23 @@ void fragment() {
 	}
 
 	// Base linear albedos per SculptMat
-	// Blotches, and a darker back than belly
-	float blotch = value_noise(v_rest_pos.xy * 9.0 + v_rest_pos.z * 5.0) * 0.6 + value_noise(v_rest_pos.zy * 21.0) * 0.4;
-	float back = smoothstep(-0.2, 0.9, v_rest_normal.z) * 0.35 + smoothstep(0.2, 1.0, v_rest_normal.y) * 0.1;
-	vec3 skin = mix(col_skin, col_skin_dark, clamp(smoothstep(0.45, 0.75, blotch) * 0.75 + back, 0.0, 1.0)) * mix(0.90, 1.10, h_skin);
+	// Seamless 3D skin colour across joints: broad blotches + finer tone + small spots + lighter belly/inner limbs + AO hollows
+	float blotch = smoothstep(0.36, 0.68, fbm3(v_body_pos, 4.2, fp));
+	float fine_tone = fbm3(v_body_pos + vec3(11.3, 4.7, 8.1), 13.0, fp);
+	float spot_aa = aa_filter(28.0, fp);
+	float spots = smoothstep(0.76, 0.88, value_noise3(v_body_pos * 28.0)) * spot_aa;
+
+	// Belly & inner limbs face forward (-Z in Godot) and inward toward X = 0
+	float belly_mask = (1.0 - smoothstep(-0.35, 0.10, v_body_pos.z)) * (1.0 - smoothstep(0.08, 0.45, abs(v_body_pos.x)));
+	float inner_limb = (1.0 - smoothstep(-0.25, 0.20, sign(v_body_pos.x) * v_rest_normal.x)) * smoothstep(0.25, 0.65, abs(v_body_pos.x));
+	float pale_under = clamp(max(belly_mask, inner_limb * 0.65), 0.0, 1.0);
+
+	vec3 skin_base = mix(col_skin, col_skin_dark, blotch * 0.78);
+	skin_base = mix(skin_base, col_skin_dark * 0.85, spots * 0.45);
+	skin_base *= mix(0.88, 1.12, fine_tone);
+	skin_base = mix(skin_base, col_skin * 1.28 + vec3(0.03), pale_under * 0.48);
+	skin_base *= mix(0.58, 1.0, v_ao);
+	vec3 skin = skin_base * mix(0.92, 1.08, h_skin);
 
 	vec3 albedo = w_cloth * col_cloth * mix(0.90, 1.10, h_cloth) + w_hard * col_hard + w_rubber * col_rubber
 	            + w_metal * col_metal * mix(0.85, 1.15, h_metal) + w_glass * col_glass + w_lamp * col_lamp

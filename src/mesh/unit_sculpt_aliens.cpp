@@ -150,39 +150,7 @@ static SculptSample gillman_leg_common(const Vector3 &p_in, bool is_left, bool i
 
 } // namespace
 
-SculptSample sculpt_gillman(UnitPart part, const Vector3 &p) {
-    switch (part) {
-        case UnitPart::Torso:        return gillman_body_base(p, false);
-        case UnitPart::LeftArm:      return gillman_arm_common(p, true,  false, false);
-        case UnitPart::RightArm:     return gillman_arm_common(p, false, false, false);
-        case UnitPart::LeftForearm:  return gillman_arm_common(p, true,  true,  false);
-        case UnitPart::RightForearm: return gillman_arm_common(p, false, true,  false);
-        case UnitPart::LeftLeg:      return gillman_leg_common(p, true,  false);
-        case UnitPart::RightLeg:     return gillman_leg_common(p, false, false);
-    }
-    return {10.0f, SKIN};
-}
 
-const UnitShape &shape_gillman() {
-    static const UnitShape s = {
-        2.55f,
-        {0.55f, 1.80f, 0.02f}, {0.76f, 1.38f, 0.00f}, {0.68f, 0.95f, 0.14f},
-        {0.24f, 1.20f, 0.02f}, {0.16f, 1.48f, 0.38f},
-        {
-            make_box({-0.64f, 0.98f, -0.32f}, { 0.64f, 2.64f, 0.46f}),
-            make_box({-0.92f, 1.24f, -0.18f}, {-0.38f, 1.98f, 0.20f}),
-            make_box({ 0.38f, 1.24f, -0.18f}, { 0.92f, 1.98f, 0.20f}),
-            make_box({-0.92f, 0.84f, -0.16f}, {-0.52f, 1.52f, 0.28f}),
-            make_box({ 0.52f, 0.84f, -0.16f}, { 0.92f, 1.52f, 0.28f}),
-            make_box({-0.78f, -0.04f, -0.18f}, {-0.04f, 1.40f, 0.40f}),
-            make_box({ 0.04f, -0.04f, -0.18f}, { 0.78f, 1.40f, 0.40f})
-        },
-        {0.18f, 0.24f, 0.12f}, {0.20f, 0.30f, 0.14f}, {0.06f, 0.10f, 0.14f}, {0.35f, 0.40f, 0.42f},
-        {0.01f, 0.01f, 0.02f}, {0.90f, 0.45f, 0.05f},
-        {0.42f, 0.62f, 0.22f}, {0.12f, 0.28f, 0.10f}, {0.04f, 0.12f, 0.24f}, {0.82f, 0.80f, 0.62f}
-    };
-    return s;
-}
 
 // ============================================================================
 // 2. DEEPONE (2.25 m tall)

@@ -54,6 +54,24 @@ static Vector3 sdf_gradient(UnitKind kind, UnitPart part, const Vector3 &p, floa
     return (len > 1e-7f) ? (g / len) : Vector3(0.0f, 1.0f, 0.0f);
 }
 
+// Distance averaged over a small neighbourhood, and its direction. Creases come out slightly rounded,
+// so edges stay clean where they run between grid points.
+static float filtered_distance(UnitKind kind, UnitPart part, const Vector3 &p, float r, Vector3 &normal) {
+    float sum = 0.0f;
+    Vector3 g;
+    for (int axis = 0; axis < 3; ++axis) {
+        Vector3 a = p, b = p;
+        a[axis] += r;
+        b[axis] -= r;
+        const float da = sculpt(kind, part, a).dist, db = sculpt(kind, part, b).dist;
+        sum += da + db;
+        g[axis] = da - db;
+    }
+    const float len = g.length();
+    normal = len > 1e-7f ? g / len : Vector3(0.0f, 1.0f, 0.0f);
+    return sum / 6.0f;
+}
+
 static float compute_ao(UnitKind kind, UnitPart part, const Vector3 &p, const Vector3 &n) {
     float occ = 0.0f;
     float weight = 0.5f;
@@ -69,7 +87,9 @@ static float compute_ao(UnitKind kind, UnitPart part, const Vector3 &p, const Ve
 
 static RawMeshData build_raw_sculpt_mesh(UnitKind kind, UnitPart part, float cell) {
     RawMeshData out;
-    const AABB box = sculpt_bounds(kind, part);
+    const bool filtered = kind != UnitKind::Aquanaut && kind != UnitKind::GaussRifle && kind != UnitKind::SonicBlasta;
+    AABB box = sculpt_bounds(kind, part);
+    if (filtered) box = box.grow(0.08f); // the stated bounds are often a little tight
     const Vector3 pivot = sculpt_pivot(kind, part);
     const Vector3 bmin = box.position - Vector3(cell * 2.0f, cell * 2.0f, cell * 2.0f);
     const Vector3 bmax = box.position + box.size + Vector3(cell * 2.0f, cell * 2.0f, cell * 2.0f);
@@ -205,32 +225,6 @@ static RawMeshData build_raw_sculpt_mesh(UnitKind kind, UnitPart part, float cel
         }
     }
 
-    // Pull every vertex onto the true surface, then read its normal, shading and material.
-    const int nv = static_cast<int>(out.vertices.size());
-    out.normals.resize(nv);
-    out.ao.resize(nv);
-    out.mat.resize(nv);
-    out.mat2.resize(nv);
-    out.share.resize(nv);
-    constexpr int CHUNK = 512;
-    parallel_for((nv + CHUNK - 1) / CHUNK, [&](int chunk) {
-        for (int i = chunk * CHUNK; i < std::min(nv, (chunk + 1) * CHUNK); ++i) {
-            Vector3 wp = out.vertices[i];
-            for (int step = 0; step < 2; ++step) {
-                const float d = sculpt(kind, part, wp).dist;
-                wp -= sdf_gradient(kind, part, wp, grad_eps) * std::clamp(d, -cell, cell);
-            }
-            const SculptSample s = sculpt(kind, part, wp);
-            const Vector3 n = sdf_gradient(kind, part, wp, grad_eps);
-            out.vertices[i] = wp - pivot;
-            out.normals[i] = n;
-            out.ao[i] = compute_ao(kind, part, wp, n);
-            out.mat[i] = s.mat;
-            out.mat2[i] = s.mat2;
-            out.share[i] = std::min(1.0f, 0.5f + s.gap / (4.0f * cell));
-        }
-    });
-
     // 3. Emit clockwise quads for every sign-changing edge
     auto emit_quad = [&](int32_t a, int32_t b, int32_t c, int32_t d, bool flip) {
         if (a < 0 || b < 0 || c < 0 || d < 0) return;
@@ -287,6 +281,67 @@ static RawMeshData build_raw_sculpt_mesh(UnitKind kind, UnitPart part, float cel
             }
         }
     }
+
+    // 4. Pull every vertex onto the true surface, then read its normal, shading and material.
+    const int nv = static_cast<int>(out.vertices.size());
+    out.normals.resize(nv);
+    out.ao.resize(nv);
+    out.mat.resize(nv);
+    out.mat2.resize(nv);
+    out.share.resize(nv);
+    constexpr int CHUNK = 512;
+    const float radius = cell * 0.5f;
+    auto settle = [&](Vector3 wp) {
+        for (int step = 0; step < 2; ++step) {
+            Vector3 n;
+            const float d = filtered_distance(kind, part, wp, radius, n);
+            wp -= n * std::clamp(d, -cell, cell);
+        }
+        return wp;
+    };
+    if (filtered) {
+        // Slide the vertices toward their neighbours along the surface for evenly sized triangles.
+        std::vector<Vector3> next(nv);
+        for (int pass = 0; pass < 3; ++pass) {
+            std::vector<Vector3> sum(nv);
+            std::vector<int> count(nv, 0);
+            for (size_t i = 0; i + 2 < out.indices.size(); i += 3) {
+                for (int k = 0; k < 3; ++k) {
+                    const int32_t v = out.indices[i + k], w = out.indices[i + (k + 1) % 3];
+                    sum[v] += out.vertices[w];
+                    sum[w] += out.vertices[v];
+                    ++count[v];
+                    ++count[w];
+                }
+            }
+            parallel_for((nv + CHUNK - 1) / CHUNK, [&](int chunk) {
+                for (int i = chunk * CHUNK; i < std::min(nv, (chunk + 1) * CHUNK); ++i) {
+                    const Vector3 p = out.vertices[i];
+                    next[i] = settle(count[i] ? p.lerp(sum[i] / static_cast<float>(count[i]), 0.5f) : p);
+                }
+            });
+            out.vertices.swap(next);
+        }
+    }
+    parallel_for((nv + CHUNK - 1) / CHUNK, [&](int chunk) {
+        for (int i = chunk * CHUNK; i < std::min(nv, (chunk + 1) * CHUNK); ++i) {
+            Vector3 wp = out.vertices[i];
+            for (int step = 0; step < 2 && !filtered; ++step) {
+                const float d = sculpt(kind, part, wp).dist;
+                wp -= sdf_gradient(kind, part, wp, grad_eps) * std::clamp(d, -cell, cell);
+            }
+            const SculptSample s = sculpt(kind, part, wp);
+            Vector3 n;
+            if (filtered) filtered_distance(kind, part, wp, radius, n);
+            else n = sdf_gradient(kind, part, wp, grad_eps);
+            out.vertices[i] = wp - pivot;
+            out.normals[i] = n;
+            out.ao[i] = compute_ao(kind, part, wp, n);
+            out.mat[i] = s.mat;
+            out.mat2[i] = s.mat2;
+            out.share[i] = std::min(1.0f, 0.5f + s.gap / (4.0f * cell));
+        }
+    });
 
     return out;
 }

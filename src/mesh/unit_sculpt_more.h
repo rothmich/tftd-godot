@@ -29,15 +29,18 @@ struct UnitShape {
     godot::Vector3 skin_dark; // Blotches
     godot::Vector3 darkskin;
     godot::Vector3 claw;
+    float skin_scales = 0.0f; // 0 = fine bumps only, 1 = scaly
 };
 
 // Aliens (unit_sculpt_aliens.cpp)
+SculptSample sculpt_aquatoid(UnitPart part, const godot::Vector3 &p);
 SculptSample sculpt_gillman(UnitPart part, const godot::Vector3 &p);
 SculptSample sculpt_deepone(UnitPart part, const godot::Vector3 &p);
 SculptSample sculpt_tasoth(UnitPart part, const godot::Vector3 &p);
 SculptSample sculpt_lobsterman(UnitPart part, const godot::Vector3 &p);
 SculptSample sculpt_calcinite(UnitPart part, const godot::Vector3 &p);
 
+const UnitShape &shape_aquatoid();
 const UnitShape &shape_gillman();
 const UnitShape &shape_deepone();
 const UnitShape &shape_tasoth();

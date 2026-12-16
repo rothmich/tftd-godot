@@ -1224,11 +1224,10 @@ static UnitModel build_sculpted_model(UnitKind kind) {
         const Vector3 p = sculpt_pivot(kind, static_cast<UnitPart>(i));
         *parts[i] = {near[i], far[i], Vector3(p.x, p.y, -p.z)};
     }
-    const bool diver = kind == UnitKind::Aquanaut;
-    model.right_palm = diver ? Vector3(0.655f, 1.09f, -0.13f) : Vector3(0.565f, 0.56f, -0.09f);
-    model.hold = diver ? Vector3(0.28f, 1.53f, -0.36f) : Vector3(0.22f, 1.06f, -0.32f);
+    model.right_palm = Vector3(0.655f, 1.09f, -0.13f); // the aquanaut's
+    model.hold = Vector3(0.28f, 1.53f, -0.36f);
     const AABB body = sculpt_bounds(kind, UnitPart::Torso);
-    model.height = kind == UnitKind::Aquanaut ? 2.75f : 2.45f;
+    model.height = 2.75f;
     model.back_depth = -body.position.z - 0.05f;
     model.material.instantiate();
     model.material->set_shader(ResourceLoader::get_singleton()->load("res://shaders/unit_sculpt.gdshader"));
@@ -1241,8 +1240,8 @@ static UnitModel build_sculpted_model(UnitKind kind) {
             {"col_glass", sh->glass}, {"col_lamp", sh->lamp}, {"col_skin", sh->skin}, {"col_skin_dark", sh->skin_dark},
             {"col_darkskin", sh->darkskin}, {"col_claw", sh->claw}};
         for (const auto &[name, colour] : colours) model.material->set_shader_parameter(name, colour);
-    } else if (!diver) {
-        model.material->set_shader_parameter("col_lamp", Vector3(0.95f, 0.28f, 0.02f));
+        model.material->set_shader_parameter("skin_scales", sh->skin_scales);
+        model.material->set_shader_parameter("metal_wear", 0.0f);
     }
     model.valid = true;
     return model;

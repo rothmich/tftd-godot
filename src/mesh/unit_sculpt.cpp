@@ -230,159 +230,6 @@ static SculptSample sculpt_aquanaut_leg(const Vector3 &p_in, bool is_left) {
 }
 
 // ============================================================================
-// AQUATOID (2.45 m tall)
-// ============================================================================
-
-static SculptSample sculpt_aquatoid_torso(const Vector3 &p) {
-    const Vector3 mp(std::abs(p.x), p.y, p.z);
-
-    // --- Bald cranium ellipsoid (0.43, 0.36, 0.40) at (0, 2.04, 0) + narrowing jaw to chin at y=1.72 ---
-    float d_head = sd_ellipsoid(p, {0.0f, 2.04f, 0.0f}, {0.43f, 0.36f, 0.40f});
-    const float d_jaw = sd_round_cone(p, {0.0f, 1.94f, 0.10f}, {0.0f, 1.73f, 0.21f}, 0.22f, 0.075f);
-    d_head = smin(d_head, d_jaw, 0.04f);
-
-    // Heavy angry V-shaped brow over deep dark eye sockets
-    const float d_brow = sd_capsule(mp, {0.03f, 1.955f, 0.385f}, {0.27f, 2.055f, 0.31f}, 0.052f);
-    d_head = smin(d_head, d_brow, 0.025f);
-
-    SculptSample res{d_head, SKIN};
-
-    // Deep dark eye sockets
-    const float d_socket = sd_ellipsoid(mp, {0.135f, 1.93f, 0.36f}, {0.085f, 0.055f, 0.075f});
-    res = op_subtract(res, d_socket, DARKSKIN, 0.012f);
-
-    // Small glowing eyes at (+-0.13, 1.93), r=0.04
-    res = op_union(res, {sd_sphere(mp, {0.13f, 1.93f, 0.335f}, 0.04f), LAMP});
-
-    // Nostril slits & thin mouth line at y=1.76
-    const float d_nostril = sd_capsule(mp, {0.020f, 1.858f, 0.335f}, {0.040f, 1.838f, 0.328f}, 0.012f);
-    const float d_mouth = sd_capsule(p, {-0.075f, 1.765f, 0.292f}, {0.075f, 1.765f, 0.292f}, 0.013f);
-    res = op_subtract(res, std::min(d_nostril, d_mouth), DARKSKIN, 0.005f);
-
-    // --- Neck 0.36 wide at y=1.55 + gill slits ---
-    float d_neck = sd_round_cone(p, {0.0f, 1.76f, -0.02f}, {0.0f, 1.46f, -0.03f}, 0.16f, 0.19f);
-    res = op_smooth_union(res, {d_neck, SKIN}, 0.035f);
-    for (int g = 0; g < 3; ++g) {
-        const float gy = 1.62f - g * 0.045f;
-        const float d_gill = sd_capsule(mp, {0.155f, gy, 0.05f}, {0.175f, gy - 0.015f, -0.04f}, 0.011f);
-        res = op_subtract(res, d_gill, DARKSKIN, 0.004f);
-    }
-
-    // --- Sloping shoulders (+-0.45, 1.35, -0.04), chest 0.70 wide x 0.48 deep, waist 0.40 at y=1.02, pelvis 0.48 ---
-    float d_body = sd_ellipsoid(p, {0.0f, 1.32f, 0.0f}, {0.35f, 0.24f, 0.24f});
-    d_body = smin(d_body, sd_round_cone(mp, {0.12f, 1.48f, -0.02f}, {0.42f, 1.35f, -0.04f}, 0.14f, 0.11f), 0.04f);
-    d_body = smin(d_body, sd_ellipsoid(p, {0.0f, 1.02f, 0.0f}, {0.20f, 0.18f, 0.16f}), 0.05f);
-    d_body = smin(d_body, sd_ellipsoid(p, {0.0f, 0.88f, 0.0f}, {0.24f, 0.14f, 0.18f}), 0.04f);
-
-    // Collarbones, chest and shoulder blades
-    d_body = smin(d_body, sd_capsule(mp, {0.05f, 1.475f, 0.135f}, {0.33f, 1.455f, 0.02f}, 0.030f), 0.03f);
-    d_body = smin(d_body, sd_ellipsoid(mp, {0.135f, 1.37f, 0.15f}, {0.13f, 0.09f, 0.09f}), 0.03f);
-    d_body = smin(d_body, sd_ellipsoid(mp, {0.17f, 1.36f, -0.17f}, {0.11f, 0.13f, 0.07f}), 0.03f);
-
-    // Visible ribs & belly folds
-    for (int r = 0; r < 4; ++r) {
-        const float ry = 1.275f - r * 0.058f;
-        const float rw = 0.285f - r * 0.030f;
-        d_body = smin(d_body, sd_capsule(mp, {0.04f, ry, 0.205f - r * 0.018f}, {rw, ry + 0.045f, 0.03f}, 0.022f), 0.012f);
-    }
-    const float d_belly = sd_ellipsoid(p, {0.0f, 1.00f, 0.10f}, {0.17f, 0.055f, 0.10f});
-    d_body = smin(d_body, d_belly, 0.02f);
-    d_body += 0.003f * creases(p, 26.0f);
-    res = op_smooth_union(res, {d_body, SKIN}, 0.03f);
-
-    // --- Ridge of 9 separate pale bony plates from forehead over crown and down spine to y=1.0 ---
-    static constexpr float PLATE_YZ[9][2] = {
-        {2.25f,  0.30f}, // 0: forehead
-        {2.38f,  0.14f}, // 1: front crown
-        {2.41f, -0.03f}, // 2: top crown
-        {2.34f, -0.20f}, // 3: rear crown
-        {2.17f, -0.35f}, // 4: occiput
-        {1.97f, -0.36f}, // 5: upper nape
-        {1.68f, -0.22f}, // 6: lower neck
-        {1.36f, -0.24f}, // 7: upper back
-        {1.05f, -0.19f}  // 8: lower spine
-    };
-    for (int i = 0; i < 9; ++i) {
-        const float py = PLATE_YZ[i][0];
-        const float pz = PLATE_YZ[i][1];
-        const float d_plate = sd_ellipsoid(p, {0.0f, py, pz}, {0.028f, 0.062f, 0.068f});
-        res = op_union(res, {d_plate, CLAW});
-    }
-
-    return res;
-}
-
-static SculptSample sculpt_aquatoid_arm(const Vector3 &p_in, bool is_left, bool forearm) {
-    const Vector3 p(is_left ? -p_in.x : p_in.x, p_in.y, p_in.z);
-
-    const Vector3 sh(0.45f, 1.35f, -0.04f);
-    const Vector3 el(0.60f, 0.98f, -0.02f);
-    const Vector3 wr(0.60f, 0.68f,  0.06f);
-
-    // Shoulder ball + thin arm (diameter 0.15 -> r=0.075), elbow knob, sinews
-    float d_arm = sd_sphere(p, sh, 0.085f);
-    d_arm = smin(d_arm, sd_round_cone(p, sh, el, 0.082f, 0.068f), 0.02f);
-    d_arm = smin(d_arm, sd_sphere(p, el + Vector3(0.0f, 0.0f, -0.012f), 0.078f), 0.015f); // Elbow knob
-    if (!forearm) return {d_arm, SKIN};
-    d_arm = sd_sphere(p, el, 0.070f);
-    d_arm = smin(d_arm, sd_round_cone(p, el, wr, 0.072f, 0.055f), 0.02f);
-    // Forearm sinew ridge
-    d_arm = smin(d_arm, sd_capsule(p, el + Vector3(0.03f, -0.04f, 0.02f), wr + Vector3(0.02f, 0.02f, 0.02f), 0.026f), 0.015f);
-    // Palm
-    d_arm = smin(d_arm, sd_ellipsoid(p, {0.57f, 0.61f, 0.08f}, {0.055f, 0.07f, 0.045f}), 0.015f);
-    SculptSample res{d_arm, SKIN};
-
-    // Three long fingers ending in pale claws around (0.53, 0.45, 0.10)
-    static constexpr float FING_OFF[3][2] = { {-0.03f, -0.025f}, {0.0f, 0.005f}, {0.025f, 0.035f} };
-    for (int f = 0; f < 3; ++f) {
-        const Vector3 base(0.56f + FING_OFF[f][0], 0.57f, 0.08f + FING_OFF[f][1]);
-        const Vector3 mid(0.54f + FING_OFF[f][0], 0.50f, 0.10f + FING_OFF[f][1]);
-        const Vector3 tip(0.52f + FING_OFF[f][0], 0.44f, 0.105f + FING_OFF[f][1]);
-        const float d_f = sd_round_cone(p, base, mid, 0.018f, 0.014f);
-        const float d_c = sd_round_cone(p, mid, tip, 0.013f, 0.004f);
-        res = op_smooth_union(res, {d_f, SKIN}, 0.008f);
-        res = op_union(res, {d_c, CLAW});
-    }
-
-    return res;
-}
-
-static SculptSample sculpt_aquatoid_leg(const Vector3 &p_in, bool is_left) {
-    const Vector3 p(is_left ? -p_in.x : p_in.x, p_in.y, p_in.z);
-
-    const Vector3 hip(0.17f, 0.85f,  0.00f);
-    const Vector3 knee(0.18f, 0.58f,  0.04f);
-    const Vector3 ankle(0.17f, 0.20f, -0.08f);
-
-    // Hip joint ball + thigh & calf (diameter 0.19 -> r=0.095)
-    float d_leg = sd_sphere(p, hip, 0.095f);
-    d_leg = smin(d_leg, sd_round_cone(p, hip, knee, 0.10f, 0.088f), 0.025f);
-    d_leg = smin(d_leg, sd_round_cone(p, knee, ankle, 0.09f, 0.072f), 0.02f);
-
-    // Foot arch
-    const Vector3 heel(0.18f, 0.05f, -0.08f);
-    const Vector3 ball(0.27f, 0.045f, 0.10f);
-    d_leg = smin(d_leg, sd_round_cone(p, ankle, heel, 0.068f, 0.065f), 0.02f);
-    d_leg = smin(d_leg, sd_round_cone(p, heel, ball, 0.065f, 0.075f), 0.02f);
-    d_leg = std::max(d_leg, -p.y);
-    SculptSample res{d_leg, SKIN};
-
-    // Big webbed foot with three toes reaching (0.38, 0.0, 0.26) + pale claws
-    static constexpr float TOE_TIP[3][2] = { {0.20f, 0.25f}, {0.30f, 0.27f}, {0.38f, 0.24f} };
-    for (int t = 0; t < 3; ++t) {
-        const Vector3 t_mid(mixf(ball.x, TOE_TIP[t][0], 0.72f), 0.035f, mixf(ball.z, TOE_TIP[t][1], 0.72f));
-        const Vector3 t_end(TOE_TIP[t][0], 0.02f, TOE_TIP[t][1]);
-        res = op_smooth_union(res, {std::max(sd_round_cone(p, ball, t_mid, 0.032f, 0.022f), -p.y), SKIN}, 0.012f);
-        res = op_union(res, {std::max(sd_round_cone(p, t_mid, t_end, 0.020f, 0.006f), -p.y), CLAW});
-    }
-    // Thin webbing between toes
-    const float d_web = sd_ellipsoid(p, {0.28f, 0.018f, 0.17f}, {0.11f, 0.015f, 0.08f});
-    res = op_smooth_union(res, {std::max(d_web, -p.y), DARKSKIN}, 0.01f);
-
-    return res;
-}
-
-// ============================================================================
 // WEAPONS: grip at the origin, z toward the muzzle, about 0.024 m per pixel of the inventory picture
 // ============================================================================
 
@@ -504,6 +351,7 @@ const UnitShape *shape_of(UnitKind kind) {
     switch (kind) {
         case UnitKind::AquaPlastic: return &shape_aquaplastic();
         case UnitKind::IonArmour: return &shape_ionarmour();
+        case UnitKind::Aquatoid: return &shape_aquatoid();
         case UnitKind::Gillman: return &shape_gillman();
         case UnitKind::Lobsterman: return &shape_lobsterman();
         case UnitKind::Tasoth: return &shape_tasoth();
@@ -528,6 +376,7 @@ SculptSample sculpt(UnitKind kind, UnitPart part, const Vector3 &p) {
     switch (kind) {
         case UnitKind::AquaPlastic: return sculpt_aquaplastic(part, p);
         case UnitKind::IonArmour: return sculpt_ionarmour(part, p);
+        case UnitKind::Aquatoid: return sculpt_aquatoid(part, p);
         case UnitKind::Gillman: return sculpt_gillman(part, p);
         case UnitKind::Lobsterman: return sculpt_lobsterman(part, p);
         case UnitKind::Tasoth: return sculpt_tasoth(part, p);
@@ -546,16 +395,6 @@ SculptSample sculpt(UnitKind kind, UnitPart part, const Vector3 &p) {
             case UnitPart::RightLeg: return sculpt_aquanaut_leg(p, false);
             case UnitPart::LeftForearm:  return sculpt_aquanaut_arm(p, true, true);
             case UnitPart::RightForearm: return sculpt_aquanaut_arm(p, false, true);
-        }
-    } else {
-        switch (part) {
-            case UnitPart::Torso:    return sculpt_aquatoid_torso(p);
-            case UnitPart::LeftArm:  return sculpt_aquatoid_arm(p, true, false);
-            case UnitPart::RightArm: return sculpt_aquatoid_arm(p, false, false);
-            case UnitPart::LeftLeg:  return sculpt_aquatoid_leg(p, true);
-            case UnitPart::RightLeg: return sculpt_aquatoid_leg(p, false);
-            case UnitPart::LeftForearm:  return sculpt_aquatoid_arm(p, true, true);
-            case UnitPart::RightForearm: return sculpt_aquatoid_arm(p, false, true);
         }
     }
     return {10.0f, CLOTH};
@@ -585,16 +424,6 @@ Vector3 sculpt_pivot(UnitKind kind, UnitPart part) {
             case UnitPart::LeftForearm:  return {-0.70f, 1.60f, -0.02f};
             case UnitPart::RightForearm: return { 0.70f, 1.60f, -0.02f};
         }
-    } else {
-        switch (part) {
-            case UnitPart::Torso:    return { 0.00f, 0.85f,  0.00f};
-            case UnitPart::LeftArm:  return {-0.45f, 1.35f, -0.04f};
-            case UnitPart::RightArm: return { 0.45f, 1.35f, -0.04f};
-            case UnitPart::LeftLeg:  return {-0.17f, 0.85f,  0.00f};
-            case UnitPart::RightLeg: return { 0.17f, 0.85f,  0.00f};
-            case UnitPart::LeftForearm:  return {-0.60f, 0.98f, -0.02f};
-            case UnitPart::RightForearm: return { 0.60f, 0.98f, -0.02f};
-        }
     }
     return Vector3();
 }
@@ -615,16 +444,6 @@ AABB sculpt_bounds(UnitKind kind, UnitPart part) {
             case UnitPart::RightLeg: return make_aabb({ 0.02f, -0.04f, -0.22f}, { 0.74f, 1.62f, 0.40f});
             case UnitPart::LeftForearm:  return make_aabb({-0.90f, 0.94f, -0.24f}, {-0.50f, 1.76f, 0.30f});
             case UnitPart::RightForearm: return make_aabb({ 0.50f, 0.94f, -0.24f}, { 0.90f, 1.76f, 0.30f});
-        }
-    } else {
-        switch (part) {
-            case UnitPart::Torso:    return make_aabb({-0.54f, 0.72f, -0.48f}, { 0.54f, 2.52f, 0.46f});
-            case UnitPart::LeftArm:  return make_aabb({-0.74f, 0.40f, -0.18f}, {-0.34f, 1.48f, 0.20f});
-            case UnitPart::RightArm: return make_aabb({ 0.34f, 0.40f, -0.18f}, { 0.74f, 1.48f, 0.20f});
-            case UnitPart::LeftLeg:  return make_aabb({-0.44f, -0.04f, -0.20f}, {-0.04f, 0.98f, 0.32f});
-            case UnitPart::RightLeg: return make_aabb({ 0.04f, -0.04f, -0.20f}, { 0.44f, 0.98f, 0.32f});
-            case UnitPart::LeftForearm:  return make_aabb({-0.74f, 0.40f, -0.18f}, {-0.46f, 1.10f, 0.22f});
-            case UnitPart::RightForearm: return make_aabb({ 0.46f, 0.40f, -0.18f}, { 0.74f, 1.10f, 0.22f});
         }
     }
     return AABB();
