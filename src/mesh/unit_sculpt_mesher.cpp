@@ -85,6 +85,29 @@ static float compute_ao(UnitKind kind, UnitPart part, const Vector3 &p, const Ve
     return std::clamp(1.0f - occ * 0.75f, 0.12f, 1.0f);
 }
 
+// Removes the triangles of small pieces that float free of the body.
+static void drop_loose_pieces(RawMeshData &mesh) {
+    std::vector<int32_t> root(mesh.vertices.size());
+    for (size_t i = 0; i < root.size(); ++i) root[i] = static_cast<int32_t>(i);
+    auto find = [&](int32_t v) {
+        while (root[v] != v) v = root[v] = root[root[v]];
+        return v;
+    };
+    for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+        root[find(mesh.indices[i + 1])] = find(mesh.indices[i]);
+        root[find(mesh.indices[i + 2])] = find(mesh.indices[i]);
+    }
+    std::vector<size_t> size(root.size(), 0);
+    for (const int32_t v : mesh.indices) ++size[find(v)];
+    const size_t smallest = mesh.indices.size() / 100;
+    size_t kept = 0;
+    for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+        if (size[find(mesh.indices[i])] < smallest) continue;
+        for (int k = 0; k < 3; ++k) mesh.indices[kept++] = mesh.indices[i + k];
+    }
+    mesh.indices.resize(kept);
+}
+
 static RawMeshData build_raw_sculpt_mesh(UnitKind kind, UnitPart part, float cell) {
     RawMeshData out;
     const bool filtered = kind != UnitKind::Aquanaut && kind != UnitKind::GaussRifle && kind != UnitKind::SonicBlasta;
@@ -300,6 +323,7 @@ static RawMeshData build_raw_sculpt_mesh(UnitKind kind, UnitPart part, float cel
         return wp;
     };
     if (filtered) {
+        drop_loose_pieces(out);
         // Slide the vertices toward their neighbours along the surface for evenly sized triangles.
         std::vector<Vector3> next(nv);
         for (int pass = 0; pass < 3; ++pass) {

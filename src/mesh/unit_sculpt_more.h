@@ -47,7 +47,7 @@ const UnitShape &shape_tasoth();
 const UnitShape &shape_lobsterman();
 const UnitShape &shape_calcinite();
 
-// Armours (unit_sculpt_armours.cpp)
+// Armours
 SculptSample sculpt_aquaplastic(UnitPart part, const godot::Vector3 &p);
 SculptSample sculpt_ionarmour(UnitPart part, const godot::Vector3 &p);
 
