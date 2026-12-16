@@ -13,9 +13,6 @@
 
 using namespace godot;
 
-static constexpr int WEAPON_POWER = 30; // damage is 0..200% of this, minus armour
-static constexpr int SNAP_TU_PCT = 25;
-static constexpr int AIMED_TU_PCT = 80;
 static constexpr uint8_t FOG_UNSEEN = 0, FOG_EXPLORED = 128, FOG_VISIBLE = 255;
 
 static std::mt19937 &rng() {
@@ -132,12 +129,16 @@ Vector3i TftdMapNode::get_tile_parts_xyz(const Vector3i &t) const {
 }
 
 int TftdMapNode::get_shot_tu(TftdUnitNode *shooter, bool aimed) const {
-    return shooter ? std::max(1, shooter->get_max_tu() * (aimed ? AIMED_TU_PCT : SNAP_TU_PCT) / 100) : 0;
+    if (!shooter) return 0;
+    const auto &w = shooter->get_weapon_type();
+    return std::max(1, shooter->get_max_tu() * (aimed ? w.aimed_tu_pct : w.snap_tu_pct) / 100);
 }
 
 int TftdMapNode::get_hit_chance(TftdUnitNode *shooter, bool aimed) const {
     if (!shooter) return 0;
-    return std::clamp(static_cast<int>(std::lround(shooter->get_firing_accuracy() * (aimed ? 1.10f : 0.60f))), 5, 100);
+    const auto &w = shooter->get_weapon_type();
+    const int skill = w.melee ? shooter->get_melee_skill() : shooter->get_firing_accuracy();
+    return std::clamp(skill * (aimed ? w.aimed_accuracy : w.snap_accuracy) / 100, 5, 100);
 }
 
 // Voxel to aim at: the first of chest, head, legs that the shooter has a clear line to.
@@ -165,14 +166,21 @@ bool TftdMapNode::find_aim_point(
 
 bool TftdMapNode::has_clear_shot(TftdUnitNode *shooter, const Vector3i &tile) const {
     const int si = unit_index(shooter);
+    if (si < 0) return false;
+    if (shooter->is_melee()) {
+        const TftdUnitNode *victim = unit_at(tile);
+        return victim && victim->is_alive() && victim->get_faction() != shooter->get_faction() &&
+               tftd::Pathfinder(_map_data, _mcd_table).can_strike(shooter->get_grid_pos(), tile);
+    }
     Vector3i aim;
-    return si >= 0 && find_aim_point(unit_boxes(), si, tile, aim);
+    return find_aim_point(unit_boxes(), si, tile, aim);
 }
 
 // Would the shooter have a clear line to the target if it stood on another tile?
 bool TftdMapNode::has_shot_from(TftdUnitNode *shooter, const Vector3i &from, const Vector3i &target) const {
     const int si = unit_index(shooter);
     if (si < 0) return false;
+    if (shooter->is_melee()) return tftd::Pathfinder(_map_data, _mcd_table).can_strike(from, target);
     auto boxes = unit_boxes();
     boxes[si].tile = from;
     boxes[si].base_z_offset = std::max(0, -tftd::Pathfinder(_map_data, _mcd_table).tile_t_level(from));
@@ -194,6 +202,7 @@ Dictionary TftdMapNode::unit_fire(TftdUnitNode *shooter, const Vector3i &target_
         return res;
     }
     if (shooter->get_tu() < get_shot_tu(shooter, aimed)) return res;
+    if (shooter->is_melee() && !has_clear_shot(shooter, target_tile)) return res;
     return execute_shot(shooter, target_tile, aimed);
 }
 
@@ -204,6 +213,7 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
     const int cost = get_shot_tu(shooter, aimed);
     shooter->set_facing(direction_to(shooter->get_grid_pos(), target_tile));
     shooter->spend_tu(cost);
+    if (shooter->is_melee()) return execute_strike(shooter, target_tile);
 
     const auto boxes = unit_boxes();
     Vector3i aim;
@@ -224,9 +234,11 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
 
     const auto hit = tftd::trace_voxel_ray(
         _map_data, _mcd_table, _loftemps, boxes, eye, Vector3(aim - eye), 1000, si, boxes[si].tile);
-    const int damage = roll(0, WEAPON_POWER * 2);
+    const int damage = roll(0, shooter->get_weapon_type().power * 2);
 
     res["fired"] = true;
+    res["melee"] = false;
+    res["arc"] = shooter->get_weapon_type().arcing; // only the tracer curves, the hit test is straight
     res["start_world"] = shooter->aim_at(tftd::voxel_to_world(hit.voxel));
     res["end_world"] = tftd::voxel_to_world(hit.voxel);
     res["hit_type"] = static_cast<int>(hit.type);
@@ -244,6 +256,34 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
     }
     update_visibility();
     emit_signal("shot_fired", shooter, res);
+    return res;
+}
+
+// Hand-to-hand attack on a neighbouring tile; TUs are already spent.
+Dictionary TftdMapNode::execute_strike(TftdUnitNode *attacker, const Vector3i &target_tile) {
+    Dictionary res;
+    TftdUnitNode *victim = unit_at(target_tile);
+    const bool hit = victim && roll(0, 99) < get_hit_chance(attacker, false);
+    const int damage = hit ? roll(0, attacker->get_strength() * 2) : 0;
+    attacker->play_lunge();
+
+    const Vector3 chest(0.0f, 1.2f, 0.0f);
+    res["fired"] = true;
+    res["melee"] = true;
+    res["arc"] = false;
+    res["start_world"] = unit_world_pos(attacker->get_grid_pos()) + chest;
+    res["end_world"] = unit_world_pos(target_tile) + chest;
+    res["hit_type"] = static_cast<int>(hit ? tftd::VoxelHitType::UNIT : tftd::VoxelHitType::NONE);
+    res["hit_tile"] = target_tile;
+    res["damage"] = damage;
+    res["unit"] = Variant();
+    if (hit) {
+        victim->take_damage(damage);
+        res["unit"] = victim;
+        if (!victim->is_alive() && victim == _selected_unit) _selected_unit = nullptr;
+    }
+    update_visibility();
+    emit_signal("shot_fired", attacker, res);
     return res;
 }
 

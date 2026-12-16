@@ -47,7 +47,8 @@ func _run_single_alien(alien: TftdUnitNode, battle: int) -> void:
 					await _wait_seconds(0.35)
 					continue
 			# Keep enough TUs to shoot on arrival.
-			var tile := _find_attack_tile(alien, _last_known, alien.get_tu() - snap_tu)
+			var tile := _find_melee_tile(alien, _last_known, snap_tu) if alien.is_melee() \
+				else _find_attack_tile(alien, _last_known, alien.get_tu() - snap_tu)
 			if tile == NOWHERE or not _map.unit_move(alien, tile):
 				return
 			await _wait_until_idle(battle)
@@ -90,6 +91,26 @@ func _find_attack_tile(alien: TftdUnitNode, target: Vector3i, max_tu: int) -> Ve
 		var score := _count_adjacent_cover(tile) * 3.0 - absf(dist - 8.0) * 0.5
 		if score > best_score and _map.has_shot_from(alien, tile, target):
 			best_score = score
+			best = tile
+	return best
+
+# Nearest tile next to the target with TUs left to strike, else as close as the alien can get.
+func _find_melee_tile(alien: TftdUnitNode, target: Vector3i, strike_tu: int) -> Vector3i:
+	var best := NOWHERE
+	var best_cost := 1 << 30
+	for tile in _map.reachable_tiles_for(alien, alien.get_tu() - strike_tu):
+		if _map.has_shot_from(alien, tile, target):
+			var cost: int = _map.path_cost_for(alien, tile)
+			if cost < best_cost:
+				best_cost = cost
+				best = tile
+	if best != NOWHERE:
+		return best
+	var best_dist := Vector3(alien.get_grid_pos()).distance_squared_to(Vector3(target))
+	for tile in _map.reachable_tiles_for(alien, alien.get_tu()):
+		var dist := Vector3(tile).distance_squared_to(Vector3(target))
+		if dist < best_dist:
+			best_dist = dist
 			best = tile
 	return best
 

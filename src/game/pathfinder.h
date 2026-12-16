@@ -35,6 +35,8 @@ public:
     bool is_standable(const godot::Vector3i &pos) const;
     bool has_support(const godot::Vector3i &pos) const; // floor, or a full-height object below
     int tile_t_level(const godot::Vector3i &pos) const;
+    // Neighbouring tiles of one level with no wall between them.
+    bool can_strike(const godot::Vector3i &from, const godot::Vector3i &to) const;
 
     PathResult find_path(
         const godot::Vector3i &start,

@@ -53,6 +53,7 @@ private:
     int unit_index(const TftdUnitNode *unit) const;
     bool find_aim_point(const std::vector<tftd::UnitVoxelBox> &boxes, int shooter, const Vector3i &tile, Vector3i &aim) const;
     Dictionary execute_shot(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed);
+    Dictionary execute_strike(TftdUnitNode *attacker, const Vector3i &target_tile);
     bool check_reaction_fire(TftdUnitNode *mover);
     bool sees_any_enemy(TftdUnitNode *unit) const;
     bool _mover_saw_enemy = false; // did the walking unit see an enemy before it set off?

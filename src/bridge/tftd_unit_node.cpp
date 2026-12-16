@@ -9,6 +9,7 @@ using namespace godot;
 constexpr float PI_F = 3.14159265359f;
 constexpr float FINE_MESH_RANGE = 16.0f; // metres from the camera
 constexpr float AIM_TIME = 0.8f;
+static constexpr float LUNGE_TIME = 0.35f;
 constexpr float AIM_TWIST = 0.64f; // a rifle points this far to the left of the chest
 
 static float wrap_angle(float a) {
@@ -30,6 +31,7 @@ void TftdUnitNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("aim_at", "world_target"), &TftdUnitNode::aim_at);
     ClassDB::bind_method(D_METHOD("take_damage", "raw_damage"), &TftdUnitNode::take_damage);
 
+    ClassDB::bind_method(D_METHOD("is_melee"), &TftdUnitNode::is_melee);
     ClassDB::bind_method(D_METHOD("get_reactions"), &TftdUnitNode::get_reactions);
     ClassDB::bind_method(D_METHOD("is_alive"), &TftdUnitNode::is_alive);
     ClassDB::bind_method(D_METHOD("get_armor"), &TftdUnitNode::get_armor);
@@ -55,6 +57,9 @@ void TftdUnitNode::setup_from_model(
     _armor = type.front_armor;
     _stand_height = type.stand_height;
     _loft_id = type.loft_id;
+    _melee_skill = type.melee_skill;
+    _strength = type.strength;
+    if (const auto *weapon = tftd::find_weapon_type(type.weapon)) _weapon_type = weapon;
     _back_depth = model.back_depth;
     _body_height = model.height;
     _current_yaw = -static_cast<float>(_facing) * (PI_F / 4.0f);
@@ -134,6 +139,10 @@ Vector3 TftdUnitNode::aim_at(const Vector3 &world_target) {
 }
 
 // Places the arms: swinging, or with both hands brought to the weapon. `blend` is how far to move there now.
+void TftdUnitNode::play_lunge() {
+    _lunge_timer = LUNGE_TIME;
+}
+
 void TftdUnitNode::pose_arms(float swing, float blend) {
     if (!_right_forearm) {
         _left_arm->set_rotation(Vector3(-swing * 0.8f, 0.0f, 0.0f));
@@ -175,6 +184,13 @@ void TftdUnitNode::pose_arms(float swing, float blend) {
         reach(2, sh_r, _elbow_r, _palm_r, grip, 1.0f);
         if (_two_handed) reach(0, sh_l, _elbow_l, palm_l, grip + weapon_basis.xform(_support), -1.0f);
     }
+    if (_lunge_timer > 0.0f && !_dying) {
+        // Both arms swing up in front and come back.
+        const float lift = std::sin((1.0f - _lunge_timer / LUNGE_TIME) * PI_F) * 1.5f;
+        want[0] = want[1] = Quaternion(x_axis, lift * 0.85f);
+        want[2] = want[3] = Quaternion(x_axis, lift);
+        blend = 1.0f;
+    }
     for (int i = 0; i < 4; ++i) _arm_rot[i] = _arm_rot[i].slerp(want[i], blend).normalized();
 
     const Vector3 bob(0.0f, _bob, 0.0f);
@@ -197,6 +213,7 @@ void TftdUnitNode::set_facing(int dir) {
 void TftdUnitNode::animate(float dt) {
     if (!_body_pivot) return;
     _aim_timer = std::max(0.0f, _aim_timer - dt);
+    _lunge_timer = std::max(0.0f, _lunge_timer - dt);
     const float target_yaw = _aim_timer > 0.0f ? _aim_yaw - (_two_handed ? AIM_TWIST : 0.0f) : -static_cast<float>(_facing) * (PI_F / 4.0f);
     _current_yaw = wrap_angle(_current_yaw + wrap_angle(target_yaw - _current_yaw) * std::min(1.0f, dt * 14.0f));
     _body_pivot->set_rotation(Vector3(0.0f, _current_yaw, 0.0f));

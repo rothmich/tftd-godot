@@ -3,6 +3,7 @@
 #include "loaders/tftd_formats.h"
 
 #include "game/unit_types.h"
+#include "game/weapon_types.h"
 #include "mesh/item_model_builder.h"
 #include "mesh/unit_model_builder.h"
 
@@ -35,6 +36,7 @@ private:
     Transform3D _weapon_fall_from;
     bool _two_handed = false;
     float _aim_timer = 0.0f;
+    float _lunge_timer = 0.0f;
     float _aim_yaw = 0.0f;
     float _aim_pitch = 0.0f;
     float _bob = 0.0f;
@@ -53,6 +55,9 @@ private:
 
     uint8_t _loft_id = 3;
     int _stand_height = 22;
+    const tftd::WeaponType *_weapon_type = &tftd::WEAPON_TYPES[0];
+    int _melee_skill = 0;
+    int _strength = 0;
     int _armor = 12;
     int _firing_accuracy = 65;
     int _reactions = 45;
@@ -99,6 +104,11 @@ public:
     void cancel_path();
     bool next_tile(Vector3i &out) const;
     void set_grid_pos(const Vector3i &pos) { _grid_pos = pos; }
+    const tftd::WeaponType &get_weapon_type() const { return *_weapon_type; }
+    bool is_melee() const { return _weapon_type->melee; }
+    int get_melee_skill() const { return _melee_skill; }
+    int get_strength() const { return _strength; }
+    void play_lunge();
     uint8_t get_loft_id() const { return _loft_id; }
     int get_stand_height() const { return _stand_height; }
     bool is_alive() const { return !_dead && !_dying && _health > 0; }

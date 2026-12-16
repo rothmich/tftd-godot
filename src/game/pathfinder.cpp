@@ -75,6 +75,15 @@ bool Pathfinder::has_support(const Vector3i &pos) const {
     return pos.z > 0 && tile_t_level(Vector3i(pos.x, pos.y, pos.z - 1)) <= -24;
 }
 
+bool Pathfinder::can_strike(const Vector3i &from, const Vector3i &to) const {
+    const int dx = to.x - from.x, dy = to.y - from.y, z = from.z;
+    if (from.z != to.z || std::abs(dx) > 1 || std::abs(dy) > 1 || (dx == 0 && dy == 0)) return false;
+    if (!in_bounds(from.x, from.y, z) || !in_bounds(to.x, to.y, z)) return false;
+    if (dx == 0 || dy == 0) return !is_wall_blocked(from.x, from.y, z, dx, dy);
+    return !is_wall_blocked(from.x, from.y, z, dx, 0) && !is_wall_blocked(from.x, from.y, z, 0, dy) &&
+           !is_wall_blocked(to.x, from.y, z, 0, dy) && !is_wall_blocked(from.x, to.y, z, dx, 0);
+}
+
 bool Pathfinder::is_wall_blocked(int x, int y, int z, int dx, int dy) const {
     auto blocks = [&](uint8_t mcd_idx) -> bool {
         const McdRecord *m = get_mcd(mcd_idx);

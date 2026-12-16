@@ -20,6 +20,7 @@ func _initialize() -> void:
 	Engine.time_scale = 8.0
 	var s: Node = load("res://scenes/main.tscn").instantiate()
 	var map = s.get_node("TftdMapNode"); map.set("map_name", "CORAL00")
+	if a.size() > 2: map.set("alien_race", a[2])
 	root.add_child(s)
 	for i in 4: await process_frame
 	var totals := {"win": 0, "loss": 0, "timeout": 0}

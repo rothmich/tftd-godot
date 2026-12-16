@@ -89,8 +89,8 @@ func _build_hud() -> void:
 	vbox.add_child(_cost_label)
 	var hbox := HBoxContainer.new()
 	_mode_btn_move = Button.new(); _mode_btn_move.text = "Move"
-	_mode_btn_snap = Button.new(); _mode_btn_snap.text = "Snap (25%)"
-	_mode_btn_aimed = Button.new(); _mode_btn_aimed.text = "Aimed (80%)"
+	_mode_btn_snap = Button.new(); _mode_btn_snap.text = "Snap"
+	_mode_btn_aimed = Button.new(); _mode_btn_aimed.text = "Aimed"
 	_mode_btn_move.pressed.connect(func(): _set_fire_mode(0))
 	_mode_btn_snap.pressed.connect(func(): _set_fire_mode(1))
 	_mode_btn_aimed.pressed.connect(func(): _set_fire_mode(2))
@@ -282,7 +282,10 @@ func _on_enemy_spotted(_unit: TftdUnitNode, _count: int) -> void:
 	_cost_label.text = "Alien spotted!"
 
 func _on_shot_fired(_shooter: TftdUnitNode, result: Dictionary) -> void:
-	_spawn_tracer_and_flash(result.start_world, result.end_world)
+	if result.arc:
+		_spawn_arc_tracer(result.start_world, result.end_world)
+	elif not result.melee:
+		_spawn_tracer_and_flash(result.start_world, result.end_world)
 	_refresh_hud()
 	var hit: TftdUnitNode = result.unit
 	if hit and hit.visible:
@@ -309,6 +312,34 @@ func _refresh_hud() -> void:
 		]
 	else:
 		_unit_label.text = "No aquanaut selected"
+	_mode_btn_snap.text = "Snap (%d TU)" % _map.get_shot_tu(u, false) if u else "Snap"
+	_mode_btn_aimed.text = "Aimed (%d TU)" % _map.get_shot_tu(u, true) if u else "Aimed"
+
+func _spawn_arc_tracer(start_pos: Vector3, end_pos: Vector3) -> void:
+	const SEGMENTS := 16
+	var apex := clampf(start_pos.distance_to(end_pos) * 0.25, 0.3, 3.5)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(0.55, 0.95, 1.0)
+	var bead := SphereMesh.new()
+	bead.radius = 0.06
+	bead.height = 0.12
+	bead.radial_segments = 8
+	bead.rings = 4
+	bead.material = mat
+	var beads := MultiMesh.new()
+	beads.transform_format = MultiMesh.TRANSFORM_3D
+	beads.mesh = bead
+	beads.instance_count = SEGMENTS + 1
+	for i in SEGMENTS + 1:
+		var t := float(i) / SEGMENTS
+		var p := start_pos.lerp(end_pos, t) + Vector3.UP * 4.0 * apex * t * (1.0 - t)
+		beads.set_instance_transform(i, Transform3D(Basis(), p))
+	var trail := MultiMeshInstance3D.new()
+	trail.multimesh = beads
+	add_child(trail)
+	await get_tree().create_timer(0.18).timeout
+	trail.queue_free()
 
 func _spawn_tracer_and_flash(start_pos: Vector3, end_pos: Vector3) -> void:
 	var beam := MeshInstance3D.new()
