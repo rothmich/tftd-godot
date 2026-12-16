@@ -32,7 +32,7 @@ struct UnitShape {
     float skin_scales = 0.0f; // 0 = fine bumps only, 1 = scaly
 };
 
-// Aliens (unit_sculpt_aliens.cpp)
+// Aliens, one file each: unit_sculpt_<name>.cpp
 SculptSample sculpt_aquatoid(UnitPart part, const godot::Vector3 &p);
 SculptSample sculpt_gillman(UnitPart part, const godot::Vector3 &p);
 SculptSample sculpt_deepone(UnitPart part, const godot::Vector3 &p);

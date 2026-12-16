@@ -18,90 +18,97 @@ inline AABB make_box(const Vector3 &mn, const Vector3 &mx) {
 static SculptSample sculpt_aquatoid_torso(const Vector3 &p) {
     const Vector3 mp(std::abs(p.x), p.y, p.z);
 
-    // 1. BIG ANATOMY: Egg cranium (r~0.42 wide at y=2.05) + narrow cheekbones + small chin
-    float d_head = sd_ellipsoid(p, {0.0f, 2.06f, -0.02f}, {0.42f, 0.35f, 0.39f});
-    d_head = smin(d_head, sd_ellipsoid(p, {0.0f, 1.94f, 0.14f}, {0.26f, 0.18f, 0.24f}), 0.05f);
-    d_head = smin(d_head, sd_round_cone(p, {0.0f, 1.88f, 0.14f}, {0.0f, 1.72f, 0.24f}, 0.16f, 0.068f), 0.04f);
-    // Cheekbones & temporal ridges
-    d_head = smin(d_head, sd_ellipsoid(mp, {0.21f, 1.87f, 0.24f}, {0.10f, 0.055f, 0.09f}), 0.03f);
-    // Heavy angry V-shaped brow ridge
-    d_head = smin(d_head, sd_round_cone(mp, {0.02f, 1.97f, 0.38f}, {0.26f, 2.05f, 0.31f}, 0.048f, 0.055f), 0.028f);
-    // Soft brain folds & veins on upper cranium (0.008..0.015 high)
+    // 1. BIG ANATOMY: Egg cranium (r~0.42 wide at y=2.05) + flat, narrow grey-alien lower face (chin z <= 0.24)
+    float d_head = sd_ellipsoid(p, {0.0f, 2.06f, -0.02f}, {0.42f, 0.35f, 0.38f});
+    // Tapered cheekbones and flat narrow lower face
+    d_head = smin(d_head, sd_ellipsoid(p, {0.0f, 1.92f, 0.08f}, {0.22f, 0.16f, 0.19f}), 0.05f);
+    d_head = smin(d_head, sd_round_cone(p, {0.0f, 1.88f, 0.10f}, {0.0f, 1.72f, 0.16f}, 0.145f, 0.068f), 0.04f);
+    // Flatten front of lower face so chin stays at z <= 0.24 and never forms a snout
+    d_head = smax(d_head, p.z - (0.24f + std::max(0.0f, (p.y - 1.90f) * 0.9f)), 0.035f);
+    // Cheekbones & heavy angry V-shaped brow ridge
+    d_head = smin(d_head, sd_ellipsoid(mp, {0.19f, 1.88f, 0.20f}, {0.085f, 0.050f, 0.075f}), 0.03f);
+    d_head = smin(d_head, sd_round_cone(mp, {0.02f, 1.97f, 0.36f}, {0.25f, 2.05f, 0.29f}, 0.046f, 0.052f), 0.028f);
+    // Soft brain folds & veins on upper cranium
     if (p.y > 2.02f) {
         const float crown_mask = clampf((p.y - 2.02f) / 0.22f, 0.0f, 1.0f);
         const float fold = std::sin(mp.x * 26.0f + std::sin(p.z * 20.0f)) * std::cos(p.z * 22.0f);
         d_head -= 0.009f * fold * crown_mask;
     }
 
-    // Thin neck with sternocleidomastoid tendons & trachea
+    // Thin neck with tendons
     float d_neck = sd_round_cone(p, {0.0f, 1.76f, -0.02f}, {0.0f, 1.46f, -0.03f}, 0.145f, 0.175f);
-    d_neck = smin(d_neck, sd_capsule(mp, {0.10f, 1.74f, 0.04f}, {0.045f, 1.46f, 0.13f}, 0.034f), 0.022f); // Neck tendon
-    d_neck = smin(d_neck, sd_capsule(mp, {0.08f, 1.78f, -0.10f}, {0.16f, 1.46f, -0.14f}, 0.055f), 0.03f); // Trapezius
+    d_neck = smin(d_neck, sd_capsule(mp, {0.10f, 1.74f, 0.04f}, {0.045f, 1.46f, 0.13f}, 0.034f), 0.022f);
+    d_neck = smin(d_neck, sd_capsule(mp, {0.08f, 1.78f, -0.10f}, {0.16f, 1.46f, -0.14f}, 0.055f), 0.03f);
 
     // Narrow chest, collar bones, shoulder cap covering arm root, ribs, pot belly, pelvis
     float d_body = sd_ellipsoid(p, {0.0f, 1.32f, 0.00f}, {0.34f, 0.23f, 0.22f});
-    // Shoulder muscle cap flowing over arm root at (0.45, 1.35, -0.04)
     d_body = smin(d_body, sd_round_cone(mp, {0.14f, 1.46f, -0.03f}, {0.46f, 1.36f, -0.04f}, 0.14f, 0.115f), 0.05f);
-    d_body = smin(d_body, sd_ellipsoid(mp, {0.16f, 1.35f, 0.15f}, {0.16f, 0.10f, 0.10f}), 0.04f); // Pecs
-    d_body = smin(d_body, sd_capsule(mp, {0.04f, 1.45f, 0.15f}, {0.34f, 1.42f, 0.06f}, 0.028f), 0.018f); // Collar bone
-    // Shoulder blades on back
+    d_body = smin(d_body, sd_ellipsoid(mp, {0.16f, 1.35f, 0.15f}, {0.16f, 0.10f, 0.10f}), 0.04f);
+    d_body = smin(d_body, sd_capsule(mp, {0.04f, 1.45f, 0.15f}, {0.34f, 1.42f, 0.06f}, 0.028f), 0.018f);
     d_body = smin(d_body, sd_ellipsoid(mp, {0.17f, 1.34f, -0.17f}, {0.11f, 0.14f, 0.055f}), 0.03f);
-    // Faint ribs
     for (int r = 0; r < 4; ++r) {
         const float ry = 1.28f - r * 0.055f;
         const float rw = 0.27f - r * 0.018f;
         d_body = smin(d_body, sd_capsule(mp, {0.06f, ry, 0.18f}, {rw, ry - 0.02f, 0.03f}, 0.022f), 0.018f);
     }
-    // Narrow waist + pot belly + pelvis
     d_body = smin(d_body, sd_ellipsoid(p, {0.0f, 1.04f, 0.00f}, {0.20f, 0.18f, 0.16f}), 0.05f);
-    d_body = smin(d_body, sd_ellipsoid(p, {0.0f, 0.99f, 0.11f}, {0.185f, 0.125f, 0.145f}), 0.045f); // Pot belly
+    d_body = smin(d_body, sd_ellipsoid(p, {0.0f, 0.99f, 0.11f}, {0.185f, 0.125f, 0.145f}), 0.045f);
     d_body = smin(d_body, sd_ellipsoid(p, {0.0f, 0.86f, 0.00f}, {0.24f, 0.14f, 0.18f}), 0.045f);
-    d_body = smin(d_body, sd_ellipsoid(mp, {0.14f, 0.85f, -0.11f}, {0.11f, 0.11f, 0.10f}), 0.035f); // Glutes
+    d_body = smin(d_body, sd_ellipsoid(mp, {0.14f, 0.85f, -0.11f}, {0.11f, 0.11f, 0.10f}), 0.035f);
 
     float d_all = smin(smin(d_head, d_neck, 0.045f), d_body, 0.05f);
     SculptSample res{d_all, SKIN};
 
-    // 2. MID FORMS: Deep eye sockets, glowing eyes with upper/lower lids, nostrils, lipped mouth, gill slits
-    const float d_socket = sd_ellipsoid(mp, {0.135f, 1.93f, 0.36f}, {0.088f, 0.058f, 0.075f});
+    // 2. MID FORMS: Deep eye sockets, glowing eyes with lids, small nostrils, clearly visible thin mouth
+    const float d_socket = sd_ellipsoid(mp, {0.135f, 1.93f, 0.34f}, {0.088f, 0.058f, 0.075f});
     res = op_subtract(res, d_socket, DARKSKIN, 0.015f);
-    // Upper & lower eyelids framing the eye
-    const float d_ulid = sd_capsule(mp, {0.065f, 1.965f, 0.365f}, {0.205f, 1.975f, 0.335f}, 0.020f);
-    const float d_llid = sd_capsule(mp, {0.075f, 1.895f, 0.360f}, {0.195f, 1.900f, 0.330f}, 0.018f);
+    const float d_ulid = sd_capsule(mp, {0.065f, 1.965f, 0.345f}, {0.205f, 1.975f, 0.315f}, 0.020f);
+    const float d_llid = sd_capsule(mp, {0.075f, 1.895f, 0.340f}, {0.195f, 1.900f, 0.310f}, 0.018f);
     res = op_smooth_union(res, {std::min(d_ulid, d_llid), SKIN}, 0.010f);
-    res = op_union(res, {sd_sphere(mp, {0.135f, 1.93f, 0.342f}, 0.042f), LAMP});
+    res = op_union(res, {sd_sphere(mp, {0.135f, 1.93f, 0.325f}, 0.042f), LAMP});
 
-    // Nostril slits (>= 0.025 wide, >= 0.010 deep)
-    const float d_nos = sd_capsule(mp, {0.024f, 1.855f, 0.312f}, {0.046f, 1.842f, 0.305f}, 0.014f);
+    // Small nostril slits clearly above the mouth
+    const float d_nos = sd_capsule(mp, {0.018f, 1.845f, 0.245f}, {0.034f, 1.835f, 0.240f}, 0.013f);
     res = op_subtract(res, d_nos, DARKSKIN, 0.008f);
 
-    // Thin mouth with raised lips at y=1.76
+    // Thin mouth with raised lips clearly visible from the front at y=1.775, z~0.23
     const float d_lips = smin(
-        sd_capsule(p, {-0.070f, 1.772f, 0.272f}, {0.070f, 1.772f, 0.272f}, 0.016f),
-        sd_capsule(p, {-0.062f, 1.748f, 0.270f}, {0.062f, 1.748f, 0.270f}, 0.015f),
+        sd_capsule(p, {-0.068f, 1.786f, 0.228f}, {0.068f, 1.786f, 0.228f}, 0.015f),
+        sd_capsule(p, {-0.060f, 1.762f, 0.226f}, {0.060f, 1.762f, 0.226f}, 0.014f),
         0.008f
     );
     res = op_smooth_union(res, {d_lips, SKIN}, 0.012f);
-    res = op_subtract(res, sd_capsule(p, {-0.068f, 1.760f, 0.282f}, {0.068f, 1.760f, 0.282f}, 0.013f), DARKSKIN, 0.008f);
+    res = op_subtract(res, sd_capsule(p, {-0.066f, 1.774f, 0.240f}, {0.066f, 1.774f, 0.240f}, 0.014f), DARKSKIN, 0.008f);
 
-    // Gill slits on neck (groove width >= 0.026)
+    // Gill slits on neck
     for (int g = 0; g < 3; ++g) {
         const float gy = 1.63f - g * 0.052f;
         const float d_gill = sd_capsule(mp, {0.145f, gy, 0.05f}, {0.175f, gy - 0.018f, -0.05f}, 0.014f);
         res = op_subtract(res, d_gill, DARKSKIN, 0.008f);
     }
 
-    // Row of 9 spine plates (CLAW) growing out of a raised skin rim from forehead over crown down back
-    static constexpr float PLATE_YZ[9][2] = {
-        {2.25f,  0.29f}, {2.38f,  0.13f}, {2.41f, -0.04f},
-        {2.34f, -0.21f}, {2.17f, -0.35f}, {1.96f, -0.35f},
-        {1.67f, -0.21f}, {1.35f, -0.23f}, {1.05f, -0.18f}
+    // Upright pointed bony spine plates (0.10m high, leaning back) growing from raised skin rims
+    // {base_y, base_z, tip_y, tip_z}
+    static constexpr float PLATES[9][4] = {
+        {2.25f,  0.26f, 2.34f,  0.20f}, // 0: forehead
+        {2.36f,  0.11f, 2.46f,  0.03f}, // 1: front crown
+        {2.39f, -0.05f, 2.49f, -0.13f}, // 2: crown
+        {2.32f, -0.21f, 2.40f, -0.31f}, // 3: rear crown
+        {2.16f, -0.33f, 2.22f, -0.43f}, // 4: occiput
+        {1.95f, -0.32f, 1.99f, -0.42f}, // 5: upper nape
+        {1.67f, -0.19f, 1.70f, -0.29f}, // 6: lower neck
+        {1.36f, -0.21f, 1.38f, -0.31f}, // 7: upper back
+        {1.06f, -0.16f, 1.07f, -0.26f}  // 8: lower spine
     };
     for (int i = 0; i < 9; ++i) {
-        const Vector3 c(0.0f, PLATE_YZ[i][0], PLATE_YZ[i][1]);
-        // Raised skin rim around plate root
-        res = op_smooth_union(res, {sd_ellipsoid(p, c, {0.048f, 0.058f, 0.058f}), SKIN}, 0.018f);
-        // Pale bony plate emerging from rim
-        res = op_smooth_union(res, {sd_ellipsoid(p, c + Vector3(0.0f, 0.015f, -0.015f), {0.026f, 0.062f, 0.066f}), CLAW}, 0.009f);
+        const Vector3 base(0.0f, PLATES[i][0], PLATES[i][1]);
+        const Vector3 tip(0.0f,  PLATES[i][2], PLATES[i][3]);
+        // Raised skin rim around root
+        res = op_smooth_union(res, {sd_ellipsoid(p, base, {0.044f, 0.045f, 0.045f}), SKIN}, 0.016f);
+        // Upright pointed plate (flattened in X, 0.10m tall, leaning back)
+        const Vector3 p_flat(p.x * 1.8f, p.y, p.z);
+        const float d_plate = sd_round_cone(p_flat, base, tip, 0.038f, 0.013f) / 1.8f;
+        res = op_smooth_union(res, {d_plate, CLAW}, 0.009f);
     }
 
     return res;

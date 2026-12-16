@@ -21,45 +21,69 @@ static SculptSample sculpt_gillman_torso(const Vector3 &p) {
     // 1. BIG ANATOMY: Broad Creature-from-the-Black-Lagoon skull without neck, powerful chest/back
     float d_head = sd_ellipsoid(p, {0.0f, 2.36f, 0.08f}, {0.32f, 0.22f, 0.30f});
     d_head = smin(d_head, sd_ellipsoid(p, {0.0f, 2.18f, 0.11f}, {0.41f, 0.23f, 0.31f}), 0.06f);
-    // Broad frog-like muzzle & fleshy brow
     d_head = smin(d_head, sd_ellipsoid(p, {0.0f, 2.18f, 0.27f}, {0.28f, 0.13f, 0.16f}), 0.045f);
     d_head = smin(d_head, sd_capsule(mp, {0.04f, 2.38f, 0.32f}, {0.24f, 2.36f, 0.26f}, 0.052f), 0.03f);
 
-    // Powerful trapezius, shoulders covering arm roots, chest, lats, waist, hips
     float d_body = sd_ellipsoid(p, {0.0f, 1.84f, 0.05f}, {0.49f, 0.34f, 0.27f});
-    d_body = smin(d_body, sd_round_cone(mp, {0.16f, 2.12f, -0.02f}, {0.54f, 1.84f, 0.02f}, 0.18f, 0.165f), 0.06f); // Traps + shoulder cap
-    d_body = smin(d_body, sd_ellipsoid(mp, {0.22f, 1.82f, 0.22f}, {0.21f, 0.135f, 0.13f}), 0.045f); // Pecs
-    d_body = smin(d_body, sd_ellipsoid(mp, {0.26f, 1.82f, -0.15f}, {0.23f, 0.22f, 0.14f}), 0.05f);  // Back lats
-    d_body = smin(d_body, sd_ellipsoid(p, {0.0f, 1.50f, 0.04f}, {0.31f, 0.24f, 0.24f}), 0.06f);     // Waist
-    d_body = smin(d_body, sd_ellipsoid(p, {0.0f, 1.22f, 0.02f}, {0.39f, 0.22f, 0.25f}), 0.055f);    // Hips
+    d_body = smin(d_body, sd_round_cone(mp, {0.16f, 2.12f, -0.02f}, {0.54f, 1.84f, 0.02f}, 0.18f, 0.165f), 0.06f);
+    d_body = smin(d_body, sd_ellipsoid(mp, {0.22f, 1.82f, 0.22f}, {0.21f, 0.135f, 0.13f}), 0.045f);
+    d_body = smin(d_body, sd_ellipsoid(mp, {0.26f, 1.82f, -0.15f}, {0.23f, 0.22f, 0.14f}), 0.05f);
+    d_body = smin(d_body, sd_ellipsoid(p, {0.0f, 1.50f, 0.04f}, {0.31f, 0.24f, 0.24f}), 0.06f);
+    d_body = smin(d_body, sd_ellipsoid(p, {0.0f, 1.22f, 0.02f}, {0.39f, 0.22f, 0.25f}), 0.055f);
 
     float d_all = smin(d_head, d_body, 0.06f);
 
-    // Fin-like gill flaps flaring out along sides of head and neck
+    // Three overlapping curved gill flaps on each side of the head and neck
     for (int g = 0; g < 3; ++g) {
-        const float gy = 2.24f - g * 0.11f;
-        const float gx = 0.37f + g * 0.02f;
-        const float d_flap = sd_round_cone(mp, {gx - 0.05f, gy, 0.08f}, {gx + 0.07f, gy - 0.03f, -0.06f}, 0.036f, 0.018f);
+        const float gy = 2.26f - g * 0.105f;
+        const float gx = 0.36f + g * 0.025f;
+        const float gz = 0.06f - g * 0.035f;
+        // Curved swept flap (flattened ellipsoid swept backward and slightly downward)
+        float d_flap = sd_ellipsoid(mp, {gx + 0.03f, gy, gz}, {0.085f, 0.072f, 0.032f});
+        d_flap = smin(d_flap, sd_ellipsoid(mp, {gx + 0.065f, gy - 0.025f, gz - 0.045f}, {0.055f, 0.060f, 0.024f}), 0.022f);
         d_all = smin(d_all, d_flap, 0.022f);
     }
 
-    // Low dorsal fin along the spine from occiput down to lower back
-    float d_spine = sd_capsule(p, {0.0f, 2.38f, -0.22f}, {0.0f, 1.98f, -0.26f}, 0.028f);
-    d_spine = smin(d_spine, sd_capsule(p, {0.0f, 1.98f, -0.26f}, {0.0f, 1.36f, -0.24f}, 0.026f), 0.025f);
-    d_all = smin(d_all, d_spine, 0.025f);
+    // Dorsal spine fin: 0.10m high with wavy outer edge and embedded spines
+    static constexpr float GFIN[7][4] = {
+        {2.36f, -0.18f, 2.44f, -0.28f},
+        {2.20f, -0.22f, 2.26f, -0.33f},
+        {2.02f, -0.24f, 2.06f, -0.35f},
+        {1.84f, -0.23f, 1.86f, -0.34f},
+        {1.66f, -0.22f, 1.67f, -0.32f},
+        {1.48f, -0.21f, 1.48f, -0.30f},
+        {1.32f, -0.19f, 1.32f, -0.26f}
+    };
+    float d_fin = 10.0f;
+    for (int i = 0; i < 7; ++i) {
+        const Vector3 b0(0.0f, GFIN[i][0], GFIN[i][1]);
+        const Vector3 t0(0.0f, GFIN[i][2], GFIN[i][3]);
+        d_fin = smin(d_fin, sd_round_cone(p, b0, t0, 0.022f, 0.012f), 0.012f);
+        if (i + 1 < 7) {
+            const Vector3 b1(0.0f, GFIN[i + 1][0], GFIN[i + 1][1]);
+            const Vector3 t1(0.0f, GFIN[i + 1][2], GFIN[i + 1][3]);
+            for (int s = 1; s <= 3; ++s) {
+                const float f = static_cast<float>(s) * 0.25f;
+                const float wave = 1.0f - 0.22f * std::sin(f * 3.14159265f);
+                const Vector3 mb = b0.lerp(b1, f);
+                const Vector3 mt = t0.lerp(t1, f);
+                d_fin = smin(d_fin, sd_capsule(p, mb, mb.lerp(mt, wave), 0.014f), 0.012f);
+            }
+            d_fin = smin(d_fin, sd_capsule(p, b0, b1, 0.015f), 0.012f);
+        }
+    }
+    d_all = smin(d_all, d_fin, 0.020f);
 
     SculptSample res{d_all, SKIN};
 
-    // 2. MID FORMS: Big eyes set in fleshy lids (no flat blue strip), wide lipped mouth + teeth, gill grooves
+    // 2. MID FORMS: Big eyes in fleshy lids, wide lipped mouth + teeth, gill grooves
     const float d_sock = sd_ellipsoid(mp, {0.165f, 2.31f, 0.34f}, {0.082f, 0.068f, 0.065f});
     res = op_subtract(res, d_sock, DARKSKIN, 0.014f);
-    // Upper & lower fleshy eyelids
     const float d_ulid = sd_capsule(mp, {0.095f, 2.355f, 0.355f}, {0.230f, 2.345f, 0.315f}, 0.022f);
     const float d_llid = sd_capsule(mp, {0.105f, 2.260f, 0.355f}, {0.225f, 2.265f, 0.315f}, 0.020f);
     res = op_smooth_union(res, {std::min(d_ulid, d_llid), SKIN}, 0.012f);
     res = op_union(res, {sd_sphere(mp, {0.165f, 2.31f, 0.342f}, 0.056f), GLASS});
 
-    // Wide lipped fish mouth with pale teeth
     const float d_ulip = sd_capsule(p, {-0.21f, 2.155f, 0.375f}, {0.21f, 2.155f, 0.375f}, 0.024f);
     const float d_llip = sd_capsule(p, {-0.19f, 2.100f, 0.365f}, {0.19f, 2.100f, 0.365f}, 0.024f);
     res = op_smooth_union(res, {std::min(d_ulip, d_llip), SKIN}, 0.014f);
@@ -69,19 +93,24 @@ static SculptSample sculpt_gillman_torso(const Vector3 &p) {
         res = op_smooth_union(res, {sd_round_cone(p, {tx, 2.158f, 0.375f}, {tx, 2.118f, 0.382f}, 0.014f, 0.011f), CLAW}, 0.008f);
     }
 
-    // Dark grooves tucked under the gill flaps
+    // Dark grooves tucked under the 3 gill flaps
     for (int g = 0; g < 3; ++g) {
-        const float gy = 2.20f - g * 0.11f;
-        const float dg = sd_capsule(mp, {0.35f, gy, 0.06f}, {0.40f, gy - 0.025f, -0.05f}, 0.015f);
-        res = op_subtract(res, dg, DARKSKIN, 0.009f);
+        const float gy = 2.21f - g * 0.105f;
+        const float gx = 0.35f + g * 0.025f;
+        const float gz = 0.04f - g * 0.035f;
+        res = op_subtract(res, sd_capsule(mp, {gx, gy, gz + 0.04f}, {gx + 0.07f, gy - 0.03f, gz - 0.06f}, 0.015f), DARKSKIN, 0.009f);
     }
 
-    // Overlapping chest and belly armour-like skin plates
+    // Curved belly plates following the belly contour and overlapping by 0.012m
     for (int b = 0; b < 5; ++b) {
-        const float by = 1.72f - b * 0.115f;
-        const float hw = 0.28f - std::abs(b - 1.5f) * 0.025f;
-        const float area = sd_rect2(p.x, p.y - (by - 0.18f * p.x * p.x), hw, 0.042f, 0.020f);
-        res = op_smooth_union(res, {sd_laid_on(d_all, std::max(area, 0.06f - p.z), 0.016f, 0.009f), SKIN}, 0.010f);
+        const float by = 1.72f - b * 0.112f;
+        const float hw = 0.30f - std::abs(b - 1.5f) * 0.025f;
+        // Curved lower edge dipping down at centre
+        const float curve_y = p.y - (by - 0.28f * p.x * p.x);
+        const float area = sd_rect2(p.x, curve_y, hw, 0.050f, 0.032f);
+        // Step thicker toward the lower edge so each plate clearly overlaps the one below by ~0.012
+        const float overlap_h = 0.014f + 0.012f * clampf((0.05f - curve_y) / 0.10f, 0.0f, 1.0f);
+        res = op_smooth_union(res, {sd_laid_on(d_all, std::max(area, 0.04f - p.z), overlap_h, 0.009f), SKIN}, 0.010f);
     }
 
     return res;
@@ -223,7 +252,8 @@ const UnitShape &shape_gillman() {
         },
         {0.18f, 0.24f, 0.12f}, {0.20f, 0.30f, 0.14f}, {0.06f, 0.10f, 0.14f}, {0.35f, 0.40f, 0.42f},
         {0.01f, 0.01f, 0.02f}, {0.90f, 0.45f, 0.05f},
-        {0.42f, 0.62f, 0.22f}, {0.12f, 0.28f, 0.10f}, {0.04f, 0.12f, 0.24f}, {0.82f, 0.80f, 0.62f}
+        {0.42f, 0.62f, 0.22f}, {0.12f, 0.28f, 0.10f}, {0.04f, 0.12f, 0.24f}, {0.82f, 0.80f, 0.62f},
+        0.45f
     };
     return s;
 }

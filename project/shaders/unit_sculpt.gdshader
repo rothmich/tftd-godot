@@ -237,8 +237,17 @@ void fragment() {
 	// Seamless 3D skin colour across joints: broad blotches + finer tone + small spots + lighter belly/inner limbs + AO hollows
 	float blotch = smoothstep(0.36, 0.68, fbm3(v_body_pos, 4.2, fp));
 	float fine_tone = fbm3(v_body_pos + vec3(11.3, 4.7, 8.1), 13.0, fp);
-	float spot_aa = aa_filter(28.0, fp);
-	float spots = smoothstep(0.76, 0.88, value_noise3(v_body_pos * 28.0)) * spot_aa;
+	// Round, irregular Worley spots of varying size, appearing only in blotchy patches
+	float spot_aa = aa_filter(26.0, fp);
+	vec3 spot_warp = v_body_pos * 26.0 + vec3(
+		value_noise3(v_body_pos * 12.0),
+		value_noise3(v_body_pos * 12.0 + 13.7),
+		value_noise3(v_body_pos * 12.0 + 29.1)
+	) * 0.45;
+	float spot_patch = smoothstep(0.48, 0.72, fbm3(v_body_pos + vec3(7.1, 3.3, 5.9), 5.5, fp));
+	float spot_size = mix(0.22, 0.44, value_noise3(v_body_pos * 9.0));
+	float spot_cell = worley_scale3(spot_warp); // 1 at cell centre, 0 at border
+	float spots = smoothstep(1.0 - spot_size, 1.0 - spot_size * 0.35, spot_cell) * spot_patch * spot_aa;
 
 	// Belly & inner limbs face forward (-Z in Godot) and inward toward X = 0
 	float belly_mask = (1.0 - smoothstep(-0.35, 0.10, v_body_pos.z)) * (1.0 - smoothstep(0.08, 0.45, abs(v_body_pos.x)));
