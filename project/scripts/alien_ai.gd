@@ -1,0 +1,128 @@
+extends Node
+# Plays the alien turn, one alien at a time. Aliens only know about soldiers that one of them has seen.
+
+signal alien_turn_finished
+
+const MAX_ACTIONS_PER_ALIEN := 6
+const MAX_WAIT_SEC := 20.0
+const MAX_CANDIDATES := 60
+const NOWHERE := Vector3i(-1, -1, -1)
+
+var _map: TftdMapNode
+var _last_known := NOWHERE
+var _battle := 0 # goes up on every new battle, so a turn left over from the old one stops
+
+func setup(map_node: TftdMapNode) -> void:
+	_map = map_node
+
+func reset_memory() -> void:
+	_last_known = NOWHERE
+	_battle += 1
+
+func run_alien_turn() -> void:
+	var battle := _battle
+	for alien in _map.get_units():
+		if battle != _battle or _map.get_active_faction() != 1:
+			return
+		if alien.is_alive() and alien.get_faction() == 1:
+			await _run_single_alien(alien, battle)
+	if battle != _battle:
+		return
+	await _wait_until_idle(battle)
+	if battle == _battle:
+		alien_turn_finished.emit()
+
+func _run_single_alien(alien: TftdUnitNode, battle: int) -> void:
+	for _step in MAX_ACTIONS_PER_ALIEN:
+		await _wait_until_idle(battle)
+		if battle != _battle or not alien.is_alive():
+			return
+		var snap_tu := _map.get_shot_tu(alien, false)
+		var target := _closest_visible_soldier(alien)
+
+		if target:
+			_last_known = target.get_grid_pos()
+			if alien.get_tu() >= snap_tu and _map.has_clear_shot(alien, _last_known):
+				if _map.unit_fire(alien, _last_known, false).fired:
+					await _wait_seconds(0.35)
+					continue
+			# Keep enough TUs to shoot on arrival.
+			var tile := _find_attack_tile(alien, _last_known, alien.get_tu() - snap_tu)
+			if tile == NOWHERE or not _map.unit_move(alien, tile):
+				return
+			await _wait_until_idle(battle)
+			if battle != _battle or not alien.is_alive():
+				return
+			_map.unit_turn(alien, _last_known)
+			continue
+
+		# Nobody in sight: look toward the last sighting, then walk there, or just patrol.
+		if _last_known != NOWHERE and _map.unit_turn(alien, _last_known) and _closest_visible_soldier(alien):
+			continue
+		var dest := _find_patrol_tile(alien, alien.get_tu() - snap_tu)
+		if dest == NOWHERE or not _map.unit_move(alien, dest):
+			return
+		await _wait_until_idle(battle)
+		if battle != _battle or not alien.is_alive() or _closest_visible_soldier(alien) == null:
+			return
+
+func _closest_visible_soldier(alien: TftdUnitNode) -> TftdUnitNode:
+	var best: TftdUnitNode = null
+	var best_d := INF
+	for u in _map.get_units():
+		if u.is_alive() and u.get_faction() == 0 and _map.can_see(alien, u):
+			var d := Vector3(alien.get_grid_pos()).distance_squared_to(Vector3(u.get_grid_pos()))
+			if d < best_d:
+				best_d = d
+				best = u
+	return best
+
+# Best tile with a clear shot: cover next to it, at medium range.
+func _find_attack_tile(alien: TftdUnitNode, target: Vector3i, max_tu: int) -> Vector3i:
+	var reachable: Array = _map.reachable_tiles_for(alien, max_tu)
+	reachable.shuffle()
+	var best := NOWHERE
+	var best_score := -INF
+	for tile in reachable.slice(0, MAX_CANDIDATES):
+		var dist := Vector3(tile).distance_to(Vector3(target))
+		if dist > 18.0:
+			continue
+		var score := _count_adjacent_cover(tile) * 3.0 - absf(dist - 8.0) * 0.5
+		if score > best_score and _map.has_shot_from(alien, tile, target):
+			best_score = score
+			best = tile
+	return best
+
+func _find_patrol_tile(alien: TftdUnitNode, max_tu: int) -> Vector3i:
+	var reachable: Array = _map.reachable_tiles_for(alien, max_tu)
+	if reachable.is_empty():
+		return NOWHERE
+	if _last_known == NOWHERE:
+		return reachable.pick_random()
+	var here := Vector3(alien.get_grid_pos()).distance_squared_to(Vector3(_last_known))
+	var best := NOWHERE
+	var best_dist := here
+	for tile in reachable:
+		var d := Vector3(tile).distance_squared_to(Vector3(_last_known))
+		if d < best_dist:
+			best_dist = d
+			best = tile
+	if best == NOWHERE or best_dist <= 2.0:
+		_last_known = NOWHERE # been there, nobody home: go back to patrolling
+	return best if best != NOWHERE else reachable.pick_random()
+
+func _count_adjacent_cover(tile: Vector3i) -> int:
+	var cover := 0
+	for d in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 1, 0), Vector3i(0, -1, 0)]:
+		if not _map.is_standable(tile + d):
+			cover += 1
+	return cover
+
+func _wait_until_idle(battle: int) -> void:
+	var waited := 0.0
+	while battle == _battle and _map.any_unit_moving() and waited < MAX_WAIT_SEC:
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+
+func _wait_seconds(sec: float) -> void:
+	await get_tree().create_timer(sec).timeout

@@ -1,0 +1,501 @@
+#include "bridge/tftd_map_node.h"
+#include "game/pathfinder.h"
+#include "mesh/voxel_mesh_builder.h"
+
+#include <algorithm>
+#include <cmath>
+#include <godot_cpp/classes/mesh_instance3d.hpp>
+#include <godot_cpp/classes/omni_light3d.hpp>
+#include <godot_cpp/classes/resource_loader.hpp>
+#include <godot_cpp/classes/shader.hpp>
+#include <godot_cpp/variant/callable_method_pointer.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
+
+using namespace godot;
+
+void TftdMapNode::_bind_methods() {
+    ClassDB::bind_method(
+        D_METHOD("load_map_block", "tftd_root", "mcd_names", "map_name", "depth"),
+        &TftdMapNode::load_map_block
+    );
+    ClassDB::bind_method(D_METHOD("spawn_demo_units", "map_name"), &TftdMapNode::spawn_demo_units);
+    ClassDB::bind_method(D_METHOD("update_unit_billboards", "camera_world_pos"), &TftdMapNode::update_unit_billboards);
+    ClassDB::bind_method(D_METHOD("set_visible_level", "max_level"), &TftdMapNode::set_visible_level);
+    ClassDB::bind_method(D_METHOD("get_visible_level"), &TftdMapNode::get_visible_level);
+    ClassDB::bind_method(D_METHOD("get_level_count"), &TftdMapNode::get_level_count);
+    ClassDB::bind_method(D_METHOD("get_map_cols"), &TftdMapNode::get_map_cols);
+    ClassDB::bind_method(D_METHOD("get_map_rows"), &TftdMapNode::get_map_rows);
+    ClassDB::bind_method(D_METHOD("pick_tile", "ray_origin", "ray_dir"), &TftdMapNode::pick_tile);
+    ClassDB::bind_method(D_METHOD("tile_to_world", "tile"), &TftdMapNode::tile_to_world);
+    ClassDB::bind_method(D_METHOD("unit_world_pos", "tile"), &TftdMapNode::unit_world_pos);
+    ClassDB::bind_method(D_METHOD("is_standable", "tile"), &TftdMapNode::is_standable);
+    ClassDB::bind_method(D_METHOD("get_unit_count"), &TftdMapNode::get_unit_count);
+    ClassDB::bind_method(D_METHOD("select_unit_at", "tile"), &TftdMapNode::select_unit_at);
+    ClassDB::bind_method(D_METHOD("get_selected_unit"), &TftdMapNode::get_selected_unit);
+    ClassDB::bind_method(D_METHOD("get_reachable_tiles"), &TftdMapNode::get_reachable_tiles);
+    ClassDB::bind_method(D_METHOD("preview_path", "dest"), &TftdMapNode::preview_path);
+    ClassDB::bind_method(D_METHOD("order_move", "dest"), &TftdMapNode::order_move);
+    ClassDB::bind_method(D_METHOD("end_turn"), &TftdMapNode::end_turn);
+    ClassDB::bind_method(D_METHOD("get_turn_number"), &TftdMapNode::get_turn_number);
+    ClassDB::bind_method(D_METHOD("get_active_faction"), &TftdMapNode::get_active_faction);
+
+    ClassDB::bind_method(D_METHOD("any_unit_moving"), &TftdMapNode::any_unit_moving);
+    ClassDB::bind_method(D_METHOD("pick_unit", "ray_origin", "ray_dir"), &TftdMapNode::pick_unit);
+
+    ClassDB::bind_method(D_METHOD("unit_turn", "unit", "toward"), &TftdMapNode::unit_turn);
+    ClassDB::bind_method(D_METHOD("has_shot_from", "shooter", "from", "target"), &TftdMapNode::has_shot_from);
+    ClassDB::bind_method(D_METHOD("get_units"), &TftdMapNode::get_units);
+    ClassDB::bind_method(D_METHOD("reachable_tiles_for", "unit", "max_tu"), &TftdMapNode::reachable_tiles_for);
+    ClassDB::bind_method(D_METHOD("path_cost_for", "unit", "dest"), &TftdMapNode::path_cost_for);
+    ClassDB::bind_method(D_METHOD("update_visibility"), &TftdMapNode::update_visibility);
+    ClassDB::bind_method(D_METHOD("get_tile_fog", "tile"), &TftdMapNode::get_tile_fog);
+    ClassDB::bind_method(D_METHOD("get_tile_parts_xyz", "tile"), &TftdMapNode::get_tile_parts_xyz);
+    ClassDB::bind_method(D_METHOD("unit_at", "tile"), &TftdMapNode::unit_at);
+    ClassDB::bind_method(D_METHOD("can_see", "viewer", "target"), &TftdMapNode::can_see);
+    ClassDB::bind_method(D_METHOD("has_clear_shot", "shooter", "tile"), &TftdMapNode::has_clear_shot);
+    ClassDB::bind_method(D_METHOD("get_shot_tu", "shooter", "aimed"), &TftdMapNode::get_shot_tu);
+    ClassDB::bind_method(D_METHOD("get_hit_chance", "shooter", "aimed"), &TftdMapNode::get_hit_chance);
+    ClassDB::bind_method(D_METHOD("fire_shot", "target_tile", "aimed"), &TftdMapNode::fire_shot);
+    ClassDB::bind_method(D_METHOD("unit_fire", "shooter", "target_tile", "aimed"), &TftdMapNode::unit_fire);
+    ClassDB::bind_method(D_METHOD("apply_terrain_damage", "tile", "part", "damage"), &TftdMapNode::apply_terrain_damage);
+    ClassDB::bind_method(D_METHOD("order_turn", "toward"), &TftdMapNode::order_turn);
+    ClassDB::bind_method(D_METHOD("unit_move", "unit", "dest"), &TftdMapNode::unit_move);
+
+    ADD_SIGNAL(MethodInfo("enemy_spotted", PropertyInfo(Variant::OBJECT, "unit"), PropertyInfo(Variant::INT, "count")));
+    ADD_SIGNAL(MethodInfo("shot_fired", PropertyInfo(Variant::OBJECT, "shooter"), PropertyInfo(Variant::DICTIONARY, "result")));
+    ADD_SIGNAL(MethodInfo("unit_selected", PropertyInfo(Variant::OBJECT, "unit")));
+    ADD_SIGNAL(MethodInfo("turn_changed",
+        PropertyInfo(Variant::INT, "turn_number"),
+        PropertyInfo(Variant::INT, "active_faction")));
+    ADD_SIGNAL(MethodInfo("unit_moved",
+        PropertyInfo(Variant::OBJECT, "unit"),
+        PropertyInfo(Variant::VECTOR3I, "new_tile")));
+}
+
+void TftdMapNode::load_map_block(
+    const String &tftd_root,
+    const PackedStringArray &mcd_names,
+    const String &map_name,
+    int depth
+) {
+    for (Node3D *root_node : _level_roots) {
+        if (root_node) {
+            root_node->queue_free();
+        }
+    }
+    _level_roots.clear();
+    _units.clear();
+    _level_meshes.clear();
+    _selected_unit = nullptr;
+    _turn_number = 1;
+    _active_faction = 0;
+
+    _tftd_root = tftd_root.utf8().get_data();
+    const std::string map_file = map_name.utf8().get_data();
+    const int clamped_depth = std::clamp(depth, 0, 3);
+
+    try {
+        const std::string lbm_path = _tftd_root + "/UFOGRAPH/D" + std::to_string(clamped_depth) + ".LBM";
+        _palette = tftd::load_lbm_palette(lbm_path);
+        auto loftemps = tftd::load_loftemps(_tftd_root + "/GEODATA/LOFTEMPS.DAT");
+
+        auto &mcd_table = _mcd_table;
+        mcd_table.clear();
+        std::vector<tftd::Sprite32x40> all_sprites;
+
+        for (int i = 0; i < mcd_names.size(); ++i) {
+            const std::string name = mcd_names[i].utf8().get_data();
+            const uint32_t sprite_offset = static_cast<uint32_t>(all_sprites.size());
+
+            auto set_sprites = tftd::load_pck(
+                _tftd_root + "/TERRAIN/" + name + ".PCK",
+                _tftd_root + "/TERRAIN/" + name + ".TAB",
+                _palette
+            );
+            all_sprites.insert(all_sprites.end(), set_sprites.begin(), set_sprites.end());
+
+            auto set_mcd = tftd::load_mcd(_tftd_root + "/TERRAIN/" + name + ".MCD");
+            // Data fix from OpenXcom mcdPatches.rul: these low coral slopes are not walls.
+            if (name == "CORAL") {
+                for (size_t s = 9; s <= 14 && s < set_mcd.size(); ++s) set_mcd[s].big_wall = 0;
+            }
+            const uint32_t mcd_offset = static_cast<uint32_t>(mcd_table.size());
+            for (const auto &rec : set_mcd) {
+                mcd_table.push_back({rec, sprite_offset, mcd_offset});
+            }
+        }
+
+        _map_data = tftd::load_map(_tftd_root + "/MAPS/" + map_file + ".MAP");
+        auto built = tftd::build_voxel_map(_map_data, mcd_table, loftemps, all_sprites);
+
+        _loftemps = loftemps;
+        _sprites = all_sprites;
+
+        _fog.assign(static_cast<size_t>(_map_data.cols) * _map_data.rows * _map_data.levels, 0);
+        PackedByteArray fog_bytes;
+        fog_bytes.resize(static_cast<int64_t>(_fog.size()));
+        fog_bytes.fill(0);
+        _fog_image = Image::create_from_data(
+            _map_data.cols, _map_data.rows * _map_data.levels, false, Image::FORMAT_R8, fog_bytes
+        );
+        _fog_texture = ImageTexture::create_from_image(_fog_image);
+
+        _terrain_mat.instantiate();
+        Ref<Shader> fog_shader = ResourceLoader::get_singleton()->load("res://shaders/tftd_fog.gdshader");
+        _terrain_mat->set_shader(fog_shader);
+        _terrain_mat->set_shader_parameter("albedo_tex", built.atlas);
+        _terrain_mat->set_shader_parameter("fog_tex", _fog_texture);
+        _terrain_mat->set_shader_parameter("map_cols", static_cast<int>(_map_data.cols));
+        _terrain_mat->set_shader_parameter("map_rows", static_cast<int>(_map_data.rows));
+        _terrain_mat->set_shader_parameter("map_levels", static_cast<int>(_map_data.levels));
+
+        _level_roots.resize(_map_data.levels, nullptr);
+        for (int z = 0; z < _map_data.levels; ++z) {
+            auto *level_root = memnew(Node3D);
+            level_root->set_name(String("Level_") + String::num_int64(z));
+            add_child(level_root);
+            _level_roots[z] = level_root;
+
+            auto *mesh_inst = memnew(MeshInstance3D);
+            mesh_inst->set_mesh(built.level_meshes[z]);
+            if (built.level_meshes[z].is_valid() && built.level_meshes[z]->get_surface_count() > 0) {
+                mesh_inst->set_surface_override_material(0, _terrain_mat);
+            }
+            level_root->add_child(mesh_inst);
+            _level_meshes.push_back(mesh_inst);
+        }
+
+        for (const auto &l : built.lights) {
+            if (l.level < 0 || l.level >= static_cast<int>(_level_roots.size())) continue;
+            auto *light = memnew(OmniLight3D);
+            light->set_position(l.position);
+            light->set_color(Color(0.35f, 0.85f, 1.0f));
+            light->set_param(Light3D::PARAM_ENERGY, l.energy);
+            light->set_param(Light3D::PARAM_RANGE, l.range);
+            light->set_shadow(true);
+            _level_roots[l.level]->add_child(light);
+        }
+
+        _visible_level = std::max(0, static_cast<int>(_map_data.levels) - 1);
+        set_visible_level(_visible_level);
+
+        UtilityFunctions::print(
+            "Loaded TFTD map: ", map_name,
+            " (depth ", clamped_depth, ")",
+            " | Levels: ", (int64_t)_map_data.levels,
+            " | Sprites: ", (int64_t)all_sprites.size(),
+            " | Lights: ", (int64_t)built.lights.size()
+        );
+    } catch (const std::exception &e) {
+        UtilityFunctions::push_error("TFTD load failed: ", e.what());
+    }
+}
+
+void TftdMapNode::spawn_demo_units(const String &map_name) {
+    if (_tftd_root.empty() || _map_data.tiles.empty()) return;
+
+    const std::string map_file = map_name.utf8().get_data();
+    try {
+        auto rmp_nodes = tftd::load_rmp(_tftd_root + "/ROUTES/" + map_file + ".RMP", _map_data.levels);
+        auto xcom_sprites = tftd::load_pck(
+            _tftd_root + "/UNITS/TDXCOM_0.PCK",
+            _tftd_root + "/UNITS/TDXCOM_0.TAB",
+            _palette
+        );
+        auto aqua_sprites = tftd::load_pck(
+            _tftd_root + "/UNITS/AQUA.PCK",
+            _tftd_root + "/UNITS/AQUA.TAB",
+            _palette
+        );
+
+        // Filter valid in-bounds RMP nodes with unique tile coordinates
+        std::vector<Vector3i> valid_tiles;
+        for (const auto &n : rmp_nodes) {
+            if (n.x < 0 || n.x >= _map_data.cols ||
+                n.y < 0 || n.y >= _map_data.rows ||
+                n.z < 0 || n.z >= _map_data.levels) {
+                continue;
+            }
+            const Vector3i pos(n.x, n.y, n.z);
+            if (std::find(valid_tiles.begin(), valid_tiles.end(), pos) == valid_tiles.end()) {
+                valid_tiles.push_back(pos);
+            }
+        }
+
+        // Single map blocks have only 1 to 6 nodes: top up with free standable tiles, spread out.
+        for (int i = 0; valid_tiles.size() < 30 && i < _map_data.cols * _map_data.rows; ++i) {
+            const int n = (i * 37 + 11) % (_map_data.cols * _map_data.rows);
+            const Vector3i pos(n % _map_data.cols, n / _map_data.cols, 0);
+            if (is_standable(pos) && std::find(valid_tiles.begin(), valid_tiles.end(), pos) == valid_tiles.end()) {
+                valid_tiles.push_back(pos);
+            }
+        }
+
+        // X-COM starts at the north-west end, the aliens at the south-east end.
+        std::stable_sort(valid_tiles.begin(), valid_tiles.end(), [](const Vector3i &a, const Vector3i &b) {
+            return a.x + a.y < b.x + b.y;
+        });
+        if (valid_tiles.size() > 8) valid_tiles.erase(valid_tiles.begin() + 4, valid_tiles.end() - 4);
+
+        int spawned_xcom = 0;
+        int spawned_aqua = 0;
+
+        for (size_t i = 0; i < valid_tiles.size() && (spawned_xcom < 4 || spawned_aqua < 4); ++i) {
+            const Vector3i tile = valid_tiles[i];
+            const bool is_xcom = (spawned_xcom < 4);
+            auto *unit = memnew(TftdUnitNode);
+
+            if (is_xcom) {
+                unit->set_name(String("Aquanaut_") + String::num_int64(spawned_xcom));
+                unit->setup_from_sprites(xcom_sprites, tile, 3);
+                ++spawned_xcom;
+            } else {
+                unit->set_name(String("Aquatoid_") + String::num_int64(spawned_aqua));
+                unit->setup_from_sprites(aqua_sprites, tile, 7, true);
+                ++spawned_aqua;
+            }
+
+            if (is_xcom) {
+                unit->set_stats(0, 60, 40);
+            } else {
+                unit->set_stats(1, 54, 30);
+            }
+
+            unit->set_reactions(is_xcom ? 45 : 40);
+            unit->set_position(unit_world_pos(tile));
+            _level_roots[tile.z]->add_child(unit);
+            _units.push_back(unit);
+            unit->connect("step_completed", callable_mp(this, &TftdMapNode::_on_unit_step).bind(unit));
+            unit->connect("movement_finished", callable_mp(this, &TftdMapNode::_on_unit_finished).bind(unit));
+            if (!is_xcom) unit->set_visible(false);
+        }
+        update_visibility();
+
+        UtilityFunctions::print(
+            "Spawned units from ", map_name, ".RMP (", (int64_t)rmp_nodes.size(), " nodes): ",
+            spawned_xcom, " Aquanauts, ", spawned_aqua, " Aquatoids"
+        );
+    } catch (const std::exception &e) {
+        UtilityFunctions::push_error("Unit spawn failed: ", e.what());
+    }
+}
+
+void TftdMapNode::update_unit_billboards(const Vector3 &camera_world_pos) {
+    for (TftdUnitNode *unit : _units) {
+        if (unit) {
+            unit->update_billboard(camera_world_pos);
+        }
+    }
+}
+
+void TftdMapNode::set_visible_level(int max_level) {
+    if (_level_roots.empty()) return;
+    _visible_level = std::clamp(max_level, 0, static_cast<int>(_level_roots.size()) - 1);
+    for (int z = 0; z < static_cast<int>(_level_roots.size()); ++z) {
+        if (_level_roots[z]) {
+            _level_roots[z]->set_visible(z <= _visible_level);
+        }
+    }
+}
+
+Vector3i TftdMapNode::pick_tile(const Vector3 &ray_origin, const Vector3 &ray_dir) const {
+    if (_map_data.tiles.empty() || std::abs(ray_dir.y) < 1e-5f) {
+        return Vector3i(-1, -1, -1);
+    }
+
+    for (int z = _visible_level; z >= 0; --z) {
+        const float plane_y = static_cast<float>(z) * tftd::TILE_Z;
+        const float t = (plane_y - ray_origin.y) / ray_dir.y;
+        if (t < 0.0f) continue;
+
+        const Vector3 hit = ray_origin + ray_dir * t;
+        const int tx = static_cast<int>(std::floor(hit.x / tftd::TILE_XY));
+        const int ty = static_cast<int>(std::floor(hit.z / tftd::TILE_XY));
+
+        if (tx >= 0 && tx < _map_data.cols && ty >= 0 && ty < _map_data.rows) {
+            const auto &tile = _map_data.at(tx, ty, z);
+            if (z == 0 || tile.floor != 0 || tile.west_wall != 0 || tile.north_wall != 0 || tile.object != 0) {
+                return Vector3i(tx, ty, z);
+            }
+        }
+    }
+    return Vector3i(-1, -1, -1);
+}
+
+Vector3 TftdMapNode::tile_to_world(const Vector3i &tile) const {
+    return Vector3(
+        (tile.x + 0.5f) * tftd::TILE_XY,
+        tile.z * tftd::TILE_Z,
+        (tile.y + 0.5f) * tftd::TILE_XY
+    );
+}
+
+bool TftdMapNode::is_standable(const Vector3i &t) const {
+    return tftd::Pathfinder(_map_data, _mcd_table).is_standable(t);
+}
+
+// T_Level is the (negative) height of a surface in voxels; 24 voxels = one level.
+Vector3 TftdMapNode::unit_world_pos(const Vector3i &t) const {
+    Vector3 pos = tile_to_world(t);
+    const auto &tile = _map_data.at(t.x, t.y, t.z);
+    int level = 0;
+    if (tile.floor < _mcd_table.size()) level = std::min(level, static_cast<int>(_mcd_table[tile.floor].rec.t_level));
+    if (tile.object && tile.object < _mcd_table.size()) level = std::min(level, static_cast<int>(_mcd_table[tile.object].rec.t_level));
+    pos.y += static_cast<float>(-level) * tftd::TILE_Z / 24.0f;
+    return pos;
+}
+
+static tftd::OccupiedSet collect_occupied(const std::vector<TftdUnitNode *> &units, const TftdUnitNode *ignore) {
+    tftd::OccupiedSet occ;
+    for (const TftdUnitNode *u : units) {
+        // A player order must not give away aliens nobody has spotted.
+        if (u && u != ignore && u->is_alive() && (ignore->get_faction() != 0 || u->is_visible())) {
+            occ.insert(u->get_grid_pos());
+        }
+    }
+    return occ;
+}
+
+bool TftdMapNode::select_unit_at(const Vector3i &tile) {
+    for (TftdUnitNode *u : _units) {
+        if (u && u->is_alive() && u->get_faction() == _active_faction && u->get_grid_pos() == tile) {
+            _selected_unit = u;
+            emit_signal("unit_selected", u);
+            return true;
+        }
+    }
+    return false;
+}
+
+Array TftdMapNode::get_reachable_tiles() const {
+    return reachable_tiles_for(_selected_unit, _selected_unit ? _selected_unit->get_tu() : 0);
+}
+
+Array TftdMapNode::reachable_tiles_for(TftdUnitNode *unit, int max_tu) const {
+    Array out;
+    if (!unit || !unit->is_alive() || _map_data.tiles.empty()) return out;
+    const tftd::Pathfinder pf(_map_data, _mcd_table);
+    for (const auto &t : pf.get_reachable_tiles(
+            unit->get_grid_pos(), unit->get_facing(), max_tu, collect_occupied(_units, unit))) {
+        out.push_back(t);
+    }
+    return out;
+}
+
+int TftdMapNode::path_cost_for(TftdUnitNode *unit, const Vector3i &dest) const {
+    if (!unit || !unit->is_alive() || _map_data.tiles.empty()) return -1;
+    const tftd::Pathfinder pf(_map_data, _mcd_table);
+    const auto res = pf.find_path(
+        unit->get_grid_pos(), unit->get_facing(), dest, -1, collect_occupied(_units, unit));
+    return res.valid ? res.total_tu : -1;
+}
+
+Array TftdMapNode::get_units() const {
+    Array out;
+    for (TftdUnitNode *u : _units) {
+        out.push_back(u);
+    }
+    return out;
+}
+
+Dictionary TftdMapNode::preview_path(const Vector3i &dest) const {
+    Dictionary d;
+    d["valid"] = false;
+    d["cost"] = 0;
+    d["tiles"] = Array();
+
+    if (!_selected_unit || _map_data.tiles.empty()) return d;
+
+    tftd::Pathfinder pf(_map_data, _mcd_table);
+    auto occ = collect_occupied(_units, _selected_unit);
+    auto res = pf.find_path(
+        _selected_unit->get_grid_pos(),
+        _selected_unit->get_facing(),
+        dest,
+        -1, // Show path even if over current TU so HUD can color it red
+        occ
+    );
+
+    if (!res.valid) return d;
+    Array arr;
+    for (const auto &t : res.tiles) {
+        arr.push_back(t);
+    }
+    d["valid"] = true;
+    d["cost"] = res.total_tu;
+    d["tiles"] = arr;
+    return d;
+}
+
+bool TftdMapNode::order_move(const Vector3i &dest) {
+    return unit_move(_selected_unit, dest);
+}
+
+bool TftdMapNode::unit_move(TftdUnitNode *unit, const Vector3i &dest) {
+    if (!unit || !unit->is_alive() || any_unit_moving() || _map_data.tiles.empty()) return false;
+    if (unit->get_faction() != _active_faction) return false;
+
+    tftd::Pathfinder pf(_map_data, _mcd_table);
+    auto res = pf.find_path(
+        unit->get_grid_pos(), unit->get_facing(), dest, unit->get_tu(), collect_occupied(_units, unit));
+    if (!res.valid || res.tiles.size() < 2) return false;
+
+    std::vector<Vector3> world_pts;
+    world_pts.reserve(res.tiles.size());
+    for (const auto &t : res.tiles) {
+        world_pts.push_back(unit_world_pos(t));
+    }
+    _mover_saw_enemy = sees_any_enemy(unit);
+    unit->start_path(res.tiles, world_pts, res.costs);
+    return true;
+}
+
+void TftdMapNode::end_turn() {
+    if (any_unit_moving()) return;
+    _active_faction = (_active_faction == 0) ? 1 : 0;
+    if (_active_faction == 0) {
+        ++_turn_number;
+    }
+    for (TftdUnitNode *u : _units) {
+        if (u && u->get_faction() == _active_faction) {
+            u->reset_tu();
+        }
+    }
+    update_visibility();
+    emit_signal("turn_changed", _turn_number, _active_faction);
+}
+
+bool TftdMapNode::any_unit_moving() const {
+    for (const TftdUnitNode *u : _units) {
+        if (u && u->is_moving()) return true;
+    }
+    return false;
+}
+
+// Nearest living unit whose body box the ray hits, so clicking a head does not pick the tile behind.
+Vector3i TftdMapNode::pick_unit(const Vector3 &ray_origin, const Vector3 &ray_dir) const {
+    Vector3i best(-1, -1, -1);
+    float best_t = 1e9f;
+    for (const TftdUnitNode *u : _units) {
+        if (!u || !u->is_alive() || !u->is_visible() || u->get_grid_pos().z > _visible_level) continue;
+        const Vector3 lo = u->get_global_position() - Vector3(0.6f, 0.0f, 0.6f);
+        const Vector3 hi = lo + Vector3(1.2f, 2.2f, 1.2f);
+        float t0 = 0.0f, t1 = best_t;
+        for (int a = 0; a < 3 && t0 <= t1; ++a) {
+            if (std::abs(ray_dir[a]) < 1e-6f) {
+                if (ray_origin[a] < lo[a] || ray_origin[a] > hi[a]) t1 = -1.0f;
+                continue;
+            }
+            const float ta = (lo[a] - ray_origin[a]) / ray_dir[a];
+            const float tb = (hi[a] - ray_origin[a]) / ray_dir[a];
+            t0 = std::max(t0, std::min(ta, tb));
+            t1 = std::min(t1, std::max(ta, tb));
+        }
+        if (t0 <= t1) {
+            best_t = t0;
+            best = u->get_grid_pos();
+        }
+    }
+    return best;
+}

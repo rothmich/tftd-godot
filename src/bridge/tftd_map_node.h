@@ -1,0 +1,118 @@
+#pragma once
+
+#include "bridge/tftd_unit_node.h"
+#include "game/line_of_sight.h"
+#include "loaders/tftd_formats.h"
+
+#include <godot_cpp/classes/image.hpp>
+#include <godot_cpp/classes/image_texture.hpp>
+#include <godot_cpp/classes/mesh_instance3d.hpp>
+#include <godot_cpp/classes/node3d.hpp>
+#include <godot_cpp/classes/shader_material.hpp>
+#include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_string_array.hpp>
+#include <godot_cpp/variant/string.hpp>
+#include <godot_cpp/variant/vector3.hpp>
+#include <godot_cpp/variant/vector3i.hpp>
+#include <string>
+#include <vector>
+
+namespace godot {
+
+class TftdMapNode : public Node3D {
+    GDCLASS(TftdMapNode, Node3D)
+
+private:
+    std::string _tftd_root;
+    tftd::Palette _palette{};
+    tftd::MapData _map_data;
+    std::vector<tftd::ResolvedMcd> _mcd_table;
+    std::vector<Node3D *> _level_roots;
+    std::vector<TftdUnitNode *> _units;
+    int _visible_level = 0;
+    TftdUnitNode *_selected_unit = nullptr;
+    int _turn_number = 1;
+    int _active_faction = 0; // 0 = X-COM, 1 = Alien
+
+    std::vector<tftd::LoftSlice> _loftemps;
+    std::vector<tftd::Sprite32x40> _sprites;
+    std::vector<MeshInstance3D *> _level_meshes;
+    Ref<ShaderMaterial> _terrain_mat;
+    Ref<Image> _fog_image;
+    Ref<ImageTexture> _fog_texture;
+    std::vector<uint8_t> _fog; // what X-COM knows: 0 unseen, 128 explored, 255 visible
+
+    std::vector<tftd::UnitVoxelBox> unit_boxes() const;
+    int unit_index(const TftdUnitNode *unit) const;
+    bool find_aim_point(const std::vector<tftd::UnitVoxelBox> &boxes, int shooter, const Vector3i &tile, Vector3i &aim) const;
+    Dictionary execute_shot(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed);
+    bool check_reaction_fire(TftdUnitNode *mover);
+    bool sees_any_enemy(TftdUnitNode *unit) const;
+    bool _mover_saw_enemy = false; // did the walking unit see an enemy before it set off?
+    void rebuild_level_mesh(int level);
+    void settle_units();
+    void _on_unit_step(const Vector3i &tile, TftdUnitNode *unit);
+    void _on_unit_finished(const Vector3i &tile, TftdUnitNode *unit);
+
+protected:
+    static void _bind_methods();
+
+public:
+    TftdMapNode() = default;
+    ~TftdMapNode() override = default;
+
+    void load_map_block(
+        const String &tftd_root,
+        const PackedStringArray &mcd_names,
+        const String &map_name,
+        int depth
+    );
+
+    void spawn_demo_units(const String &map_name);
+    void update_unit_billboards(const Vector3 &camera_world_pos);
+
+    void set_visible_level(int max_level);
+    int get_visible_level() const { return _visible_level; }
+    int get_level_count() const { return _map_data.levels; }
+    int get_map_cols() const { return _map_data.cols; }
+    int get_map_rows() const { return _map_data.rows; }
+
+    Vector3i pick_tile(const Vector3 &ray_origin, const Vector3 &ray_dir) const;
+    Vector3 tile_to_world(const Vector3i &tile) const;
+    Vector3 unit_world_pos(const Vector3i &tile) const;
+    bool is_standable(const Vector3i &tile) const;
+    bool select_unit_at(const Vector3i &tile);
+    TftdUnitNode *get_selected_unit() const { return _selected_unit; }
+    Array get_reachable_tiles() const;
+    Dictionary preview_path(const Vector3i &dest) const;
+    bool order_move(const Vector3i &dest);
+    void end_turn();
+    int get_turn_number() const { return _turn_number; }
+    int get_active_faction() const { return _active_faction; }
+    // tftd_map_combat.cpp
+    int update_visibility(); // returns how many aliens came into view
+    int get_tile_fog(const Vector3i &tile) const;
+    Vector3i get_tile_parts_xyz(const Vector3i &tile) const; // (floor, object, west * 256 + north), for tests
+    TftdUnitNode *unit_at(const Vector3i &tile) const;
+    bool can_see(TftdUnitNode *viewer, TftdUnitNode *target) const;
+    bool has_clear_shot(TftdUnitNode *shooter, const Vector3i &tile) const;
+    int get_shot_tu(TftdUnitNode *shooter, bool aimed) const;
+    int get_hit_chance(TftdUnitNode *shooter, bool aimed) const;
+    Dictionary fire_shot(const Vector3i &target_tile, bool aimed);
+    Dictionary unit_fire(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed);
+    bool apply_terrain_damage(const Vector3i &tile, int part, int damage);
+    bool order_turn(const Vector3i &toward);
+    bool unit_turn(TftdUnitNode *unit, const Vector3i &toward);
+    bool has_shot_from(TftdUnitNode *shooter, const Vector3i &from, const Vector3i &target) const;
+    Array get_units() const;
+    Array reachable_tiles_for(TftdUnitNode *unit, int max_tu) const;
+    int path_cost_for(TftdUnitNode *unit, const Vector3i &dest) const;
+    bool unit_move(TftdUnitNode *unit, const Vector3i &dest);
+
+    bool any_unit_moving() const;
+    Vector3i pick_unit(const Vector3 &ray_origin, const Vector3 &ray_dir) const;
+    int get_unit_count() const { return static_cast<int>(_units.size()); }
+};
+
+} // namespace godot

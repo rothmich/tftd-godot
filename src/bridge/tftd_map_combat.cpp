@@ -1,0 +1,354 @@
+// Visibility, shooting and terrain destruction for TftdMapNode.
+// Rules follow OpenXcom (GPL-3.0); weapon numbers are placeholders until rulesets are loaded.
+#include "bridge/tftd_map_node.h"
+#include "game/line_of_sight.h"
+#include "game/pathfinder.h"
+#include "mesh/voxel_mesh_builder.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <godot_cpp/variant/packed_byte_array.hpp>
+#include <random>
+
+using namespace godot;
+
+static constexpr int WEAPON_POWER = 30; // damage is 0..200% of this, minus armour
+static constexpr int SNAP_TU_PCT = 25;
+static constexpr int AIMED_TU_PCT = 80;
+static constexpr uint8_t FOG_UNSEEN = 0, FOG_EXPLORED = 128, FOG_VISIBLE = 255;
+
+static std::mt19937 &rng() {
+    static std::mt19937 gen{std::random_device{}()};
+    return gen;
+}
+
+static int roll(int lo, int hi) {
+    return hi <= lo ? lo : std::uniform_int_distribution<int>(lo, hi)(rng());
+}
+
+static int direction_to(const Vector3i &from, const Vector3i &to) {
+    const double ang = std::atan2(static_cast<double>(to.x - from.x), static_cast<double>(from.y - to.y));
+    return (static_cast<int>(std::llround(ang / (3.14159265358979323846 / 4.0))) % 8 + 8) % 8;
+}
+
+std::vector<tftd::UnitVoxelBox> TftdMapNode::unit_boxes() const {
+    const tftd::Pathfinder pf(_map_data, _mcd_table);
+    std::vector<tftd::UnitVoxelBox> boxes;
+    boxes.reserve(_units.size());
+    for (int i = 0; i < static_cast<int>(_units.size()); ++i) {
+        const TftdUnitNode *u = _units[i];
+        const Vector3i pos = u->get_grid_pos();
+        boxes.push_back({i, pos, std::max(0, -pf.tile_t_level(pos)),
+            static_cast<uint8_t>(u->is_aquatoid() ? 2 : 3), 22, u->is_alive()});
+    }
+    return boxes;
+}
+
+int TftdMapNode::unit_index(const TftdUnitNode *unit) const {
+    for (int i = 0; i < static_cast<int>(_units.size()); ++i) {
+        if (_units[i] == unit) return i;
+    }
+    return -1;
+}
+
+TftdUnitNode *TftdMapNode::unit_at(const Vector3i &tile) const {
+    for (TftdUnitNode *u : _units) {
+        if (u->is_alive() && u->get_grid_pos() == tile) return u;
+    }
+    return nullptr;
+}
+
+bool TftdMapNode::can_see(TftdUnitNode *viewer, TftdUnitNode *target) const {
+    const int vi = unit_index(viewer), ti = unit_index(target);
+    if (vi < 0 || ti < 0 || !viewer->is_alive() || !target->is_alive()) return false;
+    const auto boxes = unit_boxes();
+    return tftd::unit_sees_unit(_map_data, _mcd_table, _loftemps, boxes[vi], viewer->get_facing(), boxes[ti]);
+}
+
+int TftdMapNode::update_visibility() {
+    if (_map_data.tiles.empty() || !_fog_image.is_valid()) return 0;
+
+    for (uint8_t &v : _fog) {
+        if (v == FOG_VISIBLE) v = FOG_EXPLORED;
+    }
+    const auto boxes = unit_boxes();
+    auto fog_idx = [&](const Vector3i &p) -> size_t {
+        return (static_cast<size_t>(p.z) * _map_data.rows + p.y) * _map_data.cols + p.x;
+    };
+
+    for (size_t i = 0; i < _units.size(); ++i) {
+        const TftdUnitNode *u = _units[i];
+        if (!u->is_alive() || u->get_faction() != 0) continue;
+        const Vector3i eye = tftd::unit_eye_voxel(boxes[i]);
+        for (int z = 0; z < _map_data.levels; ++z) {
+            for (int y = 0; y < _map_data.rows; ++y) {
+                for (int x = 0; x < _map_data.cols; ++x) {
+                    const Vector3i t(x, y, z);
+                    uint8_t &cell = _fog[fog_idx(t)];
+                    if (cell != FOG_VISIBLE && tftd::tile_visible(
+                            _map_data, _mcd_table, _loftemps, boxes[i].tile, eye, u->get_facing(), t)) {
+                        cell = FOG_VISIBLE;
+                    }
+                }
+            }
+        }
+    }
+
+    int newly_spotted = 0;
+    for (size_t i = 0; i < _units.size(); ++i) {
+        TftdUnitNode *u = _units[i];
+        if (u->get_faction() == 0) continue;
+        if (!u->is_alive()) { // corpses stay on show once their tile has been seen
+            u->set_visible(_fog[fog_idx(u->get_grid_pos())] != FOG_UNSEEN);
+            continue;
+        }
+        bool seen = false;
+        for (size_t j = 0; j < _units.size() && !seen; ++j) {
+            const TftdUnitNode *v = _units[j];
+            seen = v->is_alive() && v->get_faction() == 0 &&
+                tftd::unit_sees_unit(_map_data, _mcd_table, _loftemps, boxes[j], v->get_facing(), boxes[i]);
+        }
+        if (seen && !u->is_visible()) ++newly_spotted;
+        u->set_visible(seen);
+    }
+
+    PackedByteArray bytes;
+    bytes.resize(static_cast<int64_t>(_fog.size()));
+    std::memcpy(bytes.ptrw(), _fog.data(), _fog.size());
+    _fog_image->set_data(_map_data.cols, _map_data.rows * _map_data.levels, false, Image::FORMAT_R8, bytes);
+    _fog_texture->update(_fog_image);
+    return newly_spotted;
+}
+
+int TftdMapNode::get_tile_fog(const Vector3i &t) const {
+    if (t.x < 0 || t.x >= _map_data.cols || t.y < 0 || t.y >= _map_data.rows || t.z < 0 || t.z >= _map_data.levels) return 0;
+    return _fog[(static_cast<size_t>(t.z) * _map_data.rows + t.y) * _map_data.cols + t.x];
+}
+
+Vector3i TftdMapNode::get_tile_parts_xyz(const Vector3i &t) const {
+    const auto &tile = _map_data.at(t.x, t.y, t.z);
+    return Vector3i(tile.floor, tile.object, tile.west_wall * 256 + tile.north_wall);
+}
+
+int TftdMapNode::get_shot_tu(TftdUnitNode *shooter, bool aimed) const {
+    return shooter ? std::max(1, shooter->get_max_tu() * (aimed ? AIMED_TU_PCT : SNAP_TU_PCT) / 100) : 0;
+}
+
+int TftdMapNode::get_hit_chance(TftdUnitNode *shooter, bool aimed) const {
+    if (!shooter) return 0;
+    return std::clamp(static_cast<int>(std::lround(shooter->get_firing_accuracy() * (aimed ? 1.10f : 0.60f))), 5, 100);
+}
+
+// Voxel to aim at: the first of chest, head, legs that the shooter has a clear line to.
+bool TftdMapNode::find_aim_point(
+    const std::vector<tftd::UnitVoxelBox> &boxes, int shooter, const Vector3i &tile, Vector3i &aim
+) const {
+    const Vector3i eye = tftd::unit_eye_voxel(boxes[shooter]);
+    const TftdUnitNode *victim = unit_at(tile);
+    if (!victim) {
+        const auto &t = _map_data.at(tile.x, tile.y, tile.z);
+        aim = Vector3i(tile.x * 16 + 8, tile.y * 16 + 8, tile.z * 24 + (t.object ? 8 : 1));
+        return true;
+    }
+    const int vi = unit_index(victim);
+    const int base = boxes[vi].tile.z * 24 + boxes[vi].base_z_offset;
+    for (const int h : {12, 19, 4}) {
+        aim = Vector3i(tile.x * 16 + 8, tile.y * 16 + 8, base + h);
+        const auto hit = tftd::trace_voxel_ray(_map_data, _mcd_table, _loftemps, boxes, eye,
+            Vector3(aim - eye), 1000, shooter, boxes[shooter].tile);
+        if (hit.type == tftd::VoxelHitType::UNIT && hit.unit_index == vi) return true;
+    }
+    aim.z = base + 12;
+    return false;
+}
+
+bool TftdMapNode::has_clear_shot(TftdUnitNode *shooter, const Vector3i &tile) const {
+    const int si = unit_index(shooter);
+    Vector3i aim;
+    return si >= 0 && find_aim_point(unit_boxes(), si, tile, aim);
+}
+
+// Would the shooter have a clear line to the target if it stood on another tile?
+bool TftdMapNode::has_shot_from(TftdUnitNode *shooter, const Vector3i &from, const Vector3i &target) const {
+    const int si = unit_index(shooter);
+    if (si < 0) return false;
+    auto boxes = unit_boxes();
+    boxes[si].tile = from;
+    boxes[si].base_z_offset = std::max(0, -tftd::Pathfinder(_map_data, _mcd_table).tile_t_level(from));
+    Vector3i aim;
+    return find_aim_point(boxes, si, target, aim);
+}
+
+Dictionary TftdMapNode::fire_shot(const Vector3i &target_tile, bool aimed) {
+    return unit_fire(_selected_unit, target_tile, aimed);
+}
+
+Dictionary TftdMapNode::unit_fire(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed) {
+    Dictionary res;
+    res["fired"] = false;
+    const int si = unit_index(shooter);
+    if (si < 0 || !shooter->is_alive() || any_unit_moving() || shooter->get_faction() != _active_faction ||
+        target_tile == shooter->get_grid_pos() || target_tile.x < 0 || target_tile.x >= _map_data.cols ||
+        target_tile.y < 0 || target_tile.y >= _map_data.rows || target_tile.z < 0 || target_tile.z >= _map_data.levels) {
+        return res;
+    }
+    if (shooter->get_tu() < get_shot_tu(shooter, aimed)) return res;
+    return execute_shot(shooter, target_tile, aimed);
+}
+
+// The shot itself, shared by orders and reaction fire. The caller has checked that it is allowed.
+Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed) {
+    Dictionary res;
+    const int si = unit_index(shooter);
+    const int cost = get_shot_tu(shooter, aimed);
+    shooter->set_facing(direction_to(shooter->get_grid_pos(), target_tile));
+    shooter->spend_tu(cost);
+
+    const auto boxes = unit_boxes();
+    Vector3i aim;
+    find_aim_point(boxes, si, target_tile, aim);
+    const Vector3i eye = tftd::unit_eye_voxel(boxes[si]);
+
+    // Scatter the aim point, as OpenXcom's Projectile::applyAccuracy does.
+    const int dx = std::abs(eye.x - aim.x), dy = std::abs(eye.y - aim.y), dz = std::abs(eye.z - aim.z);
+    const int dxy = (dx / 2 <= dy) ? dx / 4 + dy : (dx + dy) / 2;
+    const int dist = (dxy <= dz) ? dxy / 2 + dz : dxy + dz / 2;
+    int dev = roll(0, 100) - get_hit_chance(shooter, aimed);
+    dev += (dev >= 0) ? 50 : 10;
+    dev = std::max(1, dist * dev / 200);
+    aim.x += roll(0, dev) - dev / 2;
+    aim.y += roll(0, dev) - dev / 2;
+    aim.z += roll(0, dev / 2) / 2 - dev / 8;
+    if (aim == eye) aim.x += 1;
+
+    const auto hit = tftd::trace_voxel_ray(
+        _map_data, _mcd_table, _loftemps, boxes, eye, Vector3(aim - eye), 1000, si, boxes[si].tile);
+    const int damage = roll(0, WEAPON_POWER * 2);
+
+    res["fired"] = true;
+    res["start_world"] = tftd::voxel_to_world(eye);
+    res["end_world"] = tftd::voxel_to_world(hit.voxel);
+    res["hit_type"] = static_cast<int>(hit.type);
+    res["hit_tile"] = hit.tile;
+    res["damage"] = damage;
+    res["unit"] = Variant();
+
+    if (hit.type == tftd::VoxelHitType::UNIT) {
+        TftdUnitNode *victim = _units[hit.unit_index];
+        victim->take_damage(damage);
+        res["unit"] = victim;
+        if (!victim->is_alive() && victim == _selected_unit) _selected_unit = nullptr;
+    } else if (hit.type == tftd::VoxelHitType::TERRAIN) {
+        res["destroyed"] = apply_terrain_damage(hit.tile, hit.part, damage);
+    }
+    update_visibility();
+    emit_signal("shot_fired", shooter, res);
+    return res;
+}
+
+bool TftdMapNode::apply_terrain_damage(const Vector3i &tile, int part, int damage) {
+    if (tile.x < 0 || tile.x >= _map_data.cols || tile.y < 0 || tile.y >= _map_data.rows ||
+        tile.z < 0 || tile.z >= _map_data.levels) {
+        return false;
+    }
+    auto &t = _map_data.at(tile.x, tile.y, tile.z);
+    uint8_t *slots[4] = { &t.floor, &t.west_wall, &t.north_wall, &t.object };
+    if (part < 0 || part > 3) return false;
+    uint8_t &slot = *slots[part];
+    if (slot == 0 || slot >= _mcd_table.size()) return false;
+
+    const auto &mcd = _mcd_table[slot];
+    if (mcd.rec.armor == 255 || damage < mcd.rec.armor) return false;
+
+    // die_mcd is local to its own MCD file; 0 means nothing is left.
+    const uint32_t next = mcd.rec.die_mcd ? mcd.mcd_offset + mcd.rec.die_mcd : 0;
+    slot = next < _mcd_table.size() ? static_cast<uint8_t>(next) : 0;
+    if (part == 0 && tile.z == 0 && slot == 0) slot = 1; // ground level always keeps a floor (BLANKS 1, scorched earth)
+
+    rebuild_level_mesh(tile.z);
+    settle_units();
+    return true;
+}
+
+// Drop units whose support was shot away, and fit the rest to the new ground height.
+void TftdMapNode::settle_units() {
+    const tftd::Pathfinder pf(_map_data, _mcd_table);
+    for (TftdUnitNode *u : _units) {
+        if (u->is_moving()) continue;
+        Vector3i p = u->get_grid_pos();
+        while (p.z > 0 && !pf.has_support(p)) --p.z;
+        if (p != u->get_grid_pos()) {
+            u->set_grid_pos(p);
+            if (u->get_parent() != _level_roots[p.z]) u->reparent(_level_roots[p.z]);
+        }
+        u->set_position(unit_world_pos(p));
+    }
+}
+
+void TftdMapNode::rebuild_level_mesh(int level) {
+    auto built = tftd::build_voxel_map(_map_data, _mcd_table, _loftemps, _sprites, level);
+    _level_meshes[level]->set_mesh(built.level_meshes[level]);
+    if (built.level_meshes[level]->get_surface_count() > 0) {
+        _level_meshes[level]->set_surface_override_material(0, _terrain_mat);
+    }
+}
+
+bool TftdMapNode::order_turn(const Vector3i &toward) {
+    return unit_turn(_selected_unit, toward);
+}
+
+bool TftdMapNode::unit_turn(TftdUnitNode *unit, const Vector3i &toward) {
+    if (!unit || !unit->is_alive() || any_unit_moving() || unit->get_faction() != _active_faction) return false;
+    if (toward == unit->get_grid_pos()) return false;
+    const int dir = direction_to(unit->get_grid_pos(), toward);
+    const int cost = tftd::turn_tu_cost(unit->get_facing(), dir);
+    if (cost == 0 || cost > unit->get_tu()) return false;
+    unit->spend_tu(cost);
+    unit->set_facing(dir);
+    update_visibility();
+    return true;
+}
+
+bool TftdMapNode::sees_any_enemy(TftdUnitNode *unit) const {
+    for (TftdUnitNode *u : _units) {
+        if (u->get_faction() != unit->get_faction() && can_see(unit, u)) return true;
+    }
+    return false;
+}
+
+// The enemy with the best reaction score gets one snap shot if it beats the mover's.
+bool TftdMapNode::check_reaction_fire(TftdUnitNode *mover) {
+    TftdUnitNode *best = nullptr;
+    float best_score = mover->reaction_score();
+    for (TftdUnitNode *e : _units) {
+        if (!e->is_alive() || e->get_faction() == mover->get_faction()) continue;
+        if (e->get_tu() < get_shot_tu(e, false) || e->reaction_score() <= best_score) continue;
+        if (!can_see(e, mover) || !has_clear_shot(e, mover->get_grid_pos())) continue;
+        best = e;
+        best_score = e->reaction_score();
+    }
+    if (!best) return false;
+    execute_shot(best, mover->get_grid_pos(), false);
+    return true;
+}
+
+void TftdMapNode::_on_unit_step(const Vector3i &tile, TftdUnitNode *unit) {
+    if (unit->get_parent() != _level_roots[tile.z]) unit->reparent(_level_roots[tile.z]);
+    const int spotted = update_visibility();
+    if (unit->get_faction() == 0) {
+        if (spotted > 0) {
+            unit->cancel_path();
+            emit_signal("enemy_spotted", unit, spotted);
+        }
+    } else if (!_mover_saw_enemy && sees_any_enemy(unit)) {
+        unit->cancel_path();
+    }
+    Vector3i next;
+    if (unit->next_tile(next) && unit_at(next)) unit->cancel_path(); // walked up to a unit nobody had seen
+    if (check_reaction_fire(unit)) unit->cancel_path(); // being shot at stops the walk
+}
+
+void TftdMapNode::_on_unit_finished(const Vector3i &tile, TftdUnitNode *unit) {
+    emit_signal("unit_moved", unit, tile);
+}

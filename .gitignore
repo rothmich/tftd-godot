@@ -1,0 +1,28 @@
+# Build directories
+build/
+cmake-build-*/
+
+# Compiled binaries
+project/bin/*.so
+project/bin/*.dll
+project/bin/*.dylib
+project/bin/*.pdb
+project/bin/*.lib
+
+# Godot cache
+project/.godot/
+
+# Never commit original TFTD game assets
+assets/
+tftd_data/
+*.DAT
+*.PCK
+*.TAB
+*.MAP
+*.MCD
+*.RMP
+*.LBM
+*.CAT
+
+# Downloaded dependency, see README for the pinned commit
+thirdparty/godot-cpp/
