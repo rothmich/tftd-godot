@@ -27,26 +27,41 @@ static inline float smoothstepf(float e0, float e1, float x) {
 // with outer height h(t) = envelope * (0.72 + 0.28 * |cos(pi * 13 * t)|),
 // half-thickness 0.013 in X, and spine ridges (0.020 thick, +0.028 tip) at cosine peaks.
 static float sd_tasoth_sail_fin(const Vector3 &p) {
-    // Polyline along the body/tail spine in (z, y):
-    static constexpr int NPTS = 8;
+    static constexpr int NPTS = 14;
     static constexpr float PTS[NPTS][2] = {
-        { 0.14f, 2.24f}, // 0: forehead
-        {-0.04f, 2.28f}, // 1: crown
-        {-0.18f, 2.16f}, // 2: rear skull
-        {-0.18f, 1.88f}, // 3: nape / upper back
-        {-0.16f, 1.08f}, // 4: tail root
-        {-0.48f, 0.65f}, // 5: upper tail
-        {-0.78f, 0.22f}, // 6: mid tail
-        {-1.00f, 0.06f}  // 7: tail tip
+        { 0.10f, 2.28f}, // 0: forehead
+        { 0.01f, 2.31f}, // 1: front crown
+        {-0.08f, 2.29f}, // 2: crown
+        {-0.16f, 2.22f}, // 3: rear skull
+        {-0.18f, 2.10f}, // 4: occiput
+        {-0.16f, 1.94f}, // 5: nape
+        {-0.17f, 1.74f}, // 6: upper back
+        {-0.17f, 1.50f}, // 7: mid back
+        {-0.16f, 1.26f}, // 8: lower back
+        {-0.18f, 1.04f}, // 9: tail root
+        {-0.36f, 0.80f}, // 10: upper tail
+        {-0.56f, 0.52f}, // 11: mid tail
+        {-0.78f, 0.22f}, // 12: lower tail
+        {-0.99f, 0.06f}  // 13: tail tip
     };
-    // Cumulative normalized arc-length t and envelope height at each node
-    static constexpr float NODE_T[NPTS]   = {0.00f, 0.08f, 0.16f, 0.28f, 0.56f, 0.74f, 0.90f, 1.00f};
-    static constexpr float NODE_ENV[NPTS] = {0.07f, 0.34f, 0.38f, 0.24f, 0.18f, 0.14f, 0.10f, 0.05f};
+
+    // Precomputed cumulative arc lengths for exact normalized parameter t in [0, 1]
+    static float cum_len[NPTS];
+    static bool init = false;
+    if (!init) {
+        cum_len[0] = 0.0f;
+        for (int i = 1; i < NPTS; ++i) {
+            const float dz = PTS[i][0] - PTS[i - 1][0];
+            const float dy = PTS[i][1] - PTS[i - 1][1];
+            cum_len[i] = cum_len[i - 1] + std::sqrt(dz * dz + dy * dy);
+        }
+        init = true;
+    }
+    const float total_len = cum_len[NPTS - 1];
 
     float best_d2 = 1e9f;
     float best_t = 0.0f;
-    float best_env = 0.05f;
-    float best_out = 0.0f;
+    float best_side = 1.0f;
 
     for (int i = 0; i < NPTS - 1; ++i) {
         const float az = PTS[i][0],     ay = PTS[i][1];
@@ -54,35 +69,41 @@ static float sd_tasoth_sail_fin(const Vector3 &p) {
         const float dz = bz - az,       dy = by - ay;
         const float l2 = dz * dz + dy * dy;
         const float u = clampf(((p.z - az) * dz + (p.y - ay) * dy) / std::max(l2, 1e-6f), 0.0f, 1.0f);
-        const float cz = az + dz * u;
-        const float cy = ay + dy * u;
-        const float qz = p.z - cz;
-        const float qy = p.y - cy;
+        const float qz = p.z - (az + dz * u);
+        const float qy = p.y - (ay + dy * u);
         const float d2 = qz * qz + qy * qy;
         if (d2 < best_d2) {
             best_d2 = d2;
-            best_t = mixf(NODE_T[i], NODE_T[i + 1], u);
-            best_env = mixf(NODE_ENV[i], NODE_ENV[i + 1], u);
-            // Outward normal in (z, y) pointing up/back (left of forward-to-tail tangent)
-            const float inv_l = 1.0f / std::sqrt(std::max(l2, 1e-6f));
-            const float nz =  dy * inv_l;
-            const float ny = -dz * inv_l;
-            best_out = qz * nz + qy * ny;
+            best_t = mixf(cum_len[i], cum_len[i + 1], u) / total_len;
+            // Outer normal in (z, y) pointing up/back: (dy, -dz)
+            best_side = qz * dy - qy * dz;
         }
     }
 
-    const float c = std::abs(std::cos(3.14159265f * 13.0f * best_t));
-    const float h = best_env * (0.72f + 0.28f * c);
-    const float peak = c * c * c * c * c * c; // Concentrated at the 13 cosine peaks
+    const float dist_line = std::sqrt(best_d2);
+    // Signed distance on the outer side (negative inside the body)
+    const float d = (best_side >= 0.0f) ? dist_line : -dist_line;
 
-    // Plate 2D distance (starts 0.05 inside the body line)
-    const float d_2d = std::max(best_out - (h + 0.028f * peak), -0.05f - best_out);
-    // Half-thickness 0.013 for membrane, 0.020 at spine ridges
-    const float half_x = mixf(0.013f, 0.020f, peak);
-    const float d_x = std::abs(p.x) - half_x;
+    // Smooth envelope: rises from 0 at t=0 to 0.24 at t=0.18, then falls smoothly to 0.07 at t=1
+    float env = 0.0f;
+    if (best_t < 0.18f) {
+        const float u = best_t / 0.18f;
+        env = 0.24f * (u * u * (3.0f - 2.0f * u));
+    } else {
+        const float u = (best_t - 0.18f) / 0.82f;
+        env = mixf(0.24f, 0.07f, u * u * (3.0f - 2.0f * u));
+    }
 
-    // Smoothly extruded plate with rounded outer edge
-    return smax(d_2d, d_x, 0.008f);
+    const float c = std::abs(std::cos(13.0f * 3.14159265f * best_t));
+    const float h = 0.05f + env * (0.75f + 0.25f * c);
+
+    // Smooth spine thickness bump: 0.013 membrane + 0.009 at the 13 spine peaks
+    const float spine = c * c * c * c;
+    const float thickness = 0.013f + 0.009f * spine;
+
+    // Keep fin bounded on the inner side too (-0.06 - d) so it doesn't poke through the chest/belly
+    const float d_2d = std::max(d - h, -0.06f - d);
+    return std::max(d_2d, std::abs(p.x) - thickness) * 0.7f;
 }
 
 static SculptSample sculpt_tasoth_torso(const Vector3 &p) {

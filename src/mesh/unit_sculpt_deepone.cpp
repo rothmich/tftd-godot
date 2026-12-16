@@ -92,7 +92,7 @@ static SculptSample sculpt_deepone_torso(const Vector3 &p) {
         }
     }
 
-    // Bulging hunched head with flat wrinkled cheek folds (no walrus balls)
+    // Bulging hunched head with flat wrinkled cheek folds
     float d_head = sd_ellipsoid(p, {0.0f, 2.02f, 0.16f}, {0.24f, 0.21f, 0.25f});
     d_head = smin(d_head, sd_capsule(mp, {0.03f, 2.09f, 0.37f}, {0.18f, 2.07f, 0.31f}, 0.040f), 0.022f);
     if (p.z > 0.24f && p.y > 1.82f && p.y < 2.04f) {
@@ -109,19 +109,15 @@ static SculptSample sculpt_deepone_torso(const Vector3 &p) {
         res = op_union(res, {sd_sphere(mp, {0.098f, 2.04f, 0.378f}, 0.035f), LAMP});
     }
 
-    // Big exposed brain with domain-warped abs(sin) winding folds (0.03 wide, 0.015 deep) + torn skin rim (bounded)
+    // Big exposed brain: ~6-7 round winding folds per half (0.045 wide, 0.02 deep)
+    // d - 0.02 * sqrt(|sin(u)|), u = 70 * warped_coord, warp amp 0.035 at freq 14
     if (sd_sphere(p, {0.0f, 2.13f, 0.02f}, 0.29f) < res.dist + 0.05f) {
         float d_brain = sd_ellipsoid(p, {0.0f, 2.13f, 0.02f}, {0.23f, 0.175f, 0.21f});
-        // Domain-warped coordinates for winding cerebral gyri (~0.03 m wide)
-        const float wx = mp.x + 0.022f * std::sin(p.y * 28.0f + p.z * 22.0f);
-        const float wy = p.y  + 0.022f * std::cos(mp.x * 26.0f - p.z * 24.0f);
-        const float wz = p.z  + 0.022f * std::sin(mp.x * 24.0f + p.y * 26.0f);
-        // abs(sin) profile: narrow grooves, round puffed folds, 0.015 deep
-        const float g1 = std::abs(std::sin((wx * 1.1f + wz * 0.7f) * 105.0f));
-        const float g2 = std::abs(std::sin((wy * 1.1f - wz * 0.8f) * 105.0f));
-        const float sulci = 1.0f - std::min(g1, g2);
-        const float fissure = std::exp(-(mp.x * mp.x) / 0.0006f) * 0.016f;
-        d_brain += 0.015f * sulci + fissure;
+        const float warped = mp.x + 0.035f * std::sin(p.y * 14.0f + p.z * 14.0f)
+                                  + 0.035f * std::cos(p.z * 14.0f - mp.x * 14.0f);
+        const float u = 70.0f * warped;
+        const float fissure = std::exp(-(mp.x * mp.x) / 0.0007f) * 0.020f;
+        d_brain = d_brain - 0.020f * std::sqrt(std::abs(std::sin(u))) + fissure;
 
         const float rim_ring = std::abs(sd_ellipsoid(p, {0.0f, 2.04f, 0.12f}, {0.235f, 0.15f, 0.22f})) - 0.018f;
         const float d_rim = smax(rim_ring, std::abs(d_brain) - 0.026f, 0.010f);
@@ -129,7 +125,7 @@ static SculptSample sculpt_deepone_torso(const Vector3 &p) {
         res = op_smooth_union(res, {d_brain, HARD}, 0.014f);
     }
 
-    // 9 smooth 12-segment tentacles (bounded by a single capsule around all tentacles)
+    // 9 smooth 12-segment tentacles (bounded)
     if (sd_capsule(p, {0.0f, 1.94f, 0.36f}, {0.0f, 1.32f, 0.36f}, 0.32f) < res.dist + 0.05f) {
         float d_tents = sd_smooth_tentacle(p, {0.0f, 1.92f, 0.39f}, 0.50f, 0.025f, 0.045f, 0.3f);
         static constexpr float TENT_PARAMS[4][5] = {
