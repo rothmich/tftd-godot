@@ -25,93 +25,101 @@ inline float canvas_folds(const Vector3 &p, float weight) {
 static SculptSample sculpt_calcinite_torso(const Vector3 &p) {
     const Vector3 mp(std::abs(p.x), p.y, p.z);
 
-    // 1. OLD COPPER DIVING HELMET: sphere r=0.36 at y=2.40 + riveted bands + top valve + hose connector
-    const float d_helm = sd_sphere(p, {0.0f, 2.40f, 0.0f}, 0.36f);
+    // 1. FLATTENED DIVING HELMET: wider than high, radii (0.27, 0.235, 0.25) at (0, 2.40, 0)
+    const Vector3 helm_c(0.0f, 2.40f, 0.0f);
+    const Vector3 helm_r(0.27f, 0.235f, 0.25f);
+    const float d_helm = sd_ellipsoid(p, helm_c, helm_r);
     SculptSample res{d_helm, METAL};
 
-    // Riveted vertical & horizontal bands on helmet
-    const float vband = sd_laid_on(d_helm, std::abs(p.x) - 0.024f, 0.014f, 0.008f);
-    const float hband = sd_laid_on(d_helm, std::abs(p.y - 2.40f) - 0.022f, 0.012f, 0.008f);
-    res = op_union(res, {std::min(vband, hband), METAL});
-    for (int r = 0; r < 5; ++r) {
-        const float ang = -0.6f + r * 0.55f;
-        res = op_union(res, {sd_sphere(p, {0.0f, 2.40f + 0.372f * std::cos(ang), 0.372f * std::sin(ang)}, 0.014f), METAL});
-    }
-    // Top exhaust valve & rear hose connector
-    res = op_union(res, {sd_cylinder_y(p, {0.0f, 2.77f, -0.02f}, 0.055f, 0.028f, 0.009f), METAL});
-    res = op_union(res, {sd_capsule(p, {0.0f, 2.34f, -0.34f}, {0.0f, 2.30f, -0.43f}, 0.036f), METAL});
+    if (sd_sphere(p, helm_c, 0.36f) < res.dist + 0.05f) {
+        // Wide oval window in front (0.30 wide -> half-w 0.15, 0.12 high -> half-h 0.06, rounded ends), no cross bars
+        const float win_area = sd_rect2(p.x, p.y - 2.40f, 0.15f, 0.06f, 0.055f);
+        const float win_cut = std::max(win_area, 0.14f - p.z);
+        if (win_cut < 0.02f) {
+            const float recessed = smax(d_helm, -win_cut, 0.010f);
+            const float glass_d = std::max(sd_ellipsoid(p, helm_c, {0.25f, 0.215f, 0.23f}), win_cut);
+            res = (glass_d < recessed) ? SculptSample{glass_d, GLASS} : SculptSample{recessed, METAL};
+        }
 
-    // Round front window: recessed glass, thick screwed frame, guard bars, faint green jelly glow behind
-    const float win_r = std::sqrt(p.x * p.x + (p.y - 2.40f) * (p.y - 2.40f)) - 0.145f;
-    const float win_cut = std::max(win_r, 0.20f - p.z);
-    if (win_cut < 0.02f) {
-        const float recessed = smax(d_helm, -win_cut, 0.009f);
-        const float glass_d = std::max(sd_sphere(p, {0.0f, 2.40f, 0.0f}, 0.335f), win_cut);
-        res = (glass_d < recessed) ? SculptSample{glass_d, GLASS} : SculptSample{recessed, METAL};
-    }
-    const float frame_area = std::max(std::abs(win_r - 0.015f) - 0.026f, 0.20f - p.z);
-    res = op_union(res, {sd_laid_on(d_helm, frame_area, 0.028f, 0.009f), METAL});
-    for (int b = 0; b < 6; ++b) {
-        const float a = static_cast<float>(b) * (3.14159265f / 3.0f);
-        res = op_union(res, {sd_sphere(p, {0.165f * std::cos(a), 2.40f + 0.165f * std::sin(a), 0.348f}, 0.014f), METAL});
-    }
-    // Guard bars across front window (>= 0.024 diameter)
-    res = op_union(res, {sd_capsule(p, {-0.145f, 2.40f, 0.368f}, {0.145f, 2.40f, 0.368f}, 0.012f), METAL});
-    res = op_union(res, {sd_capsule(p, {0.0f, 2.255f, 0.368f}, {0.0f, 2.545f, 0.368f}, 0.012f), METAL});
-    res = op_union(res, {sd_sphere(p, {0.0f, 2.40f, 0.29f}, 0.085f), LAMP});
+        // Raised steel frame (0.03 thick) around the front oval window
+        const float frame_area = std::max(std::abs(win_area - 0.015f) - 0.022f, 0.14f - p.z);
+        res = op_smooth_union(res, {sd_laid_on(d_helm, frame_area, 0.030f, 0.010f), HARD}, 0.010f);
 
-    // Two side windows with grilles
-    const float swin_r = std::sqrt(p.z * p.z + (p.y - 2.40f) * (p.y - 2.40f)) - 0.095f;
-    const float swin_area = std::max(std::abs(swin_r - 0.012f) - 0.020f, 0.20f - mp.x);
-    res = op_union(res, {sd_laid_on(d_helm, swin_area, 0.022f, 0.008f), METAL});
-    res = op_union(res, {std::max(sd_sphere(p, {0.0f, 2.40f, 0.0f}, 0.345f), std::max(swin_r, 0.20f - mp.x)), GLASS});
-    res = op_union(res, {sd_capsule(mp, {0.365f, 2.40f, -0.095f}, {0.365f, 2.40f, 0.095f}, 0.011f), METAL});
+        // 8 big round steel rivets (radius 0.026): 4 above and 4 below the window
+        for (int r = 0; r < 4; ++r) {
+            const float rx = -0.135f + r * 0.090f;
+            const float rz = 0.25f * std::sqrt(1.0f - (rx * rx) / (0.27f * 0.27f) - 0.18f);
+            res = op_union(res, {sd_sphere(p, {rx, 2.500f, rz}, 0.024f), HARD});
+            res = op_union(res, {sd_sphere(p, {rx, 2.300f, rz}, 0.024f), HARD});
+        }
 
-    // 2. COPPER BREASTPLATE (CORSELET) with wing nuts & bolts around collar + slime drips
-    const float d_corselet = sd_ellipsoid(p, {0.0f, 2.08f, 0.0f}, {0.43f, 0.15f, 0.33f});
-    res = op_union(res, {d_corselet, METAL});
-    for (int b = 0; b < 5; ++b) {
-        const float ang = 0.22f + b * 0.62f;
-        const Vector3 bp(0.40f * std::sin(ang), 2.01f, 0.30f * std::cos(ang));
-        res = op_union(res, {sd_sphere(mp, bp, 0.018f), METAL});
-        // Wing nut ears
-        res = op_union(res, {sd_capsule(mp, bp + Vector3(-0.020f, 0.0f, 0.015f), bp + Vector3(0.020f, 0.0f, 0.015f), 0.011f), METAL});
-    }
-    // Slime drips oozing from under the collar rim
-    for (int d = 0; d < 3; ++d) {
-        const float sx = 0.08f + d * 0.13f;
-        const float sy_end = 1.84f - (d % 2) * 0.07f;
-        const float sz = 0.30f - d * 0.05f;
-        float d_drip = sd_round_cone(mp, {sx, 1.98f, sz}, {sx, sy_end, sz + 0.01f}, 0.018f, 0.013f);
-        d_drip = smin(d_drip, sd_sphere(mp, {sx, sy_end, sz + 0.01f}, 0.020f), 0.009f);
-        res = op_smooth_union(res, {d_drip, SKIN}, 0.010f);
+        // Glowing green slime (LAMP) behind the front window
+        res = op_union(res, {sd_ellipsoid(p, {0.0f, 2.40f, 0.18f}, {0.11f, 0.045f, 0.05f}), LAMP});
+
+        // Steel discs on the sides of the helmet
+        res = op_union(res, {sd_ellipsoid(mp, {0.275f, 2.40f, 0.0f}, {0.030f, 0.075f, 0.075f}), HARD});
     }
 
-    // 3. HEAVY CANVAS SUIT with deep drooping folds at armpits, waist, crotch + seams & patches
+    // 2. WIDE RIVETED BRASS COLLAR OVER THE SHOULDERS (HARD = copper/brass tone)
+    float d_collar = sd_ellipsoid(p, {0.0f, 2.08f, 0.0f}, {0.40f, 0.12f, 0.32f});
+    d_collar = smax(d_collar, 1.97f - p.y, 0.018f);
+    res = op_smooth_union(res, {d_collar, METAL}, 0.030f);
+
+    if (sd_box(mp, {0.22f, 2.04f, 0.14f}, {0.26f, 0.10f, 0.24f}, 0.0f) < res.dist + 0.05f) {
+        for (int b = 0; b < 5; ++b) {
+            const float ang = 0.15f + b * 0.65f;
+            const Vector3 bp(0.375f * std::sin(ang), 2.035f, 0.300f * std::cos(ang));
+            res = op_union(res, {sd_sphere(mp, bp, 0.022f), HARD});
+        }
+        // Slime drip below collar
+        const float d_drip = smin(
+            sd_round_cone(mp, {0.14f, 1.98f, 0.28f}, {0.14f, 1.84f, 0.29f}, 0.018f, 0.012f),
+            sd_sphere(mp, {0.14f, 1.84f, 0.29f}, 0.020f),
+            0.010f
+        );
+        res = op_smooth_union(res, {d_drip, SKIN}, 0.012f);
+    }
+
+    // 3. HEAVY CANVAS SUIT with 7 blended diagonal folds (~0.02 deep, ~0.05 wide) over chest & back
     float d_suit = sd_ellipsoid(p, {0.0f, 1.78f, 0.0f}, {0.47f, 0.33f, 0.30f});
-    d_suit = smin(d_suit, sd_round_cone(mp, {0.20f, 1.96f, -0.02f}, {0.58f, 1.88f, -0.02f}, 0.17f, 0.155f), 0.06f); // Armpit/shoulder drape
-    d_suit = smin(d_suit, sd_ellipsoid(p, {0.0f, 1.46f, 0.0f}, {0.39f, 0.26f, 0.27f}), 0.06f);
-    d_suit = smin(d_suit, sd_ellipsoid(p, {0.0f, 1.24f, 0.0f}, {0.38f, 0.20f, 0.26f}), 0.06f); // Baggy crotch
-    // Deep irregular drooping folds concentrated at armpits, waist, and crotch
-    const float waist_w = std::exp(-std::pow((p.y - 1.46f) / 0.18f, 2.0f));
-    const float armpit_w = std::exp(-std::pow((p.y - 1.76f) / 0.14f, 2.0f)) * clampf((mp.x - 0.30f) / 0.20f, 0.0f, 1.0f);
-    const float crotch_w = std::exp(-std::pow((p.y - 1.22f) / 0.14f, 2.0f));
-    d_suit += canvas_folds(p, 0.45f + 0.85f * std::max({waist_w, armpit_w, crotch_w}));
-    // Sewn patch on chest
-    const float patch_area = std::max(sd_rect2(p.x - 0.18f, p.y - 1.66f, 0.085f, 0.075f, 0.015f), 0.10f - p.z);
-    d_suit = smin(d_suit, sd_laid_on(d_suit, patch_area, 0.012f, 0.008f), 0.009f);
-    res = op_union(res, {d_suit, CLOTH});
+    d_suit = smin(d_suit, sd_round_cone(mp, {0.20f, 1.96f, -0.02f}, {0.58f, 1.88f, -0.02f}, 0.17f, 0.155f), 0.060f);
+    d_suit = smin(d_suit, sd_ellipsoid(p, {0.0f, 1.46f, 0.0f}, {0.39f, 0.26f, 0.27f}), 0.060f);
+    d_suit = smin(d_suit, sd_ellipsoid(p, {0.0f, 1.24f, 0.0f}, {0.38f, 0.20f, 0.26f}), 0.060f);
 
-    // Rope slung diagonally across the chest
-    const float rope_f = line2(p.x, p.y, -0.34f, 1.98f, 0.30f, 1.44f);
-    res = op_union(res, {sd_laid_on(d_suit, std::max(rope_f - 0.020f, 0.02f - p.z), 0.024f, 0.010f), CLAW});
+    // Heavy cloth hanging in diagonal folds, stronger on the sides, flat under the collar
+    {
+        const float slope = p.y + 0.42f * p.x * (p.z > 0.0f ? 1.0f : -1.0f) + 0.030f * std::sin(p.x * 11.0f + p.z * 5.0f);
+        const float wave = 0.5f + 0.5f * std::cos(slope * 6.2831853f / 0.135f);
+        const float fade = clampf((1.94f - p.y) / 0.14f, 0.0f, 1.0f) * clampf((p.y - 1.12f) / 0.10f, 0.0f, 1.0f);
+        d_suit = (d_suit - 0.024f * wave * wave * fade) * 0.85f;
+    }
+    res = op_smooth_union(res, {d_suit, CLOTH}, 0.030f);
 
-    // Leather belt with brass buckle & heavy lead weights at y=1.42
-    res = op_union(res, {sd_laid_on(d_suit, std::abs(p.y - 1.42f) - 0.052f, 0.026f, 0.009f), RUBBER});
-    res = op_union(res, {sd_box(p, {0.0f, 1.42f, 0.29f}, {0.065f, 0.055f, 0.026f}, 0.010f), METAL});
-    // Lead belt weights
-    res = op_union(res, {sd_box(mp, {0.22f, 1.42f, 0.21f}, {0.065f, 0.078f, 0.052f}, 0.014f), HARD});
-    res = op_union(res, {sd_box(mp, {0.36f, 1.42f, -0.02f}, {0.055f, 0.078f, 0.065f}, 0.014f), HARD});
+    // 4. BELT WITH 4 SQUARE STEEL-FRAMED POUCHES at y=1.42
+    res = op_smooth_union(res, {sd_laid_on(d_suit, std::abs(p.y - 1.42f) - 0.052f, 0.026f, 0.010f), RUBBER}, 0.012f);
+    res = op_union(res, {sd_box(p, {0.0f, 1.42f, 0.29f}, {0.062f, 0.052f, 0.026f}, 0.010f), METAL});
+
+    if (sd_box(p, {0.0f, 1.42f, 0.0f}, {0.46f, 0.14f, 0.38f}, 0.0f) < res.dist + 0.05f) {
+        static constexpr float POUCH_POS[4][3] = {
+            { 0.22f, 1.42f,  0.22f},
+            {-0.22f, 1.42f,  0.22f},
+            { 0.36f, 1.42f, -0.02f},
+            {-0.36f, 1.42f, -0.02f}
+        };
+        for (int i = 0; i < 4; ++i) {
+            const Vector3 pc(POUCH_POS[i][0], POUCH_POS[i][1], POUCH_POS[i][2]);
+            // Square pouch body + raised steel frame rim around it
+            const float d_pbody = sd_box(p, pc, {0.058f, 0.068f, 0.046f}, 0.012f);
+            const bool side = i >= 2;
+            const Vector3 out = side ? Vector3(pc.x > 0.0f ? 0.058f : -0.058f, 0.0f, 0.0f) : Vector3(0.0f, 0.0f, 0.046f);
+            const Vector3 rim = side ? Vector3(0.014f, 0.074f, 0.052f) : Vector3(0.064f, 0.074f, 0.014f);
+            const Vector3 hole = side ? Vector3(0.050f, 0.046f, 0.026f) : Vector3(0.036f, 0.046f, 0.050f);
+            const float d_pframe = smax(sd_box(p, pc + out, rim, 0.008f), -sd_box(p, pc + out, hole, 0.006f), 0.006f);
+            res = op_union(res, {d_pbody, RUBBER});
+            res = op_union(res, {d_pframe, HARD});
+        }
+    }
+
     return res;
 }
 

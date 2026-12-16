@@ -250,12 +250,13 @@ static SculptSample sculpt_tasoth_torso(const Vector3 &p) {
         const auto half_gap = [](float z) { return mixf(0.008f, 0.042f, clampf((z - 0.11f) / 0.38f, 0.0f, 1.0f)); };
         for (int i = 0; i < 9; ++i) {
             const float x = LIP[i][0], z = LIP[i][1], top = 2.018f + half_gap(z);
-            const float len = (i % 3 == 0) ? 0.050f : 0.036f;
+            const float room = 2.0f * half_gap(z);
+            const float len = std::min((i % 3 == 0) ? 0.050f : 0.036f, room);
             res = op_union(res, {sd_round_cone(mp, {x, top + 0.018f, z}, {x, top - len, z - 0.008f}, 0.014f, 0.006f), CLAW});
             if (i < 8) {
                 const float lx = 0.5f * (x + LIP[i + 1][0]) - 0.006f, lz = 0.5f * (z + LIP[i + 1][1]) - 0.008f;
                 const float low = 2.018f - half_gap(lz);
-                res = op_union(res, {sd_round_cone(mp, {lx, low - 0.018f, lz}, {lx, low + 0.034f, lz - 0.006f}, 0.013f, 0.006f), CLAW});
+                res = op_union(res, {sd_round_cone(mp, {lx, low - 0.018f, lz}, {lx, low + std::min(0.034f, 1.4f * half_gap(lz)), lz - 0.006f}, 0.013f, 0.006f), CLAW});
             }
         }
     }

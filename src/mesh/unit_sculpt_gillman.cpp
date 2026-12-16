@@ -18,99 +18,87 @@ inline AABB make_box(const Vector3 &mn, const Vector3 &mx) {
 static SculptSample sculpt_gillman_torso(const Vector3 &p) {
     const Vector3 mp(std::abs(p.x), p.y, p.z);
 
-    // 1. BIG ANATOMY: Broad Creature-from-the-Black-Lagoon skull without neck, powerful chest/back
-    float d_head = sd_ellipsoid(p, {0.0f, 2.36f, 0.08f}, {0.32f, 0.22f, 0.30f});
-    d_head = smin(d_head, sd_ellipsoid(p, {0.0f, 2.18f, 0.11f}, {0.41f, 0.23f, 0.31f}), 0.06f);
-    d_head = smin(d_head, sd_ellipsoid(p, {0.0f, 2.18f, 0.27f}, {0.28f, 0.13f, 0.16f}), 0.045f);
-    d_head = smin(d_head, sd_capsule(mp, {0.04f, 2.38f, 0.32f}, {0.24f, 2.36f, 0.26f}, 0.052f), 0.03f);
+    // 1. HOOD & SKULL: Thick skin hood (~0.05 thick) framing the head from crown down sides over collar bones
+    float d_hood = sd_ellipsoid(p, {0.0f, 2.24f, 0.04f}, {0.37f, 0.25f, 0.29f});
+    // Sweep hood sides down over neck/collar onto upper chest
+    d_hood = smin(d_hood, sd_round_cone(mp, {0.26f, 2.24f, 0.02f}, {0.34f, 1.90f, 0.08f}, 0.135f, 0.125f), 0.055f);
+    d_hood = smin(d_hood, sd_round_cone(mp, {0.14f, 2.04f, 0.14f}, {0.28f, 1.92f, 0.18f}, 0.085f, 0.075f), 0.045f);
+    // Carve an opening on the front of the hood so the face sits ~0.05 deep inside the hood frame
+    const float face_cut = sd_ellipsoid(p, {0.0f, 2.23f, 0.26f}, {0.23f, 0.155f, 0.14f});
+    d_hood = smax(d_hood, -face_cut, 0.030f);
 
-    float d_body = sd_ellipsoid(p, {0.0f, 1.84f, 0.05f}, {0.49f, 0.34f, 0.27f});
-    d_body = smin(d_body, sd_round_cone(mp, {0.16f, 2.12f, -0.02f}, {0.54f, 1.84f, 0.02f}, 0.18f, 0.165f), 0.06f);
-    d_body = smin(d_body, sd_ellipsoid(mp, {0.22f, 1.82f, 0.22f}, {0.21f, 0.135f, 0.13f}), 0.045f);
-    d_body = smin(d_body, sd_ellipsoid(mp, {0.26f, 1.82f, -0.15f}, {0.23f, 0.22f, 0.14f}), 0.05f);
-    d_body = smin(d_body, sd_ellipsoid(p, {0.0f, 1.50f, 0.04f}, {0.31f, 0.24f, 0.24f}), 0.06f);
-    d_body = smin(d_body, sd_ellipsoid(p, {0.0f, 1.22f, 0.02f}, {0.39f, 0.22f, 0.25f}), 0.055f);
+    // Three rounded crest lobes on top of crown, middle one larger and pointing back
+    float d_crest = sd_round_cone(p, {0.0f, 2.40f, 0.12f}, {0.0f, 2.53f, -0.16f}, 0.080f, 0.045f); // Middle lobe
+    d_crest = smin(d_crest, sd_round_cone(mp, {0.13f, 2.36f, 0.10f}, {0.18f, 2.45f, -0.12f}, 0.062f, 0.036f), 0.035f);
+    d_crest = smin(d_crest, sd_ellipsoid(p, {0.0f, 2.45f, 0.08f}, {0.15f, 0.055f, 0.12f}), 0.040f);
+    d_hood = smin(d_hood, d_crest, 0.045f);
 
-    float d_all = smin(d_head, d_body, 0.06f);
+    // 2. BROAD CHEST & HUGE ROUND SHOULDERS: 2 separated squarish pecs with spiral scale relief, narrow waist
+    float d_body = sd_ellipsoid(p, {0.0f, 1.84f, 0.04f}, {0.46f, 0.28f, 0.24f});
+    // Huge round shoulders
+    float d_sh = sd_ellipsoid(mp, {0.50f, 1.86f, 0.02f}, {0.195f, 0.185f, 0.205f});
+    d_sh = smin(d_sh, sd_round_cone(mp, {0.16f, 2.04f, -0.02f}, {0.50f, 1.86f, 0.02f}, 0.15f, 0.15f), 0.060f);
+    d_body = smin(d_body, d_sh, 0.060f);
 
-    // Three overlapping curved gill flaps on each side of the head and neck
-    for (int g = 0; g < 3; ++g) {
-        const float gy = 2.26f - g * 0.105f;
-        const float gx = 0.36f + g * 0.025f;
-        const float gz = 0.06f - g * 0.035f;
-        // Curved swept flap (flattened ellipsoid swept backward and slightly downward)
-        float d_flap = sd_ellipsoid(mp, {gx + 0.03f, gy, gz}, {0.085f, 0.072f, 0.032f});
-        d_flap = smin(d_flap, sd_ellipsoid(mp, {gx + 0.065f, gy - 0.025f, gz - 0.045f}, {0.055f, 0.060f, 0.024f}), 0.022f);
-        d_all = smin(d_all, d_flap, 0.022f);
-    }
+    // Two clearly separated squarish breast muscles
+    const Vector3 pec_c(0.185f, 1.84f, 0.21f);
+    float d_pec = sd_ellipsoid(mp, pec_c, {0.165f, 0.135f, 0.105f});
+    d_body = smin(d_body, d_pec, 0.035f);
+    // Mid-chest vertical groove separating left and right pecs
+    d_body = smax(d_body, -sd_ellipsoid(p, {0.0f, 1.84f, 0.27f}, {0.035f, 0.16f, 0.055f}), 0.045f);
 
-    // Dorsal spine fin: 0.10m high with wavy outer edge and embedded spines
-    static constexpr float GFIN[7][4] = {
-        {2.36f, -0.18f, 2.44f, -0.28f},
-        {2.20f, -0.22f, 2.26f, -0.33f},
-        {2.02f, -0.24f, 2.06f, -0.35f},
-        {1.84f, -0.23f, 1.86f, -0.34f},
-        {1.66f, -0.22f, 1.67f, -0.32f},
-        {1.48f, -0.21f, 1.48f, -0.30f},
-        {1.32f, -0.19f, 1.32f, -0.26f}
-    };
-    float d_fin = 10.0f;
-    for (int i = 0; i < 7; ++i) {
-        const Vector3 b0(0.0f, GFIN[i][0], GFIN[i][1]);
-        const Vector3 t0(0.0f, GFIN[i][2], GFIN[i][3]);
-        d_fin = smin(d_fin, sd_round_cone(p, b0, t0, 0.022f, 0.012f), 0.012f);
-        if (i + 1 < 7) {
-            const Vector3 b1(0.0f, GFIN[i + 1][0], GFIN[i + 1][1]);
-            const Vector3 t1(0.0f, GFIN[i + 1][2], GFIN[i + 1][3]);
-            for (int s = 1; s <= 3; ++s) {
-                const float f = static_cast<float>(s) * 0.25f;
-                const float wave = 1.0f - 0.22f * std::sin(f * 3.14159265f);
-                const Vector3 mb = b0.lerp(b1, f);
-                const Vector3 mt = t0.lerp(t1, f);
-                d_fin = smin(d_fin, sd_capsule(p, mb, mb.lerp(mt, wave), 0.014f), 0.012f);
-            }
-            d_fin = smin(d_fin, sd_capsule(p, b0, b1, 0.015f), 0.012f);
-        }
-    }
-    d_all = smin(d_all, d_fin, 0.020f);
+    // Narrow waist + lower torso
+    d_body = smin(d_body, sd_ellipsoid(p, {0.0f, 1.52f, 0.03f}, {0.28f, 0.18f, 0.21f}), 0.065f);
+    d_body = smin(d_body, sd_ellipsoid(p, {0.0f, 1.20f, 0.02f}, {0.36f, 0.20f, 0.23f}), 0.055f);
+    // Back lats & spine ridge
+    d_body = smin(d_body, sd_ellipsoid(mp, {0.24f, 1.80f, -0.14f}, {0.20f, 0.19f, 0.12f}), 0.050f);
+    d_body = smin(d_body, sd_round_cone(p, {0.0f, 2.02f, -0.20f}, {0.0f, 1.25f, -0.20f}, 0.035f, 0.028f), 0.030f);
 
+    float d_all = smin(d_hood, d_body, 0.060f);
     SculptSample res{d_all, SKIN};
 
-    // 2. MID FORMS: Big eyes in fleshy lids, wide lipped mouth + teeth, gill grooves
-    const float d_sock = sd_ellipsoid(mp, {0.165f, 2.31f, 0.34f}, {0.082f, 0.068f, 0.065f});
-    res = op_subtract(res, d_sock, DARKSKIN, 0.014f);
-    const float d_ulid = sd_capsule(mp, {0.095f, 2.355f, 0.355f}, {0.230f, 2.345f, 0.315f}, 0.022f);
-    const float d_llid = sd_capsule(mp, {0.105f, 2.260f, 0.355f}, {0.225f, 2.265f, 0.315f}, 0.020f);
-    res = op_smooth_union(res, {std::min(d_ulid, d_llid), SKIN}, 0.012f);
-    res = op_union(res, {sd_sphere(mp, {0.165f, 2.31f, 0.342f}, 0.056f), GLASS});
+    // 3. FACE: Dark (DARKSKIN) face inside hood, heavy frowning brow, narrow horizontal LAMP eye slits,
+    //    broad flat nose ridge, wide closed fish mouth with thick downturned lips (no open grin, no teeth)
+    if (sd_sphere(p, {0.0f, 2.22f, 0.22f}, 0.32f) < res.dist + 0.06f) {
+        const float d_face_plate = sd_ellipsoid(p, {0.0f, 2.22f, 0.19f}, {0.21f, 0.145f, 0.14f});
+        res = op_smooth_union(res, {d_face_plate, DARKSKIN}, 0.030f);
 
-    const float d_ulip = sd_capsule(p, {-0.21f, 2.155f, 0.375f}, {0.21f, 2.155f, 0.375f}, 0.024f);
-    const float d_llip = sd_capsule(p, {-0.19f, 2.100f, 0.365f}, {0.19f, 2.100f, 0.365f}, 0.024f);
-    res = op_smooth_union(res, {std::min(d_ulip, d_llip), SKIN}, 0.014f);
-    res = op_subtract(res, sd_ellipsoid(p, {0.0f, 2.128f, 0.385f}, {0.21f, 0.036f, 0.055f}), DARKSKIN, 0.009f);
-    for (int t = -3; t <= 3; ++t) {
-        const float tx = t * 0.050f;
-        res = op_smooth_union(res, {sd_round_cone(p, {tx, 2.158f, 0.375f}, {tx, 2.118f, 0.382f}, 0.014f, 0.011f), CLAW}, 0.008f);
+        // Heavy frowning brow ridge
+        const float d_brow = sd_round_cone(mp, {0.02f, 2.265f, 0.31f}, {0.145f, 2.300f, 0.262f}, 0.034f, 0.028f);
+        res = op_smooth_union(res, {d_brow, DARKSKIN}, 0.025f);
+
+        // Broad flat nose ridge
+        const float d_nose = sd_ellipsoid(p, {0.0f, 2.225f, 0.305f}, {0.048f, 0.055f, 0.045f});
+        res = op_smooth_union(res, {d_nose, DARKSKIN}, 0.022f);
+
+        // Narrow horizontal LAMP eye slits (0.075 wide -> half-width 0.0375, 0.018 high -> half-height 0.009)
+        const float d_eye_slit = sd_ellipsoid(mp, {0.105f, 2.245f, 0.295f}, {0.0375f, 0.009f, 0.020f});
+        res = op_union(res, {d_eye_slit, LAMP});
+
+        // Wide closed fish mouth with two thick downturned lips (0.17 wide -> half-width 0.085, corners turned DOWN)
+        const float lip_curve = -0.026f * clampf((mp.x / 0.085f), 0.0f, 1.0f);
+        const float d_ulip = sd_ellipsoid(p, {0.0f, 2.152f + lip_curve, 0.298f}, {0.100f, 0.018f, 0.024f});
+        const float d_llip = sd_ellipsoid(p, {0.0f, 2.126f + lip_curve, 0.295f}, {0.095f, 0.018f, 0.024f});
+        res = op_smooth_union(res, {std::min(d_ulip, d_llip), DARKSKIN}, 0.014f);
     }
 
-    // Dark grooves tucked under the 3 gill flaps
-    for (int g = 0; g < 3; ++g) {
-        const float gy = 2.21f - g * 0.105f;
-        const float gx = 0.35f + g * 0.025f;
-        const float gz = 0.04f - g * 0.035f;
-        res = op_subtract(res, sd_capsule(mp, {gx, gy, gz + 0.04f}, {gx + 0.07f, gy - 0.03f, gz - 0.06f}, 0.015f), DARKSKIN, 0.009f);
-    }
-
-    // Curved belly plates following the belly contour and overlapping by 0.012m
-    for (int b = 0; b < 5; ++b) {
-        const float by = 1.72f - b * 0.112f;
-        const float hw = 0.30f - std::abs(b - 1.5f) * 0.025f;
-        // Curved lower edge dipping down at centre
-        const float curve_y = p.y - (by - 0.28f * p.x * p.x);
-        const float area = sd_rect2(p.x, curve_y, hw, 0.050f, 0.032f);
-        // Step thicker toward the lower edge so each plate clearly overlaps the one below by ~0.012
-        const float overlap_h = 0.014f + 0.012f * clampf((0.05f - curve_y) / 0.10f, 0.0f, 1.0f);
-        res = op_smooth_union(res, {sd_laid_on(d_all, std::max(area, 0.04f - p.z), overlap_h, 0.009f), SKIN}, 0.010f);
+    // 4. TURTLE-LIKE BELLY PLATES: 8 overlapping horizontal plates in HARD from y=1.45 down to groin,
+    //    narrower at waist, widening into a shield below
+    if (sd_box(p, {0.0f, 1.24f, 0.18f}, {0.34f, 0.28f, 0.16f}, 0.0f) < res.dist + 0.05f) {
+        for (int i = 0; i < 8; ++i) {
+            const float t = static_cast<float>(i) / 7.0f; // 0 at y=1.45, 1 at groin y=1.03
+            const float py = mixf(1.45f, 1.03f, t);
+            // Waist pinch around t=0.25, wider shield toward lower belly
+            const float half_w = (t < 0.35f) ? mixf(0.22f, 0.17f, t / 0.35f)
+                                             : mixf(0.17f, 0.26f, (t - 0.35f) / 0.65f);
+            const float arch_y = p.y - (py - 0.18f * p.x * p.x);
+            const float plate_h = 0.032f; // ~0.06 total height per plate
+            const float step_out = 0.010f + 0.008f * clampf((plate_h - arch_y) / (2.0f * plate_h), 0.0f, 1.0f);
+            const float area = std::max(std::abs(arch_y) - plate_h, 0.08f - p.z);
+            float d_pl = smax(d_all - step_out, area, 0.010f);
+            d_pl = smax(d_pl, mp.x - half_w, 0.012f);
+            res = op_smooth_union(res, {d_pl, HARD}, 0.012f);
+        }
     }
 
     return res;
@@ -242,7 +230,7 @@ const UnitShape &shape_gillman() {
         {0.55f, 1.80f, 0.02f}, {0.76f, 1.38f, 0.00f}, {0.68f, 0.95f, 0.14f},
         {0.24f, 1.20f, 0.02f}, {0.16f, 1.48f, 0.38f},
         {
-            make_box({-0.64f,  0.98f, -0.32f}, { 0.64f, 2.64f, 0.46f}),
+            make_box({-0.66f,  0.98f, -0.32f}, { 0.66f, 2.64f, 0.46f}),
             make_box({-0.92f,  1.24f, -0.18f}, {-0.38f, 1.98f, 0.20f}),
             make_box({ 0.38f,  1.24f, -0.18f}, { 0.92f, 1.98f, 0.20f}),
             make_box({-0.92f,  0.84f, -0.16f}, {-0.52f, 1.52f, 0.28f}),
@@ -250,10 +238,17 @@ const UnitShape &shape_gillman() {
             make_box({-0.78f, -0.04f, -0.18f}, {-0.04f, 1.40f, 0.40f}),
             make_box({ 0.04f, -0.04f, -0.18f}, { 0.78f, 1.40f, 0.40f})
         },
-        {0.18f, 0.24f, 0.12f}, {0.20f, 0.30f, 0.14f}, {0.06f, 0.10f, 0.14f}, {0.35f, 0.40f, 0.42f},
-        {0.01f, 0.01f, 0.02f}, {0.90f, 0.45f, 0.05f},
-        {0.42f, 0.62f, 0.22f}, {0.12f, 0.28f, 0.10f}, {0.04f, 0.12f, 0.24f}, {0.82f, 0.80f, 0.62f},
-        0.45f
+        /* cloth */       {0.18f, 0.24f, 0.12f},
+        /* hard */        {0.36f, 0.20f, 0.13f},
+        /* rubber */      {0.06f, 0.10f, 0.14f},
+        /* metal */       {0.35f, 0.40f, 0.42f},
+        /* glass */       {0.01f, 0.01f, 0.02f},
+        /* lamp */        {0.75f, 0.70f, 0.25f},
+        /* skin */        {0.27f, 0.44f, 0.16f},
+        /* skin_dark */   {0.07f, 0.19f, 0.09f},
+        /* darkskin */    {0.05f, 0.11f, 0.09f},
+        /* claw */        {0.82f, 0.80f, 0.62f},
+        /* skin_scales */  0.45f
     };
     return s;
 }

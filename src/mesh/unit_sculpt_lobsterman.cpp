@@ -40,8 +40,7 @@ static float sd_crustacean_segment(
 static SculptSample sculpt_lobsterman_torso(const Vector3 &p) {
     const Vector3 mp(std::abs(p.x), p.y, p.z);
 
-    // 1. BACK CARAPACE: 6 overlapping segments with smooth rolled rims (0.012 high, 0.05 wide, smin 0.02),
-    //    0.03-wide groove behind each rim, and surface-projected thorns
+    // 1. BACK CARAPACE: 6 overlapping segments with smooth rolled rims, 0.03 groove, and surface-projected thorns
     const Vector3 shell_c(0.0f, 1.98f, -0.14f);
     const Vector3 shell_r(0.48f, 0.62f, 0.40f);
     const float d_shell_base = sd_ellipsoid(p, shell_c, shell_r);
@@ -52,19 +51,16 @@ static SculptSample sculpt_lobsterman_torso(const Vector3 &p) {
             const float py = 2.48f - i * 0.19f;
             const float curve_y = p.y - (py - 0.22f * p.x * p.x);
 
-            // Smooth bulge rim: 0.012 height, 0.05 width (half-width 0.025), joined with smin 0.02
             const float rim_y = curve_y + 0.075f;
             const float rim_area = std::max(std::abs(rim_y) - 0.025f, p.z - 0.04f);
             const float d_rim = smax(d_shell_base - 0.012f, rim_area, 0.015f);
             d_shell = smin(d_shell, d_rim, 0.020f);
 
-            // Smooth 0.03-wide groove tucked just below the rim
             const float groove_y = curve_y + 0.105f;
             const float groove_area = std::max(std::abs(groove_y) - 0.015f, p.z - 0.04f);
             const float d_groove = smax(d_shell_base + 0.010f, groove_area, 0.010f);
             d_shell = smax(d_shell, -d_groove, 0.010f);
 
-            // Short thick thorns projected directly onto the shell surface along the ellipsoid normal
             for (int s = 0; s < 3; ++s) {
                 const float sx = 0.10f + s * 0.13f;
                 const float sy = py - 0.075f - 0.22f * sx * sx;
@@ -96,27 +92,22 @@ static SculptSample sculpt_lobsterman_torso(const Vector3 &p) {
     res = op_union(res, {d_body, DARKSKIN});
 
     if (sd_box(p, {0.0f, 1.54f, 0.14f}, {0.42f, 0.56f, 0.26f}, 0.0f) < res.dist + 0.05f) {
-        // Curved y coordinate: lower edge curves downward in the middle (y shifted by +0.05 * (x/0.3)^2)
         const float x_norm = p.x / 0.30f;
         const float curved_y = p.y + 0.05f * x_norm * x_norm;
 
         for (int i = 0; i < 7; ++i) {
             const float cy = mixf(1.95f, 1.12f, static_cast<float>(i) / 6.0f);
-            // Band of 0.14 in y (half-height 0.07), leaving ~0.02 narrow blue gap lines
             const float band_top = cy + 0.062f;
             const float band_bot = cy - 0.062f;
             const float d_band = std::max(curved_y - band_top, band_bot - curved_y);
 
-            // Roof-tile ramp: 0 at top of band, +0.012 further out at lower rim
             const float ramp = clampf((band_top - curved_y) / 0.124f, 0.0f, 1.0f);
             const float out_off = 0.012f + 0.012f * ramp;
 
-            // Shell section around d_body, clipped to front half and y band
             float d_plate = std::abs(d_body - out_off) - 0.016f;
             d_plate = smax(d_plate, d_band, 0.008f);
             d_plate = smax(d_plate, -0.03f - p.z, 0.012f);
 
-            // Rolled lower rim (0.018 thick -> half-width 0.009) along the bottom edge of the plate
             const float d_rim_band = std::abs(curved_y - band_bot) - 0.009f;
             float d_rim = std::abs(d_body - (out_off + 0.004f)) - 0.009f;
             d_rim = smax(d_rim, d_rim_band, 0.006f);
@@ -127,44 +118,61 @@ static SculptSample sculpt_lobsterman_torso(const Vector3 &p) {
         }
     }
 
-    // Orange shell cap covering the shoulder of the lower arm at (0.50, 1.60, 0.04)
+    // Orange shell cap covering shoulder of lower arm
     float d_low_cap = smax(sd_ellipsoid(mp, {0.49f, 1.64f, 0.04f}, {0.135f, 0.105f, 0.135f}), 1.56f - p.y, 0.016f);
     res = op_union(res, {d_low_cap, HARD});
 
-    // 3. FACE: Ridged cheeks, stalk eyes, 3 pairs of mouth legs, curved antennae (bounded)
-    if (sd_sphere(p, {0.0f, 2.45f, 0.20f}, 0.48f) < res.dist + 0.05f) {
-        float d_face = sd_ellipsoid(p, {0.0f, 2.38f, 0.22f}, {0.175f, 0.155f, 0.18f});
-        d_face = smin(d_face, sd_capsule(mp, {0.12f, 2.38f, 0.32f}, {0.20f, 2.32f, 0.20f}, 0.034f), 0.018f);
-        d_face = smin(d_face, sd_capsule(mp, {0.11f, 2.32f, 0.33f}, {0.18f, 2.26f, 0.22f}, 0.028f), 0.016f);
-        res = op_smooth_union(res, {d_face, SKIN}, 0.03f);
+    // 3. ARMOURED HEAD SHIELD (~(0, 2.06, 0.34), 0.36 wide x 0.26 high) between claw shoulders,
+    //    centre ridge + edge knobs, 2 large dark green domed eyes (SKIN) & 0.018 orange rims,
+    //    6 closing mandibles below, and 2 curved antennae rooted above eyes
+    if (sd_sphere(p, {0.0f, 2.12f, 0.36f}, 0.52f) < res.dist + 0.06f) {
+        const Vector3 shield_c(0.0f, 2.08f, 0.30f);
+        float d_shield = sd_ellipsoid(p, shield_c, {0.22f, 0.17f, 0.18f});
+        // Ridge down middle + edge knobs
+        d_shield = smin(d_shield, sd_round_cone(p, {0.0f, 2.18f, 0.45f}, {0.0f, 1.94f, 0.45f}, 0.026f, 0.018f), 0.015f);
+        for (int k = 0; k < 4; ++k) {
+            const float ang = -1.1f + k * 0.73f;
+            const Vector3 kp(0.17f * std::sin(ang), 2.06f + 0.12f * std::cos(ang), 0.43f);
+            d_shield = smin(d_shield, sd_ellipsoid(mp, kp, {0.024f, 0.024f, 0.022f}), 0.012f);
+        }
+        res = op_smooth_union(res, {d_shield, HARD}, 0.030f);
 
-        res = op_smooth_union(res, {sd_round_cone(mp, {0.08f, 2.44f, 0.33f}, {0.125f, 2.49f, 0.40f}, 0.022f, 0.018f), DARKSKIN}, 0.010f);
-        res = op_union(res, {sd_sphere(mp, {0.130f, 2.50f, 0.415f}, 0.034f), GLASS});
+        // Two large oval green eyes (SKIN) at (0.088, 2.12, 0.47), radii (0.070, 0.095, 0.055),
+        // with a raised orange rim
+        const Vector3 eye_c(0.088f, 2.12f, 0.47f);
+        const float d_eye = sd_ellipsoid(mp, eye_c, {0.070f, 0.095f, 0.055f});
+        const float d_eye_rim = sd_ellipsoid(mp, eye_c - Vector3(0.0f, 0.0f, 0.022f), {0.088f, 0.113f, 0.036f});
+        res = op_smooth_union(res, {d_eye_rim, HARD}, 0.020f);
+        res = op_union(res, {d_eye, SKIN});
 
+        // Hard brow plate over each eye, low in the middle: cuts the top of the eyes into a glare
+        const float d_brow = sd_round_cone(mp, {0.020f, 2.150f, 0.515f}, {0.185f, 2.245f, 0.430f}, 0.032f, 0.026f);
+        res = op_smooth_union(res, {d_brow, HARD}, 0.014f);
+
+        // Small mouth of 6 short mandibles (3 per side) closing toward middle, dark inside
+        res = op_subtract(res, sd_ellipsoid(p, {0.0f, 1.98f, 0.45f}, {0.045f, 0.035f, 0.045f}), DARKSKIN, 0.010f);
         for (int m = 0; m < 3; ++m) {
-            const float mx = 0.045f + m * 0.038f;
-            const float my = 2.30f - m * 0.022f;
-            const Vector3 m0(mx, my, 0.35f);
-            const Vector3 m1(mx + 0.02f, my - 0.05f, 0.42f);
-            const Vector3 m2(mx - 0.025f, my - 0.10f, 0.40f);
-            float dm = smin(sd_round_cone(mp, m0, m1, 0.020f, 0.015f), sd_round_cone(mp, m1, m2, 0.015f, 0.011f), 0.009f);
-            res = op_smooth_union(res, {dm, (m == 1) ? SKIN : DARKSKIN}, 0.009f);
+            const float my = 2.01f - m * 0.024f;
+            const Vector3 outer_m(0.075f, my, 0.465f);
+            const Vector3 inner_m(0.016f, my - 0.008f, 0.485f);
+            res = op_smooth_union(res, {sd_round_cone(mp, outer_m, inner_m, 0.018f, 0.009f), HARD}, 0.009f);
         }
 
+        // Two long curved antennae rooted above the eyes
         static constexpr float ANT[6][4] = {
-            {0.07f, 2.48f,  0.34f, 0.018f},
-            {0.11f, 2.60f,  0.31f, 0.016f},
-            {0.17f, 2.70f,  0.22f, 0.014f},
-            {0.23f, 2.75f,  0.08f, 0.012f},
-            {0.28f, 2.74f, -0.07f, 0.011f},
-            {0.32f, 2.69f, -0.20f, 0.011f}
+            {0.088f, 2.21f,  0.46f, 0.018f},
+            {0.125f, 2.42f,  0.40f, 0.016f},
+            {0.180f, 2.58f,  0.26f, 0.014f},
+            {0.235f, 2.68f,  0.10f, 0.012f},
+            {0.285f, 2.70f, -0.07f, 0.011f},
+            {0.325f, 2.66f, -0.20f, 0.011f}
         };
         float d_ant = 10.0f;
         for (int i = 0; i < 5; ++i) {
             d_ant = smin(d_ant, sd_round_cone(mp, {ANT[i][0], ANT[i][1], ANT[i][2]},
                                                   {ANT[i+1][0], ANT[i+1][1], ANT[i+1][2]}, ANT[i][3], ANT[i+1][3]), 0.009f);
         }
-        res = op_union(res, {d_ant, DARKSKIN});
+        res = op_union(res, {d_ant, HARD});
     }
 
     // 4. TWO BIG RAISED CLAWS (bounded)
@@ -316,7 +324,7 @@ const UnitShape &shape_lobsterman() {
         },
         {0.75f, 0.25f, 0.04f}, {0.85f, 0.28f, 0.03f}, {0.04f, 0.10f, 0.24f}, {0.42f, 0.38f, 0.34f},
         {0.01f, 0.01f, 0.02f}, {0.95f, 0.50f, 0.05f},
-        {0.24f, 0.56f, 0.22f}, {0.12f, 0.32f, 0.12f}, {0.03f, 0.09f, 0.24f}, {0.80f, 0.76f, 0.60f}
+        {0.05f, 0.24f, 0.09f}, {0.02f, 0.10f, 0.05f}, {0.03f, 0.09f, 0.24f}, {0.80f, 0.76f, 0.60f}
     };
     return s;
 }
