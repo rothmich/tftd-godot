@@ -40,27 +40,47 @@ static float sd_crustacean_segment(
 static SculptSample sculpt_lobsterman_torso(const Vector3 &p) {
     const Vector3 mp(std::abs(p.x), p.y, p.z);
 
-    // 1. BACK CARAPACE: 6 overlapping segments with rolled lower rims, short thick thorns (0.04m), central keel
-    const float d_shell_base = sd_ellipsoid(p, {0.0f, 1.98f, -0.14f}, {0.48f, 0.62f, 0.40f});
+    // 1. BACK CARAPACE: 6 overlapping segments with smooth rolled rims (0.012 high, 0.05 wide, smin 0.02),
+    //    0.03-wide groove behind each rim, and surface-projected thorns
+    const Vector3 shell_c(0.0f, 1.98f, -0.14f);
+    const Vector3 shell_r(0.48f, 0.62f, 0.40f);
+    const float d_shell_base = sd_ellipsoid(p, shell_c, shell_r);
     float d_shell = smax(d_shell_base, p.z - 0.06f, 0.03f);
 
-    if (sd_box(p, {0.0f, 1.98f, -0.26f}, {0.54f, 0.68f, 0.36f}, 0.0f) < d_shell + 0.05f) {
+    if (sd_box(p, {0.0f, 1.98f, -0.26f}, {0.56f, 0.68f, 0.38f}, 0.0f) < d_shell + 0.05f) {
         for (int i = 0; i < 6; ++i) {
             const float py = 2.48f - i * 0.19f;
             const float curve_y = p.y - (py - 0.22f * p.x * p.x);
-            const float plate_area = std::max(std::abs(curve_y) - 0.085f, p.z - 0.04f);
-            const float step_h = 0.018f + 0.014f * clampf((0.085f - curve_y) / 0.17f, 0.0f, 1.0f);
-            d_shell = smin(d_shell, sd_laid_on(d_shell_base, plate_area, step_h, 0.009f), 0.010f);
 
-            const float rim_area = std::max(std::abs(curve_y + 0.075f) - 0.018f, p.z - 0.04f);
-            d_shell = smin(d_shell, sd_laid_on(d_shell_base, rim_area, 0.034f, 0.009f), 0.009f);
+            // Smooth bulge rim: 0.012 height, 0.05 width (half-width 0.025), joined with smin 0.02
+            const float rim_y = curve_y + 0.075f;
+            const float rim_area = std::max(std::abs(rim_y) - 0.025f, p.z - 0.04f);
+            const float d_rim = smax(d_shell_base - 0.012f, rim_area, 0.015f);
+            d_shell = smin(d_shell, d_rim, 0.020f);
 
-            // Short thick thorns (0.04m long) along the lower rim instead of long sausages
+            // Smooth 0.03-wide groove tucked just below the rim
+            const float groove_y = curve_y + 0.105f;
+            const float groove_area = std::max(std::abs(groove_y) - 0.015f, p.z - 0.04f);
+            const float d_groove = smax(d_shell_base + 0.010f, groove_area, 0.010f);
+            d_shell = smax(d_shell, -d_groove, 0.010f);
+
+            // Short thick thorns projected directly onto the shell surface along the ellipsoid normal
             for (int s = 0; s < 3; ++s) {
                 const float sx = 0.10f + s * 0.13f;
-                const float sy = py - 0.082f - 0.22f * sx * sx;
+                const float sy = py - 0.075f - 0.22f * sx * sx;
                 const float sz = -0.49f + 0.22f * sx * sx + std::abs(py - 1.98f) * 0.20f;
-                d_shell = smin(d_shell, sd_round_cone(mp, {sx, sy, sz + 0.015f}, {sx, sy - 0.015f, sz - 0.025f}, 0.022f, 0.011f), 0.009f);
+                const Vector3 c(sx, sy, sz);
+                const Vector3 q = c - shell_c;
+                Vector3 n(
+                    q.x / (shell_r.x * shell_r.x),
+                    q.y / (shell_r.y * shell_r.y),
+                    q.z / (shell_r.z * shell_r.z)
+                );
+                const float nlen = n.length();
+                if (nlen > 1e-5f) n /= nlen;
+                const Vector3 root = c - n * sd_ellipsoid(c, shell_c, shell_r);
+                const float d_thorn = sd_round_cone(mp, root - n * 0.020f, root + n * 0.045f, 0.022f, 0.008f);
+                d_shell = smin(d_shell, d_thorn, 0.010f);
             }
         }
         d_shell = smin(d_shell, sd_capsule(p, {0.0f, 2.52f, -0.32f}, {0.0f, 1.44f, -0.48f}, 0.056f), 0.025f);
@@ -71,41 +91,39 @@ static SculptSample sculpt_lobsterman_torso(const Vector3 &p) {
     }
     SculptSample res{d_shell, HARD};
 
-    // 2. CHEST & BELLY: 4 overlapping curved chest plates (widths 0.30, 0.32, 0.30, 0.26, each 0.10 high,
-    //    rolled lower rim, small centre notch) + narrower belly plates going into hips
-    const float d_front_core = sd_ellipsoid(p, {0.0f, 1.66f, 0.06f}, {0.28f, 0.46f, 0.16f});
-    res = op_union(res, {d_front_core, DARKSKIN});
+    // 2. FRONT BODY & 7 OVERLAPPING ROOF-TILE CHEST/BELLY PLATES (y=1.95 down to y=1.12)
+    const float d_body = sd_ellipsoid(p, {0.0f, 1.60f, 0.06f}, {0.32f, 0.56f, 0.19f});
+    res = op_union(res, {d_body, DARKSKIN});
 
-    if (sd_box(p, {0.0f, 1.66f, 0.14f}, {0.40f, 0.56f, 0.22f}, 0.0f) < res.dist + 0.05f) {
-        // 4 chest plates from neck (y=2.12) down to belly (y=1.79)
-        static constexpr float CHEST_W[4] = {0.30f, 0.32f, 0.30f, 0.26f};
-        for (int c = 0; c < 4; ++c) {
-            const float cy = 2.12f - c * 0.105f;
-            const float rx = CHEST_W[c];
-            const float rz = 0.165f - c * 0.006f;
-            const float arch = cy - 0.14f * p.x * p.x;
-            float d_pl = sd_ellipsoid(p, {0.0f, arch, 0.10f}, {rx, 0.056f, rz});
-            // Rolled lower rim
-            d_pl = smin(d_pl, sd_ellipsoid(p, {0.0f, arch - 0.036f, 0.11f}, {rx * 0.98f, 0.022f, rz * 1.04f}), 0.010f);
-            // Small centre notch on the lower edge
-            d_pl = smax(d_pl, -sd_sphere(p, {0.0f, cy - 0.052f, 0.10f + rz}, 0.032f), 0.008f);
-            res = op_union(res, {d_pl, HARD});
-        }
+    if (sd_box(p, {0.0f, 1.54f, 0.14f}, {0.42f, 0.56f, 0.26f}, 0.0f) < res.dist + 0.05f) {
+        // Curved y coordinate: lower edge curves downward in the middle (y shifted by +0.05 * (x/0.3)^2)
+        const float x_norm = p.x / 0.30f;
+        const float curved_y = p.y + 0.05f * x_norm * x_norm;
 
-        // 5 narrower belly plates going smoothly into the hips
-        for (int b = 0; b < 5; ++b) {
-            const float by = 1.68f - b * 0.105f;
-            const float rx = 0.25f - b * 0.018f;
-            const float rz = 0.155f - b * 0.008f;
-            const float arch = by - 0.16f * p.x * p.x;
-            float d_seg = sd_ellipsoid(p, {0.0f, arch, 0.07f}, {rx, 0.052f, rz});
-            d_seg = smin(d_seg, sd_ellipsoid(p, {0.0f, arch - 0.032f, 0.08f}, {rx * 0.98f, 0.020f, rz * 1.03f}), 0.010f);
-            d_seg = smax(d_seg, -sd_sphere(p, {0.0f, by - 0.048f, 0.07f + rz}, 0.026f), 0.008f);
-            // Small pointed side pleura plate
-            const Vector3 pa(rx * 0.88f, by - 0.01f, 0.04f);
-            const Vector3 pb(rx + 0.050f, by - 0.050f, -0.02f);
-            d_seg = smin(d_seg, sd_round_cone(mp, pa, pb, 0.032f, 0.013f), 0.012f);
-            res = op_union(res, {d_seg, HARD});
+        for (int i = 0; i < 7; ++i) {
+            const float cy = mixf(1.95f, 1.12f, static_cast<float>(i) / 6.0f);
+            // Band of 0.14 in y (half-height 0.07), leaving ~0.02 narrow blue gap lines
+            const float band_top = cy + 0.062f;
+            const float band_bot = cy - 0.062f;
+            const float d_band = std::max(curved_y - band_top, band_bot - curved_y);
+
+            // Roof-tile ramp: 0 at top of band, +0.012 further out at lower rim
+            const float ramp = clampf((band_top - curved_y) / 0.124f, 0.0f, 1.0f);
+            const float out_off = 0.012f + 0.012f * ramp;
+
+            // Shell section around d_body, clipped to front half and y band
+            float d_plate = std::abs(d_body - out_off) - 0.016f;
+            d_plate = smax(d_plate, d_band, 0.008f);
+            d_plate = smax(d_plate, -0.03f - p.z, 0.012f);
+
+            // Rolled lower rim (0.018 thick -> half-width 0.009) along the bottom edge of the plate
+            const float d_rim_band = std::abs(curved_y - band_bot) - 0.009f;
+            float d_rim = std::abs(d_body - (out_off + 0.004f)) - 0.009f;
+            d_rim = smax(d_rim, d_rim_band, 0.006f);
+            d_rim = smax(d_rim, -0.03f - p.z, 0.010f);
+
+            d_plate = smin(d_plate, d_rim, 0.008f);
+            res = op_union(res, {d_plate, HARD});
         }
     }
 

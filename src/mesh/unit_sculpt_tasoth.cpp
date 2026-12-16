@@ -2,6 +2,7 @@
 #include "mesh/sculpt_ops.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 using godot::AABB;
@@ -24,8 +25,7 @@ static inline float smoothstepf(float e0, float e1, float x) {
 }
 
 // Single continuous 2D plate in (z, y) from forehead over crown, back, and tail,
-// with outer height h(t) = envelope * (0.72 + 0.28 * |cos(pi * 13 * t)|),
-// half-thickness 0.013 in X, and spine ridges (0.020 thick, +0.028 tip) at cosine peaks.
+// 0.013 thick to each side, with a ridge and a point at each of the 13 spines.
 static float sd_tasoth_sail_fin(const Vector3 &p) {
     static constexpr int NPTS = 14;
     static constexpr float PTS[NPTS][2] = {
@@ -46,17 +46,13 @@ static float sd_tasoth_sail_fin(const Vector3 &p) {
     };
 
     // Precomputed cumulative arc lengths for exact normalized parameter t in [0, 1]
-    static float cum_len[NPTS];
-    static bool init = false;
-    if (!init) {
-        cum_len[0] = 0.0f;
+    static const std::array<float, NPTS> cum_len = [] {
+        std::array<float, NPTS> len{};
         for (int i = 1; i < NPTS; ++i) {
-            const float dz = PTS[i][0] - PTS[i - 1][0];
-            const float dy = PTS[i][1] - PTS[i - 1][1];
-            cum_len[i] = cum_len[i - 1] + std::sqrt(dz * dz + dy * dy);
+            len[i] = len[i - 1] + std::hypot(PTS[i][0] - PTS[i - 1][0], PTS[i][1] - PTS[i - 1][1]);
         }
-        init = true;
-    }
+        return len;
+    }();
     const float total_len = cum_len[NPTS - 1];
 
     float best_d2 = 1e9f;
@@ -84,18 +80,18 @@ static float sd_tasoth_sail_fin(const Vector3 &p) {
     // Signed distance on the outer side (negative inside the body)
     const float d = (best_side >= 0.0f) ? dist_line : -dist_line;
 
-    // Smooth envelope: rises from 0 at t=0 to 0.24 at t=0.18, then falls smoothly to 0.07 at t=1
-    float env = 0.0f;
-    if (best_t < 0.18f) {
-        const float u = best_t / 0.18f;
-        env = 0.24f * (u * u * (3.0f - 2.0f * u));
+    // High crest over the skull (t = 0.10), falling toward the tail, with a point at every spine.
+    float env;
+    if (best_t < 0.10f) {
+        const float u = best_t / 0.10f;
+        env = 0.34f * (u * u * (3.0f - 2.0f * u));
     } else {
-        const float u = (best_t - 0.18f) / 0.82f;
-        env = mixf(0.24f, 0.07f, u * u * (3.0f - 2.0f * u));
+        const float u = (best_t - 0.10f) / 0.90f;
+        env = mixf(0.34f, 0.14f, std::sqrt(u));
     }
-
     const float c = std::abs(std::cos(13.0f * 3.14159265f * best_t));
-    const float h = 0.05f + env * (0.75f + 0.25f * c);
+    const float point = 1.0f - std::abs(std::sin(13.0f * 3.14159265f * best_t));
+    const float h = 0.05f + env * (0.60f + 0.40f * point);
 
     // Smooth spine thickness bump: 0.013 membrane + 0.009 at the 13 spine peaks
     const float spine = c * c * c * c;
