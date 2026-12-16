@@ -18,6 +18,14 @@ It reads the original game files from your own installation. No game assets are 
 3. Open `project/project.godot` in Godot 4.6, open `scenes/main.tscn`, and set **Tftd Root** on `TftdMapNode`
    to the folder that contains `GEODATA/`, `MAPS/` and `TERRAIN/`.
 
+## Units and weapons
+
+Nine unit types are sculpted in code (`src/mesh/unit_sculpt*.cpp`) and listed in `src/game/unit_types.h`.
+**Alien Race** and **Xcom Armour** on `TftdMapNode` choose who fights:
+`AQUA`, `GILLMAN`, `LOBSTER`, `TASOTHS`, `CALCIN`, `DEEPONE` and `TDXCOM_0`, `TDXCOM_1`, `TDXCOM_2`.
+All weapons still share one strength and accuracy. The Calcinite should only fight hand to hand, but close combat is not implemented yet, so it shoots.
+The other weapons and items get their models from your own game files at load time.
+
 ## Controls
 
 | Control | Action |
@@ -42,7 +50,8 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 | `visibility_and_combat.gd -- <screenshot-prefix>` | Fog, line of sight, shooting, destruction |
 | `picking_and_chunks.gd` | Tile picking against real ray hits, stale chunks after destruction |
 | `mesh_performance.gd -- <screenshot-prefix>` | Vertex count, rebuild time, reference pictures |
-| `unit_models.gd -- <screenshot-prefix>` | The carved unit models from the original viewing angle |
+| `unit_models.gd -- <screenshot-prefix>` | The aquanaut and aquatoid models from the original viewing angle |
+| `unit_gallery.gd -- <screenshot-prefix> [type ...]` | All unit types side by side, front and back |
 
 ## Credits
 
