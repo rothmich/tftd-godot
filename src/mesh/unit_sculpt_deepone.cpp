@@ -62,83 +62,128 @@ static float sd_smooth_tentacle(
 static SculptSample sculpt_deepone_torso(const Vector3 &p) {
     const Vector3 mp(std::abs(p.x), p.y, p.z);
 
-    // 1. BIG ANATOMY: Gaunt, muscular, hunched drowned body
-    float d = sd_ellipsoid(p, {0.0f, 1.66f, 0.04f}, {0.42f, 0.28f, 0.24f});
-    d = smin(d, sd_round_cone(mp, {0.14f, 1.84f, -0.04f}, {0.53f, 1.66f, 0.02f}, 0.155f, 0.140f), 0.055f);
-    d = smin(d, sd_ellipsoid(mp, {0.20f, 1.66f, 0.19f}, {0.18f, 0.115f, 0.11f}), 0.04f);
-    d = smin(d, sd_ellipsoid(p, {0.0f, 1.36f, 0.02f}, {0.25f, 0.22f, 0.18f}), 0.055f);
-    d = smin(d, sd_ellipsoid(p, {0.0f, 1.12f, 0.02f}, {0.33f, 0.18f, 0.22f}), 0.05f);
+    // 1. BIG ANATOMY: No neck; head sunk low between huge hunched shoulders pushed forward,
+    //    shoulders rising up to eye height, strong muscles, visible ribs, gaunt waist & hips
+    float d = sd_ellipsoid(p, {0.0f, 1.66f, 0.06f}, {0.43f, 0.29f, 0.25f});
+    // Huge hunched shoulders rising up to eye height (~2.02) and pushed forward
+    float d_sh = sd_round_cone(mp, {0.14f, 2.02f, 0.04f}, {0.55f, 1.72f, 0.08f}, 0.185f, 0.155f);
+    d_sh = smin(d_sh, sd_ellipsoid(mp, {0.42f, 1.92f, 0.10f}, {0.21f, 0.18f, 0.21f}), 0.06f);
+    d = smin(d, d_sh, 0.065f);
 
-    // Collar bones, neck tendons, shoulder blades
-    d = smin(d, sd_capsule(mp, {0.04f, 1.82f, 0.18f}, {0.38f, 1.76f, 0.08f}, 0.028f), 0.018f);
-    d = smin(d, sd_capsule(mp, {0.11f, 1.94f, 0.12f}, {0.05f, 1.78f, 0.20f}, 0.032f), 0.020f);
-    d = smin(d, sd_ellipsoid(mp, {0.20f, 1.68f, -0.17f}, {0.13f, 0.16f, 0.065f}), 0.03f);
+    d = smin(d, sd_ellipsoid(mp, {0.20f, 1.66f, 0.21f}, {0.19f, 0.12f, 0.12f}), 0.045f); // Pecs
+    d = smin(d, sd_ellipsoid(p,  {0.0f, 1.36f, 0.03f}, {0.25f, 0.22f, 0.18f}), 0.055f); // Gaunt waist
+    d = smin(d, sd_ellipsoid(p,  {0.0f, 1.12f, 0.02f}, {0.33f, 0.18f, 0.22f}), 0.050f); // Hips
 
-    // Ribs (bounded)
-    if (sd_box(mp, {0.18f, 1.46f, 0.11f}, {0.18f, 0.16f, 0.14f}, 0.0f) < d + 0.05f) {
+    // Collar bones, shoulder blades, spine ridges, and ribs
+    d = smin(d, sd_capsule(mp, {0.04f, 1.84f, 0.20f}, {0.38f, 1.80f, 0.12f}, 0.028f), 0.018f);
+    d = smin(d, sd_ellipsoid(mp, {0.20f, 1.70f, -0.16f}, {0.135f, 0.165f, 0.068f}), 0.032f);
+    if (sd_box(mp, {0.18f, 1.46f, 0.12f}, {0.18f, 0.16f, 0.14f}, 0.0f) < d + 0.05f) {
         for (int r = 0; r < 4; ++r) {
             const float ry = 1.56f - r * 0.065f;
             const float rw = 0.30f - r * 0.018f;
-            d = smin(d, sd_capsule(mp, {0.06f, ry, 0.20f}, {rw, ry - 0.022f, 0.03f}, 0.024f), 0.018f);
+            d = smin(d, sd_capsule(mp, {0.06f, ry, 0.22f}, {rw, ry - 0.022f, 0.04f}, 0.024f), 0.018f);
         }
     }
-
-    // Lower, longer spine ridges joined smoothly with smin 0.04 (bounded)
-    if (sd_capsule(p, {0.0f, 1.82f, -0.20f}, {0.0f, 1.20f, -0.18f}, 0.08f) < d + 0.05f) {
+    if (sd_capsule(p, {0.0f, 1.84f, -0.18f}, {0.0f, 1.20f, -0.18f}, 0.08f) < d + 0.05f) {
         for (int s = 0; s < 6; ++s) {
-            const float sy = 1.78f - s * 0.11f;
-            const float sz = -0.20f + std::abs(s - 2) * 0.010f;
-            d = smin(d, sd_ellipsoid(p, {0.0f, sy, sz}, {0.028f, 0.062f, 0.026f}), 0.04f);
+            const float sy = 1.80f - s * 0.11f;
+            d = smin(d, sd_ellipsoid(p, {0.0f, sy, -0.19f}, {0.028f, 0.062f, 0.026f}), 0.040f);
         }
     }
 
-    // Bulging hunched head with flat wrinkled cheek folds
-    float d_head = sd_ellipsoid(p, {0.0f, 2.02f, 0.16f}, {0.24f, 0.21f, 0.25f});
-    d_head = smin(d_head, sd_capsule(mp, {0.03f, 2.09f, 0.37f}, {0.18f, 2.07f, 0.31f}, 0.040f), 0.022f);
-    if (p.z > 0.24f && p.y > 1.82f && p.y < 2.04f) {
-        d_head -= 0.007f * std::sin(mp.x * 36.0f + p.y * 28.0f);
+    // Skull dome centred at (0, 1.98, 0.14), no beard of tentacles
+    float d_head = sd_ellipsoid(p, {0.0f, 1.98f, 0.14f}, {0.23f, 0.20f, 0.24f});
+    // Bony brow ridge above eye visor band
+    d_head = smin(d_head, sd_capsule(mp, {0.02f, 2.065f, 0.36f}, {0.18f, 2.055f, 0.30f}, 0.036f), 0.022f);
+    d = smin(d, d_head, 0.060f);
+
+    // 9-10 ragged skin strands hanging from shoulders & upper back (0.12..0.20 long, >= 0.024 thick)
+    if (sd_box(mp, {0.36f, 1.72f, -0.04f}, {0.34f, 0.26f, 0.24f}, 0.0f) < d + 0.06f) {
+        static constexpr float FLAPS[7][4] = {
+            // x, y_top, z, len
+            {0.46f, 1.82f,  0.14f, 0.16f},
+            {0.56f, 1.78f,  0.06f, 0.19f},
+            {0.62f, 1.72f, -0.04f, 0.15f},
+            {0.54f, 1.68f, -0.14f, 0.18f},
+            {0.48f, 1.62f,  0.12f, 0.15f},
+            {0.58f, 1.58f,  0.02f, 0.18f},
+            {0.38f, 1.62f, -0.18f, 0.16f}
+        };
+        for (int i = 0; i < 7; ++i) {
+            const Vector3 top_f(FLAPS[i][0], FLAPS[i][1], FLAPS[i][2]);
+            const Vector3 bot_f(FLAPS[i][0] + 0.025f, FLAPS[i][1] - FLAPS[i][3], FLAPS[i][2] - 0.02f);
+            d = smin(d, sd_round_cone(mp, top_f, bot_f, 0.026f, 0.013f), 0.016f);
+        }
     }
-    d = smin(d, d_head, 0.055f);
 
     SculptSample res{d, SKIN};
 
-    // Sunken glowing eyes in wrinkled sockets (bounded)
-    if (sd_sphere(mp, {0.10f, 2.04f, 0.37f}, 0.12f) < res.dist + 0.05f) {
-        res = op_subtract(res, sd_ellipsoid(mp, {0.098f, 2.04f, 0.37f}, {0.058f, 0.042f, 0.052f}), DARKSKIN, 0.010f);
-        res = op_smooth_union(res, {sd_capsule(mp, {0.055f, 2.005f, 0.382f}, {0.145f, 2.012f, 0.355f}, 0.016f), SKIN}, 0.009f);
-        res = op_union(res, {sd_sphere(mp, {0.098f, 2.04f, 0.378f}, 0.035f), LAMP});
+    // Row of small yellow bony knobs (CLAW) down middle of forehead
+    if (sd_sphere(p, {0.0f, 2.09f, 0.32f}, 0.18f) < res.dist + 0.05f) {
+        for (int k = 0; k < 4; ++k) {
+            const float ky = 2.16f - k * 0.026f;
+            const float kz = 0.25f + k * 0.032f;
+            res = op_smooth_union(res, {sd_ellipsoid(p, {0.0f, ky, kz}, {0.018f, 0.016f, 0.020f}), CLAW}, 0.008f);
+        }
     }
 
-    // Big exposed brain: ~6-7 round winding folds per half (0.045 wide, 0.02 deep)
-    // d - 0.02 * sqrt(|sin(u)|), u = 70 * warped_coord, warp amp 0.035 at freq 14
-    if (sd_sphere(p, {0.0f, 2.13f, 0.02f}, 0.29f) < res.dist + 0.05f) {
-        float d_brain = sd_ellipsoid(p, {0.0f, 2.13f, 0.02f}, {0.23f, 0.175f, 0.21f});
+    // Dark horizontal visor-like eye band (0.07 high) across face with two glowing red LAMP eyes inside
+    if (sd_box(p, {0.0f, 2.01f, 0.34f}, {0.22f, 0.08f, 0.10f}, 0.0f) < res.dist + 0.05f) {
+        const float d_band = std::max({
+            std::abs(p.y - 2.01f) - 0.035f,
+            mp.x - 0.17f,
+            0.24f - p.z
+        });
+        res = op_subtract(res, d_band, DARKSKIN, 0.008f);
+        res = op_union(res, {sd_sphere(mp, {0.085f, 2.01f, 0.285f}, 0.036f), LAMP});
+    }
+
+    // Big pink brain on top & back of head framed by a bone (CLAW) rim
+    if (sd_sphere(p, {0.0f, 2.08f, 0.04f}, 0.30f) < res.dist + 0.05f) {
+        float d_brain = sd_ellipsoid(p, {0.0f, 2.08f, 0.04f}, {0.22f, 0.17f, 0.21f});
         const float warped = mp.x + 0.035f * std::sin(p.y * 14.0f + p.z * 14.0f)
                                   + 0.035f * std::cos(p.z * 14.0f - mp.x * 14.0f);
         const float u = 70.0f * warped;
         const float fissure = std::exp(-(mp.x * mp.x) / 0.0007f) * 0.020f;
         d_brain = d_brain - 0.020f * std::sqrt(std::abs(std::sin(u))) + fissure;
 
-        const float rim_ring = std::abs(sd_ellipsoid(p, {0.0f, 2.04f, 0.12f}, {0.235f, 0.15f, 0.22f})) - 0.018f;
-        const float d_rim = smax(rim_ring, std::abs(d_brain) - 0.026f, 0.010f);
-        res = op_smooth_union(res, {d_rim, SKIN}, 0.014f);
-        res = op_smooth_union(res, {d_brain, HARD}, 0.014f);
+        // Bone-coloured rim framing the brain opening
+        const float rim_ring = std::abs(sd_ellipsoid(p, {0.0f, 2.02f, 0.10f}, {0.225f, 0.16f, 0.22f})) - 0.015f;
+        const float d_rim = smax(smax(rim_ring, std::abs(d_brain) - 0.024f, 0.009f), 2.085f - p.y, 0.009f);
+        res = op_smooth_union(res, {d_rim, CLAW}, 0.010f);
+        res = op_smooth_union(res, {d_brain, HARD}, 0.012f);
     }
 
-    // 9 smooth 12-segment tentacles (bounded)
-    if (sd_capsule(p, {0.0f, 1.94f, 0.36f}, {0.0f, 1.32f, 0.36f}, 0.32f) < res.dist + 0.05f) {
-        float d_tents = sd_smooth_tentacle(p, {0.0f, 1.92f, 0.39f}, 0.50f, 0.025f, 0.045f, 0.3f);
-        static constexpr float TENT_PARAMS[4][5] = {
-            {0.048f, 0.38f, 0.56f,  0.045f, 0.9f},
-            {0.098f, 0.36f, 0.48f, -0.040f, 1.8f},
-            {0.148f, 0.32f, 0.44f,  0.048f, 2.6f},
-            {0.192f, 0.26f, 0.38f, -0.038f, 3.4f}
-        };
-        for (int i = 0; i < 4; ++i) {
-            const Vector3 r(TENT_PARAMS[i][0], 1.91f - i * 0.012f, TENT_PARAMS[i][1]);
-            d_tents = smin(d_tents, sd_smooth_tentacle(mp, r, TENT_PARAMS[i][2], TENT_PARAMS[i][3], 0.042f, TENT_PARAMS[i][4]), 0.010f);
-        }
-        res = op_smooth_union(res, {d_tents, HARD}, 0.014f);
+    // Single thick pink breathing trunk below eye band: ribbed collar at face, curves forward & down
+    // to (0.05, 1.45, 0.42), ringed like a hose (spacing 0.045, depth 0.010), r=0.085->0.062,
+    // ending in a wider open funnel mouth (r=0.09, dark inside)
+    if (sd_capsule(p, {0.0f, 1.92f, 0.35f}, {0.05f, 1.45f, 0.42f}, 0.22f) < res.dist + 0.06f) {
+        const Vector3 tr0(0.00f, 1.92f, 0.34f);
+        const Vector3 tr1(0.02f, 1.76f, 0.44f);
+        const Vector3 tr2(0.04f, 1.58f, 0.46f);
+        const Vector3 tr3(0.05f, 1.45f, 0.42f);
+
+        float d_tr = sd_round_cone(p, tr0, tr1, 0.085f, 0.076f);
+        d_tr = smin(d_tr, sd_round_cone(p, tr1, tr2, 0.076f, 0.068f), 0.025f);
+        d_tr = smin(d_tr, sd_round_cone(p, tr2, tr3, 0.068f, 0.062f), 0.025f);
+
+        // Ribbed collar at face attachment
+        d_tr = smin(d_tr, sd_ellipsoid(p, tr0 + Vector3(0.0f, 0.01f, 0.01f), {0.105f, 0.042f, 0.095f}), 0.018f);
+
+        // Hose rings (spacing ~0.045, depth 0.010) along trunk length
+        const float prog = clampf((1.92f - p.y) / 0.47f, 0.0f, 1.0f);
+        const float ring_wave = std::cos((prog * 0.47f / 0.045f) * 6.2831853f);
+        d_tr += 0.010f * std::max(0.0f, ring_wave);
+
+        // The end turns forward and flares into an open funnel, dark inside
+        const Vector3 axis = Vector3(0.25f, -0.62f, 0.74f).normalized();
+        float d_funnel = sd_round_cone(p, tr3, tr3 + axis * 0.12f, 0.060f, 0.112f);
+        d_funnel = smax(d_funnel, (p - tr3).dot(axis) - 0.100f, 0.012f);
+        d_tr = smin(d_tr, d_funnel, 0.020f);
+        res = op_smooth_union(res, {d_tr, HARD}, 0.014f);
+
+        const float d_bore = sd_round_cone(p, tr3 + axis * 0.02f, tr3 + axis * 0.13f, 0.034f, 0.092f);
+        res = op_subtract(res, d_bore, DARKSKIN, 0.008f);
     }
 
     return res;
@@ -260,7 +305,7 @@ const UnitShape &shape_deepone() {
         {0.55f, 1.65f, 0.02f}, {0.76f, 1.23f, 0.00f}, {0.68f, 0.80f, 0.14f},
         {0.24f, 1.10f, 0.02f}, {0.16f, 1.35f, 0.38f},
         {
-            make_box({-0.64f,  0.86f, -0.32f}, { 0.64f, 2.36f, 0.54f}),
+            make_box({-0.68f,  0.86f, -0.32f}, { 0.68f, 2.36f, 0.56f}),
             make_box({-0.92f,  1.08f, -0.18f}, {-0.38f, 1.84f, 0.20f}),
             make_box({ 0.38f,  1.08f, -0.18f}, { 0.92f, 1.84f, 0.20f}),
             make_box({-0.92f,  0.68f, -0.16f}, {-0.52f, 1.38f, 0.28f}),
@@ -268,9 +313,17 @@ const UnitShape &shape_deepone() {
             make_box({-0.78f, -0.04f, -0.18f}, {-0.04f, 1.30f, 0.40f}),
             make_box({ 0.04f, -0.04f, -0.18f}, { 0.78f, 1.30f, 0.40f})
         },
-        {0.34f, 0.40f, 0.38f}, {0.76f, 0.30f, 0.42f}, {0.12f, 0.24f, 0.26f}, {0.38f, 0.42f, 0.44f},
-        {0.02f, 0.04f, 0.05f}, {0.98f, 0.42f, 0.04f},
-        {0.42f, 0.50f, 0.47f}, {0.14f, 0.27f, 0.28f}, {0.08f, 0.22f, 0.24f}, {0.78f, 0.76f, 0.64f}
+        /* cloth */      {0.34f, 0.40f, 0.38f},
+        /* hard */       {0.76f, 0.30f, 0.42f},
+        /* rubber */     {0.12f, 0.24f, 0.26f},
+        /* metal */      {0.38f, 0.42f, 0.44f},
+        /* glass */      {0.02f, 0.04f, 0.05f},
+        /* lamp */       {0.95f, 0.10f, 0.08f},
+        /* skin */       {0.42f, 0.50f, 0.47f},
+        /* skin_dark */  {0.14f, 0.27f, 0.28f},
+        /* darkskin */   {0.08f, 0.22f, 0.24f},
+        /* claw */       {0.78f, 0.76f, 0.64f},
+        /* skin_scales */ 0.0f
     };
     return s;
 }

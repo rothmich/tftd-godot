@@ -29,20 +29,20 @@ static inline float smoothstepf(float e0, float e1, float x) {
 static float sd_tasoth_sail_fin(const Vector3 &p) {
     static constexpr int NPTS = 14;
     static constexpr float PTS[NPTS][2] = {
-        { 0.10f, 2.28f}, // 0: forehead
-        { 0.01f, 2.31f}, // 1: front crown
-        {-0.08f, 2.29f}, // 2: crown
-        {-0.16f, 2.22f}, // 3: rear skull
-        {-0.18f, 2.10f}, // 4: occiput
-        {-0.16f, 1.94f}, // 5: nape
-        {-0.17f, 1.74f}, // 6: upper back
-        {-0.17f, 1.50f}, // 7: mid back
-        {-0.16f, 1.26f}, // 8: lower back
-        {-0.18f, 1.04f}, // 9: tail root
-        {-0.36f, 0.80f}, // 10: upper tail
-        {-0.56f, 0.52f}, // 11: mid tail
-        {-0.78f, 0.22f}, // 12: lower tail
-        {-0.99f, 0.06f}  // 13: tail tip
+        { 0.02f, 2.225f}, // skull top
+        {-0.06f, 2.200f},
+        {-0.11f, 2.130f},
+        {-0.16f, 2.030f}, // neck
+        {-0.22f, 1.930f},
+        {-0.25f, 1.820f}, // nape
+        {-0.24f, 1.680f},
+        {-0.20f, 1.500f}, // back
+        {-0.17f, 1.320f},
+        {-0.25f, 1.150f}, // tail root
+        {-0.40f, 0.920f},
+        {-0.54f, 0.695f},
+        {-0.81f, 0.245f},
+        {-1.00f, 0.070f}  // tail tip
     };
 
     // Precomputed cumulative arc lengths for exact normalized parameter t in [0, 1]
@@ -80,18 +80,20 @@ static float sd_tasoth_sail_fin(const Vector3 &p) {
     // Signed distance on the outer side (negative inside the body)
     const float d = (best_side >= 0.0f) ? dist_line : -dist_line;
 
-    // High crest over the skull (t = 0.10), falling toward the tail, with a point at every spine.
+    // Crest: rises behind the brow, highest over the neck (t = 0.20), then falls along the back.
     float env;
-    if (best_t < 0.10f) {
-        const float u = best_t / 0.10f;
-        env = 0.34f * (u * u * (3.0f - 2.0f * u));
+    if (best_t < 0.20f) {
+        const float u = best_t / 0.20f;
+        env = 0.32f * (u * u * (3.0f - 2.0f * u));
     } else {
-        const float u = (best_t - 0.10f) / 0.90f;
-        env = mixf(0.34f, 0.14f, std::sqrt(u));
+        const float u = (best_t - 0.20f) / 0.80f;
+        env = mixf(0.32f, 0.10f, std::sqrt(u));
     }
     const float c = std::abs(std::cos(13.0f * 3.14159265f * best_t));
-    const float point = 1.0f - std::abs(std::sin(13.0f * 3.14159265f * best_t));
-    const float h = 0.05f + env * (0.60f + 0.40f * point);
+    // Swept-back spikes: the edge climbs toward the tail, then drops over the last fifth.
+    const float saw = 13.0f * best_t - std::floor(13.0f * best_t);
+    const float point = saw < 0.8f ? saw / 0.8f : (1.0f - saw) / 0.2f;
+    const float h = 0.05f + env * (0.55f + 0.45f * point);
 
     // Smooth spine thickness bump: 0.013 membrane + 0.009 at the 13 spine peaks
     const float spine = c * c * c * c;
@@ -105,7 +107,7 @@ static float sd_tasoth_sail_fin(const Vector3 &p) {
 static SculptSample sculpt_tasoth_torso(const Vector3 &p) {
     const Vector3 mp(std::abs(p.x), p.y, p.z);
 
-    // 1. BIG ANATOMY: Lean sinewy reptile torso, shoulder cap covering arm root, ribs, hip bones
+    // 1. BIG ANATOMY: Lean sinewy theropod torso, shoulder cap covering arm root, ribs, hip bones
     float d = sd_ellipsoid(p, {0.0f, 1.72f, 0.02f}, {0.39f, 0.29f, 0.23f});
     d = smin(d, sd_round_cone(mp, {0.14f, 1.88f, -0.02f}, {0.48f, 1.76f, 0.02f}, 0.145f, 0.125f), 0.055f);
     d = smin(d, sd_ellipsoid(mp, {0.17f, 1.76f, 0.16f}, {0.175f, 0.115f, 0.105f}), 0.04f);
@@ -122,33 +124,60 @@ static SculptSample sculpt_tasoth_torso(const Vector3 &p) {
         }
     }
 
-    // Neck with strong tendons & throat skin folds
-    float d_neck = sd_round_cone(p, {0.0f, 1.92f, -0.02f}, {0.0f, 2.18f, 0.08f}, 0.175f, 0.155f);
-    d_neck = smin(d_neck, sd_capsule(mp, {0.12f, 2.16f, 0.06f}, {0.06f, 1.90f, 0.16f}, 0.038f), 0.025f);
-    d_neck = smin(d_neck, sd_capsule(mp, {0.09f, 2.18f, -0.08f}, {0.20f, 1.90f, -0.13f}, 0.058f), 0.035f);
-    if (sd_sphere(p, {0.0f, 1.92f, 0.17f}, 0.16f) < d_neck + 0.05f) {
-        for (int f = 0; f < 3; ++f) {
-            const float fy = 1.96f - f * 0.045f;
-            d_neck = smin(d_neck, sd_ellipsoid(p, {0.0f, fy, 0.18f - f * 0.015f}, {0.105f, 0.022f, 0.065f}), 0.016f);
+    // Thick theropod neck: round cone (0, 1.84, -0.08) r=0.22 -> (0, 2.12, 0.02) r=0.175, smin 0.07,
+    // 3 long muscle strands per side (r=0.045 -> 0.03, smin 0.03) + slack throat skin folds
+    float d_neck = sd_round_cone(p, {0.0f, 1.84f, -0.08f}, {0.0f, 2.12f, 0.02f}, 0.22f, 0.175f);
+    for (int m = 0; m < 3; ++m) {
+        const float f = static_cast<float>(m) / 2.0f;
+        const Vector3 top_pt(mixf(0.10f, 0.16f, f), mixf(2.06f, 2.02f, f), mixf(0.08f, -0.04f, f));
+        const Vector3 bot_pt(mixf(0.16f, 0.34f, f), mixf(1.78f, 1.80f, f), mixf(0.12f, -0.08f, f));
+        d_neck = smin(d_neck, sd_round_cone(mp, top_pt, bot_pt, 0.045f, 0.030f), 0.030f);
+    }
+    if (sd_sphere(p, {0.0f, 1.92f, 0.14f}, 0.18f) < d_neck + 0.05f) {
+        for (int s = 0; s < 3; ++s) {
+            const float sy = 2.00f - s * 0.045f;
+            const float sz = 0.14f - s * 0.025f;
+            d_neck = smin(d_neck, sd_ellipsoid(p, {0.0f, sy, sz}, {0.135f, 0.024f, 0.075f}), 0.024f);
         }
     }
-    d = smin(d, d_neck, 0.045f);
+    // Small throat frill fold behind jaw corner
+    d_neck = smin(d_neck, sd_ellipsoid(mp, {0.165f, 1.93f, 0.02f}, {0.045f, 0.038f, 0.075f}), 0.020f);
+    d = smin(d, d_neck, 0.070f);
 
-    // Crocodile head
-    if (sd_sphere(p, {0.0f, 2.12f, 0.36f}, 0.50f) < d + 0.08f) {
-        float d_head = sd_ellipsoid(p, {0.0f, 2.22f, 0.08f}, {0.20f, 0.175f, 0.24f});
-        d_head = smin(d_head, sd_ellipsoid(mp, {0.185f, 2.10f, 0.18f}, {0.085f, 0.070f, 0.11f}), 0.03f);
-        Vector3 p_uj(p.x, (p.y - 2.07f) * 1.55f + 2.07f, p.z);
-        float d_upper = sd_round_cone(p_uj, {0.0f, 2.08f, 0.18f}, {0.0f, 2.05f, 0.74f}, 0.165f, 0.085f) / 1.55f;
-        d_upper = smax(d_upper, 2.008f - p.y, 0.012f);
-        d_upper = smin(d_upper, sd_capsule(mp, {0.145f, 2.025f, 0.22f}, {0.072f, 2.018f, 0.72f}, 0.022f), 0.012f);
-        Vector3 p_lj(p.x, (p.y - 1.95f) * 1.65f + 1.95f, p.z);
-        float d_lower = sd_round_cone(p_lj, {0.0f, 1.96f, 0.16f}, {0.0f, 1.94f, 0.71f}, 0.145f, 0.070f) / 1.65f;
-        d_lower = smax(d_lower, p.y - 1.988f, 0.010f);
-        d_head = smin(d_head, std::min(d_upper, d_lower), 0.032f);
-        d_head = smin(d_head, sd_capsule(mp, {0.055f, 2.25f, 0.25f}, {0.195f, 2.22f, 0.16f}, 0.038f), 0.018f);
-        d_head = smin(d_head, sd_sphere(mp, {0.042f, 2.085f, 0.705f}, 0.026f), 0.012f);
-        d = smin(d, d_head, 0.04f);
+    // Theropod head: skull (0, 2.15, 0.08) radii (0.165, 0.135, 0.21), deep blunt muzzle (squeezed x by 0.82)
+    // from (0, 2.125, 0.20) r=0.135 to (0, 2.095, 0.47) r=0.092, strong lower jaw (squeezed x by 0.85)
+    if (sd_sphere(p, {0.0f, 2.11f, 0.24f}, 0.48f) < d + 0.08f) {
+        float d_skull = sd_ellipsoid(p, {0.0f, 2.15f, 0.08f}, {0.165f, 0.135f, 0.21f});
+
+        // Muzzle with x squeezed by 0.82 and gentle pre-orbital hollow
+        const Vector3 p_muz((p.x) / 0.82f, p.y, p.z);
+        float d_muz = sd_round_cone(p_muz, {0.0f, 2.125f, 0.20f}, {0.0f, 2.095f, 0.47f}, 0.135f, 0.092f) * 0.82f;
+        const float hollow = 0.012f * std::exp(-std::pow((p.z - 0.30f) / 0.055f, 2.0f));
+        d_muz += hollow;
+
+        // Strong lower jaw from (0, 2.00, 0.08) r=0.115 to (0, 1.965, 0.44) r=0.066, squeezed x by 0.85
+        const Vector3 p_jaw((p.x) / 0.85f, p.y, p.z);
+        float d_jaw = sd_round_cone(p_jaw, {0.0f, 2.00f, 0.08f}, {0.0f, 1.965f, 0.44f}, 0.115f, 0.066f) * 0.85f;
+
+        // Hard angular jaw corner at (0.135, 2.00, 0.06) + big cheek muscle above it
+        const float d_jcorner = sd_box(mp, {0.135f, 2.00f, 0.06f}, {0.042f, 0.036f, 0.048f}, 0.010f);
+        const float d_cheek = sd_ellipsoid(mp, {0.155f, 2.075f, 0.11f}, {0.058f, 0.062f, 0.085f});
+
+        // Soft bony brow arch over each socket, modelled INTO skull with smin 0.03, front 0.03 lower than back
+        const float dy_brow = (0.235f - p.z) * 0.15f; // +0.015 at front (z=0.135), -0.015 at back (z=0.335) -> 0.03 drop front-to-back
+        const float d_brow = sd_ellipsoid(mp, {0.108f, 2.218f + dy_brow, 0.215f}, {0.048f, 0.026f, 0.078f});
+
+        // Two low bumps on the nose
+        const float d_nbump = sd_ellipsoid(mp, {0.042f, 2.165f, 0.43f}, {0.028f, 0.018f, 0.036f});
+
+        float d_head = smin(d_skull, d_muz, 0.045f);
+        d_head = smin(d_head, d_jaw, 0.035f);
+        d_head = smin(d_head, d_jcorner, 0.015f);
+        d_head = smin(d_head, d_cheek, 0.035f);
+        d_head = smin(d_head, d_brow, 0.045f);
+        d_head = smin(d_head, d_nbump, 0.022f);
+
+        d = smin(d, d_head, 0.070f);
     }
 
     // Thick tail at root (r=0.165) curving to (0, 0.06, -1.00) with rings
@@ -175,12 +204,11 @@ static SculptSample sculpt_tasoth_torso(const Vector3 &p) {
         }
     }
 
-    // Belly scale bands in SKIN material: curved downward in the middle, smoothstepped to 0 over 0.08 at sides
+    // Belly scale bands in SKIN material
     if (sd_box(p, {0.0f, 1.44f, 0.18f}, {0.34f, 0.34f, 0.14f}, 0.0f) < d + 0.05f) {
         for (int b = 0; b < 9; ++b) {
             const float by = 1.72f - b * 0.068f;
             const float hw = 0.26f - std::abs(b - 3.5f) * 0.016f;
-            // Curve lower edge downward in the middle
             const float dip = 0.028f * (1.0f - clampf((mp.x * mp.x) / (hw * hw), 0.0f, 1.0f));
             const float band_y = p.y - (by - dip);
             const float side_fade = 1.0f - smoothstepf(hw - 0.08f, hw, mp.x);
@@ -194,27 +222,46 @@ static SculptSample sculpt_tasoth_torso(const Vector3 &p) {
 
     SculptSample res{d, SKIN};
 
-    // Eyes, mouth groove, nostrils, teeth (bounded to head)
-    if (sd_sphere(p, {0.0f, 2.08f, 0.42f}, 0.42f) < res.dist + 0.06f) {
-        res = op_subtract(res, sd_ellipsoid(mp, {0.155f, 2.185f, 0.235f}, {0.062f, 0.042f, 0.058f}), DARKSKIN, 0.010f);
-        const float d_ulid = sd_capsule(mp, {0.115f, 2.212f, 0.265f}, {0.185f, 2.208f, 0.205f}, 0.018f);
-        const float d_llid = sd_capsule(mp, {0.118f, 2.158f, 0.260f}, {0.182f, 2.160f, 0.205f}, 0.016f);
-        res = op_smooth_union(res, {std::min(d_ulid, d_llid), SKIN}, 0.010f);
-        res = op_union(res, {sd_ellipsoid(mp, {0.155f, 2.185f, 0.240f}, {0.036f, 0.022f, 0.038f}), GLASS});
+    // Deep side-set sockets, recessed LAMP eyeballs with GLASS slit pupil, mouth wedge, nostrils & needle teeth
+    if (sd_sphere(p, {0.0f, 2.11f, 0.28f}, 0.46f) < res.dist + 0.06f) {
+        // Oval socket in DARKSKIN at (0.150, 2.175, 0.235) radii (0.045, 0.040, 0.060), smax 0.015
+        const float d_sock = sd_ellipsoid(mp, {0.150f, 2.175f, 0.235f}, {0.045f, 0.040f, 0.060f});
+        res = op_subtract(res, d_sock, DARKSKIN, 0.015f);
 
-        res = op_subtract(res, sd_capsule(mp, {0.145f, 1.998f, 0.22f}, {0.065f, 1.995f, 0.72f}, 0.014f), DARKSKIN, 0.008f);
-        res = op_subtract(res, sd_sphere(mp, {0.042f, 2.095f, 0.720f}, 0.014f), DARKSKIN, 0.006f);
+        // Eyeball r=0.027 in LAMP at (0.118, 2.175, 0.240) recessed inside socket + 0.010-wide vertical GLASS slit
+        const Vector3 eye_c(0.118f, 2.175f, 0.240f);
+        res = op_union(res, {sd_sphere(mp, eye_c, 0.027f), LAMP});
+        res = op_union(res, {sd_ellipsoid(mp, eye_c + Vector3(0.021f, 0.0f, 0.006f), {0.010f, 0.022f, 0.008f}), GLASS});
 
-        static constexpr float TOOTH_LEN[6] = {0.042f, 0.030f, 0.046f, 0.032f, 0.044f, 0.034f};
-        for (int t = 0; t < 6; ++t) {
-            const float tz = 0.26f + t * 0.082f;
-            const float tx = 0.130f - t * 0.011f;
-            res = op_smooth_union(res, {sd_round_cone(mp, {tx, 2.018f, tz}, {tx, 2.018f - TOOTH_LEN[t], tz}, 0.013f, 0.011f), CLAW}, 0.008f);
+        // Open mouth: a wedge cut right through the jaws, from the corner at z = 0.11 out past the nose
+        if (p.z > 0.06f) {
+            const float u = clampf((p.z - 0.11f) / 0.38f, 0.0f, 1.0f);
+            const float d_cavity = smax(std::abs(p.y - 2.018f) - mixf(0.008f, 0.042f, u), 0.11f - p.z, 0.012f);
+            res = op_subtract(res, d_cavity * 0.9f, DARKSKIN, 0.008f);
+        }
+
+        // Slanted nostril at (0.055, 2.130, 0.520)
+        res = op_subtract(res, sd_capsule(mp, {0.052f, 2.142f, 0.515f}, {0.062f, 2.118f, 0.528f}, 0.010f), DARKSKIN, 0.005f);
+
+        // Needle teeth along the lip, seven on the side and two around the nose, the lower ones in the gaps
+        static constexpr float LIP[9][2] = {{0.084f, 0.165f}, {0.079f, 0.212f}, {0.074f, 0.259f}, {0.068f, 0.306f},
+                                            {0.062f, 0.353f}, {0.055f, 0.400f}, {0.048f, 0.445f}, {0.036f, 0.484f},
+                                            {0.012f, 0.503f}};
+        const auto half_gap = [](float z) { return mixf(0.008f, 0.042f, clampf((z - 0.11f) / 0.38f, 0.0f, 1.0f)); };
+        for (int i = 0; i < 9; ++i) {
+            const float x = LIP[i][0], z = LIP[i][1], top = 2.018f + half_gap(z);
+            const float len = (i % 3 == 0) ? 0.050f : 0.036f;
+            res = op_union(res, {sd_round_cone(mp, {x, top + 0.018f, z}, {x, top - len, z - 0.008f}, 0.014f, 0.006f), CLAW});
+            if (i < 8) {
+                const float lx = 0.5f * (x + LIP[i + 1][0]) - 0.006f, lz = 0.5f * (z + LIP[i + 1][1]) - 0.008f;
+                const float low = 2.018f - half_gap(lz);
+                res = op_union(res, {sd_round_cone(mp, {lx, low - 0.018f, lz}, {lx, low + 0.034f, lz - 0.006f}, 0.013f, 0.006f), CLAW});
+            }
         }
     }
 
-    // Continuous 2D sail fin plate (bounded to central X slab)
-    if (sd_box(p, {0.0f, 1.38f, -0.42f}, {0.06f, 1.38f, 0.72f}, 0.0f) < res.dist + 0.05f) {
+    // Continuous sail fin plate (bounded to central X slab)
+    if (sd_box(p, {0.0f, 1.38f, -0.44f}, {0.06f, 1.38f, 0.72f}, 0.0f) < res.dist + 0.05f) {
         res = op_smooth_union(res, {sd_tasoth_sail_fin(p), HARD}, 0.016f);
     }
     return res;
@@ -335,10 +382,17 @@ const UnitShape &shape_tasoth() {
             make_box({-0.78f, -0.04f, -0.18f}, {-0.04f, 1.32f, 0.42f}),
             make_box({ 0.04f, -0.04f, -0.18f}, { 0.78f, 1.32f, 0.42f})
         },
-        {0.24f, 0.30f, 0.12f}, {0.92f, 0.34f, 0.04f}, {0.10f, 0.16f, 0.08f}, {0.38f, 0.40f, 0.36f},
-        {0.01f, 0.01f, 0.02f}, {0.95f, 0.45f, 0.05f},
-        {0.46f, 0.54f, 0.16f}, {0.14f, 0.28f, 0.08f}, {0.56f, 0.60f, 0.28f}, {0.84f, 0.82f, 0.64f},
-        0.85f
+        /* cloth */      {0.20f, 0.24f, 0.09f},
+        /* hard */       {0.58f, 0.20f, 0.17f},
+        /* rubber */     {0.08f, 0.11f, 0.06f},
+        /* metal */      {0.36f, 0.38f, 0.34f},
+        /* glass */      {0.02f, 0.03f, 0.05f},
+        /* lamp */      {0.60f, 0.20f, 0.02f},
+        /* skin */       {0.36f, 0.41f, 0.21f},
+        /* skin_dark */  {0.13f, 0.18f, 0.09f},
+        /* darkskin */   {0.045f, 0.06f, 0.045f},
+        /* claw */       {0.80f, 0.77f, 0.62f},
+        /* skin_scales */ 0.85f
     };
     return s;
 }
