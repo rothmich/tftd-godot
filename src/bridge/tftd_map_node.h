@@ -3,6 +3,7 @@
 #include "bridge/tftd_unit_node.h"
 #include "game/line_of_sight.h"
 #include "loaders/tftd_formats.h"
+#include "mesh/item_model_builder.h"
 
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
@@ -26,6 +27,7 @@ class TftdMapNode : public Node3D {
 private:
     std::string _tftd_root;
     tftd::Palette _palette{};
+    std::vector<tftd::BigPicture> _bigobs;
     tftd::MapData _map_data;
     std::vector<tftd::ResolvedMcd> _mcd_table;
     std::vector<Node3D *> _level_roots;
@@ -83,6 +85,11 @@ public:
     Vector3i pick_tile(const Vector3 &ray_origin, const Vector3 &ray_dir) const;
     Vector3 tile_to_world(const Vector3i &tile) const;
     Vector3 unit_world_pos(const Vector3i &tile) const;
+
+    // A mesh of the named item (see get_item_table), muzzle toward -z and grip at the origin.
+    Ref<ArrayMesh> get_item_mesh(const String &name);
+    Ref<ShaderMaterial> get_item_material(const String &name);
+    const tftd::ItemModel *item_model(const std::string &name);
     bool is_standable(const Vector3i &tile) const;
     bool select_unit_at(const Vector3i &tile);
     TftdUnitNode *get_selected_unit() const { return _selected_unit; }

@@ -127,6 +127,19 @@ struct MapData {
 };
 
 Palette load_lbm_palette(const std::string &lbm_path);
+
+// Inventory pictures of all items, muzzle up.
+struct BigPicture {
+    static constexpr int WIDTH = 32;
+    static constexpr int HEIGHT = 48;
+    std::array<RGBA8, WIDTH * HEIGHT> pixels{};
+};
+
+std::vector<BigPicture> load_bigobs(
+    const std::string &pck_path,
+    const std::string &tab_path,
+    const Palette &palette
+);
 std::vector<LoftSlice> load_loftemps(const std::string &loftemps_dat_path);
 std::vector<McdRecord> load_mcd(const std::string &mcd_path);
 std::vector<Sprite32x40> load_pck(

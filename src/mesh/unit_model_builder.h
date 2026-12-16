@@ -3,6 +3,7 @@
 #include "loaders/tftd_formats.h"
 
 #include <godot_cpp/classes/array_mesh.hpp>
+#include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 #include <string>
 #include <vector>
@@ -11,6 +12,7 @@ namespace tftd {
 
 struct UnitPartMesh {
     godot::Ref<godot::ArrayMesh> mesh;
+    godot::Ref<godot::ArrayMesh> far_mesh; // lighter copy for a distant camera; may be empty
     godot::Vector3 pivot; // World-space offset from unit feet (s*0.125, z*0.1, -f*0.125)
 };
 
@@ -20,6 +22,12 @@ struct UnitModel {
     UnitPartMesh right_arm;
     UnitPartMesh left_leg;
     UnitPartMesh right_leg;
+    // Only sculpted units have arms that bend; for the others these stay empty.
+    UnitPartMesh left_forearm;
+    UnitPartMesh right_forearm;
+    godot::Vector3 right_palm; // resting place of the right palm, the left one mirrors it
+    godot::Vector3 hold;       // where the right hand holds a two-handed weapon
+    godot::Ref<godot::ShaderMaterial> material; // shared by all units of this type
     float back_depth = 0.0f; // how far the body reaches behind its centre, for lying on the floor
     float height = 0.0f;
     bool valid = false;

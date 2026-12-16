@@ -227,7 +227,7 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
     const int damage = roll(0, WEAPON_POWER * 2);
 
     res["fired"] = true;
-    res["start_world"] = tftd::voxel_to_world(eye);
+    res["start_world"] = shooter->aim_at(tftd::voxel_to_world(hit.voxel));
     res["end_world"] = tftd::voxel_to_world(hit.voxel);
     res["hit_type"] = static_cast<int>(hit.type);
     res["hit_tile"] = hit.tile;

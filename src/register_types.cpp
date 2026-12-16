@@ -1,6 +1,7 @@
 #include "register_types.h"
 #include "bridge/tftd_map_node.h"
 #include "bridge/tftd_unit_node.h"
+#include "mesh/item_model_builder.h"
 #include "mesh/unit_model_builder.h"
 
 #include <gdextension_interface.h>
@@ -22,6 +23,7 @@ void uninitialize_tftd_module(ModuleInitializationLevel p_level) {
         return;
     }
     tftd::clear_unit_model_cache();
+    tftd::clear_item_model_cache();
 }
 
 extern "C" {

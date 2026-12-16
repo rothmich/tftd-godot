@@ -1,4 +1,5 @@
 #include "mesh/unit_model_builder.h"
+#include "mesh/unit_sculpt_mesher.h"
 
 #include <algorithm>
 #include <array>
@@ -7,12 +8,17 @@
 #include <queue>
 #include <unordered_map>
 
+#include <godot_cpp/classes/resource_loader.hpp>
+#include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/basis.hpp>
 #include <godot_cpp/variant/color.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_color_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
+#include <godot_cpp/variant/typed_array.hpp>
 
 using namespace godot;
 
@@ -41,8 +47,51 @@ inline int grid_index(int is, int iff, int iz) {
     return (iz * NF + iff) * NS + is;
 }
 
-inline bool rgba_equal(const RGBA8 &a, const RGBA8 &b) {
-    return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+enum MatClass : uint8_t {
+    MAT_SUIT = 0,   // A: Blue ramp (diving suit)
+    MAT_TRIM = 1,   // B: Teal-green ramp (aquanaut trim / aquatoid skin)
+    MAT_CLAW = 2,   // C: Pale ramp (claws, teeth, spine fin); on the aquanaut the helmet glass
+    MAT_ORANGE = 3  // D: Orange (glowing visor / eyes)
+};
+
+static inline float srgb_to_linear(float c) {
+    return (c <= 0.04045f) ? (c / 12.92f) : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
+static inline float linear_to_srgb(float c) {
+    c = std::clamp(c, 0.0f, 1.0f);
+    return (c <= 0.0031308f) ? (c * 12.92f) : (1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f);
+}
+
+static MatClass classify_material(const RGBA8 &c) {
+    const float r = c.r / 255.0f;
+    const float g = c.g / 255.0f;
+    const float b = c.b / 255.0f;
+    const float mx = std::max({r, g, b});
+    const float mn = std::min({r, g, b});
+    const float d = mx - mn;
+    const float sat = (mx > 1e-4f) ? (d / mx) : 0.0f;
+
+    float hue = 0.0f;
+    if (d > 1e-4f) {
+        if (mx == r)      hue = 60.0f * std::fmod(((g - b) / d), 6.0f);
+        else if (mx == g) hue = 60.0f * (((b - r) / d) + 2.0f);
+        else              hue = 60.0f * (((r - g) / d) + 4.0f);
+        if (hue < 0.0f) hue += 360.0f;
+    }
+
+    // D: Orange (visor / eyes) — e.g. (207,131,0), (247,91,0)
+    if (sat > 0.45f && mx > 0.35f && (hue <= 48.0f || hue >= 345.0f)) {
+        return MAT_ORANGE;
+    }
+    // C: Pale ramp (claws, teeth, spine fin) — e.g. (255,255,199), (171,195,179)
+    if (mx > 0.55f && sat < 0.30f) {
+        return MAT_CLAW;
+    }
+    // B: Teal-green ramp (trim / aquatoid skin): unlike the suit ramp it always has some red
+    if (c.r > 2) return MAT_TRIM;
+    // A: Blue ramp (diving suit) — e.g. (0,170,197), (1,116,156), (1,86,149)
+    return MAT_SUIT;
 }
 
 struct ViewData {
@@ -121,7 +170,8 @@ static CarvedPart carve_part(const std::vector<Sprite32x40> &sprites, const std:
     part.solid.assign(NS * NF * NZ, 0);
     part.colors.assign(NS * NF * NZ, {0, 0, 0, 0});
 
-    // 1. Sort the views into fully drawn ones (>= 70% of max pixel count) and partly hidden ones
+    // 1. Sort the views into fully drawn ones (>= 70% of max pixel count) and partly hidden ones.
+    // Straight from the front or the back (3 and 7) a limb hangs beside the body: nothing hides it.
     std::vector<ViewData> all_views;
     int max_px = 0;
     for (int d = 0; d < static_cast<int>(sprites.size()); ++d) {
@@ -133,15 +183,14 @@ static CarvedPart carve_part(const std::vector<Sprite32x40> &sprites, const std:
     std::vector<ViewData> views, hidden_views;
     const int min_px = static_cast<int>(std::ceil(max_px * 0.70));
     for (auto &vd : all_views) {
-        if (vd.opaque_count >= min_px) {
+        const bool beside = vd.dir == 3 || vd.dir == 7;
+        if (vd.opaque_count >= min_px || (cover && beside && vd.opaque_count > 0)) {
             views.push_back(std::move(vd));
         } else if (cover) {
-            // One pixel of slack, because these views cannot be aligned. Seen straight from the
-            // front or the back (3 and 7) a limb hangs beside the body, so nothing hides it.
+            // One pixel of slack, because these views cannot be aligned.
             const auto seen = vd.opaque;
-            const bool beside = vd.dir == 3 || vd.dir == 7;
             for (int i = 0; i < SPR_PIX; ++i) {
-                if (!seen[i] && (beside || (*cover)[vd.dir].pixels[i].a == 0)) continue;
+                if (!seen[i] && (*cover)[vd.dir].pixels[i].a == 0) continue;
                 const int x = i % SPR_W, y = i / SPR_W;
                 for (int ny = std::max(0, y - 1); ny <= std::min(SPR_H - 1, y + 1); ++ny)
                     for (int nx = std::max(0, x - 1); nx <= std::min(SPR_W - 1, x + 1); ++nx)
@@ -364,6 +413,10 @@ static CarvedPart carve_part(const std::vector<Sprite32x40> &sprites, const std:
         int best_k = -1;
         float best_dot = -2.0f;
         RGBA8 best_col{0, 0, 0, 0};
+        float best_plain_dot = -2.0f;
+        RGBA8 best_plain{0, 0, 0, 0};
+        bool front_sees = false, front_orange = false;
+        RGBA8 front_col{0, 0, 0, 0};
 
         for (int k = 0; k < nv; ++k) {
             const int iu = static_cast<int>(std::floor(c.u0[k] + views[k].du));
@@ -371,15 +424,34 @@ static CarvedPart carve_part(const std::vector<Sprite32x40> &sprites, const std:
             if (iu < 0 || iu >= SPR_W || iv < 0 || iv >= SPR_H) continue;
             const int p = iv * SPR_W + iu;
             if (c.depth[k] >= zbuf[k][p] - 0.75f) {
-                const float d = n.dot(views[k].cam_dir);
+                // Lean toward the straight front and back pictures: fewer seams across faces and chests.
+                const float d = n.dot(views[k].cam_dir) + ((views[k].dir == 3 || views[k].dir == 7) ? 0.12f : 0.0f);
                 if (d > best_dot) {
                     best_dot = d;
                     best_k = k;
                     best_col = views[k].sprite->pixels[p];
                 }
+                const RGBA8 &seen = views[k].sprite->pixels[p];
+                const bool orange = seen.a > 0 && classify_material(seen) == MAT_ORANGE;
+                if (views[k].dir == 3 && d > 0.3f) {
+                    front_sees = true;
+                    front_orange = orange;
+                    front_col = seen;
+                }
+                if (!orange && seen.a > 0 && d > best_plain_dot) {
+                    best_plain_dot = d;
+                    best_plain = seen;
+                }
             }
         }
 
+        // The views are only aligned to about a pixel, so an eye can land in two places. Where the
+        // front picture sees the spot, it alone decides what glows.
+        if (front_sees && front_orange) {
+            best_col = front_col;
+        } else if (front_sees && best_plain.a > 0 && best_col.a > 0 && classify_material(best_col) == MAT_ORANGE) {
+            best_col = best_plain;
+        }
         if (best_k >= 0 && best_col.a > 0) {
             part.colors[c.flat_idx] = best_col;
             bfs.push(c.flat_idx);
@@ -468,34 +540,284 @@ static CarvedPart mirror_part_s(const CarvedPart &src) {
     return dst;
 }
 
-// Converts carved (is, iff, iz) into Godot local space (X=s*0.125, Y=z*0.1, Z=-f*0.125),
-// greedy-merges equal-color faces, and shifts vertices relative to `pivot`.
-static UnitPartMesh mesh_carved_part(
+struct SmoothField {
+    std::vector<float> density; // NS * NF * NZ
+    std::vector<float> smooth;     // rounder copy, for surface directions
+    std::vector<float> wide;       // very blurred copy: how buried a place is
+    float iso = 0.5f;
+    std::vector<uint8_t> mat;      // MatClass per cell, NO_MATERIAL where there is no colour
+    std::vector<Vector3> linear;   // colour per cell in linear light
+    float class_luma[4] = {0.25f, 0.25f, 0.25f, 0.25f};
+};
+
+constexpr uint8_t NO_MATERIAL = 255;
+
+static std::vector<float> gaussian_blur(const std::vector<float> &src, float sigma) {
+    const int radius = static_cast<int>(std::ceil(sigma * 2.5f));
+    std::vector<float> k(radius + 1);
+    float sum = 0.0f;
+    for (int i = 0; i <= radius; ++i) {
+        k[i] = std::exp(-0.5f * i * i / (sigma * sigma));
+        sum += i ? 2.0f * k[i] : k[i];
+    }
+    for (float &w : k) w /= sum;
+
+    std::vector<float> in = src, out(src.size());
+    const int dims[3] = {NS, NF, NZ};
+    const int strides[3] = {1, NS, NS * NF};
+    for (int axis = 0; axis < 3; ++axis) {
+        for (int i = 0; i < static_cast<int>(in.size()); ++i) {
+            const int at = (i / strides[axis]) % dims[axis];
+            float acc = in[i] * k[0];
+            for (int d = 1; d <= radius; ++d) {
+                if (at - d >= 0) acc += in[i - d * strides[axis]] * k[d];
+                if (at + d < dims[axis]) acc += in[i + d * strides[axis]] * k[d];
+            }
+            out[i] = acc;
+        }
+        std::swap(in, out);
+    }
+    return in;
+}
+
+// A straight round bar between two points, in cells (s, f, z).
+struct Rod {
+    Vector3 from, to;
+    float radius;
+};
+
+static void add_rod(std::vector<float> &density, const Rod &r) {
+    const Vector3 axis = r.to - r.from;
+    const float len2 = std::max(axis.length_squared(), 1e-6f);
+    for (int i = 0; i < NS * NF * NZ; ++i) {
+        const Vector3 p(i % NS, (i / NS) % NF, i / (NS * NF));
+        const float t = std::clamp((p - r.from).dot(axis) / len2, 0.0f, 1.0f);
+        const float inside = r.radius - p.distance_to(r.from + axis * t);
+        if (inside > -2.0f) density[i] = std::max(density[i], std::clamp(0.5f + 0.3f * inside, 0.0f, 1.0f));
+    }
+}
+
+// The bar from inside the chest to the top of an arm: the arm pictures hold the shoulders, so the
+// carved torso has none.
+static Rod shoulder_rod(const CarvedPart &arm, const CarvedPart &body) {
+    int hi = -1;
+    for (int i = 0; i < NS * NF * NZ; ++i) if (arm.solid[i]) hi = i / (NS * NF);
+    Vector3 sum;
+    float n = 0.0f, ss = 0.0f;
+    for (int i = std::max(0, (hi - 5) * NS * NF); i < NS * NF * NZ; ++i) {
+        if (!arm.solid[i]) continue;
+        sum += Vector3(i % NS, (i / NS) % NF, i / (NS * NF));
+        ss += float((i % NS) * (i % NS));
+        n += 1.0f;
+    }
+    // A little thinner than the arm, so that the joint stays inside it.
+    const float spread = n > 0.0f ? std::sqrt(std::max(0.0f, ss / n - (sum.x / n) * (sum.x / n))) : 0.0f;
+    const float radius = std::clamp(1.6f * spread, 1.2f, 2.2f);
+    const Vector3 end = (n > 0.0f ? sum / n : Vector3(NS / 2, NF / 2, 0)) + (arm.shift - body.shift) / CELL_STEP;
+    const float mid = (NS - 1) * 0.5f;
+    return {Vector3(mid + (end.x - mid) * 0.35f, end.y, end.z + 1.5f), Vector3(mid + (end.x - mid) * 0.92f, end.y, end.z), radius};
+}
+
+// An antenna is one pixel wide, too thin to carve: read it from the front (3) and side (1) pictures.
+static bool find_antenna(const std::vector<Sprite32x40> &body_pics, const Vector3 &shift, Rod &out) {
+    auto top_run = [&](int dir, int row, int &x0) {
+        int n = 0;
+        for (int x = 0; x < SPR_W; ++x) {
+            if (body_pics[dir].pixels[row * SPR_W + x].a == 0) {
+                if (n) break;
+                continue;
+            }
+            if (!n++) x0 = x;
+        }
+        return n;
+    };
+    int front_row = 0, side_row = 0, fx = 0, sx = 0;
+    while (front_row < SPR_H - 4 && top_run(3, front_row, fx) == 0) ++front_row;
+    while (side_row < SPR_H - 4 && top_run(1, side_row, sx) == 0) ++side_row;
+    const Sprite32x40 &front = body_pics[3];
+    int rows = 0;
+    // How far down is it a single column with nothing beside it on the outer side?
+    const int outer = fx >= 16 ? 1 : -1;
+    while (front_row + rows < SPR_H && fx + outer >= 0 && fx + outer < SPR_W &&
+           front.pixels[(front_row + rows) * SPR_W + fx].a > 0 &&
+           front.pixels[(front_row + rows) * SPR_W + fx + outer].a == 0) ++rows;
+    if (top_run(3, front_row, fx) != 1 || rows < 4 || std::abs(fx - 16) < 3) return false;
+    // Front: u = 16 - sqrt(2) s, v = 32 + f / sqrt(2) - z. Side: u = 16 + sqrt(2) f.
+    const float s = -(fx + 0.5f - 16.0f) / 1.41421f, f = (sx + 0.5f - 16.0f) / 1.41421f;
+    const float z_top = 32.0f + f / 1.41421f - front_row;
+    auto cell = [&](float z) {
+        return Vector3((s - shift.x - S_MIN) / CELL_STEP - 0.5f, (f - shift.y - F_MIN) / CELL_STEP - 0.5f,
+                       (z - shift.z - Z_MIN) / CELL_STEP - 0.5f);
+    };
+    out = {cell(z_top - rows), cell(z_top), 0.75f};
+    return true;
+}
+
+// Carving leaves thin limbs frayed. This lays a smooth tube along the limb instead: an ellipse at
+// every height with the centre and spread of the carved cells there, evened out along the limb.
+// Only cells with s_lo <= s < s_hi and z < z_hi count. A foot keeps its flat sole and its length.
+static void add_limb_tube(std::vector<float> &density, const CarvedPart &part, int s_lo, int s_hi, int z_hi, bool foot) {
+    struct Slice { float n = 0, s = 0, f = 0, ss = 0, ff = 0; };
+    std::vector<Slice> raw(NZ), even(NZ);
+    int lo = NZ, hi = -1;
+    for (int iz = 0; iz < z_hi; ++iz) {
+        for (int iff = 0; iff < NF; ++iff) {
+            for (int is = s_lo; is < s_hi; ++is) {
+                if (!part.solid[grid_index(is, iff, iz)]) continue;
+                Slice &r = raw[iz];
+                r.n += 1; r.s += is; r.f += iff; r.ss += float(is * is); r.ff += float(iff * iff);
+                lo = std::min(lo, iz);
+                hi = iz;
+            }
+        }
+    }
+    if (hi < 0) return;
+    for (int iz = lo; iz <= hi; ++iz) {
+        for (int d = -5; d <= 5; ++d) {
+            const int z = iz + d;
+            if (z < lo || z > hi || raw[z].n == 0) continue;
+            // Every height counts the same, however many cells it has.
+            const float sigma = (foot && iz < lo + 6) ? 0.7f : 1.6f;
+            const float w = std::exp(-0.5f * d * d / (sigma * sigma)) / raw[z].n;
+            Slice &e = even[iz];
+            e.n += w * raw[z].n; e.s += w * raw[z].s; e.f += w * raw[z].f;
+            e.ss += w * raw[z].ss; e.ff += w * raw[z].ff;
+        }
+    }
+    for (int iz = lo; iz <= hi; ++iz) {
+        const Slice &e = even[iz];
+        if (e.n <= 0) continue;
+        const float cs = e.s / e.n, cf = e.f / e.n;
+        // A filled ellipse spreads by half its radius.
+        float a = std::clamp(2.0f * std::sqrt(std::max(0.0f, e.ss / e.n - cs * cs)), 1.5f, 7.0f);
+        float b = std::clamp(2.0f * std::sqrt(std::max(0.0f, e.ff / e.n - cf * cf)), 1.5f, 7.0f);
+        const float end = std::min(1.0f, (std::min(foot ? hi : iz - lo, hi - iz) + 1.0f) / 3.0f); // round tips
+        const float tip = std::sqrt(1.0f - (1.0f - end) * (1.0f - end));
+        a *= tip;
+        b *= tip;
+        for (int iff = 0; iff < NF; ++iff) {
+            for (int is = s_lo; is < s_hi; ++is) {
+                const float x = (is - cs) / a, y = (iff - cf) / b;
+                const float inside = (1.0f - std::sqrt(x * x + y * y)) * std::min(a, b); // in cells
+                float &d = density[grid_index(is, iff, iz)];
+                d = std::max(d, std::clamp(0.5f + 0.3f * inside, 0.0f, 1.0f));
+            }
+        }
+    }
+}
+
+// `skin`: the unit wears no suit, so its blue shades are dark skin.
+// `head_z`: cells from here up are the head (NZ for an arm). `waist`: below are the legs (0 for an arm).
+static SmoothField build_blurred_field(const CarvedPart &part, bool skin, int head_z, int waist, const std::vector<Rod> &rods = {}) {
+    constexpr int TOTAL = NS * NF * NZ;
+    std::vector<float> src(TOTAL, 0.0f);
+    SmoothField sf;
+    sf.mat.assign(TOTAL, NO_MATERIAL);
+    sf.linear.assign(TOTAL, Vector3());
+    for (int i = 0; i < TOTAL; ++i) src[i] = part.solid[i] ? 1.0f : 0.0f;
+
+    // Brightness is averaged over the whole body, so that torso and legs match where they meet.
+    double luma_sum[4] = {0, 0, 0, 0};
+    int luma_count[4] = {0, 0, 0, 0};
+    for (int i = 0; i < TOTAL; ++i) {
+        const RGBA8 &c = part.colors[i];
+        if (!part.solid[i] || c.a == 0) continue;
+        MatClass mc = classify_material(c);
+        if (skin && mc == MAT_SUIT) mc = MAT_TRIM;
+        if (!skin && mc == MAT_SUIT && i / (NS * NF) >= head_z) mc = MAT_CLAW; // the helmet's window
+        const Vector3 l(srgb_to_linear(c.r / 255.0f), srgb_to_linear(c.g / 255.0f), srgb_to_linear(c.b / 255.0f));
+        sf.mat[i] = mc;
+        sf.linear[i] = l;
+        luma_sum[mc] += 0.2126 * l.x + 0.7152 * l.y + 0.0722 * l.z;
+        ++luma_count[mc];
+    }
+    for (int c = 0; c < 4; ++c) {
+        if (luma_count[c]) sf.class_luma[c] = static_cast<float>(luma_sum[c] / luma_count[c]);
+    }
+
+    // Surfaces can lie a little outside the carved cells: let the colours reach there.
+    std::vector<int> edge, next;
+    for (int i = 0; i < TOTAL; ++i) if (sf.mat[i] != NO_MATERIAL) edge.push_back(i);
+    for (int layer = 0; layer < 8; ++layer) {
+        next.clear();
+        for (int cur : edge) {
+            const int at[3] = {cur % NS, (cur / NS) % NF, cur / (NS * NF)};
+            const int dims[3] = {NS, NF, NZ}, strides[3] = {1, NS, NS * NF};
+            for (int axis = 0; axis < 3; ++axis) {
+                for (int step : {-1, 1}) {
+                    if (at[axis] + step < 0 || at[axis] + step >= dims[axis]) continue;
+                    const int n = cur + step * strides[axis];
+                    if (sf.mat[n] != NO_MATERIAL) continue;
+                    // Glowing spots and glass do not spread.
+                    sf.mat[n] = (sf.mat[cur] == MAT_ORANGE || sf.mat[cur] == MAT_CLAW) ? uint8_t(MAT_TRIM) : sf.mat[cur];
+                    sf.linear[n] = sf.mat[cur] == sf.mat[n] ? sf.linear[cur] : Vector3(0.05f, 0.35f, 0.32f);
+                    next.push_back(n);
+                }
+            }
+        }
+        std::swap(edge, next);
+    }
+
+    // The head is blurred more, or it keeps the pointed top that carving from eight sides leaves.
+    const std::vector<float> fine = gaussian_blur(src, 1.1f);
+    const std::vector<float> round = gaussian_blur(src, 1.8f);
+    sf.density.resize(TOTAL);
+    for (int i = 0; i < TOTAL; ++i) {
+        const float head = std::clamp((i / (NS * NF) - head_z + 2) / 4.0f, 0.0f, 1.0f);
+        sf.density[i] = fine[i] + (round[i] - fine[i]) * head;
+    }
+    if (waist > 0) {
+        add_limb_tube(sf.density, part, 0, NS / 2, waist, true);
+        add_limb_tube(sf.density, part, NS / 2, NS, waist, true);
+        for (const Rod &r : rods) add_rod(sf.density, r);
+    } else {
+        add_limb_tube(sf.density, part, 0, NS, NZ, false);
+    }
+    sf.smooth = gaussian_blur(sf.density, 0.8f);
+    sf.density = gaussian_blur(sf.density, 0.5f);
+    sf.wide = gaussian_blur(src, 4.0f);
+    return sf;
+}
+
+// Replaces mesh_carved_part(): extracts a smooth Naive Surface Nets mesh from a pre-blurred
+// SmoothField clipped to [s_lo, s_hi) x [0, NF) x [z_lo, z_hi), closing any cut planes.
+static UnitPartMesh mesh_smooth_part(
     const CarvedPart &part,
+    const SmoothField &field,
     int s_lo,
     int s_hi,
     int z_lo,
     int z_hi,
+    int pivot_z_hi, // cells from here up overlap the next part and do not move the joint
     bool pivot_at_top,
     float top_z_inset = 0.0f
 ) {
     UnitPartMesh out;
     out.mesh.instantiate();
 
-    // Compute bounds for pivot
+    // 1. Joint position and bounds
     double sum_s = 0.0, sum_f = 0.0;
     int count = 0;
-    int min_iz = NZ, max_iz = -1;
+    int min_is = s_hi, max_is = s_lo - 1;
+    int min_if = NF,   max_if = -1;
+    int min_iz = z_hi, max_iz = z_lo - 1;
+    int pivot_max_iz = z_lo - 1;
 
     for (int iz = z_lo; iz < z_hi; ++iz) {
         for (int iff = 0; iff < NF; ++iff) {
             for (int is = s_lo; is < s_hi; ++is) {
-                if (!part.solid[grid_index(is, iff, iz)]) continue;
-                sum_s += S_MIN + (is + 0.5) * CELL_STEP;
-                sum_f += F_MIN + (iff + 0.5) * CELL_STEP;
-                min_iz = std::min(min_iz, iz);
-                max_iz = std::max(max_iz, iz);
-                ++count;
+                const int idx = grid_index(is, iff, iz);
+                if (!part.solid[idx]) continue;
+
+                if (iz < pivot_z_hi) {
+                    sum_s += S_MIN + (is + 0.5) * CELL_STEP;
+                    sum_f += F_MIN + (iff + 0.5) * CELL_STEP;
+                    pivot_max_iz = iz;
+                    ++count;
+                }
+                min_is = std::min(min_is, is); max_is = std::max(max_is, is);
+                min_if = std::min(min_if, iff); max_if = std::max(max_if, iff);
+                min_iz = std::min(min_iz, iz); max_iz = std::max(max_iz, iz);
             }
         }
     }
@@ -504,179 +826,291 @@ static UnitPartMesh mesh_carved_part(
     const float piv_s = static_cast<float>(sum_s / count);
     const float piv_f = static_cast<float>(sum_f / count);
     const float piv_z = pivot_at_top
-        ? (Z_MIN + (max_iz + 1) * CELL_STEP - top_z_inset)
+        ? (Z_MIN + (pivot_max_iz + 1) * CELL_STEP - top_z_inset)
         : (Z_MIN + min_iz * CELL_STEP);
     out.pivot = Vector3(piv_s * SCALE_SF, piv_z * SCALE_Z, -piv_f * SCALE_SF);
 
-    // Map into right-handed (gx = is, gy = iz, gz = NF - 1 - iff) so x0<x1, y0<y1, z0<z1
-    auto cell_col = [&](int gx, int gy, int gz) -> RGBA8 {
-        if (gx < s_lo || gx >= s_hi || gy < z_lo || gy >= z_hi || gz < 0 || gz >= NF) {
-            return {0, 0, 0, 0};
-        }
-        const int iff = (NF - 1) - gz;
-        const int idx = grid_index(gx, iff, gy);
-        if (!part.solid[idx]) return {0, 0, 0, 0};
-        RGBA8 c = part.colors[idx];
-        if (c.a == 0) c = {140, 140, 140, 255};
-        return c;
+    // 2. Trilinear density sampler clipped to [s_lo, s_hi) and [z_lo, z_hi) to close cuts
+    // (normals use the uncut, rounder body, or cuts and cell steps would show as creases).
+    auto raw_density = [&](int is, int iff, int iz, bool cut) -> float {
+        if (is < 0 || is >= NS || iff < 0 || iff >= NF || iz < 0 || iz >= NZ) return 0.0f;
+        if (cut && (is < s_lo || is >= s_hi || iz < z_lo || iz >= z_hi)) return 0.0f;
+        return (cut ? field.density : field.smooth)[grid_index(is, iff, iz)];
     };
 
-    const float dx_step = CELL_STEP * SCALE_SF;
-    const float dy_step = CELL_STEP * SCALE_Z;
-    const float dz_step = CELL_STEP * SCALE_SF;
+    auto sample_density = [&](float fs, float ff, float fz, bool cut = false) -> float {
+        // Cell centers sit at (i + 0.5)
+        const float cs = fs - 0.5f;
+        const float cf = ff - 0.5f;
+        const float cz = fz - 0.5f;
+        const int s0 = static_cast<int>(std::floor(cs));
+        const int f0 = static_cast<int>(std::floor(cf));
+        const int z0 = static_cast<int>(std::floor(cz));
+        const float ts = cs - s0, tf = cf - f0, tz = cz - z0;
 
-    const float x_orig = S_MIN * SCALE_SF - out.pivot.x;
-    const float y_orig = Z_MIN * SCALE_Z - out.pivot.y;
-    const float z_orig = (-F_MIN - NF * CELL_STEP) * SCALE_SF - out.pivot.z;
+        float acc = 0.0f;
+        for (int dz = 0; dz <= 1; ++dz) {
+            const float wz = dz ? tz : (1.0f - tz);
+            for (int df = 0; df <= 1; ++df) {
+                const float wf = df ? tf : (1.0f - tf);
+                for (int ds = 0; ds <= 1; ++ds) {
+                    const float ws = ds ? ts : (1.0f - ts);
+                    acc += raw_density(s0 + ds, f0 + df, z0 + dz, cut) * (ws * wf * wz);
+                }
+            }
+        }
+        return acc;
+    };
 
-    PackedVector3Array vertices, normals;
+    // 3. Build 2x fine lattice in right-handed (gx -> s, gy -> z, gz -> -f) over tight bounding box
+    const int bx0 = std::max(0, (min_is - 2) * 2);
+    const int bx1 = std::min(NS * 2, (max_is + 3) * 2);
+    const int by0 = std::max(0, (min_iz - 2) * 2);
+    const int by1 = std::min(NZ * 2, (max_iz + 3) * 2);
+    const int bz0 = std::max(0, ((NF - 1 - max_if) - 2) * 2);
+    const int bz1 = std::min(NF * 2, ((NF - 1 - min_if) + 3) * 2);
+
+    const int nx = bx1 - bx0 + 1;
+    const int ny = by1 - by0 + 1;
+    const int nz = bz1 - bz0 + 1;
+
+    std::vector<float> lat(static_cast<size_t>(nx) * ny * nz, 0.0f);
+    auto lat_idx = [&](int x, int y, int z) -> size_t {
+        return (static_cast<size_t>(z) * ny + y) * nx + x;
+    };
+
+    for (int z = 0; z < nz; ++z) {
+        const float ff = static_cast<float>(NF) - 0.5f * static_cast<float>(bz0 + z);
+        for (int y = 0; y < ny; ++y) {
+            const float fz = 0.5f * static_cast<float>(by0 + y);
+            for (int x = 0; x < nx; ++x) {
+                const float fs = 0.5f * static_cast<float>(bx0 + x);
+                lat[lat_idx(x, y, z)] = sample_density(fs, ff, fz, true);
+            }
+        }
+    }
+
+    // 4. Naive Surface Nets: place one shared vertex per sign-changing dual cell
+    const int cx_n = nx - 1, cy_n = ny - 1, cz_n = nz - 1;
+    std::vector<int32_t> cell_vert(static_cast<size_t>(cx_n) * cy_n * cz_n, -1);
+    auto cell_idx = [&](int x, int y, int z) -> size_t {
+        return (static_cast<size_t>(z) * cy_n + y) * cx_n + x;
+    };
+
+    PackedVector3Array vertices;
+    PackedVector3Array normals;
     PackedColorArray colors;
+    PackedByteArray custom0; // RGBA8 unorm material class weights
     PackedInt32Array indices;
 
-    auto emit_quad = [&](const Vector3 &v0, const Vector3 &v1, const Vector3 &v2, const Vector3 &v3,
-                         const Vector3 &n, const RGBA8 &c) {
-        const int32_t base = static_cast<int32_t>(vertices.size());
-        vertices.push_back(v0); vertices.push_back(v1); vertices.push_back(v2); vertices.push_back(v3);
-        const Color gc(c.r / 255.0f, c.g / 255.0f, c.b / 255.0f, 1.0f);
-        for (int i = 0; i < 4; ++i) {
-            normals.push_back(n);
-            colors.push_back(gc);
-        }
-        // Clockwise winding for Godot front faces
-        indices.push_back(base + 0); indices.push_back(base + 2); indices.push_back(base + 1);
-        indices.push_back(base + 0); indices.push_back(base + 3); indices.push_back(base + 2);
+    constexpr int EDGE_CORNERS[12][2] = {
+        {0,1},{2,3},{4,5},{6,7},
+        {0,2},{1,3},{4,6},{5,7},
+        {0,4},{1,5},{2,6},{3,7}
     };
 
-    auto greedy_2d = [&](std::vector<RGBA8> &mask, int W, int H, auto &&emit_rect) {
-        for (int b = 0; b < H; ++b) {
-            for (int a = 0; a < W; ++a) {
-                const RGBA8 c = mask[b * W + a];
-                if (c.a == 0) continue;
-                int w = 1, h = 1;
-                while (a + w < W && rgba_equal(mask[b * W + a + w], c)) ++w;
-                bool grow = true;
-                while (b + h < H && grow) {
-                    for (int k = 0; k < w; ++k) {
-                        if (!rgba_equal(mask[(b + h) * W + a + k], c)) { grow = false; break; }
-                    }
-                    if (grow) ++h;
+    const float iso = field.iso;
+    const float inv_scale_sf = 1.0f / (CELL_STEP * SCALE_SF);
+    const float inv_scale_z  = 1.0f / (CELL_STEP * SCALE_Z);
+
+    for (int z = 0; z < cz_n; ++z) {
+        for (int y = 0; y < cy_n; ++y) {
+            for (int x = 0; x < cx_n; ++x) {
+                float val[8];
+                int mask = 0;
+                for (int c = 0; c < 8; ++c) {
+                    const int dx = c & 1, dy = (c >> 1) & 1, dz = (c >> 2) & 1;
+                    val[c] = lat[lat_idx(x + dx, y + dy, z + dz)];
+                    if (val[c] >= iso) mask |= (1 << c);
                 }
-                emit_rect(a, b, a + w, b + h, c);
-                for (int y = b; y < b + h; ++y)
-                    for (int x = a; x < a + w; ++x)
-                        mask[y * W + x].a = 0;
+                if (mask == 0 || mask == 255) continue;
+
+                Vector3 avg(0, 0, 0);
+                int ecount = 0;
+                for (int e = 0; e < 12; ++e) {
+                    const int c0 = EDGE_CORNERS[e][0], c1 = EDGE_CORNERS[e][1];
+                    if (((mask >> c0) & 1) == ((mask >> c1) & 1)) continue;
+                    const float denom = val[c1] - val[c0];
+                    const float t = (std::abs(denom) > 1e-6f) ? std::clamp((iso - val[c0]) / denom, 0.0f, 1.0f) : 0.5f;
+                    const Vector3 p0(static_cast<float>(c0 & 1), static_cast<float>((c0 >> 1) & 1), static_cast<float>((c0 >> 2) & 1));
+                    const Vector3 p1(static_cast<float>(c1 & 1), static_cast<float>((c1 >> 1) & 1), static_cast<float>((c1 >> 2) & 1));
+                    avg += p0.lerp(p1, t);
+                    ++ecount;
+                }
+                avg /= static_cast<float>(ecount);
+
+                // Fractional cell coordinates in (s, f, z)
+                const float fs = 0.5f * (static_cast<float>(bx0 + x) + avg.x);
+                const float fz = 0.5f * (static_cast<float>(by0 + y) + avg.y);
+                const float ff = static_cast<float>(NF) - 0.5f * (static_cast<float>(bz0 + z) + avg.z);
+
+                // Local position relative to part pivot
+                const Vector3 vpos(
+                    (S_MIN + fs * CELL_STEP) * SCALE_SF - out.pivot.x,
+                    (Z_MIN + fz * CELL_STEP) * SCALE_Z  - out.pivot.y,
+                    -(F_MIN + ff * CELL_STEP) * SCALE_SF - out.pivot.z
+                );
+
+                // Smooth outward normal from density gradient, corrected for unequal scale
+                constexpr float EPS = 0.75f;
+                const float ds = (sample_density(fs + EPS, ff, fz) - sample_density(fs - EPS, ff, fz)) * inv_scale_sf;
+                const float dz = (sample_density(fs, ff, fz + EPS) - sample_density(fs, ff, fz - EPS)) * inv_scale_z;
+                const float df = (sample_density(fs, ff + EPS, fz) - sample_density(fs, ff - EPS, fz)) * inv_scale_sf;
+                Vector3 n(-ds, -dz, df); // Z = -f, so -d(rho)/dZ = +d(rho)/df
+                if (n.length_squared() > 1e-10f) n = n.normalized();
+                else n = Vector3(0, 1, 0);
+
+                // Material class weights & de-shaded linear color from nearby exposed cells
+                float class_w[4] = {0, 0, 0, 0};
+                Vector3 class_rgb[4] = {Vector3(), Vector3(), Vector3(), Vector3()};
+
+                const int cs0 = std::max(0, static_cast<int>(std::floor(fs)) - 2);
+                const int cs1 = std::min(NS - 1, static_cast<int>(std::floor(fs)) + 2);
+                const int cf0 = std::max(0, static_cast<int>(std::floor(ff)) - 2);
+                const int cf1 = std::min(NF - 1, static_cast<int>(std::floor(ff)) + 2);
+                const int cz0 = std::max(0, static_cast<int>(std::floor(fz)) - 2);
+                const int cz1 = std::min(NZ - 1, static_cast<int>(std::floor(fz)) + 2);
+
+                for (int kz = cz0; kz <= cz1; ++kz) {
+                    const float dzc = (kz + 0.5f) - fz;
+                    for (int kf = cf0; kf <= cf1; ++kf) {
+                        const float dfc = (kf + 0.5f) - ff;
+                        for (int ks = cs0; ks <= cs1; ++ks) {
+                            const int idx = grid_index(ks, kf, kz);
+                            const uint8_t mc = field.mat[idx];
+                            if (mc == NO_MATERIAL) continue;
+                            const float dsc = (ks + 0.5f) - fs;
+                            const float w = std::exp(-1.0f * (dsc * dsc + dfc * dfc + dzc * dzc));
+                            class_w[mc] += w;
+                            class_rgb[mc] += field.linear[idx] * w;
+                        }
+                    }
+                }
+
+                // Small bright details would drown in the average.
+                class_w[MAT_ORANGE] *= 1.5f;
+                class_rgb[MAT_ORANGE] *= 1.5f;
+                class_w[MAT_CLAW] *= 2.4f;
+                class_rgb[MAT_CLAW] *= 2.4f;
+
+                // Average within a material, then mix materials over a short border.
+                Vector3 lin_col;
+                float total_w = 0.0f;
+                for (int c = 0; c < 4; ++c) {
+                    if (class_w[c] <= 1e-6f) continue;
+                    Vector3 col = class_rgb[c] / class_w[c];
+                    // Pull brightness toward the material's average so real lighting does the shading
+                    const float luma = 0.2126f * col.x + 0.7152f * col.y + 0.0722f * col.z;
+                    if (luma > 1e-4f) col *= (luma + 0.2f * (field.class_luma[c] - luma)) / luma;
+                    class_w[c] = std::pow(class_w[c], 4.0f);
+                    lin_col += col * class_w[c];
+                    total_w += class_w[c];
+                }
+                lin_col = total_w > 0.0f ? lin_col / total_w : Vector3(0.1f, 0.2f, 0.25f);
+
+                // How open the surroundings are: folds, armpits and the crotch get less ambient light.
+                const int oi = grid_index(
+                    std::clamp(static_cast<int>(fs), 0, NS - 1),
+                    std::clamp(static_cast<int>(ff), 0, NF - 1),
+                    std::clamp(static_cast<int>(fz), 0, NZ - 1));
+                const float open = std::clamp(1.25f - 1.1f * field.wide[oi], 0.25f, 1.0f);
+
+                const int32_t vid = static_cast<int32_t>(vertices.size());
+                cell_vert[cell_idx(x, y, z)] = vid;
+                vertices.push_back(vpos);
+                normals.push_back(n);
+                colors.push_back(Color(
+                    linear_to_srgb(lin_col.x),
+                    linear_to_srgb(lin_col.y),
+                    linear_to_srgb(lin_col.z),
+                    open
+                ));
+
+                const float inv_tw = (total_w > 1e-6f) ? (255.0f / total_w) : 0.0f;
+                for (int c = 0; c < 4; ++c) {
+                    const uint8_t b = (total_w > 1e-6f)
+                        ? static_cast<uint8_t>(std::clamp(std::lround(class_w[c] * inv_tw), 0L, 255L))
+                        : static_cast<uint8_t>(c == 0 ? 255 : 0);
+                    custom0.push_back(b);
+                }
             }
+        }
+    }
+
+    // 5. Emit clockwise quads for every interior sign-changing lattice edge
+    auto emit_quad = [&](int32_t a, int32_t b, int32_t c, int32_t d, bool flip) {
+        if (a < 0 || b < 0 || c < 0 || d < 0) return;
+        if (!flip) {
+            indices.push_back(a); indices.push_back(b); indices.push_back(c);
+            indices.push_back(a); indices.push_back(c); indices.push_back(d);
+        } else {
+            indices.push_back(a); indices.push_back(d); indices.push_back(c);
+            indices.push_back(a); indices.push_back(c); indices.push_back(b);
         }
     };
 
-    std::vector<RGBA8> mask;
+    for (int z = 1; z < cz_n; ++z) {
+        for (int y = 1; y < cy_n; ++y) {
+            for (int x = 1; x < cx_n; ++x) {
+                const bool s0 = lat[lat_idx(x, y, z)] >= iso;
 
-    // +Y and -Y (W = NS, H = NF)
-    mask.resize(NS * NF);
-    for (int gy = 0; gy < NZ; ++gy) {
-        // +Y
-        std::fill(mask.begin(), mask.end(), RGBA8{0,0,0,0});
-        for (int gz = 0; gz < NF; ++gz)
-            for (int gx = s_lo; gx < s_hi; ++gx) {
-                const RGBA8 c = cell_col(gx, gy, gz);
-                if (c.a && cell_col(gx, gy + 1, gz).a == 0) mask[gz * NS + gx] = c;
+                // +X edge
+                if (x + 1 < nx) {
+                    const bool sx = lat[lat_idx(x + 1, y, z)] >= iso;
+                    if (s0 != sx) {
+                        emit_quad(
+                            cell_vert[cell_idx(x, y - 1, z - 1)],
+                            cell_vert[cell_idx(x, y - 1, z    )],
+                            cell_vert[cell_idx(x, y,     z    )],
+                            cell_vert[cell_idx(x, y,     z - 1)],
+                            !s0 // s0 inside -> normal +X (CW: c0,c3,c2,c1)
+                        );
+                    }
+                }
+                // +Y edge
+                if (y + 1 < ny) {
+                    const bool sy = lat[lat_idx(x, y + 1, z)] >= iso;
+                    if (s0 != sy) {
+                        emit_quad(
+                            cell_vert[cell_idx(x - 1, y, z - 1)],
+                            cell_vert[cell_idx(x,     y, z - 1)],
+                            cell_vert[cell_idx(x,     y, z    )],
+                            cell_vert[cell_idx(x - 1, y, z    )],
+                            !s0 // s0 inside -> normal +Y (CW: c0,c1,c2,c3)
+                        );
+                    }
+                }
+                // +Z edge
+                if (z + 1 < nz) {
+                    const bool sz = lat[lat_idx(x, y, z + 1)] >= iso;
+                    if (s0 != sz) {
+                        emit_quad(
+                            cell_vert[cell_idx(x - 1, y - 1, z)],
+                            cell_vert[cell_idx(x - 1, y,     z)],
+                            cell_vert[cell_idx(x,     y,     z)],
+                            cell_vert[cell_idx(x,     y - 1, z)],
+                            !s0 // s0 inside -> normal +Z (CW: c0,c3,c2,c1)
+                        );
+                    }
+                }
             }
-        greedy_2d(mask, NS, NF, [&](int a0, int b0, int a1, int b1, const RGBA8 &c) {
-            const float x0 = x_orig + a0 * dx_step, x1 = x_orig + a1 * dx_step;
-            const float z0 = z_orig + b0 * dz_step, z1 = z_orig + b1 * dz_step;
-            const float y  = y_orig + (gy + 1) * dy_step;
-            emit_quad({x0,y,z0}, {x0,y,z1}, {x1,y,z1}, {x1,y,z0}, {0,1,0}, c);
-        });
-
-        // -Y
-        std::fill(mask.begin(), mask.end(), RGBA8{0,0,0,0});
-        for (int gz = 0; gz < NF; ++gz)
-            for (int gx = s_lo; gx < s_hi; ++gx) {
-                const RGBA8 c = cell_col(gx, gy, gz);
-                if (c.a && cell_col(gx, gy - 1, gz).a == 0) mask[gz * NS + gx] = c;
-            }
-        greedy_2d(mask, NS, NF, [&](int a0, int b0, int a1, int b1, const RGBA8 &c) {
-            const float x0 = x_orig + a0 * dx_step, x1 = x_orig + a1 * dx_step;
-            const float z0 = z_orig + b0 * dz_step, z1 = z_orig + b1 * dz_step;
-            const float y  = y_orig + gy * dy_step;
-            emit_quad({x0,y,z0}, {x1,y,z0}, {x1,y,z1}, {x0,y,z1}, {0,-1,0}, c);
-        });
-    }
-
-    // +X and -X (W = NF, H = NZ)
-    mask.resize(NF * NZ);
-    for (int gx = s_lo; gx < s_hi; ++gx) {
-        // +X
-        std::fill(mask.begin(), mask.end(), RGBA8{0,0,0,0});
-        for (int gy = 0; gy < NZ; ++gy)
-            for (int gz = 0; gz < NF; ++gz) {
-                const RGBA8 c = cell_col(gx, gy, gz);
-                if (c.a && cell_col(gx + 1, gy, gz).a == 0) mask[gy * NF + gz] = c;
-            }
-        greedy_2d(mask, NF, NZ, [&](int a0, int b0, int a1, int b1, const RGBA8 &c) {
-            const float x  = x_orig + (gx + 1) * dx_step;
-            const float z0 = z_orig + a0 * dz_step, z1 = z_orig + a1 * dz_step;
-            const float y0 = y_orig + b0 * dy_step, y1 = y_orig + b1 * dy_step;
-            emit_quad({x,y0,z0}, {x,y1,z0}, {x,y1,z1}, {x,y0,z1}, {1,0,0}, c);
-        });
-
-        // -X
-        std::fill(mask.begin(), mask.end(), RGBA8{0,0,0,0});
-        for (int gy = 0; gy < NZ; ++gy)
-            for (int gz = 0; gz < NF; ++gz) {
-                const RGBA8 c = cell_col(gx, gy, gz);
-                if (c.a && cell_col(gx - 1, gy, gz).a == 0) mask[gy * NF + gz] = c;
-            }
-        greedy_2d(mask, NF, NZ, [&](int a0, int b0, int a1, int b1, const RGBA8 &c) {
-            const float x  = x_orig + gx * dx_step;
-            const float z0 = z_orig + a0 * dz_step, z1 = z_orig + a1 * dz_step;
-            const float y0 = y_orig + b0 * dy_step, y1 = y_orig + b1 * dy_step;
-            emit_quad({x,y0,z1}, {x,y1,z1}, {x,y1,z0}, {x,y0,z0}, {-1,0,0}, c);
-        });
-    }
-
-    // +Z and -Z (W = NS, H = NZ)
-    mask.resize(NS * NZ);
-    for (int gz = 0; gz < NF; ++gz) {
-        // +Z
-        std::fill(mask.begin(), mask.end(), RGBA8{0,0,0,0});
-        for (int gy = 0; gy < NZ; ++gy)
-            for (int gx = s_lo; gx < s_hi; ++gx) {
-                const RGBA8 c = cell_col(gx, gy, gz);
-                if (c.a && cell_col(gx, gy, gz + 1).a == 0) mask[gy * NS + gx] = c;
-            }
-        greedy_2d(mask, NS, NZ, [&](int a0, int b0, int a1, int b1, const RGBA8 &c) {
-            const float z  = z_orig + (gz + 1) * dz_step;
-            const float x0 = x_orig + a0 * dx_step, x1 = x_orig + a1 * dx_step;
-            const float y0 = y_orig + b0 * dy_step, y1 = y_orig + b1 * dy_step;
-            emit_quad({x0,y0,z}, {x1,y0,z}, {x1,y1,z}, {x0,y1,z}, {0,0,1}, c);
-        });
-
-        // -Z
-        std::fill(mask.begin(), mask.end(), RGBA8{0,0,0,0});
-        for (int gy = 0; gy < NZ; ++gy)
-            for (int gx = s_lo; gx < s_hi; ++gx) {
-                const RGBA8 c = cell_col(gx, gy, gz);
-                if (c.a && cell_col(gx, gy, gz - 1).a == 0) mask[gy * NS + gx] = c;
-            }
-        greedy_2d(mask, NS, NZ, [&](int a0, int b0, int a1, int b1, const RGBA8 &c) {
-            const float z  = z_orig + gz * dz_step;
-            const float x0 = x_orig + a0 * dx_step, x1 = x_orig + a1 * dx_step;
-            const float y0 = y_orig + b0 * dy_step, y1 = y_orig + b1 * dy_step;
-            emit_quad({x1,y0,z}, {x0,y0,z}, {x0,y1,z}, {x1,y1,z}, {0,0,-1}, c);
-        });
+        }
     }
 
     if (!vertices.is_empty()) {
         Array arrays;
         arrays.resize(Mesh::ARRAY_MAX);
-        arrays[Mesh::ARRAY_VERTEX] = vertices;
-        arrays[Mesh::ARRAY_NORMAL] = normals;
-        arrays[Mesh::ARRAY_COLOR]  = colors;
-        arrays[Mesh::ARRAY_INDEX]  = indices;
-        out.mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+        arrays[Mesh::ARRAY_VERTEX]  = vertices;
+        arrays[Mesh::ARRAY_NORMAL]  = normals;
+        arrays[Mesh::ARRAY_COLOR]   = colors;
+        arrays[Mesh::ARRAY_CUSTOM0] = custom0;
+        arrays[Mesh::ARRAY_INDEX]   = indices;
+        const uint64_t flags = static_cast<uint64_t>(Mesh::ARRAY_CUSTOM_RGBA8_UNORM)
+                               << Mesh::ARRAY_FORMAT_CUSTOM0_SHIFT;
+        out.mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays, TypedArray<Array>(), Dictionary(), flags);
     }
     out.pivot += Vector3(part.shift.x * SCALE_SF, part.shift.z * SCALE_Z, -part.shift.y * SCALE_SF);
+
     return out;
 }
 
@@ -704,7 +1138,32 @@ UnitModel build_unit_model(const std::vector<Sprite32x40> &sprites, bool mirror_
     std::sort(waist_rows.begin(), waist_rows.end());
     const float waist_z = 32.0f - (waist_rows[4] + 1);
     const int waist = std::clamp(static_cast<int>((waist_z - Z_MIN) / CELL_STEP), 1, NZ - 1);
-    const CarvedPart body_p = carve_part(body_pics);
+    CarvedPart body_p = carve_part(body_pics);
+    if (mirror_arms) {
+        // This body is the same on both sides; carving only ever takes away too much.
+        const CarvedPart other = mirror_part_s(body_p);
+        for (size_t i = 0; i < body_p.solid.size(); ++i) {
+            if (body_p.solid[i] || !other.solid[i]) continue;
+            body_p.solid[i] = 1;
+            body_p.colors[i] = other.colors[i];
+        }
+        int eye[2] = {0, 0};
+        for (int i = 0; i < NS * NF * NZ; ++i) {
+            if (body_p.colors[i].a > 0 && classify_material(body_p.colors[i]) == MAT_ORANGE) ++eye[i % NS >= NS / 2];
+        }
+        const bool from_right = eye[1] >= eye[0];
+        for (int i = 0; i < NS * NF * NZ; ++i) {
+            const int is = i % NS;
+            if ((is >= NS / 2) != from_right) body_p.colors[i] = body_p.colors[i - is + NS - 1 - is];
+        }
+    }
+    int body_lo = NZ, body_hi = 0;
+    for (int i = 0; i < NS * NF * NZ; ++i) {
+        if (!body_p.solid[i]) continue;
+        body_lo = std::min(body_lo, i / (NS * NF));
+        body_hi = std::max(body_hi, i / (NS * NF) + 1);
+    }
+    const int head_z = body_lo + static_cast<int>((body_hi - body_lo) * 0.72f);
 
     CarvedPart r_arm_p = carve_part(pictures(8), mirror_arms ? &body_pics : nullptr);
     if (mirror_arms) {
@@ -716,11 +1175,23 @@ UnitModel build_unit_model(const std::vector<Sprite32x40> &sprites, bool mirror_
     }
     const CarvedPart l_arm_p = mirror_arms ? mirror_part_s(r_arm_p) : carve_part(pictures(0));
 
-    model.torso     = mesh_carved_part(body_p, 0, NS, waist, NZ, false);
-    model.left_leg  = mesh_carved_part(body_p, 0, NS / 2, 0, waist, true, 0.5f);
-    model.right_leg = mesh_carved_part(body_p, NS / 2, NS, 0, waist, true, 0.5f);
-    model.left_arm  = mesh_carved_part(l_arm_p, 0, NS, 0, NZ, true, 1.0f);
-    model.right_arm = mesh_carved_part(r_arm_p, 0, NS, 0, NZ, true, 1.0f);
+    std::vector<Rod> rods = {shoulder_rod(l_arm_p, body_p), shoulder_rod(r_arm_p, body_p)};
+    Rod antenna;
+    if (find_antenna(body_pics, body_p.shift, antenna)) rods.push_back(antenna);
+    const SmoothField body_f = build_blurred_field(body_p, mirror_arms, head_z, waist, rods);
+    const SmoothField l_arm_f = build_blurred_field(l_arm_p, mirror_arms, NZ, 0);
+    const SmoothField r_arm_f = build_blurred_field(r_arm_p, mirror_arms, NZ, 0);
+    const int leg_top = std::min(NZ, waist + 2); // reach into the torso, so that no gap opens in a stride
+
+    model.torso     = mesh_smooth_part(body_p, body_f, 0, NS, waist, NZ, NZ, false);
+    model.left_leg  = mesh_smooth_part(body_p, body_f, 0, NS / 2 + 1, 0, leg_top, waist, true, 0.5f);
+    model.right_leg = mesh_smooth_part(body_p, body_f, NS / 2 - 1, NS, 0, leg_top, waist, true, 0.5f);
+    model.left_arm  = mesh_smooth_part(l_arm_p, l_arm_f, 0, NS, 0, NZ, NZ, true, 1.0f);
+    model.right_arm = mesh_smooth_part(r_arm_p, r_arm_f, 0, NS, 0, NZ, NZ, true, 1.0f);
+
+    model.material.instantiate();
+    model.material->set_shader(ResourceLoader::get_singleton()->load("res://shaders/unit.gdshader"));
+    model.material->set_shader_parameter("is_aquatoid", mirror_arms);
 
     // Stand the feet on the floor, and measure the body for the fall-over animation.
     int lowest = NZ, highest = -1, back = NF;
@@ -737,6 +1208,30 @@ UnitModel build_unit_model(const std::vector<Sprite32x40> &sprites, bool mirror_
     }
     model.height = (highest + 1 - lowest) * CELL_STEP * SCALE_Z;
     model.back_depth = -(F_MIN + back * CELL_STEP) * SCALE_SF;
+    model.valid = true;
+    return model;
+}
+
+// Hand-measured sculptures replace the carved shapes for the units that have one.
+static UnitModel build_sculpted_model(UnitKind kind) {
+    UnitModel model;
+    const auto near = build_all_sculpt_meshes(kind, 0.010f);
+    const auto far = build_all_sculpt_meshes(kind, 0.030f);
+    UnitPartMesh *parts[7] = {&model.torso, &model.left_arm, &model.right_arm, &model.left_leg, &model.right_leg,
+        &model.left_forearm, &model.right_forearm};
+    for (int i = 0; i < 7; ++i) {
+        const Vector3 p = sculpt_pivot(kind, static_cast<UnitPart>(i));
+        *parts[i] = {near[i], far[i], Vector3(p.x, p.y, -p.z)};
+    }
+    const bool diver = kind == UnitKind::Aquanaut;
+    model.right_palm = diver ? Vector3(0.655f, 1.09f, -0.13f) : Vector3(0.565f, 0.56f, -0.09f);
+    model.hold = diver ? Vector3(0.28f, 1.53f, -0.36f) : Vector3(0.22f, 1.06f, -0.32f);
+    const AABB body = sculpt_bounds(kind, UnitPart::Torso);
+    model.height = kind == UnitKind::Aquanaut ? 2.75f : 2.45f;
+    model.back_depth = -body.position.z - 0.05f;
+    model.material.instantiate();
+    model.material->set_shader(ResourceLoader::get_singleton()->load("res://shaders/unit_sculpt.gdshader"));
+    if (!diver) model.material->set_shader_parameter("col_lamp", Vector3(0.95f, 0.28f, 0.02f));
     model.valid = true;
     return model;
 }
@@ -760,7 +1255,10 @@ const UnitModel &get_cached_unit_model(
     if (it != cache.end()) {
         return it->second;
     }
-    auto [ins, _] = cache.emplace(cache_key, build_unit_model(sprites, mirror_arms));
+    UnitModel model = cache_key == "TDXCOM_0" ? build_sculpted_model(UnitKind::Aquanaut)
+        : cache_key == "AQUA" ? build_sculpted_model(UnitKind::Aquatoid)
+        : build_unit_model(sprites, mirror_arms);
+    auto [ins, _] = cache.emplace(cache_key, model);
     return ins->second;
 }
 

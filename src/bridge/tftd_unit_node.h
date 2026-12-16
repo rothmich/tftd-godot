@@ -2,10 +2,13 @@
 
 #include "loaders/tftd_formats.h"
 
+#include "mesh/item_model_builder.h"
 #include "mesh/unit_model_builder.h"
 
 #include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/classes/node3d.hpp>
+#include <godot_cpp/variant/quaternion.hpp>
+#include <godot_cpp/variant/transform3d.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 #include <godot_cpp/variant/vector3i.hpp>
 #include <vector>
@@ -22,6 +25,17 @@ private:
     MeshInstance3D *_right_arm = nullptr;
     MeshInstance3D *_left_leg = nullptr;
     MeshInstance3D *_right_leg = nullptr;
+    MeshInstance3D *_left_forearm = nullptr;
+    MeshInstance3D *_right_forearm = nullptr;
+    MeshInstance3D *_weapon = nullptr;
+    Vector3 _elbow_l, _elbow_r, _palm_r, _hold; // resting places in the body
+    Vector3 _support, _muzzle;                  // on the weapon
+    Quaternion _arm_rot[4];                     // left upper, left fore, right upper, right fore
+    Transform3D _weapon_fall_from;
+    bool _two_handed = false;
+    float _aim_timer = 0.0f;
+    float _aim_yaw = 0.0f;
+    float _aim_pitch = 0.0f;
     float _bob = 0.0f;
     float _current_yaw = 0.0f;
     float _walk_cycle = 0.0f;
@@ -51,7 +65,9 @@ private:
     float _step_progress = 0.0f;
     bool _moving = false;
 
+    MeshInstance3D *add_mesh(Node3D *parent, const char *name, const Ref<ArrayMesh> &mesh, const Ref<ArrayMesh> &far_mesh, const Ref<ShaderMaterial> &material);
     void animate(float dt);
+    void pose_arms(float swing, float blend);
 
 protected:
     static void _bind_methods();
@@ -61,6 +77,10 @@ public:
     ~TftdUnitNode() override = default;
 
     void setup_from_model(const tftd::UnitModel &model, const Vector3i &grid_pos, int facing, bool aquatoid);
+
+    void set_held_item(const tftd::ItemModel &item);
+    // Brings the weapon to bear at once and holds it there for a moment; returns the muzzle.
+    Vector3 aim_at(const Vector3 &world_target);
 
     void _process(double delta) override;
 

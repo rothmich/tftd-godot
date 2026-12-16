@@ -145,7 +145,9 @@ func _initialize() -> void:
 			for u in us: if u.get_faction() == 1 and u.is_alive(): alive += 1
 			if alive == 0: print(nm, " all aliens dead on turn ", map.get_turn_number()); break
 			s._on_end_turn_pressed()
-			while map.get_active_faction() != 0: await process_frame
+			# A battle lost during the alien turn never hands the turn back.
+			while map.get_active_faction() != 0 and not s._battle_over: await process_frame
+			if s._battle_over: print(nm, " battle over on turn ", map.get_turn_number()); break
 		for i in 80: await process_frame
 		for u in us:
 			if not u.is_alive():

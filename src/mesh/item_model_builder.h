@@ -1,0 +1,50 @@
+#pragma once
+
+#include "loaders/tftd_formats.h"
+
+#include <godot_cpp/classes/array_mesh.hpp>
+#include <godot_cpp/classes/shader_material.hpp>
+#include <godot_cpp/variant/vector3.hpp>
+#include <string>
+#include <vector>
+
+namespace tftd {
+
+struct ItemDef {
+    const char *name;
+    int bigobs_index;
+    bool two_handed;
+    float metres_per_pixel;
+};
+
+struct ItemModel {
+    godot::Ref<godot::ArrayMesh> near_mesh;
+    godot::Ref<godot::ArrayMesh> far_mesh;
+    godot::Vector3 grip;   // Local grip origin (0, 0, 0)
+    godot::Vector3 muzzle; // Local muzzle tip (pointing along -Z forward)
+    godot::Vector3 support; // Where the second hand goes
+    godot::Ref<godot::ShaderMaterial> material;
+    float length = 0.0f;
+    bool two_handed = false;
+};
+
+// Item table mapping TFTD names to BIGOBS.PCK indices and handedness.
+const std::vector<ItemDef> &get_item_table();
+const ItemDef *find_item_def(const std::string &name);
+
+// Builds a 3D item model from a 32x48 BIGOBS picture:
+// 8x xBR-style edge-following upscale -> exact 2D EDT -> per-row round/flat thickness
+// -> brightness relief (<= 8 mm) -> mirrored height-field mesh with hard-edge normal splitting.
+ItemModel build_item_model(const BigPicture &pic, bool two_handed, float metres_per_pixel = 0.022f);
+
+// Cached wrapper keyed by BIGOBS index so map changes do not rebuild items.
+const ItemModel &get_cached_item_model(
+    int bigobs_index,
+    const std::vector<BigPicture> &bigobs,
+    bool two_handed,
+    float metres_per_pixel = 0.022f
+);
+
+void clear_item_model_cache();
+
+} // namespace tftd

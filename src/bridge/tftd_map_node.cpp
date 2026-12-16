@@ -29,6 +29,8 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("pick_tile", "ray_origin", "ray_dir"), &TftdMapNode::pick_tile);
     ClassDB::bind_method(D_METHOD("tile_to_world", "tile"), &TftdMapNode::tile_to_world);
     ClassDB::bind_method(D_METHOD("unit_world_pos", "tile"), &TftdMapNode::unit_world_pos);
+    ClassDB::bind_method(D_METHOD("get_item_mesh", "name"), &TftdMapNode::get_item_mesh);
+    ClassDB::bind_method(D_METHOD("get_item_material", "name"), &TftdMapNode::get_item_material);
     ClassDB::bind_method(D_METHOD("is_standable", "tile"), &TftdMapNode::is_standable);
     ClassDB::bind_method(D_METHOD("get_unit_count"), &TftdMapNode::get_unit_count);
     ClassDB::bind_method(D_METHOD("select_unit_at", "tile"), &TftdMapNode::select_unit_at);
@@ -264,10 +266,12 @@ void TftdMapNode::spawn_demo_units(const String &map_name) {
             if (is_xcom) {
                 unit->set_name(String("Aquanaut_") + String::num_int64(spawned_xcom));
                 unit->setup_from_model(xcom_model, tile, 3, false);
+                if (const auto *gun = item_model("gauss rifle")) unit->set_held_item(*gun);
                 ++spawned_xcom;
             } else {
                 unit->set_name(String("Aquatoid_") + String::num_int64(spawned_aqua));
                 unit->setup_from_model(aqua_model, tile, 7, true);
+                if (const auto *gun = item_model("sonic-blasta rifle")) unit->set_held_item(*gun);
                 ++spawned_aqua;
             }
 
@@ -455,13 +459,43 @@ bool TftdMapNode::is_standable(const Vector3i &t) const {
 }
 
 // T_Level is the (negative) height of a surface in voxels; 24 voxels = one level.
+const tftd::ItemModel *TftdMapNode::item_model(const std::string &name) {
+    const tftd::ItemDef *def = tftd::find_item_def(name);
+    if (!def) return nullptr;
+    if (_bigobs.empty()) {
+        try {
+            _bigobs = tftd::load_bigobs(_tftd_root + "/UNITS/BIGOBS.PCK", _tftd_root + "/UNITS/BIGOBS.TAB", _palette);
+        } catch (const std::exception &e) {
+            UtilityFunctions::push_error("Item pictures: ", e.what());
+            return nullptr;
+        }
+    }
+    return &tftd::get_cached_item_model(def->bigobs_index, _bigobs, def->two_handed, def->metres_per_pixel);
+}
+
+Ref<ArrayMesh> TftdMapNode::get_item_mesh(const String &name) {
+    const auto *model = item_model(name.utf8().get_data());
+    return model ? model->near_mesh : Ref<ArrayMesh>();
+}
+
+Ref<ShaderMaterial> TftdMapNode::get_item_material(const String &name) {
+    const auto *model = item_model(name.utf8().get_data());
+    return model ? model->material : Ref<ShaderMaterial>();
+}
+
 Vector3 TftdMapNode::unit_world_pos(const Vector3i &t) const {
     Vector3 pos = tile_to_world(t);
     const auto &tile = _map_data.at(t.x, t.y, t.z);
     int level = 0;
     if (tile.floor < _mcd_table.size()) level = std::min(level, static_cast<int>(_mcd_table[tile.floor].rec.t_level));
     if (tile.object && tile.object < _mcd_table.size()) level = std::min(level, static_cast<int>(_mcd_table[tile.object].rec.t_level));
-    pos.y += static_cast<float>(-level) * tftd::TILE_Z / 24.0f;
+    // Stand on top of the floor slab that is drawn (solid collision layers, 2 units each).
+    int slab = 0;
+    if (tile.floor && tile.floor < _mcd_table.size()) {
+        const auto &loft = _mcd_table[tile.floor].rec.loft;
+        while (slab < 12 && loft[slab] < _loftemps.size() && loft[slab] != 0 && _loftemps[loft[slab]].is_solid(8, 8)) ++slab;
+    }
+    pos.y += static_cast<float>(std::max(-level, slab * 2)) * tftd::TILE_Z / 24.0f;
     return pos;
 }
 

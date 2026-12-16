@@ -199,4 +199,54 @@ std::vector<RmpNode> load_rmp(const std::string &rmp_path, int map_levels) {
     return nodes;
 }
 
+std::vector<BigPicture> load_bigobs(
+    const std::string &pck_path,
+    const std::string &tab_path,
+    const Palette &palette
+) {
+    auto pck = read_file(pck_path);
+    auto tab = read_file(tab_path);
+
+    if (tab.size() < 2) {
+        return {};
+    }
+
+    // BIGOBS.TAB uses 16-bit little-endian offsets
+    const size_t count = tab.size() / 2;
+    std::vector<BigPicture> pics(count);
+    constexpr size_t MAX_PIXELS = BigPicture::WIDTH * BigPicture::HEIGHT;
+
+    for (size_t s = 0; s < count; ++s) {
+        const uint16_t offset = static_cast<uint16_t>(tab[s * 2 + 0]) |
+                                (static_cast<uint16_t>(tab[s * 2 + 1]) << 8);
+        if (offset >= pck.size()) {
+            continue;
+        }
+
+        BigPicture &pic = pics[s];
+        pic.pixels.fill({0, 0, 0, 0});
+
+        size_t pos = offset;
+        const uint8_t skip_rows = pck[pos++];
+        size_t px = static_cast<size_t>(skip_rows) * BigPicture::WIDTH;
+
+        while (pos < pck.size()) {
+            const uint8_t b = pck[pos++];
+            if (b == 0xFF) {
+                break;
+            } else if (b == 0xFE) {
+                if (pos >= pck.size()) break;
+                px += pck[pos++];
+            } else {
+                if (px < MAX_PIXELS) {
+                    pic.pixels[px] = palette[b];
+                }
+                ++px;
+            }
+        }
+    }
+
+    return pics;
+}
+
 } // namespace tftd

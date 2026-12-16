@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <cmath>
 #include <godot_cpp/classes/geometry_instance3d.hpp>
-#include <godot_cpp/classes/standard_material3d.hpp>
 
 using namespace godot;
 
 constexpr float PI_F = 3.14159265359f;
+constexpr float FINE_MESH_RANGE = 16.0f; // metres from the camera
+constexpr float AIM_TIME = 0.8f;
+constexpr float AIM_TWIST = 0.64f; // a rifle points this far to the left of the chest
 
 static float wrap_angle(float a) {
     while (a > PI_F) a -= 2.0f * PI_F;
@@ -25,6 +27,8 @@ void TftdUnitNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_health"), &TftdUnitNode::get_health);
     ClassDB::bind_method(D_METHOD("get_max_health"), &TftdUnitNode::get_max_health);
     ClassDB::bind_method(D_METHOD("is_moving"), &TftdUnitNode::is_moving);
+    ClassDB::bind_method(D_METHOD("aim_at", "world_target"), &TftdUnitNode::aim_at);
+    ClassDB::bind_method(D_METHOD("take_damage", "raw_damage"), &TftdUnitNode::take_damage);
 
     ClassDB::bind_method(D_METHOD("get_reactions"), &TftdUnitNode::get_reactions);
     ClassDB::bind_method(D_METHOD("is_alive"), &TftdUnitNode::is_alive);
@@ -57,22 +61,9 @@ void TftdUnitNode::setup_from_model(
     _body_pivot->set_rotation(Vector3(0.0f, _current_yaw, 0.0f));
     add_child(_body_pivot);
 
-    Ref<StandardMaterial3D> mat;
-    mat.instantiate();
-    mat->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
-    mat->set_flag(BaseMaterial3D::FLAG_SRGB_VERTEX_COLOR, true); // the palette is sRGB
-    mat->set_roughness(0.75f);
-
-    auto add_part = [&](const char *name, const tftd::UnitPartMesh &pm) -> MeshInstance3D * {
-        auto *mi = memnew(MeshInstance3D);
-        mi->set_name(name);
-        mi->set_mesh(pm.mesh);
+    auto add_part = [&](const char *name, const tftd::UnitPartMesh &pm) {
+        MeshInstance3D *mi = add_mesh(_body_pivot, name, pm.mesh, pm.far_mesh, model.material);
         mi->set_position(pm.pivot);
-        mi->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_ON);
-        if (pm.mesh.is_valid() && pm.mesh->get_surface_count() > 0) {
-            mi->set_surface_override_material(0, mat);
-        }
-        _body_pivot->add_child(mi);
         return mi;
     };
 
@@ -81,6 +72,115 @@ void TftdUnitNode::setup_from_model(
     _right_arm = add_part("RightArm", model.right_arm);
     _left_leg  = add_part("LeftLeg", model.left_leg);
     _right_leg = add_part("RightLeg", model.right_leg);
+    if (model.right_forearm.mesh.is_valid()) {
+        _left_forearm = add_part("LeftForearm", model.left_forearm);
+        _right_forearm = add_part("RightForearm", model.right_forearm);
+        _elbow_l = model.left_forearm.pivot;
+        _elbow_r = model.right_forearm.pivot;
+        _palm_r = model.right_palm;
+        _hold = model.hold;
+    }
+}
+
+MeshInstance3D *TftdUnitNode::add_mesh(Node3D *parent, const char *name, const Ref<ArrayMesh> &mesh,
+        const Ref<ArrayMesh> &far_mesh, const Ref<ShaderMaterial> &material) {
+    auto *mi = memnew(MeshInstance3D);
+    mi->set_name(name);
+    mi->set_mesh(mesh);
+    if (mesh.is_valid() && mesh->get_surface_count() > 0) mi->set_surface_override_material(0, material);
+    if (far_mesh.is_valid() && far_mesh->get_surface_count() > 0) {
+        // The fine mesh only where its detail can be seen.
+        auto *far = memnew(MeshInstance3D);
+        far->set_name("Far");
+        far->set_mesh(far_mesh);
+        far->set_surface_override_material(0, material);
+        far->set_visibility_range_begin(FINE_MESH_RANGE);
+        mi->set_visibility_range_end(FINE_MESH_RANGE);
+        mi->add_child(far);
+    }
+    parent->add_child(mi);
+    return mi;
+}
+
+void TftdUnitNode::set_held_item(const tftd::ItemModel &item) {
+    if (_weapon) {
+        _weapon->queue_free();
+        _weapon = nullptr;
+    }
+    if (!_right_forearm || !item.near_mesh.is_valid()) return;
+    _weapon = add_mesh(_body_pivot, "Weapon", item.near_mesh, item.far_mesh, item.material);
+    _two_handed = item.two_handed;
+    _support = item.support;
+    _muzzle = item.muzzle;
+    pose_arms(0.0f, 1.0f);
+}
+
+Vector3 TftdUnitNode::aim_at(const Vector3 &world_target) {
+    if (!_weapon || !_body_pivot) return get_global_position() + Vector3(0.0f, _body_height * 0.6f, 0.0f);
+    const Vector3 d = world_target - get_global_position() - _hold.y * Vector3(0, 1, 0);
+    _aim_yaw = std::atan2(-d.x, -d.z);
+    _aim_pitch = std::clamp(std::atan2(d.y, std::sqrt(d.x * d.x + d.z * d.z)), -0.8f, 0.8f);
+    _aim_timer = AIM_TIME;
+    _current_yaw = wrap_angle(_aim_yaw - (_two_handed ? AIM_TWIST : 0.0f));
+    _body_pivot->set_rotation(Vector3(0.0f, _current_yaw, 0.0f));
+    pose_arms(0.0f, 1.0f);
+    return get_global_transform().xform(_body_pivot->get_transform().xform(_weapon->get_transform().xform(_muzzle)));
+}
+
+// Places the arms: swinging, or with both hands brought to the weapon. `blend` is how far to move there now.
+void TftdUnitNode::pose_arms(float swing, float blend) {
+    if (!_right_forearm) {
+        _left_arm->set_rotation(Vector3(-swing * 0.8f, 0.0f, 0.0f));
+        _right_arm->set_rotation(Vector3(swing * 0.8f, 0.0f, 0.0f));
+        return;
+    }
+    const Vector3 x_axis(1, 0, 0);
+    Quaternion want[4] = {Quaternion(x_axis, -swing * 0.8f), Quaternion(x_axis, -swing * 0.8f + 0.12f + std::max(0.0f, -swing) * 0.5f),
+        Quaternion(x_axis, swing * 0.8f), Quaternion(x_axis, swing * 0.8f + 0.12f + std::max(0.0f, swing) * 0.5f)};
+    const Vector3 palm_l(-_palm_r.x, _palm_r.y, _palm_r.z);
+
+    // Two-bone solution from the shoulder to a hand target, elbow hanging down and out.
+    auto reach = [&](int i, const Vector3 &shoulder, const Vector3 &elbow, const Vector3 &palm, const Vector3 &target, float side) {
+        const float l1 = (elbow - shoulder).length(), l2 = (palm - elbow).length();
+        const Vector3 d = target - shoulder;
+        const float len = std::clamp(d.length(), std::abs(l1 - l2) + 0.01f, (l1 + l2) * 0.995f);
+        const Vector3 u = d.normalized();
+        const float a = (l1 * l1 - l2 * l2 + len * len) / (2.0f * len);
+        const float h = std::sqrt(std::max(0.0f, l1 * l1 - a * a));
+        Vector3 pole(side * 0.7f, -1.0f, 0.3f);
+        pole = (pole - u * pole.dot(u)).normalized();
+        const Vector3 new_elbow = u * a + pole * h;
+        want[i] = Quaternion((elbow - shoulder).normalized(), new_elbow.normalized());
+        const Vector3 fore = want[i].xform(palm - elbow).normalized();
+        want[i + 1] = Quaternion(fore, (u * len - new_elbow).normalized()) * want[i];
+    };
+    const Vector3 sh_l = _left_arm->get_position() - Vector3(0.0f, _bob, 0.0f);
+    const Vector3 sh_r = _right_arm->get_position() - Vector3(0.0f, _bob, 0.0f);
+    Basis weapon_basis;
+    if (_weapon && !_dying && !_dead) {
+        const bool aiming = _aim_timer > 0.0f;
+        Vector3 dir(0.0f, 0.0f, -1.0f);
+        if (_two_handed) dir = aiming ? Vector3(-std::sin(AIM_TWIST), 0.0f, -std::cos(AIM_TWIST)) : Vector3(-0.80f, -0.10f, -0.59f);
+        if (aiming) dir = dir * std::cos(_aim_pitch) + Vector3(0.0f, std::sin(_aim_pitch), 0.0f);
+        Vector3 grip = _hold;
+        if (!_two_handed) grip += Vector3(0.17f, 0.0f, -0.10f);
+        if (aiming) grip += Vector3(0.03f, _body_height * 0.035f, 0.0f);
+        weapon_basis = Basis::looking_at(dir);
+        reach(2, sh_r, _elbow_r, _palm_r, grip, 1.0f);
+        if (_two_handed) reach(0, sh_l, _elbow_l, palm_l, grip + weapon_basis.xform(_support), -1.0f);
+    }
+    for (int i = 0; i < 4; ++i) _arm_rot[i] = _arm_rot[i].slerp(want[i], blend).normalized();
+
+    const Vector3 bob(0.0f, _bob, 0.0f);
+    _left_arm->set_quaternion(_arm_rot[0]);
+    _right_arm->set_quaternion(_arm_rot[2]);
+    const Vector3 el_l = sh_l + _arm_rot[0].xform(_elbow_l - sh_l), el_r = sh_r + _arm_rot[2].xform(_elbow_r - sh_r);
+    _left_forearm->set_transform(Transform3D(Basis(_arm_rot[1]), el_l + bob));
+    _right_forearm->set_transform(Transform3D(Basis(_arm_rot[3]), el_r + bob));
+    if (_weapon && !_dying && !_dead) {
+        const Quaternion q = _weapon->get_quaternion().slerp(weapon_basis.get_rotation_quaternion(), blend).normalized();
+        _weapon->set_transform(Transform3D(Basis(q), el_r + _arm_rot[3].xform(_palm_r - _elbow_r) + bob));
+    }
 }
 
 void TftdUnitNode::set_facing(int dir) {
@@ -90,7 +190,8 @@ void TftdUnitNode::set_facing(int dir) {
 // Turns the body toward _facing and swings the limbs; they settle back when the unit stops.
 void TftdUnitNode::animate(float dt) {
     if (!_body_pivot) return;
-    const float target_yaw = -static_cast<float>(_facing) * (PI_F / 4.0f);
+    _aim_timer = std::max(0.0f, _aim_timer - dt);
+    const float target_yaw = _aim_timer > 0.0f ? _aim_yaw - (_two_handed ? AIM_TWIST : 0.0f) : -static_cast<float>(_facing) * (PI_F / 4.0f);
     _current_yaw = wrap_angle(_current_yaw + wrap_angle(target_yaw - _current_yaw) * std::min(1.0f, dt * 14.0f));
     _body_pivot->set_rotation(Vector3(0.0f, _current_yaw, 0.0f));
 
@@ -106,12 +207,11 @@ void TftdUnitNode::animate(float dt) {
     }
     _left_leg->set_rotation(Vector3(swing, 0.0f, 0.0f));
     _right_leg->set_rotation(Vector3(-swing, 0.0f, 0.0f));
-    _left_arm->set_rotation(Vector3(-swing * 0.8f, 0.0f, 0.0f));
-    _right_arm->set_rotation(Vector3(swing * 0.8f, 0.0f, 0.0f));
     for (MeshInstance3D *part : {_torso, _left_arm, _right_arm}) {
         part->set_position(part->get_position() + Vector3(0.0f, bob - _bob, 0.0f));
     }
     _bob = bob;
+    pose_arms(swing, std::min(1.0f, dt * 14.0f));
 }
 
 void TftdUnitNode::set_stats(int faction, int max_tu, int max_health) {
@@ -149,6 +249,13 @@ void TftdUnitNode::take_damage(int raw_damage) {
         _moving = false;
         _dying = true;
         _death_timer = 0.0f;
+        if (_weapon) {
+            // Dropped: it belongs to the tile now, not to the falling body.
+            _weapon_fall_from = _body_pivot->get_transform() * _weapon->get_transform();
+            _body_pivot->remove_child(_weapon);
+            add_child(_weapon);
+            _weapon->set_transform(_weapon_fall_from);
+        }
         emit_signal("unit_died");
     }
 }
@@ -176,6 +283,12 @@ void TftdUnitNode::_process(double delta) {
             const Vector3 forward(-std::sin(_current_yaw), 0.0f, -std::cos(_current_yaw));
             _body_pivot->set_rotation(Vector3(t * t * PI_F * 0.5f, _current_yaw, 0.0f));
             _body_pivot->set_position(forward * (t * _body_height * 0.5f) + Vector3(0.0f, t * _back_depth, 0.0f));
+        }
+        pose_arms(0.0f, std::min(1.0f, static_cast<float>(delta) * 8.0f));
+        if (_weapon) {
+            const Basis turn(Vector3(0, 1, 0), _current_yaw + 0.15f);
+            const Transform3D lying(turn * Basis(Vector3(0, 0, 1), PI_F * 0.5f), Basis(Vector3(0, 1, 0), _current_yaw).xform(Vector3(0.98f, 0.06f, 0.10f)));
+            _weapon->set_transform(_weapon_fall_from.interpolate_with(lying, t * t));
         }
         if (t >= 1.0f) {
             _dying = false;
