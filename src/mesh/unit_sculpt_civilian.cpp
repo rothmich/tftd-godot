@@ -18,85 +18,100 @@ inline AABB make_box(const Vector3 &mn, const Vector3 &mx) {
 static SculptSample sculpt_civilian_torso(const Vector3 &p) {
     const Vector3 mp(std::abs(p.x), p.y, p.z);
 
-    // 1. HEAD & NECK (human_head) + REAL-HAIRLINE BROWN HAIR (RUBBER) with 18 distinct strands
+    // 1. HEAD & NECK + SMOOTH HAIR TAPERING INTO NAPE (no bowl cut at back)
     SculptSample res = human_head(p, 1.0f);
 
     if (sd_sphere(p, {0.0f, 2.48f, -0.03f}, 0.24f) < res.dist + 0.05f) {
-        // Short at sides & back of neck, fuller on top with side parting
-        float d_hair = sd_ellipsoid(p, {0.0f, 2.47f, -0.035f}, {0.136f, 0.145f, 0.168f});
-        // Real hairline: rises cleanly above forehead (z > 0.05) and curves behind ears
-        const float hairline_y = 2.465f + 0.04f * clampf((p.z - 0.04f) / 0.10f, 0.0f, 1.0f) - 0.08f * clampf((-p.z - 0.02f) / 0.14f, 0.0f, 1.0f);
-        d_hair = smax(d_hair, hairline_y - p.y, 0.018f);
-        // Side parting groove at x = -0.052
-        d_hair = smax(d_hair, -sd_capsule(p, {-0.052f, 2.585f, 0.08f}, {-0.052f, 2.585f, -0.08f}, 0.010f), 0.008f);
+        const float d_skull = sd_ellipsoid(p, {0.0f, 2.43f, -0.02f}, {0.125f, 0.165f, 0.160f});
+        const float top_t = clampf((p.y - 2.46f) / 0.12f, 0.0f, 1.0f);
+        float thick = mixf(0.014f, 0.024f, top_t);
 
-        // 18 separate strands standing 0.012 out of hair volume
-        for (int s = 0; s < 18; ++s) {
-            const float f = static_cast<float>(s) / 17.0f;
-            const float ang = mixf(-2.5f, 2.5f, f);
-            const Vector3 r0(0.085f * std::sin(ang), 2.575f, -0.03f + 0.095f * std::cos(ang));
-            const Vector3 r1(0.140f * std::sin(ang + 0.10f), 2.435f + 0.035f * std::cos(ang), -0.03f + 0.165f * std::cos(ang + 0.10f));
-            d_hair = smin(d_hair, sd_round_cone(p, r0, r1, 0.016f, 0.010f), 0.010f);
+        // Soft hairline: forehead y=2.52, sideburns down to y=2.38, nape tapering down to y=2.28
+        float hl_y = 2.52f;
+        if (p.z < 0.08f) {
+            hl_y = mixf(2.52f, 2.38f, clampf((0.08f - p.z) / 0.10f, 0.0f, 1.0f));
         }
-        res = op_smooth_union(res, {d_hair, RUBBER}, 0.010f);
+        if (p.z < -0.03f) {
+            hl_y = mixf(2.38f, 2.28f, clampf((-0.03f - p.z) / 0.12f, 0.0f, 1.0f));
+            // Taper thickness smoothly to 0 into the nape so there is no horizontal bowl-cut ledge
+            const float nape_taper = clampf((p.y - hl_y) / 0.08f, 0.0f, 1.0f);
+            thick *= nape_taper * nape_taper;
+        }
+        const float ear_cut = sd_ellipsoid(mp, {0.128f, 2.365f, -0.015f}, {0.030f, 0.044f, 0.032f});
+
+        float d_hair = smax(d_skull - thick, hl_y - p.y, 0.014f);
+        d_hair = smax(d_hair, -ear_cut, 0.010f);
+        // Side parting groove at x = -0.048
+        d_hair = smax(d_hair, -sd_capsule(p, {-0.048f, 2.595f, 0.07f}, {-0.048f, 2.595f, -0.09f}, 0.008f), 0.007f);
+        // Shallow grooves along hair flow
+        const float flow = std::atan2(p.x + 0.048f, p.z + 0.02f);
+        d_hair += 0.0026f * std::sin(flow * 26.0f + p.y * 14.0f);
+
+        res = op_smooth_union(res, {d_hair, RUBBER}, 0.008f);
     }
 
-    // 2. WORK SHIRT (CLOTH): sloping shoulders from neck (2.10) to tip (0.36, 1.98), smooth drape,
-    //    slightly wider than body hanging over belt, oblique armpit & vertical waist folds only
+    // 2. WORK SHIRT (CLOTH): closed cleanly around neck with turned-down collar 0.010 thick,
+    //    soft 0.012 overhang over belt with 5 shallow dents, flat-starting recessed armpit folds
     float d_shirt = sd_ellipsoid(p, {0.0f, 1.80f, 0.00f}, {0.31f, 0.25f, 0.185f});
-    // Smooth sloping trapezius/shoulders from neck (0.08, 2.10) to shoulder tip (0.36, 1.98) — no ball puff
-    d_shirt = smin(d_shirt, sd_round_cone(mp, {0.08f, 2.09f, -0.01f}, {0.36f, 1.98f, 0.00f}, 0.095f, 0.085f), 0.045f);
-    // Slightly looser shirt drape hanging a little over the belt at y=1.39
+    d_shirt = smin(d_shirt, sd_round_cone(mp, {0.08f, 2.06f, -0.01f}, {0.36f, 1.98f, 0.00f}, 0.092f, 0.085f), 0.045f);
     d_shirt = smin(d_shirt, sd_ellipsoid(p, {0.0f, 1.54f, 0.00f}, {0.265f, 0.20f, 0.175f}), 0.055f);
-    d_shirt = smax(d_shirt, 1.38f - p.y, 0.016f);
+    d_shirt = smin(d_shirt, sd_ellipsoid(p, {0.0f, 1.430f, 0.00f}, {0.268f, 0.045f, 0.182f}), 0.025f);
+    d_shirt = smax(d_shirt, 1.392f - p.y, 0.014f);
     d_shirt += 0.004f * creases(p, 9.0f);
 
-    // Hand-placed oblique armpit folds (4 per side) & short vertical waist tuck folds (6)
-    if (sd_box(mp, {0.24f, 1.84f, 0.0f}, {0.16f, 0.18f, 0.22f}, 0.0f) < d_shirt + 0.04f) {
-        static const Vector3 ap_a[4] = {
-            {0.31f, 1.86f,  0.06f}, {0.31f, 1.84f,  0.04f},
-            {0.31f, 1.86f, -0.06f}, {0.31f, 1.84f, -0.04f}
+    // Turned-down shirt collar (0.010 thick) closing cleanly around the neck at y = 2.065
+    const float r_nk = std::sqrt(p.x * p.x + (p.z + 0.015f) * (p.z + 0.015f));
+    float d_collar = smax(std::abs(r_nk - 0.072f) - 0.010f, std::abs(p.y - 2.065f) - 0.024f, 0.008f);
+    // Small neat front notch in collar
+    d_collar = smax(d_collar, -sd_box(p, {0.0f, 2.065f, 0.082f}, {0.018f, 0.028f, 0.030f}, 0.006f), 0.005f);
+    d_shirt = smin(d_shirt, d_collar, 0.012f);
+
+    // 5 shallow vertical dents in tucked shirt overhang
+    if (sd_box(p, {0.0f, 1.47f, 0.0f}, {0.30f, 0.12f, 0.22f}, 0.0f) < d_shirt + 0.04f) {
+        static const Vector3 dn_a[5] = {
+            {-0.17f, 1.41f,  0.17f}, {-0.06f, 1.41f,  0.18f}, { 0.07f, 1.41f,  0.18f},
+            { 0.17f, 1.41f,  0.16f}, { 0.00f, 1.41f, -0.17f}
         };
-        static const Vector3 ap_b[4] = {
-            {0.14f, 1.92f,  0.16f}, {0.16f, 1.76f,  0.17f},
-            {0.14f, 1.92f, -0.16f}, {0.16f, 1.76f, -0.17f}
+        static const Vector3 dn_b[5] = {
+            {-0.16f, 1.54f,  0.17f}, {-0.05f, 1.53f,  0.18f}, { 0.08f, 1.53f,  0.18f},
+            { 0.16f, 1.54f,  0.16f}, { 0.00f, 1.54f, -0.17f}
         };
-        d_shirt = smin(d_shirt, fold_ridges(mp, ap_a, ap_b, 4, 0.016f), 0.020f);
-    }
-    if (sd_box(p, {0.0f, 1.46f, 0.0f}, {0.30f, 0.14f, 0.22f}, 0.0f) < d_shirt + 0.04f) {
-        static const Vector3 wa_a[6] = {
-            {-0.18f, 1.40f,  0.16f}, {-0.06f, 1.40f,  0.17f}, { 0.08f, 1.40f,  0.17f},
-            { 0.18f, 1.40f,  0.15f}, {-0.14f, 1.40f, -0.16f}, { 0.14f, 1.40f, -0.16f}
-        };
-        static const Vector3 wa_b[6] = {
-            {-0.16f, 1.54f,  0.16f}, {-0.05f, 1.52f,  0.17f}, { 0.09f, 1.53f,  0.17f},
-            { 0.17f, 1.52f,  0.15f}, {-0.12f, 1.54f, -0.16f}, { 0.12f, 1.54f, -0.16f}
-        };
-        d_shirt = smin(d_shirt, fold_ridges(p, wa_a, wa_b, 6, 0.015f), 0.020f);
+        for (int i = 0; i < 5; ++i) {
+            d_shirt = smax(d_shirt, -sd_capsule(p, dn_a[i], dn_b[i], 0.010f), 0.010f);
+        }
     }
 
-    // Open V-neck collar, lapels, and left breast pocket with flap
-    d_shirt = smax(d_shirt, -sd_round_cone(p, {0.0f, 2.07f, 0.11f}, {0.0f, 1.92f, 0.16f}, 0.072f, 0.016f), 0.010f);
-    d_shirt = smin(d_shirt, sd_round_cone(mp, {0.082f, 2.04f, 0.07f}, {0.115f, 1.93f, 0.160f}, 0.018f, 0.014f), 0.010f);
+    // Flat-starting recessed armpit spindle folds (endpoints tucked inside torso -> zero knobs)
+    if (sd_box(mp, {0.24f, 1.84f, 0.0f}, {0.16f, 0.18f, 0.22f}, 0.0f) < d_shirt + 0.04f) {
+        static const Vector3 ap_a[4] = {
+            {0.29f, 1.86f,  0.03f}, {0.29f, 1.84f,  0.02f},
+            {0.29f, 1.86f, -0.03f}, {0.29f, 1.84f, -0.02f}
+        };
+        static const Vector3 ap_b[4] = {
+            {0.16f, 1.90f,  0.125f}, {0.18f, 1.78f,  0.135f},
+            {0.16f, 1.90f, -0.125f}, {0.18f, 1.78f, -0.135f}
+        };
+        d_shirt = smin(d_shirt, fold_ridges(mp, ap_a, ap_b, 4, 0.009f), 0.022f);
+    }
+
+    // Left breast pocket with flap
     const float pock = sd_box(p, {-0.12f, 1.79f, 0.175f}, {0.052f, 0.058f, 0.012f}, 0.005f);
     const float flap = sd_box(p, {-0.12f, 1.842f, 0.180f}, {0.055f, 0.016f, 0.012f}, 0.005f);
     d_shirt = smin(d_shirt, std::min(pock, flap), 0.008f);
     res = op_union(res, {d_shirt, CLOTH});
 
-    // 3. TROUSERS PELVIS (HARD): seamless with legs (same radius at hip), fly seam, crotch folds (4)
+    // 3. TROUSERS PELVIS (HARD): seamless with legs, fly seam, recessed crotch spindle folds
     float d_pelv = sd_ellipsoid(p, {0.0f, 1.32f, 0.0f}, {0.255f, 0.16f, 0.170f});
     d_pelv = smin(d_pelv, sd_sphere(mp, {0.15f, 1.32f, 0.0f}, 0.122f), 0.040f);
-    // Crotch folds radiating toward hips
     static const Vector3 cr_a[4] = {
-        {0.02f, 1.18f,  0.08f}, {0.02f, 1.20f,  0.07f},
-        {0.02f, 1.18f, -0.08f}, {0.02f, 1.20f, -0.07f}
+        {0.02f, 1.19f,  0.07f}, {0.02f, 1.21f,  0.06f},
+        {0.02f, 1.19f, -0.07f}, {0.02f, 1.21f, -0.06f}
     };
     static const Vector3 cr_b[4] = {
-        {0.20f, 1.32f,  0.12f}, {0.22f, 1.26f,  0.11f},
-        {0.20f, 1.32f, -0.12f}, {0.22f, 1.26f, -0.11f}
+        {0.19f, 1.31f,  0.11f}, {0.21f, 1.26f,  0.10f},
+        {0.19f, 1.31f, -0.11f}, {0.21f, 1.26f, -0.10f}
     };
-    d_pelv = smin(d_pelv, fold_ridges(mp, cr_a, cr_b, 4, 0.015f), 0.020f);
-    // Fine fly seam & pocket seam
+    d_pelv = smin(d_pelv, fold_ridges(mp, cr_a, cr_b, 4, 0.010f), 0.020f);
     d_pelv = smax(d_pelv, -sd_capsule(p, {0.0f, 1.37f, 0.172f}, {0.0f, 1.22f, 0.165f}, 0.006f), 0.004f);
     res = op_union(res, {d_pelv, HARD});
 
@@ -112,13 +127,11 @@ static SculptSample sculpt_civilian_arm(const Vector3 &p_in, bool is_left) {
     const Vector3 el(0.44f, 1.52f, -0.02f);
     const Vector3 roll_pt = sh.lerp(el, 0.72f);
 
-    // Smooth rolled-up sleeve starting cleanly at shoulder tip (r=0.085, no puff) + thick cuff roll
     float d_sl = sd_round_cone(p, sh, roll_pt, 0.085f, 0.078f);
     d_sl = smin(d_sl, sd_torus_y(p, roll_pt, 0.076f, 0.020f), 0.012f);
     d_sl += 0.004f * creases(p, 9.0f);
     SculptSample res{d_sl, CLOTH};
 
-    // Bare lower upper-arm & elbow ball (SKIN)
     float d_skin = smin(sd_round_cone(p, roll_pt, el, 0.066f, 0.060f), sd_sphere(p, el, 0.062f), 0.020f);
     res = op_union(res, {d_skin, SKIN});
     return res;
@@ -144,27 +157,24 @@ static SculptSample sculpt_civilian_leg(const Vector3 &p_in, bool is_left) {
     const Vector3 kn(0.17f,  0.74f,  0.02f);
     const Vector3 an(0.18f,  0.22f, -0.02f);
 
-    // Smooth straight trousers (HARD), same radius at hip as pelvis, oblique folds at knee (3) & ankle (3) only
     float d = sd_sphere(p, hip, 0.122f);
     d = smin(d, sd_round_cone(p, hip, kn, 0.122f, 0.094f), 0.040f);
     d = smin(d, sd_round_cone(p, kn, an, 0.094f, 0.084f), 0.035f);
     d += 0.004f * creases(p, 9.0f);
 
     if (sd_sphere(p, kn, 0.22f) < d + 0.04f) {
-        static const Vector3 kn_a[3] = {{0.10f, 0.78f, -0.06f}, {0.10f, 0.72f, -0.07f}, {0.12f, 0.66f, -0.06f}};
-        static const Vector3 kn_b[3] = {{0.24f, 0.82f,  0.06f}, {0.25f, 0.74f,  0.08f}, {0.24f, 0.68f,  0.07f}};
-        d = smin(d, fold_ridges(p, kn_a, kn_b, 3, 0.015f), 0.020f);
+        static const Vector3 kn_a[3] = {{0.11f, 0.78f, -0.05f}, {0.11f, 0.72f, -0.06f}, {0.13f, 0.66f, -0.05f}};
+        static const Vector3 kn_b[3] = {{0.23f, 0.81f,  0.05f}, {0.24f, 0.74f,  0.06f}, {0.23f, 0.68f,  0.05f}};
+        d = smin(d, fold_ridges(p, kn_a, kn_b, 3, 0.010f), 0.020f);
     }
     if (sd_sphere(p, an, 0.18f) < d + 0.04f) {
-        static const Vector3 an_a[3] = {{0.11f, 0.28f,  0.05f}, {0.12f, 0.24f, -0.06f}, {0.24f, 0.26f,  0.04f}};
-        static const Vector3 an_b[3] = {{0.24f, 0.23f,  0.06f}, {0.24f, 0.21f, -0.05f}, {0.12f, 0.21f,  0.05f}};
-        d = smin(d, fold_ridges(p, an_a, an_b, 3, 0.014f), 0.020f);
+        static const Vector3 an_a[3] = {{0.12f, 0.27f,  0.04f}, {0.13f, 0.24f, -0.05f}, {0.23f, 0.26f,  0.03f}};
+        static const Vector3 an_b[3] = {{0.23f, 0.23f,  0.05f}, {0.23f, 0.21f, -0.04f}, {0.13f, 0.21f,  0.04f}};
+        d = smin(d, fold_ridges(p, an_a, an_b, 3, 0.009f), 0.020f);
     }
-    // Fine outer pocket/leg seam
     d = smax(d, -sd_capsule(p, {0.27f, 1.30f, 0.01f}, {0.26f, 0.26f, -0.01f}, 0.005f), 0.004f);
     SculptSample res{d, HARD};
 
-    // Boots with soles (DARKSKIN)
     float d_boot = smin(sd_cylinder_y(p, {0.18f, 0.14f, -0.01f}, 0.082f, 0.13f, 0.018f),
                         sd_round_cone(p, {0.18f, 0.07f, -0.04f}, {0.20f, 0.06f, 0.18f}, 0.076f, 0.066f), 0.022f);
     float d_sole = smax(sd_round_cone(p, {0.18f, 0.018f, -0.05f}, {0.20f, 0.018f, 0.20f}, 0.082f, 0.072f), -p.y, 0.008f);
