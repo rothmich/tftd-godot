@@ -1,5 +1,6 @@
 #include "register_types.h"
 #include "bridge/tftd_map_node.h"
+#include "bridge/tftd_sound_bank.h"
 #include "bridge/tftd_unit_node.h"
 #include "mesh/item_model_builder.h"
 #include "mesh/unit_model_builder.h"
@@ -24,6 +25,7 @@ void uninitialize_tftd_module(ModuleInitializationLevel p_level) {
     }
     tftd::clear_unit_model_cache();
     tftd::clear_item_model_cache();
+    tftd::clear_sound_cache();
 }
 
 extern "C" {

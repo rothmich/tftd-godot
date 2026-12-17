@@ -35,10 +35,14 @@ void TftdUnitNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("is_flying"), &TftdUnitNode::is_flying);
     ClassDB::bind_method(D_METHOD("get_type_key"), &TftdUnitNode::get_type_key);
     ClassDB::bind_method(D_METHOD("is_melee"), &TftdUnitNode::is_melee);
+    ClassDB::bind_method(D_METHOD("get_fire_sound"), &TftdUnitNode::get_fire_sound);
+    ClassDB::bind_method(D_METHOD("get_hit_sound"), &TftdUnitNode::get_hit_sound);
+    ClassDB::bind_method(D_METHOD("get_death_sound"), &TftdUnitNode::get_death_sound);
     ClassDB::bind_method(D_METHOD("get_reactions"), &TftdUnitNode::get_reactions);
     ClassDB::bind_method(D_METHOD("is_alive"), &TftdUnitNode::is_alive);
     ClassDB::bind_method(D_METHOD("get_armor"), &TftdUnitNode::get_armor);
     ClassDB::bind_method(D_METHOD("get_firing_accuracy"), &TftdUnitNode::get_firing_accuracy);
+    ADD_SIGNAL(MethodInfo("footfall", PropertyInfo(Variant::INT, "phase")));
     ADD_SIGNAL(MethodInfo("step_completed", PropertyInfo(Variant::VECTOR3I, "tile")));
     ADD_SIGNAL(MethodInfo("unit_died"));
     ADD_SIGNAL(MethodInfo("movement_finished", PropertyInfo(Variant::VECTOR3I, "new_tile")));
@@ -377,6 +381,7 @@ void TftdUnitNode::start_path(
     _path_world = world_pts;
     _path_idx = 0;
     _step_progress = 0.0f;
+    _footfalls = 0;
     _moving = true;
 }
 
@@ -417,9 +422,17 @@ void TftdUnitNode::_process(double delta) {
     // Aliens nobody sees hurry along; they still stop at every tile for spotting and reactions.
     const float tiles_per_sec = (_faction == 1 && !is_visible()) ? 45.0f : 3.5f;
     _step_progress += static_cast<float>(delta) * tiles_per_sec;
+    for (const float at : {0.40f, 0.90f}) {
+        const int phase = at > 0.5f ? 1 : 0;
+        if (_footfalls == phase && _step_progress >= at) {
+            ++_footfalls;
+            emit_signal("footfall", phase);
+        }
+    }
 
     if (_step_progress >= 1.0f) {
         _step_progress = 0.0f;
+        _footfalls = 0;
         spend_tu(_path_costs[_path_idx]);
         ++_path_idx;
         _grid_pos = _path_tiles[_path_idx];

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace tftd {
 
@@ -42,7 +43,7 @@ inline constexpr UnitType UNIT_TYPES[] = {
     {"TENTAC",   "Tentaculat", 1, 99, 96, 90, 50, 45, 22, 2, "", "claws and tentacles", 80, 100, 1, Gait::Hover, "ZOMBIE"},
     {"BIODRON",  "BioDrone",   1, 80, 140, 40, 90, 25, 17, 2, "", "built-in sonic", 0, 120, 1, Gait::Hover},
     {"ZOMBIE",   "Zombie",     1, 40, 84, 40, 0, 4, 18, 2, "", "claws and tentacles", 80, 120, 1, Gait::Walk, "", "TENTAC"},
-    {"HALLUCIN", "Hallucinoid", 1, 62, 120, 90, 80, 35, 23, 92, "", "claws and tentacles", 90, 90, 2, Gait::Hover},
+    {"HALLUCIN", "Hallucinoid", 1, 62, 120, 90, 80, 35, 23, 92, "", "stinging tentacles", 90, 90, 2, Gait::Hover},
     {"TRISCEN",  "Triscene",   1, 72, 158, 69, 80, 120, 23, 92, "", "built-in sonic", 80, 120, 2, Gait::AllFours},
     {"XARQUID",  "Xarquid",    1, 40, 114, 50, 65, 50, 23, 92, "", "xarquid", 50, 70, 2, Gait::Hover},
     {"TANK01",   "Coelacanth", 0, 70, 90, 20, 60, 90, 16, 92, "", "gas cannon", 0, 60, 2, Gait::Tracks},
@@ -55,6 +56,31 @@ inline const UnitType *find_unit_type(const std::string &key) {
         if (key == t.key) return &t;
     }
     return nullptr;
+}
+
+// Numbers of the battle set, from OpenXcom's units.rul; -1: silent (or, for moving, plain footsteps).
+struct UnitSounds {
+    int death = -1;
+    int move = -1;
+};
+
+inline constexpr UnitSounds unit_sounds(std::string_view key) {
+    if (key == "TDXCOM_0" || key == "TDXCOM_1" || key == "TDXCOM_2") return {48, -1};
+    if (key == "AQUA")     return {50, -1};
+    if (key == "GILLMAN")  return {51, -1};
+    if (key == "LOBSTER")  return {53, 63};
+    if (key == "TASOTHS")  return {54, -1};
+    if (key == "CALCIN")   return {55, -1};
+    if (key == "DEEPONE")  return {56, -1};
+    if (key == "TENTAC")   return {52, 64};
+    if (key == "BIODRON")  return {57, 66};
+    if (key == "ZOMBIE")   return {-1, -1};
+    if (key == "HALLUCIN") return {59, 65};
+    if (key == "TRISCEN")  return {58, 62};
+    if (key == "XARQUID")  return {60, 65};
+    if (key == "TANK01")   return {57, 12};
+    if (key == "CIVIL_1" || key == "CIVIL_2") return {48, -1};
+    return {-1, -1};
 }
 
 } // namespace tftd

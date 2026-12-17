@@ -101,6 +101,12 @@ func _build_hud() -> void:
 		b.toggle_mode = true
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vbox.add_child(_end_turn_btn)
+	var sound_btn := CheckButton.new()
+	sound_btn.text = "Sound"
+	sound_btn.focus_mode = Control.FOCUS_NONE
+	sound_btn.button_pressed = not AudioServer.is_bus_mute(0)
+	sound_btn.toggled.connect(func(on: bool): AudioServer.set_bus_mute(0, not on))
+	vbox.add_child(sound_btn)
 	_build_result_panel(canvas)
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -281,7 +287,8 @@ func _on_next_map_pressed() -> void:
 func _on_enemy_spotted(_unit: TftdUnitNode, _count: int) -> void:
 	_cost_label.text = "Alien spotted!"
 
-func _on_shot_fired(_shooter: TftdUnitNode, result: Dictionary) -> void:
+func _on_shot_fired(shooter: TftdUnitNode, result: Dictionary) -> void:
+	_play_shot_sounds(shooter, result)
 	if result.arc:
 		_spawn_arc_tracer(result.start_world, result.end_world)
 	elif not result.melee:
@@ -295,6 +302,40 @@ func _on_shot_fired(_shooter: TftdUnitNode, result: Dictionary) -> void:
 	else:
 		_cost_label.text = "Missed"
 	_check_win_loss()
+
+# The shot at once, hit and death when it arrives.
+func _play_shot_sounds(shooter: TftdUnitNode, result: Dictionary) -> void:
+	var fire_sfx: int = shooter.get_fire_sound() if is_instance_valid(shooter) else -1
+	var hit_sfx: int = shooter.get_hit_sound() if is_instance_valid(shooter) else -1
+	var hit_type: int = result.get("hit_type", 0)
+	var start_world: Vector3 = result.get("start_world", Vector3.ZERO)
+	var end_world: Vector3 = result.get("end_world", Vector3.ZERO)
+
+	var victim: Variant = result.get("unit", null)
+	var victim_died := false
+	var death_sfx := -1
+	if victim is TftdUnitNode and is_instance_valid(victim):
+		if not victim.is_alive():
+			victim_died = true
+			death_sfx = victim.get_death_sound()
+
+	if fire_sfx >= 0:
+		_map.play_sound(fire_sfx, start_world)
+
+	var delay := 0.14
+	if result.get("melee", false):
+		delay = 0.10
+	elif result.get("arc", false):
+		delay = 0.18
+
+	await get_tree().create_timer(delay).timeout
+	if not is_inside_tree():
+		return
+
+	if hit_type != 0 and hit_sfx >= 0:
+		_map.play_sound(hit_sfx, end_world)
+	if victim_died and death_sfx >= 0:
+		_map.play_sound(death_sfx, end_world)
 
 func _refresh_hud() -> void:
 	if not _map:

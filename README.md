@@ -29,6 +29,9 @@ and a killed zombie releases a Tentaculat. Civilians (`CIVIL_1`, `CIVIL_2`) exis
 Weapon strength, accuracy and TU costs are in `src/game/weapon_types.h`. The Calcinite only fights hand to hand; the Deep One has a built-in arcing shot (drawn curved, but still tested as a straight line).
 The other weapons and items get their models from your own game files at load time.
 
+Sound effects are read from `SOUND/SAMPLE.CAT` in your own game folder when the game runs. Which number belongs to which
+weapon and unit is in `weapon_types.h` and `unit_types.h`; music is not played yet.
+
 ## Controls
 
 | Control | Action |
@@ -57,6 +60,7 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 | `weapons_and_melee.gd` | Weapon values per race, melee reach and walls, strikes in battle |
 | `terror_units.gd` | Large and swimming units, zombies, battles of every terror unit |
 | `export_models.gd` | Not a test: saves all unit models to `project/models/` (not in git) for the Godot editor |
+| `sounds.gd` | Sound archive and numbering, sounds of every unit, footsteps, loudness of a shot |
 | `model_viewer.gd` | Opens a window to look at every unit model by hand |
 | `unit_gallery.gd -- <screenshot-prefix> [type ...]` | All unit types side by side, front and back |
 

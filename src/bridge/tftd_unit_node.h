@@ -74,6 +74,7 @@ private:
     std::vector<Vector3> _path_world;
     size_t _path_idx = 0;
     float _step_progress = 0.0f;
+    int _footfalls = 0; // of this step
     bool _moving = false;
 
     MeshInstance3D *add_mesh(Node3D *parent, const char *name, const Ref<ArrayMesh> &mesh, const Ref<ArrayMesh> &far_mesh, const Ref<ShaderMaterial> &material);
@@ -112,6 +113,9 @@ public:
     void set_grid_pos(const Vector3i &pos) { _grid_pos = pos; }
     const tftd::WeaponType &get_weapon_type() const { return *_weapon_type; }
     bool is_melee() const { return _weapon_type->melee; }
+    int get_fire_sound() const { return _weapon_type->fire_sound; }
+    int get_hit_sound() const { return _weapon_type->hit_sound; }
+    int get_death_sound() const { return _type ? tftd::unit_sounds(_type->key).death : -1; }
     int get_melee_skill() const { return _melee_skill; }
     int get_strength() const { return _strength; }
     void play_lunge();

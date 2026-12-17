@@ -55,6 +55,8 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("unit_turn", "unit", "toward"), &TftdMapNode::unit_turn);
     ClassDB::bind_method(D_METHOD("has_shot_from", "shooter", "from", "target"), &TftdMapNode::has_shot_from);
     ClassDB::bind_method(D_METHOD("get_units"), &TftdMapNode::get_units);
+    ClassDB::bind_method(D_METHOD("play_sound", "sound", "world_pos"), &TftdMapNode::play_sound);
+    ClassDB::bind_method(D_METHOD("get_sound_count"), &TftdMapNode::get_sound_count);
     ClassDB::bind_method(D_METHOD("reachable_tiles_for", "unit", "max_tu"), &TftdMapNode::reachable_tiles_for);
     ClassDB::bind_method(D_METHOD("path_cost_for", "unit", "dest"), &TftdMapNode::path_cost_for);
     ClassDB::bind_method(D_METHOD("update_visibility"), &TftdMapNode::update_visibility);
@@ -103,6 +105,7 @@ void TftdMapNode::load_map_block(
     _tftd_root = tftd_root.utf8().get_data();
     const std::string map_file = map_name.utf8().get_data();
     const int clamped_depth = std::clamp(depth, 0, 3);
+    _depth = clamped_depth;
 
     try {
         const std::string lbm_path = _tftd_root + "/UFOGRAPH/D" + std::to_string(clamped_depth) + ".LBM";
@@ -235,6 +238,7 @@ void TftdMapNode::place_unit(TftdUnitNode *unit) {
     unit->set_position(world_pos_of(unit, tile));
     _level_roots[tile.z]->add_child(unit);
     _units.push_back(unit);
+    unit->connect("footfall", callable_mp(this, &TftdMapNode::_on_unit_footfall).bind(unit));
     unit->connect("step_completed", callable_mp(this, &TftdMapNode::_on_unit_step).bind(unit));
     unit->connect("movement_finished", callable_mp(this, &TftdMapNode::_on_unit_finished).bind(unit));
 }

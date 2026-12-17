@@ -6,6 +6,7 @@
 #include "loaders/tftd_formats.h"
 #include "mesh/item_model_builder.h"
 
+#include <godot_cpp/classes/audio_stream_player3d.hpp>
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/mesh_instance3d.hpp>
@@ -27,6 +28,9 @@ class TftdMapNode : public Node3D {
 
 private:
     std::string _tftd_root;
+    int _depth = 1; // 0: on land
+    std::vector<AudioStreamPlayer3D *> _sfx_pool;
+    size_t _sfx_cursor = 0;
     tftd::Palette _palette{};
     std::vector<tftd::BigPicture> _bigobs;
     tftd::MapData _map_data;
@@ -67,12 +71,16 @@ private:
     void rebuild_chunks_for_tile(const Vector3i &tile, bool top_layer_changed);
     void settle_units();
     void _on_unit_step(const Vector3i &tile, TftdUnitNode *unit);
+    void _on_unit_footfall(int phase, TftdUnitNode *unit);
+    int tile_footstep(const Vector3i &tile) const;
     void _on_unit_finished(const Vector3i &tile, TftdUnitNode *unit);
 
 protected:
     static void _bind_methods();
 
 public:
+    int play_sound(int sound, const Vector3 &world_pos); // returns the entry of SAMPLE.CAT, or -1
+    int get_sound_count() const;
     TftdMapNode() = default;
     ~TftdMapNode() override = default;
 
