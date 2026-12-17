@@ -858,8 +858,9 @@ def fatten():
                         rr = r + (e - r) * h_ + k_ * h_ * (1 - h_)
                         p = p.lerp(Vector((ux * rr, p.y, uz * rr - 0.03)), trunk)
         if trunk > 0 and p.z > 0:
-            g = math.exp(-((abs(p.x) - 0.118) / 0.070) ** 2 - ((p.y - 1.865) / (0.085 if p.y > 1.865 else 0.036)) ** 2)
-            p = p + Vector((0, -0.016, 0.080)) * (g * trunk)
+            # soft and broad: a flat-topped swelling with a round lower edge, not a cone
+            r2 = ((abs(p.x) - 0.112) / 0.092) ** 2 + ((p.y - 1.872) / (0.110 if p.y > 1.872 else 0.056)) ** 2
+            p = p + Vector((0, -0.010, 0.040)) * (math.exp(-r2 ** 1.5) * trunk)
         if p.y > 2.04:
             ax_ = abs(p.x)
             neck = window(p.y, 2.10, 2.24, 0.03) * trunk
@@ -868,6 +869,7 @@ def fatten():
                 return math.exp(-((ax_ - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2) / (r * r))
             p = p + N[i] * (0.024 * swell(0.088, 2.320, 0.075, 0.050) + 0.010 * swell(0.105, 2.270, 0.020, 0.045) + 0.024 * swell(0.0, 2.232, 0.065, 0.055) + 0.006 * swell(0.0, 2.376, 0.172, 0.018))
         P[i] = p
+    relax([i for i in free if 1.74 < V[i].y < 1.98 and V[i].z > 0 and WEIGHTS[i][1] + WEIGHTS[i][2] < 60], 12 if level >= 1 else 3)
     relax([i for i in free if 1.30 < V[i].y < 2.0 and WEIGHTS[i][1] + WEIGHTS[i][2] < 60], 2 if level >= 1 else 1)
     return P
 
