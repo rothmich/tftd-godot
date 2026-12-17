@@ -205,6 +205,30 @@ void fragment() {
 	// The weights run softly across a border: cut them back to a clean, antialiased line.
 	#define CRISP(w) w = smoothstep(0.5 - max(fwidth(w), 0.02), 0.5 + max(fwidth(w), 0.02), w)
 	CRISP(w_cloth); CRISP(w_hard); CRISP(w_rubber); CRISP(w_metal); CRISP(w_glass); CRISP(w_lamp); CRISP(w_skin); CRISP(w_darkskin); CRISP(w_claw);
+	float fray = 0.0; // along the torn edges of rags
+	if (people_style == 2 && w_darkskin > 0.01 && v_body_pos.y > 2.335) {
+		// Most of the zombie's hair has fallen out: thin greasy strands in patches are left.
+		float ha = atan(v_body_pos.x, -v_body_pos.z + 0.02);
+		float lock = value_noise(vec2(ha * 34.0 + 100.0, 0.5));
+		float patchy = fbm3(v_body_pos + vec3(4.0, 1.0, 2.0), 8.0, 0.0001);
+		float keep = smoothstep(0.50, 0.56, lock * 0.55 + patchy * 0.60 - 0.08 - 0.22 * smoothstep(0.02, 0.10, -v_body_pos.z) * smoothstep(2.590, 2.520, v_body_pos.y));
+		w_skin += w_darkskin * (1.0 - keep);
+		w_darkskin *= keep;
+	}
+	if (people_style == 2 && skinned_body && w_cloth + w_hard > 0.01) {
+		vec3 tp = v_body_pos * vec3(1.0, 1.0, -1.0);
+		float aa = max(length(fwidth(tp)), 0.0008);
+		vec2 t1 = rag_tears(tp, 1);
+		vec2 t2 = rag_tears(tp, 2);
+		float under = smoothstep(-aa, aa, t1.y);
+		float bare1 = smoothstep(-aa, aa, t1.x);
+		float bare2 = smoothstep(-aa, aa, t2.x);
+		fray = w_cloth * max(1.0 - smoothstep(0.0, 0.012, abs(t1.x)), 1.0 - smoothstep(0.0, 0.014, abs(t1.y)))
+		     + w_hard * (1.0 - smoothstep(0.0, 0.012, abs(t2.x)));
+		w_skin += w_cloth * bare1 + w_hard * bare2;
+		w_hard = w_hard * (1.0 - bare2) + w_cloth * (1.0 - bare1) * under;
+		w_cloth *= (1.0 - bare1) * (1.0 - under);
+	}
 	if (sailor_collar && w_cloth > 0.01) {
 		vec2 c = navy_collar(v_body_pos * vec3(1.0, 1.0, -1.0));
 		w_hard += w_cloth * c.x;
@@ -302,6 +326,7 @@ void fragment() {
 		people_colour(v_body_pos * flip, v_rest_normal * flip, fp, w_cloth, w_hard, w_rubber, w_darkskin, w_claw, w_skin, people_style, albedo, rough, clearcoat);
 	}
 
+	albedo *= 1.0 - 0.6 * clamp(fray, 0.0, 1.0);
 	ALBEDO = albedo;
 	AO = v_ao;
 	AO_LIGHT_AFFECT = 0.4;

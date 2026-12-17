@@ -26,16 +26,18 @@ namespace tftd {
 
 namespace {
 
-// Written by tools/blender/export_body.py: 'THB1', u32 vertices, u32 triangles; per vertex position and normal
-// (6 f32, sculpt space) bare, dressed as the civilian and dressed as the sailor; u8 part (0 skin, 1 eye), 4 u8 bones,
-// 4 u8 weights, 8 u8 material shares for the civilian and 8 for the sailor (cloth, hard, rubber, metal, glass, lamp,
-// skin, darkskin; claw the remainder); then u32 indices.
-constexpr int VERTEX_BYTES = 72 + 1 + 4 + 4 + 16;
+// Written by tools/blender/export_body.py: 'THB2', u32 vertices, u32 triangles; per vertex, for each of the three
+// styles, 9 f32 position, normal and rest position (sculpt space) and 8 u8 material shares (cloth, hard, rubber, metal,
+// glass, lamp, skin, darkskin; claw the remainder); then u8 part (0 skin, 1 eye, 2 tooth), 4 u8 bones, 4 u8 weights;
+// then u32 indices.
+constexpr int STYLES = 3;
+constexpr int STYLE_BYTES = 36 + 8;
+constexpr int VERTEX_BYTES = STYLES * STYLE_BYTES + 9;
 
 struct BodyData {
-    std::vector<Vector3> pos[2], nrm[2]; // dressed as the civilian, as the sailor
+    std::vector<Vector3> pos[STYLES], nrm[STYLES], rest[STYLES];
     std::vector<uint8_t> part;
-    std::vector<std::array<uint8_t, 8>> shares[2];
+    std::vector<std::array<uint8_t, 8>> shares[STYLES];
     std::vector<std::array<uint8_t, 4>> bones, weights;
     std::vector<int32_t> idx;
     bool tried = false;
@@ -51,7 +53,7 @@ const BodyData &body_data(bool fine) {
     const uint8_t *d = raw.ptr();
     const int64_t n = raw.size();
     uint32_t nv = 0, nt = 0;
-    if (n >= 12 && std::memcmp(d, "THB1", 4) == 0) {
+    if (n >= 12 && std::memcmp(d, "THB2", 4) == 0) {
         std::memcpy(&nv, d + 4, 4);
         std::memcpy(&nt, d + 8, 4);
     }
@@ -61,21 +63,20 @@ const BodyData &body_data(bool fine) {
     }
     const uint8_t *q = d + 12;
     for (uint32_t i = 0; i < nv; ++i, q += VERTEX_BYTES) {
-        float f[18];
-        std::memcpy(f, q, sizeof(f));
-        for (int s = 0; s < 2; ++s) {
-            b.pos[s].emplace_back(f[6 + s * 6], f[7 + s * 6], f[8 + s * 6]);
-            b.nrm[s].emplace_back(f[9 + s * 6], f[10 + s * 6], f[11 + s * 6]);
+        for (int s = 0; s < STYLES; ++s) {
+            float f[9];
+            std::memcpy(f, q + s * STYLE_BYTES, sizeof(f));
+            b.pos[s].emplace_back(f[0], f[1], f[2]);
+            b.nrm[s].emplace_back(f[3], f[4], f[5]);
+            b.rest[s].emplace_back(f[6], f[7], f[8]);
+            std::array<uint8_t, 8> m;
+            std::memcpy(m.data(), q + s * STYLE_BYTES + sizeof(f), 8);
+            b.shares[s].push_back(m);
         }
-        const uint8_t *r = q + 72;
+        const uint8_t *r = q + STYLES * STYLE_BYTES;
         b.part.push_back(r[0]);
         b.bones.push_back({r[1], r[2], r[3], r[4]});
         b.weights.push_back({r[5], r[6], r[7], r[8]});
-        for (int s = 0; s < 2; ++s) {
-            std::array<uint8_t, 8> m;
-            std::memcpy(m.data(), r + 9 + s * 8, 8);
-            b.shares[s].push_back(m);
-        }
     }
     b.idx.resize(size_t(nt) * 3);
     std::memcpy(b.idx.data(), q, b.idx.size() * 4);
@@ -119,14 +120,15 @@ float hair_mask(const Vector3 &p, HumanStyle style) {
 
 // Material slots of the sculpt shader: CLOTH, HARD, RUBBER, METAL in CUSTOM0, GLASS, LAMP, SKIN, DARKSKIN in
 // CUSTOM1, CLAW is what is left.
-enum Slot { CLOTH = 0, HARD = 1, RUBBER = 2, METAL = 3, GLASS = 4, SKIN = 6, DARKSKIN = 7 };
+enum Slot { CLOTH = 0, HARD = 1, RUBBER = 2, METAL = 3, GLASS = 4, LAMP = 5, SKIN = 6, DARKSKIN = 7 };
 
 } // namespace
 
 Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style) {
     const BodyData &b = body_data(fine);
     if (b.pos[0].empty()) return Ref<ArrayMesh>();
-    const int g = style == HumanStyle::Sailor ? 1 : 0;
+    const int g = static_cast<int>(style);
+    const bool zombie = style == HumanStyle::Zombie;
     const int64_t nv = static_cast<int64_t>(b.pos[0].size());
 
     PackedVector3Array verts, norms;
@@ -137,18 +139,20 @@ Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style) {
     verts.resize(nv); norms.resize(nv); cols.resize(nv); c0.resize(nv * 4); c1.resize(nv * 4);
     bones.resize(nv * 4); weights.resize(nv * 4); rest.resize(nv * 3);
     uint8_t *w0 = c0.ptrw(), *w1 = c1.ptrw();
-    const float hair = style == HumanStyle::Sailor ? 0.006f : 0.011f;
+    const float hair = zombie ? 0.002f : style == HumanStyle::Sailor ? 0.006f : 0.011f;
 
     for (int64_t i = 0; i < nv; ++i) {
         Vector3 p = b.pos[g][i];
         const Vector3 n = b.nrm[g][i];
+        const Vector3 r = b.rest[g][i]; // standing straight
         uint8_t w[8] = {};
         if (b.part[i] == 1) {
-            if (n.z > 0.93f) w[GLASS] = 255; // iris; the rest of the eye is white (CLAW)
-        } else {
+            if (zombie) w[LAMP] = 255; // clouded over, with a dull glow
+            else if (n.z > 0.93f) w[GLASS] = 255; // iris; the rest of the eye is white (CLAW)
+        } else if (b.part[i] == 0) { // teeth stay CLAW
             std::memcpy(w, b.shares[g][i].data(), 8); // garments and painted details, from the exporter
             if (w[SKIN] > 0) {
-                const float m = hair_mask(p, style);
+                const float m = hair_mask(r, style);
                 p += n * (hair * m);
                 const uint8_t to_hair = static_cast<uint8_t>(std::lround(w[SKIN] * m));
                 w[SKIN] -= to_hair;
@@ -157,9 +161,9 @@ Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style) {
         }
         // Sculpt space looks along +z, Godot along -z.
         verts.set(i, Vector3(p.x, p.y, -p.z));
-        rest.set(i * 3, p.x); // Godot hands the shader posed vertices; patterns must stay on the cloth
-        rest.set(i * 3 + 1, p.y);
-        rest.set(i * 3 + 2, -p.z);
+        rest.set(i * 3, r.x); // Godot hands the shader posed vertices; patterns must stay on the cloth
+        rest.set(i * 3 + 1, r.y);
+        rest.set(i * 3 + 2, -r.z);
         norms.set(i, Vector3(n.x, n.y, -n.z));
         cols.set(i, Color(1.0f, 1.0f, 1.0f, 1.0f));
         for (int k = 0; k < 4; ++k) {

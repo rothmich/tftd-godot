@@ -1228,9 +1228,10 @@ static UnitModel build_sculpted_model(UnitKind kind) {
         const Vector3 p = sculpt_pivot(kind, static_cast<UnitPart>(i));
         *parts[i] = {near[i], far[i], Vector3(p.x, p.y, -p.z)};
     }
-    if (kind == UnitKind::Civilian || kind == UnitKind::Sailor) {
-        // A sculpted human never looked right: these two are a ready-made body, skinned to the parts.
-        const HumanStyle style = kind == UnitKind::Sailor ? HumanStyle::Sailor : HumanStyle::Civilian;
+    if (kind == UnitKind::Civilian || kind == UnitKind::Sailor || kind == UnitKind::Zombie) {
+        // A sculpted human never looked right: these three are a ready-made body, skinned to the parts.
+        const HumanStyle style = kind == UnitKind::Sailor ? HumanStyle::Sailor
+            : kind == UnitKind::Zombie ? HumanStyle::Zombie : HumanStyle::Civilian;
         model.skinned = build_human_body(true, style);
         model.skinned_far = build_human_body(false, style);
         model.skin = human_body_skin({model.torso.pivot, model.left_arm.pivot, model.right_arm.pivot,
@@ -1241,6 +1242,7 @@ static UnitModel build_sculpted_model(UnitKind kind) {
     const AABB body = sculpt_bounds(kind, UnitPart::Torso);
     model.height = 2.75f;
     model.back_depth = -body.position.z - 0.05f;
+    if (model.skinned.is_valid()) model.back_depth = model.skinned->get_aabb().get_end().z - 0.05f; // the parts are empty
     model.material.instantiate();
     model.material->set_shader(ResourceLoader::get_singleton()->load("res://shaders/unit_sculpt.gdshader"));
     if (const UnitShape *sh = shape_of(kind)) {
@@ -1257,9 +1259,9 @@ static UnitModel build_sculpted_model(UnitKind kind) {
         if (kind == UnitKind::Civilian || kind == UnitKind::Sailor || kind == UnitKind::Zombie) {
             const bool zombie = kind == UnitKind::Zombie;
             model.material->set_shader_parameter("people_style", zombie ? 2 : 1);
-            model.material->set_shader_parameter("skinned_body", !zombie);
+            model.material->set_shader_parameter("skinned_body", true);
             model.material->set_shader_parameter("sailor_collar", kind == UnitKind::Sailor);
-            model.material->set_shader_parameter("wetness", zombie ? 0.45f : 0.2f); // dry people, a damp corpse
+            model.material->set_shader_parameter("wetness", zombie ? 0.28f : 0.2f); // dry people, a damp corpse
             model.material->set_shader_parameter("rim_strength", 0.10f);
         }
         if (kind == UnitKind::Aquatoid) model.material->set_shader_parameter("wetness", 0.35f); // damp, not plastic

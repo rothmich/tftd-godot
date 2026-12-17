@@ -3,10 +3,10 @@
 `human_body_near.bin` and `human_body_far.bin` are "GEO-body_male_realistic" with its eyes, from Blender Studio's
 **Human Base Meshes** bundle (v1.2.0), released under **CC0 1.0** (public domain dedication). Source: the asset bundles
 on <https://www.blender.org/download/demo-files/>; news: <https://www.cgchannel.com/2023/06/download-blender-studios-free-human-base-meshes>.
-The civilian and the sailor are made from it.
+The civilian, the sailor and the zombie are made from it.
 
 They were written with `tools/blender/export_body.py`, which scales the body to the game's people (crown at y 2.60),
-lowers the arms from the A-pose, weights it to the seven body parts and dresses it for both men:
+lowers the arms from the A-pose, weights it to the seven body parts, dresses it for both men, and starves, bends and tears it for the zombie:
 
     blender -b human_base_meshes_bundle.blend --factory-startup --python tools/blender/export_body.py -- human_body_near.bin 1
     blender -b human_base_meshes_bundle.blend --factory-startup --python tools/blender/export_body.py -- human_body_far.bin 0

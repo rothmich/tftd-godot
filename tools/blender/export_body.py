@@ -1,18 +1,16 @@
 # blender -b human_base_meshes_bundle.blend --factory-startup --python export_body.py -- <out.bin> <multires level>
 #
 # Writes "GEO-body_male_realistic" from Blender Studio's Human Base Meshes (CC0) with its eyes, for the game's
-# civilian and sailor: scaled to a crown at y 2.60, in the same place as tools/blender/export_head.py puts the head,
-# with the arms lowered from the A-pose, joint weights for the game's seven body parts, and which garment covers
-# each point for each of the two men.
+# civilian, sailor and zombie: scaled to a crown at y 2.60, arms lowered from the A-pose, weighted to the game's seven
+# body parts and dressed. The zombie is also starved, his jaw drops and his back is bent; his teeth are added here.
 #
-# File 'THB1': u32 vertex count, u32 triangle count, then per vertex:
-#   3 f32 position, 3 f32 normal of the bare body (game axes: x right, y up, z forward, the face toward +z),
-#   then position and normal dressed as the civilian, then as the sailor (garments puffed out and smoothed),
-#   u8 part (0 skin, 1 eye), 4 u8 bones, 4 u8 weights (sum 255),
-#   8 u8 material shares for the civilian, then 8 for the sailor (slots of unit_sculpt.gdshader: cloth, hard,
-#   rubber, metal, glass, lamp, skin, darkskin; claw is what is left to 255). Edges of painted details are blended
-#   over about one vertex spacing, so that the shader can draw them as straight lines.
-# then u32 indices. Bones: 0 torso, 1 left arm, 2 right arm, 3 left forearm, 4 right forearm, 5 left leg, 6 right leg.
+# File 'THB2': u32 vertex count, u32 triangle count, then per vertex:
+#   for each of the three: 3 f32 position, 3 f32 normal, 3 f32 rest position (standing straight; the shader draws cloth
+#   patterns, tears and the face there), 8 u8 material shares (slots of unit_sculpt.gdshader: cloth, hard, rubber,
+#   metal, glass, lamp, skin, darkskin; claw is what is left to 255),
+#   then u8 part (0 skin, 1 eye, 2 tooth), 4 u8 bones, 4 u8 weights (sum 255);
+# then u32 indices. Game axes: x right, y up, z forward, the face toward +z.
+# Bones: 0 torso, 1 left arm, 2 right arm, 3 left forearm, 4 right forearm, 5 left leg, 6 right leg.
 import bpy, bmesh, struct, sys, math
 from mathutils import Vector, Matrix
 
@@ -55,6 +53,25 @@ for bm, part in meshes:
         V.append(game(v.co)); N.append(game_n(v.normal)); PART.append(part)
     for f in bm.faces:
         I.extend(base + v.index for v in f.verts)
+
+# ---- the zombie's teeth: small tapered pegs behind the lips; the two men keep their mouths shut over them ----
+TOOTH_LOWER = {}
+for lower_row in (False, True):
+    for k in range(-5, 6):
+        if (k in (-3, 2)) if lower_row else (k in (-1, 4)):
+            continue  # some are gone
+        x = k * 0.0085
+        z = 0.133 - 7.0 * x * x
+        y0, y1 = (2.296, 2.315) if lower_row else (2.332, 2.307)
+        base = len(V)
+        for y, r in ((y0, 0.0040), (y1, 0.0016 if k % 2 else 0.0028)):
+            for dx, dz in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                V.append(Vector((x + dx * r, y, z + dz * r * 0.8))); N.append(Vector((dx, 0, dz)).normalized())
+                PART.append(2); TOOTH_LOWER[len(V) - 1] = lower_row
+        quads = [(0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7), (4, 5, 6, 7)]
+        for q in quads:
+            q = q if not lower_row else q[::-1]
+            I.extend(base + j for j in (q[0], q[1], q[2], q[0], q[2], q[3]))
 
 def smooth(e0, e1, x):
     t = min(1.0, max(0.0, (x - e0) / (e1 - e0)))
@@ -119,17 +136,17 @@ def lower(p, n, share, side):
     pivot = Vector((shoulder.x * side, shoulder.y, shoulder.z))
     return pivot + r @ (p - pivot), r @ n
 
-BONES, WEIGHTS, CIV, SAIL = [], [], [], []
+BONES, WEIGHTS, CIV, SAIL, ZOM = [], [], [], [], []
 ARM_T, ARM_ANG = [], []  # place along the arm from the shoulder, and angle round it (0 at the front, the inner elbow)
 _fwd = (Vector((0, 0, 1)) - axis * axis.z).normalized()
 _sid = axis.cross(_fwd)
 for i, (p, part) in enumerate(zip(V, PART)):
     side = 1 if p.x >= 0 else -1
-    if part == 1:
+    if part != 0:
         a = f = 0.0
     else:
         a, f = arm_weights(i, p)
-    legw = 0.0 if part == 1 else leg_weight(p, a + f)
+    legw = 0.0 if part != 0 else leg_weight(p, a + f)
     torso = max(0.0, 1.0 - a - f - legw)
     arm_b, fore_b, leg_b = (2, 4, 6) if side > 0 else (1, 3, 5)
     w = [(0, torso), (arm_b, a), (fore_b, f), (leg_b, legw)]
@@ -144,7 +161,7 @@ for i, (p, part) in enumerate(zip(V, PART)):
     rad = Vector((abs(p.x), p.y, p.z)) - (shoulder + axis * t)
     ARM_T.append(t); ARM_ANG.append(math.atan2(rad.dot(_sid), rad.dot(_fwd)))
     ankle = 0.13
-    if part == 1 or p.y > 2.20:
+    if part != 0 or p.y > 2.20:
         civ = sail = 0
     elif arm_point:
         civ = 1 if t < 0.20 else 0            # rolled short sleeves
@@ -159,6 +176,14 @@ for i, (p, part) in enumerate(zip(V, PART)):
         ex, ez = p.x / 0.140, (p.z + 0.040) / 0.115
         civ = sail = 0 if (p.y > 2.05 and ex * ex + ez * ez < 1.0) or p.y > 2.17 else 1
     CIV.append(civ); SAIL.append(sail)
+    # The zombie's rags reach further than they show; tears() cuts them back to a ragged edge. Bare feet.
+    zom = civ
+    if part == 0 and p.y <= 2.20:
+        if arm_point:
+            zom = 1 if t < 0.36 else 0
+        elif p.y < 1.40:
+            zom = 1 if p.y > 1.28 else (2 if p.y > (0.16 if p.x > 0 else 0.55) else 0)
+    ZOM.append(zom)
 
     V[i], N[i] = lower(p, N[i], a + f, side)
 
@@ -298,7 +323,7 @@ def folds(i, c, p, man):
         if man == "civ":  # rolled short sleeve, widening to its opening
             h += 0.006 * bump(t_, 0.183, 0.012)
             h += 0.004 * math.sin(3 * ang + 1.3) * window(t_, 0.02, 0.17, 0.02)
-        else:
+        elif man == "sail":
             h += 0.007 * math.sin(2 * math.pi * (t_ - t_elbow) / 0.042) * front * window(t_, t_elbow - 0.07, t_elbow + 0.06, 0.02)
             h += 0.004 * math.sin(2 * math.pi * t_ / 0.036 + ang) * window(t_, arm_len - 0.13, arm_len - 0.05, 0.02)
             h += 0.004 * window(t_, arm_len - 0.045, arm_len - 0.012, 0.004)  # the cuff
@@ -316,6 +341,8 @@ def folds(i, c, p, man):
             h += 0.009 * window(p.y, 1.425, 1.47, 0.012)
             h += 0.005 * math.sin(14 * ang + 2.0 * math.sin(5 * ang)) * window(p.y, 1.43, 1.56, 0.03)
             h += 0.003 * bump(neck_g(p), -1.3, 0.6)  # ribbed collar
+        elif man == "zom":
+            h += 0.006 + 0.005 * math.sin(9 * ang + 2.0 * math.sin(4 * ang) + 6 * p.y) * window(p.y, 1.34, 1.70, 0.06)
         else:
             # the jumper hangs over the waistband of the trousers
             h += 0.011 * window(p.y, 1.20, 1.255, 0.012)
@@ -339,7 +366,7 @@ def folds(i, c, p, man):
             h += 0.004 * math.sin(7 * a_) * window(r, 0.04, 0.17, 0.03) * smooth(-0.3, 0.3, math.cos(th) + 0.3)
         if 1.366 < p.y < 1.424:
             h += 0.006 * lin(1.366, 1.374, p.y) * lin(1.424, 1.416, p.y) + 0.004 * lin(0.038, 0.028, ax_) * lin(0.03, 0.045, p.z)
-    else:
+    elif man == "sail":
         h += 0.007 * math.sin(5 * th + 0.8) * smooth(0.62, 0.18, p.y)  # flutes in the bell bottoms
         h += 0.005 * window(p.y, 0.135, 0.17, 0.006)  # hem
     h += 0.002 * math.sin(3 * th + 11 * p.y) * math.sin(2 * th - 7 * p.y)  # a little rumple
@@ -354,14 +381,14 @@ def dress(codes, flare, man):
     side = lambda i: 1 if P[i].x >= 0 else -1
     legs = [i for i, c in enumerate(codes) if c == 2 and not arm(i)]
     hull_push(P, [i for i in legs if P[i].y < 1.20], side, 0.6)       # trouser legs hang as tubes
-    tube_push(P, [i for i in legs if P[i].y < 1.15], side, 0.85, 0.0 if man == "civ" else 0.002, 0.05 if man == "civ" else 0.02)
+    tube_push(P, [i for i in legs if P[i].y < 1.15], side, 0.85, 0.002 if man == "sail" else 0.0, 0.02 if man == "sail" else 0.05)
     hull_push(P, [i for i in legs if P[i].y >= 1.20], lambda i: 0, 0.6)  # over the hips
     hull_push(P, [i for i, c in enumerate(codes) if c == 1 and not arm(i)], lambda i: 0, 0.8)  # the top over the trunk
     for i, c in enumerate(codes):  # the top a little looser below the chest
         if c == 1 and not arm(i) and P[i].y < 1.72:
             P[i] = P[i] + N[i] * (0.007 * smooth(1.72, 1.55, P[i].y))
     sleeves = [i for i, c in enumerate(codes) if c == 1 and arm(i) and ARM_T[i] > 0.04]
-    if man == "civ":
+    if man != "sail":
         tube_push(P, sleeves, side, 0.5, 0.0, 0.10)
         for i in sleeves:  # the short sleeve stands off the arm toward its opening
             P[i] = P[i] + N[i] * (0.004 * smooth(0.06, 0.19, ARM_T[i]))
@@ -411,20 +438,212 @@ def dress(codes, flare, man):
     for i, c in enumerate(codes):
         if c == 1 and not arm(i) and V[i].y > 1.95:
             P[i] = V[i] + (P[i] - V[i]) * lin(0.9, -0.5, neck_g(V[i]))
+    if man == "zom":  # where the rags are torn away the surface drops back to the skin
+        for i, c in enumerate(codes):
+            if c in (1, 2):
+                P[i] = P[i].lerp(V[i], lin(-0.008, 0.008, tears(P[i], c)[0]))
     return P, normals(P)
+
+# ---- the zombie ----
+def rag(x):
+    return 0.5 * math.sin(37 * x + 1.3) + 0.3 * math.sin(83 * x + 0.7) + 0.2 * math.sin(151 * x)
+
+# Holes: segment in the front or back view, radius. Keep in step with people_detail.gdshaderinc (rag_tears).
+SHIRT_HOLES = ((1, 0.10, 1.74, 0.16, 1.56, 0.034), (1, -0.16, 1.90, -0.07, 1.80, 0.020), (1, -0.11, 1.62, -0.05, 1.52, 0.030),
+               (-1, -0.13, 1.93, -0.03, 1.68, 0.030), (-1, 0.12, 1.62, 0.17, 1.52, 0.028))
+TROUSER_HOLES = ((1, 0.20, 0.79, 0.27, 0.72, 0.042), (1, -0.13, 1.08, -0.20, 0.98, 0.026), (-1, 0.12, 1.16, 0.18, 1.10, 0.022))
+
+def tears(p, c):
+    """How far inside a tear a point of the shirt (1) or trousers (2) is, in metres (above 0: cloth gone): to the skin,
+    and, for the shirt's hem, to the trousers."""
+    front = 1 if p.z > -0.04 else -1
+    gone, under = -1.0, -1.0
+    if c == 1 and abs(p.x) > 0.272 and p.y < 1.80:
+        gone = (1.70 if p.x > 0 else 1.74) + 0.030 * rag(p.x + p.z) - p.y
+        return gone, under
+    if c == 1:
+        ang = math.atan2(p.x, p.z + 0.04)
+        under = 1.425 + 0.045 * math.sin(3 * ang + 1.0) + 0.045 * rag(0.25 * ang) - p.y
+    else:
+        gone = (0.30 if p.x > 0 else 0.72) + 0.045 * rag(p.x + p.z) - p.y
+    for s, x0, y0, x1, y1, r in (SHIRT_HOLES if c == 1 else TROUSER_HOLES):
+        if s == front:
+            d, _ = seg_d(p.x, p.y, x0, y0, x1, y1)
+            gone = max(gone, r + 0.010 * rag(0.7 * p.x + p.y) - d)
+    return gone, under
+
+def starve():
+    """The body wasted away: thin limbs, sunken belly and cheeks, ribs; the hands, feet and skull keep their size."""
+    P = [v.copy() for v in V]
+    free = [i for i in range(len(V)) if PART[i] == 0 and 0.20 < V[i].y < 2.10 and not (ARM_T[i] > arm_len - 0.06 and WEIGHTS[i][1] + WEIGHTS[i][2] > 128)]
+    for _ in range(10):  # take the muscles off
+        new = {i: P[i].lerp(sum((P[j] for j in NB[i]), Vector()) / len(NB[i]), 0.5) for i in free}
+        for i, p in new.items():
+            P[i] = p
+    ax2 = (lower(wrist, Vector((0, 1, 0)), 1.0, 1)[0] - shoulder).normalized()
+    cen = {}
+    for i in free:
+        if WEIGHTS[i][3] > 128:
+            cen.setdefault((P[i].x > 0, int(P[i].y / 0.02)), []).append(P[i])
+    cen = {k: sum(v, Vector()) / len(v) for k, v in cen.items()}
+    for i, p in enumerate(P):
+        if PART[i] != 0:
+            continue
+        arm = (WEIGHTS[i][1] + WEIGHTS[i][2]) / 255.0
+        leg = WEIGHTS[i][3] / 255.0
+        s = 1 if p.x >= 0 else -1
+        if arm > 0:
+            t_ = ARM_T[i]
+            k = 0.70 + 0.16 * bump(t_, t_elbow, 0.05)
+            k += (1.0 - k) * smooth(arm_len - 0.10, arm_len + 0.02, t_)
+            on = Vector((shoulder.x * s, shoulder.y, shoulder.z)) + Vector((ax2.x * s, ax2.y, ax2.z)) * t_
+            p = p.lerp(on + (p - on) * k, arm)
+        if leg > 0 and p.y < 1.25:
+            c_ = cen.get((P[i].x > 0, int(P[i].y / 0.02)))
+            if c_:
+                k = 0.76 + 0.14 * bump(p.y, 0.74, 0.07)
+                k += (1.0 - k) * max(smooth(0.26, 0.12, p.y), smooth(1.05, 1.25, p.y))
+                p = p.lerp(Vector((c_.x + (p.x - c_.x) * k, p.y, c_.z + (p.z - c_.z) * k)), leg)
+        trunk = max(0.0, 1 - arm) * smooth(1.10, 1.35, p.y) * smooth(2.32, 2.24, p.y)
+        if trunk > 0:
+            belly = bump(p.y, 1.52, 0.12)
+            p = p.lerp(Vector((p.x * (0.92 - 0.06 * belly), p.y, -0.055 + (p.z + 0.055) * (0.88 - 0.20 * belly * (p.z > -0.055)))), trunk)
+            ax_ = abs(p.x)
+            rib = math.cos(2 * math.pi * (p.y + 0.35 * ax_ * (1 if p.z > -0.055 else -0.6)) / 0.060)
+            mid = smooth(0.025, 0.06, ax_)
+            p = p + N[i] * (0.0065 * rib * mid * window(p.y, 1.60, 1.94, 0.03) * trunk)
+        if p.y > 2.25:  # hollow cheeks and temples, deep sockets, a wasted nose
+            ax_ = abs(p.x)
+            def dent(x, y, z, r):
+                return math.exp(-((ax_ - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2) / (r * r))
+            p = p - N[i] * (0.017 * dent(0.088, 2.345, 0.095, 0.032) + 0.008 * dent(0.105, 2.465, 0.085, 0.035)
+                            + 0.007 * dent(0.052, 2.405, 0.140, 0.020) + 0.007 * dent(0.0, 2.375, 0.175, 0.022))
+        P[i] = p
+    return P
+
+def jaw_share(i, p):
+    """How much a point of the head moves with the jaw. The lips meet at y 2.318; behind them is a real mouth."""
+    if PART[i] == 2:
+        return 1.0 if TOOTH_LOWER[i] else 0.0
+    if PART[i] == 1 or p.y < 2.14 or p.y > 2.40 or p.z < -0.03:
+        return 0.0
+    ax_ = abs(p.x)
+    if in_mouth(i, p) or (abs(p.y - 2.318) < 0.006 and ax_ < 0.047 and p.z > 0.10):
+        # Where the lips overlap, height does not tell them apart, but the lower one faces up and the upper one down.
+        s = STAND_N[i].y + (2.318 - p.y) * 40
+        return smooth(-0.05, 0.05, s) * smooth(0.0, 0.05, p.z)
+    half = 0.0006 + 0.040 * smooth(0.044, 0.085, ax_)  # a sharp line between the lips, the cheeks stretch
+    return smooth(2.318 + half, 2.318 - half, p.y) * smooth(-0.01, 0.07, p.z) * smooth(2.14, 2.24, p.y)
+
+# The mouth behind the lips: everything the mesh connects to its deepest point without crossing the line of the lips.
+INSIDE = [False] * len(V)
+_seed = min((i for i, p in enumerate(V) if PART[i] == 0), key=lambda i: (V[i] - Vector((0, 2.283, 0.060))).length)
+_todo = [_seed]; INSIDE[_seed] = True
+_half = 0.0035 if level >= 1 else 0.006
+while _todo:
+    for j in NB[_todo.pop()]:
+        p = V[j]
+        if INSIDE[j] or (abs(p.y - 2.318) < _half and p.z > 0.118):
+            continue
+        INSIDE[j] = True; _todo.append(j)
+print("MOUTH %d points, front z %.3f, widest %.3f" % (sum(INSIDE), max(p.z for p, m in zip(V, INSIDE) if m), max(abs(p.x) for p, m in zip(V, INSIDE) if m)))
+
+def in_mouth(i, p):
+    return INSIDE[i]
+
+JAW = math.radians(17)
+def open_jaw(i, p, q):
+    """q: the standing body's point (for the shares), p: the point to move."""
+    s = jaw_share(i, q)
+    if s <= 0:
+        return p
+    o = Vector((0, 2.385, 0.005))
+    return o + Matrix.Rotation(JAW * s, 3, 'X') @ (p - o)
+
+def spine(y):
+    """Bend at height y in radians, forward: a hunched back, the neck craning up again."""
+    return math.radians(30) * smooth(1.36, 2.02, y) - math.radians(20) * smooth(2.06, 2.30, y)
+
+CURVE = {}
+def curve(y):
+    """The bent spine's point at height y."""
+    k = int(round(y * 200))
+    if k not in CURVE:
+        c = Vector((0, 1.30, -0.06)); u = 1.30
+        while u < k / 200 - 1e-6:
+            c = c + Vector((0, math.cos(spine(u)), math.sin(spine(u)))) * 0.005; u += 0.005
+        CURVE[k] = c
+    return CURVE[k]
+
+def hunch(p):
+    if p.y <= 1.30:
+        return p.copy()
+    tilt = math.radians(9) * smooth(2.12, 2.32, p.y)  # the head lolls to one side
+    o = Vector((0, 2.16, -0.06))
+    p = o + Matrix.Rotation(tilt, 3, 'Z') @ (p - o)
+    c = curve(p.y)
+    frac = p.y - round(p.y * 200) / 200
+    a_ = spine(p.y)
+    return c + Vector((p.x, frac * math.cos(a_) - (p.z + 0.06) * math.sin(a_), frac * math.sin(a_) + (p.z + 0.06) * math.cos(a_)))
+
+UP_ARM, FORE_ARM = math.radians(-14), math.radians(-44)  # arms hanging forward, bent at the elbow
+def z_arm(p, s, fore):
+    sh = Vector((shoulder.x * s * 0.95, shoulder.y, shoulder.z))
+    el = lower(elbow, Vector((0, 1, 0)), 1.0, 1)[0]; el = Vector((el.x * s, el.y, el.z))
+    sh0 = Vector((shoulder.x * s, shoulder.y, shoulder.z))
+    root = hunch(sh)
+    up = Matrix.Rotation(UP_ARM, 3, 'X')
+    if not fore:
+        return root + up @ (p - sh0)
+    return root + up @ (el - sh0) + Matrix.Rotation(FORE_ARM, 3, 'X') @ (p - el)
+
+def zombie_pose(P, Q):
+    out = []
+    for i, p in enumerate(P):
+        w = WEIGHTS[i]; s = 1 if Q[i].x >= 0 else -1
+        p = open_jaw(i, p, Q[i])
+        r = hunch(p) * ((w[0] + w[3]) / 255.0)
+        if w[1]:
+            r = r + z_arm(p, s, False) * (w[1] / 255.0)
+        if w[2]:
+            r = r + z_arm(p, s, True) * (w[2] / 255.0)
+        out.append(r)
+    return out
+
+def mesh_normals(P):
+    NN = [Vector() for _ in P]
+    for k in range(0, len(I), 3):
+        a_, b_, c_ = I[k], I[k + 1], I[k + 2]
+        fn = (P[b_] - P[a_]).cross(P[c_] - P[a_])
+        NN[a_] += fn; NN[b_] += fn; NN[c_] += fn
+    return [n.normalized() if n.length > 1e-12 else Vector((0, 0, 1)) for n in NN]
+
 LEG_C = {}
 CIV_P, CIV_N = dress(CIV, lambda p: 0.0, "civ")
 SAIL_P, SAIL_N = dress(SAIL, lambda p: 0.022 * smooth(0.60, 0.15, p.y), "sail")  # bell bottoms
 
+MOUTH = [in_mouth(i, p) for i, p in enumerate(V)]
+STAND, STAND_N = V, N
+V = starve()
+N = mesh_normals(V)
+ZOM_REST, _ = dress(ZOM, lambda p: 0.0, "zom")
+V, N = STAND, STAND_N
+ZOM_P = zombie_pose(ZOM_REST, V)
+ZOM_N = mesh_normals(ZOM_P)
+for i, part in enumerate(PART):  # no teeth in the men's closed mouths
+    if part == 2:
+        CIV_P[i] = SAIL_P[i] = Vector((0, 2.30, 0.09))
+        CIV_N[i] = SAIL_N[i] = Vector((0, 0, 1))
+
 # ---- painted details: the civilian's belt and buckle ----
 SLOT = {"cloth": 0, "hard": 1, "rubber": 2, "metal": 3, "skin": 6, "darkskin": 7}
 
-def shares(i, p, code, sailor):
+def shares(i, p, code, man):
     """Material shares of a point for one of the two men; the claw slot (white) is the remainder."""
     w = [0.0] * 8
-    if PART[i] == 1:
-        return w  # eyes: the game gives them their iris
-    base = {0: "skin", 1: "cloth", 2: "cloth" if sailor else "hard", 3: "rubber"}[code]
+    if PART[i] != 0:
+        return w  # eyes: the game gives them their iris; teeth: claw
+    base = {0: "skin", 1: "cloth", 2: "cloth" if man == "sail" else "hard", 3: "rubber"}[code]
     w[SLOT[base]] = 1.0
     ax = abs(p.x)
     if code in (0, 1) and p.y > 1.95 and not (WEIGHTS[i][1] + WEIGHTS[i][2] > 128):
@@ -432,7 +651,10 @@ def shares(i, p, code, sailor):
         w = [0.0] * 8
         w[SLOT["cloth"]] = m
         w[SLOT["skin"]] = 1 - m
-    if not sailor and code in (1, 2):
+    if man == "zom" and MOUTH[i]:
+        w = [0.0] * 8
+        w[SLOT["darkskin"]] = 1.0
+    if man == "civ" and code in (1, 2):
         belt = lin(1.366, 1.378, p.y) * lin(1.424, 1.412, p.y)
         buckle = lin(0.038, 0.026, ax) * lin(0.030, 0.045, p.z)
         w = [x * (1 - belt) for x in w]
@@ -456,12 +678,19 @@ print("JOINTS shoulder", tuple(round(c, 3) for c in shoulder), "elbow", tuple(ro
       "wrist", tuple(round(c, 3) for c in lowered(wrist)), "hip", tuple(round(c, 3) for c in hip),
       "arm turned by %.1f degrees" % math.degrees(turn))
 
+def zj(pt, fore):
+    q = z_arm(lower(pt, Vector((0, 1, 0)), 1.0, 1)[0], 1, fore)
+    return tuple(round(c, 3) for c in q)
+print("ZOMBIE JOINTS shoulder", zj(shoulder, False), "elbow", zj(elbow, True), "palm", zj(shoulder + axis * (arm_len + 0.09), True),
+      "crown %.3f" % max(p.y for p in ZOM_P), "lowest %.3f" % min(p.y for p in ZOM_P))
+
 with open(out, "wb") as fo:
-    fo.write(b"THB1"); fo.write(struct.pack("<II", len(V), len(I) // 3))
-    for i, (p, n, part, b, w, c, s) in enumerate(zip(V, N, PART, BONES, WEIGHTS, CIV, SAIL)):
-        for q, m in ((p, n), (CIV_P[i], CIV_N[i]), (SAIL_P[i], SAIL_N[i])):
-            fo.write(struct.pack("<6f", q.x, q.y, q.z, m.x, m.y, m.z))
-        fo.write(struct.pack("<B4B4B", part, *b, *w))
-        fo.write(struct.pack("<8B8B", *bytes8(shares(i, p, c, False)), *bytes8(shares(i, p, s, True))))
+    fo.write(b"THB2"); fo.write(struct.pack("<II", len(V), len(I) // 3))
+    for i, p in enumerate(V):
+        for man, q, m, r, c in (("civ", CIV_P[i], CIV_N[i], CIV_P[i], CIV[i]), ("sail", SAIL_P[i], SAIL_N[i], SAIL_P[i], SAIL[i]),
+                                ("zom", ZOM_P[i], ZOM_N[i], ZOM_REST[i], ZOM[i])):
+            fo.write(struct.pack("<9f", q.x, q.y, q.z, m.x, m.y, m.z, r.x, r.y, r.z))
+            fo.write(struct.pack("<8B", *bytes8(shares(i, p, c, man))))
+        fo.write(struct.pack("<B4B4B", PART[i], *BONES[i], *WEIGHTS[i]))
     fo.write(struct.pack("<%dI" % len(I), *I))
 print("WROTE %s: %d vertices, %d triangles" % (out, len(V), len(I) // 3))

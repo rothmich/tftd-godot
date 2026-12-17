@@ -58,9 +58,7 @@ float people_height(
 		float wr = (fbm3(p * vec3(1.0, 2.2, 1.0), 38.0, fp) - 0.5) * 0.00025;
 		float sh = pores + wr;
 		if (style == 2) {
-			float crack_cell = worley_scale3(p * 28.0 + vec3(fbm3(p, 12.0, fp) * 1.4));
-			float crack = smoothstep(0.08, 0.0, crack_cell);
-			sh -= 0.0003 * crack * aa_filter(40.0, fp);
+			sh -= 0.0006 * (1.0 - smoothstep(0.0, 0.035, abs(fbm3(p, 20.0, fp) - 0.5))); // wrinkled, splitting skin
 		}
 		h += sh * w_skin;
 	}
@@ -96,8 +94,13 @@ void people_colour(
 			// Zombie: grey-green with purple bruises and darker veins
 			float bruise = smoothstep(0.58, 0.78, fbm3(p + vec3(2.3, 1.1, 4.7), 10.0, fp));
 			sk = mix(sk, sk * vec3(0.75, 0.55, 0.88), bruise * 0.45);
-			float v_cell = worley_scale3(p * 24.0 + vec3(fbm3(p, 9.0, fp) * 1.2));
-			float vein = smoothstep(0.12, 0.0, v_cell) * aa_filter(32.0, fp);
+			// Sunken, dark eyes and a bloody mouth
+			vec3 fp3 = vec3(abs(p.x), p.y, p.z);
+			vec3 e3 = (fp3 - vec3(0.051, 2.425, 0.125)) / vec3(0.040, 0.034, 0.045);
+			sk = mix(sk, sk * vec3(0.38, 0.28, 0.34), exp(-dot(e3, e3)) * 0.9);
+			vec3 m3 = (p - vec3(0.0, 2.300, 0.145)) / vec3(0.050, 0.034, 0.035);
+			sk = mix(sk, vec3(0.10, 0.015, 0.012), exp(-dot(m3, m3)) * smoothstep(0.35, 0.60, fbm3(p + vec3(3.0), 30.0, fp)) * 0.85);
+			float vein = 1.0 - smoothstep(0.0, 0.030, abs(fbm3(p + vec3(1.7, 0.0, 2.9), 9.0, fp) - 0.5));
 			sk = mix(sk, sk * vec3(0.55, 0.52, 0.62), vein * 0.45);
 			rough = mix(rough, 0.58, w_skin);
 			clearcoat = mix(clearcoat, 0.12, w_skin);
@@ -181,4 +184,46 @@ vec2 navy_collar(vec3 p) {
 	}
 	float navy = max(on * (1.0 - stripe), knot);
 	return vec2(navy, on * stripe * (1.0 - knot));
+}
+
+// Torn rags of the zombie; the same shapes as tears() in tools/blender/export_body.py, which lets the surface drop there.
+float rag_edge(float x) {
+	return 0.5 * sin(37.0 * x + 1.3) + 0.3 * sin(83.0 * x + 0.7) + 0.2 * sin(151.0 * x);
+}
+
+float rag_hole(vec3 p, vec2 a, vec2 b, float r) {
+	vec2 d = b - a;
+	float t = clamp(dot(p.xy - a, d) / dot(d, d), 0.0, 1.0);
+	return r + 0.010 * rag_edge(0.7 * p.x + p.y) - length(p.xy - a - d * t);
+}
+
+// c: 1 shirt, 2 trousers. x: metres inside a tear down to the skin, y: below the shirt's hem, where the trousers show.
+vec2 rag_tears(vec3 p, int c) {
+	bool front = p.z > -0.04;
+	float gone = -1.0;
+	float under = -1.0;
+	if (c == 1) {
+		if (abs(p.x) > 0.272 && p.y < 1.80) {
+			return vec2((p.x > 0.0 ? 1.70 : 1.74) + 0.030 * rag_edge(p.x + p.z) - p.y, -1.0);
+		}
+		float ang = atan(p.x, p.z + 0.04);
+		under = 1.425 + 0.045 * sin(3.0 * ang + 1.0) + 0.045 * rag_edge(0.25 * ang) - p.y;
+		if (front) {
+			gone = max(gone, rag_hole(p, vec2(0.10, 1.74), vec2(0.16, 1.56), 0.034));
+			gone = max(gone, rag_hole(p, vec2(-0.16, 1.90), vec2(-0.07, 1.80), 0.020));
+			gone = max(gone, rag_hole(p, vec2(-0.11, 1.62), vec2(-0.05, 1.52), 0.030));
+		} else {
+			gone = max(gone, rag_hole(p, vec2(-0.13, 1.93), vec2(-0.03, 1.68), 0.030));
+			gone = max(gone, rag_hole(p, vec2(0.12, 1.62), vec2(0.17, 1.52), 0.028));
+		}
+	} else {
+		gone = (p.x > 0.0 ? 0.30 : 0.72) + 0.045 * rag_edge(p.x + p.z) - p.y;
+		if (front) {
+			gone = max(gone, rag_hole(p, vec2(0.20, 0.79), vec2(0.27, 0.72), 0.042));
+			gone = max(gone, rag_hole(p, vec2(-0.13, 1.08), vec2(-0.20, 0.98), 0.026));
+		} else {
+			gone = max(gone, rag_hole(p, vec2(0.12, 1.16), vec2(0.18, 1.10), 0.022));
+		}
+	}
+	return vec2(gone, under);
 }
