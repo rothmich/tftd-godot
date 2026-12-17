@@ -18,8 +18,7 @@ inline AABB make_box(const Vector3 &mn, const Vector3 &mx) {
 static SculptSample sculpt_zombie_torso(const Vector3 &p) {
     const Vector3 mp(std::abs(p.x), p.y, p.z);
 
-    // 1. GAUNT HUNCHED SKIN BODY: sunken hollow stomach, narrow hips, bony shoulders.
-    //    Cloth is built as (d_trunk - 0.015) so skin is strictly smaller everywhere under clothes.
+    // 1. GAUNT HUNCHED SKIN BODY: sunken stomach, thin bony shoulders (no padded blocks)
     const Vector3 sp0(0.0f, 1.22f, -0.04f);
     const Vector3 sp1(0.0f, 1.46f,  0.01f);
     const Vector3 sp2(0.0f, 1.72f,  0.07f);
@@ -27,17 +26,17 @@ static SculptSample sculpt_zombie_torso(const Vector3 &p) {
 
     const Vector3 p_flat(p.x * 0.84f, p.y, p.z * 1.18f);
     float d_trunk = sd_round_cone(p_flat, sp0, sp1, 0.175f, 0.145f) * 0.84f;
-    d_trunk = smin(d_trunk, sd_round_cone(p_flat, sp1, sp2, 0.145f, 0.210f) * 0.84f, 0.055f);
-    d_trunk = smin(d_trunk, sd_round_cone(p_flat, sp2, sp3, 0.200f, 0.150f) * 0.84f, 0.050f);
+    d_trunk = smin(d_trunk, sd_round_cone(p_flat, sp1, sp2, 0.145f, 0.205f) * 0.84f, 0.055f);
+    d_trunk = smin(d_trunk, sd_round_cone(p_flat, sp2, sp3, 0.195f, 0.145f) * 0.84f, 0.050f);
 
-    // Sunken hollow belly between ribcage and pelvis
+    // Sunken hollow belly
     d_trunk = smax(d_trunk, -sd_ellipsoid(p, {0.0f, 1.44f, 0.16f}, {0.16f, 0.11f, 0.10f}), 0.025f);
 
-    // Thin bony shoulders (no padded blocks; left 0.05 lower)
-    d_trunk = smin(d_trunk, sd_round_cone(p, { 0.10f, 1.81f, 0.12f}, { 0.36f, 1.80f, 0.10f}, 0.062f, 0.055f), 0.035f);
-    d_trunk = smin(d_trunk, sd_round_cone(p, {-0.10f, 1.78f, 0.12f}, {-0.36f, 1.75f, 0.10f}, 0.062f, 0.055f), 0.035f);
+    // Thin bony shoulders sloping downward (left 0.05 lower)
+    d_trunk = smin(d_trunk, sd_round_cone(p, { 0.10f, 1.81f, 0.12f}, { 0.36f, 1.80f, 0.10f}, 0.056f, 0.050f), 0.032f);
+    d_trunk = smin(d_trunk, sd_round_cone(p, {-0.10f, 1.78f, 0.12f}, {-0.36f, 1.75f, 0.10f}, 0.056f, 0.050f), 0.032f);
 
-    // Prominent ribs visible under the skin in the shirt holes
+    // Ribs visible under the skin in the shirt holes
     if (sd_box(mp, {0.14f, 1.58f, 0.20f}, {0.18f, 0.18f, 0.16f}, 0.0f) < d_trunk + 0.05f) {
         for (int r = 0; r < 5; ++r) {
             const float ry = 1.69f - r * 0.046f;
@@ -45,7 +44,6 @@ static SculptSample sculpt_zombie_torso(const Vector3 &p) {
         }
     }
 
-    // Exposed neck extending forward to head at (0, 2.02, 0.30)
     const float d_neck = sd_round_cone(p, {0.0f, 1.84f, 0.14f}, {0.0f, 1.98f, 0.27f}, 0.064f, 0.060f);
     float d_body = smin(d_trunk, d_neck, 0.032f);
 
@@ -63,7 +61,19 @@ static SculptSample sculpt_zombie_torso(const Vector3 &p) {
     d_body = smin(d_body, d_head, 0.035f);
     SculptSample res{d_body, SKIN};
 
-    // 2. FACE DETAILS + 10 THIN WET HAIR STRANDS (DARKSKIN) DRAPED OVER SKULL & SHOULDERS
+    // Stitched wound across lower right chest/belly (groove + 6 cross stitches)
+    if (sd_box(p, {0.11f, 1.54f, 0.18f}, {0.12f, 0.12f, 0.08f}, 0.0f) < res.dist + 0.03f) {
+        const Vector3 wa(0.06f, 1.62f, 0.21f);
+        const Vector3 wb(0.16f, 1.48f, 0.18f);
+        res = op_subtract(res, sd_capsule(p, wa, wb, 0.008f), DARKSKIN, 0.004f);
+        for (int s = 0; s < 6; ++s) {
+            const float f = (static_cast<float>(s) + 0.5f) / 6.0f;
+            const Vector3 sc = wa.lerp(wb, f);
+            res = op_union(res, {sd_capsule(p, sc + Vector3(-0.016f, -0.008f, 0.004f), sc + Vector3(0.016f, 0.008f, 0.004f), 0.0045f), DARKSKIN});
+        }
+    }
+
+    // 2. FACE DETAILS + 10 THIN WET HAIR STRANDS (DARKSKIN)
     if (sd_sphere(hq, {0.0f, -0.04f, -0.02f}, 0.38f) < res.dist + 0.06f) {
         res = op_subtract(res, sd_ellipsoid(hmp, {0.050f, 0.008f, 0.132f}, {0.036f, 0.028f, 0.042f}), DARKSKIN, 0.010f);
         res = op_union(res, {sd_sphere(hmp, {0.050f, 0.008f, 0.108f}, 0.014f), LAMP});
@@ -88,11 +98,10 @@ static SculptSample sculpt_zombie_torso(const Vector3 &p) {
         }
     }
 
-    // 3. THIN TORN SHIRT (CLOTH): strictly outside d_trunk (+0.015), covers curved upper back cleanly
-    //    (y=1.94 in back, dipping to y=1.78 in front so neck & chin show), 9-point hem & 5 tears
-    float d_shirt = std::abs(d_trunk - 0.014f) - 0.008f;
-    const float collar_y = 1.94f - 0.16f * clampf((p.z - 0.06f) / 0.16f, 0.0f, 1.0f);
-    d_shirt = smax(d_shirt, p.y - collar_y, 0.010f);
+    // 3. THIN TORN SHIRT (CLOTH, 0.010 thick hugging bony shoulders) + fraying hem threads + 5 tears
+    float d_shirt = std::abs(d_trunk - 0.012f) - 0.009f; // 0.018 thick: thinner lets the ribs through in dots
+    const float collar_y = 1.93f - 0.15f * clampf((p.z - 0.06f) / 0.16f, 0.0f, 1.0f);
+    d_shirt = smax(d_shirt, p.y - collar_y, 0.008f);
     const float hem_ang = std::atan2(p.x, p.z - 0.02f);
     const float tatter_y = 1.36f + 0.065f * std::sin(hem_ang * 4.5f) + 0.030f * std::cos(hem_ang * 9.0f);
     d_shirt = smax(d_shirt, tatter_y - p.y, 0.008f);
@@ -108,9 +117,18 @@ static SculptSample sculpt_zombie_torso(const Vector3 &p) {
     for (int t = 0; t < 5; ++t) {
         d_shirt = smax(d_shirt, -sd_capsule(p, TEAR_A[t], TEAR_B[t], 0.040f), 0.008f);
     }
+
+    // Fraying threads (short thin cones hanging from tattered hem)
+    if (sd_box(p, {0.0f, 1.34f, 0.02f}, {0.30f, 0.12f, 0.22f}, 0.0f) < d_shirt + 0.04f) {
+        for (int f = 0; f < 8; ++f) {
+            const float a = static_cast<float>(f) * (6.2831853f / 8.0f) + 0.2f;
+            const Vector3 ft(0.21f * std::sin(a), 1.37f, 0.02f + 0.15f * std::cos(a));
+            d_shirt = smin(d_shirt, sd_round_cone(p, ft, ft - Vector3(0.0f, 0.065f + (f % 3) * 0.02f, 0.0f), 0.009f, 0.004f), 0.006f);
+        }
+    }
     res = op_union(res, {d_shirt, CLOTH});
 
-    // 4. DARK BLUE TROUSER PELVIS (HARD): strictly outside d_trunk (+0.016) so no green skin pokes through seat/hips
+    // 4. DARK BLUE TROUSER PELVIS (HARD) strictly outside d_trunk
     float d_tr = smax(d_trunk - 0.016f, p.y - 1.38f, 0.014f);
     res = op_union(res, {d_tr, HARD});
     return res;
@@ -122,15 +140,21 @@ static SculptSample sculpt_zombie_arm(const Vector3 &p_in, bool is_left) {
     const Vector3 sh(0.36f, 1.80f + y_off, 0.10f);
     const Vector3 el(0.45f, 1.36f + y_off, 0.16f);
 
-    float d_arm = smin(sd_sphere(p, sh, 0.058f), sd_round_cone(p, sh, el, 0.056f, 0.048f), 0.022f);
-    d_arm = smin(d_arm, sd_capsule(p, sh + Vector3(0.02f, -0.04f, 0.03f), el + Vector3(0.01f, 0.04f, 0.02f), 0.015f), 0.014f);
-    d_arm = smin(d_arm, sd_sphere(p, el, 0.054f), 0.018f);
-    d_arm = smin(d_arm, sd_sphere(p, el + Vector3(0.022f, -0.01f, -0.030f), 0.024f), 0.014f);
+    float d_arm = smin(sd_sphere(p, sh, 0.052f), sd_round_cone(p, sh, el, 0.052f, 0.046f), 0.020f);
+    d_arm = smin(d_arm, sd_capsule(p, sh + Vector3(0.02f, -0.04f, 0.03f), el + Vector3(0.01f, 0.04f, 0.02f), 0.014f), 0.014f);
+    d_arm = smin(d_arm, sd_sphere(p, el, 0.052f), 0.018f);
     SculptSample res{d_arm, SKIN};
 
-    // Thin torn sleeve hanging closely over bony shoulder (no padded block)
-    const float d_sl = smax(sd_round_cone(p, sh, sh.lerp(el, 0.54f), 0.068f, 0.062f),
-                            (1.56f + y_off + 0.035f * std::sin(p.z * 28.0f)) - p.y, 0.010f);
+    // Exposed bone (CLAW) poking through the right elbow
+    if (!is_left) {
+        res = op_union(res, {sd_round_cone(p, el + Vector3(0.012f, 0.0f, -0.015f), el + Vector3(0.036f, -0.012f, -0.042f), 0.020f, 0.010f), CLAW});
+    } else {
+        res = op_smooth_union(res, {sd_sphere(p, el + Vector3(0.020f, -0.01f, -0.028f), 0.022f), SKIN}, 0.012f);
+    }
+
+    // Thin torn sleeve hugging the bony shoulder (no padded block)
+    const float d_sl = smax(sd_round_cone(p, sh, sh.lerp(el, 0.50f), 0.060f, 0.055f),
+                            (1.58f + y_off + 0.035f * std::sin(p.z * 28.0f)) - p.y, 0.008f);
     res = op_union(res, {d_sl, CLOTH});
     return res;
 }
@@ -142,8 +166,8 @@ static SculptSample sculpt_zombie_forearm(const Vector3 &p_in, bool is_left) {
     const Vector3 wr(0.46f, 1.04f + y_off, 0.30f);
     const Vector3 pm(0.46f, 0.96f + y_off, 0.34f);
 
-    float d = smin(sd_sphere(p, el, 0.054f), sd_round_cone(p, el, wr, 0.052f, 0.036f), 0.020f);
-    d = smin(d, sd_capsule(p, el + Vector3(0.024f, -0.02f, -0.015f), wr + Vector3(0.015f, 0.02f, -0.010f), 0.015f), 0.012f);
+    float d = smin(sd_sphere(p, el, 0.052f), sd_round_cone(p, el, wr, 0.050f, 0.035f), 0.020f);
+    d = smin(d, sd_capsule(p, el + Vector3(0.024f, -0.02f, -0.015f), wr + Vector3(0.015f, 0.02f, -0.010f), 0.014f), 0.012f);
     d = smin(d, sd_ellipsoid(p, (wr + pm) * 0.5f, {0.034f, 0.048f, 0.040f}), 0.014f);
     SculptSample res{d, SKIN};
 
@@ -174,10 +198,13 @@ static SculptSample sculpt_zombie_leg(const Vector3 &p_in, bool is_left) {
     d_skin = smax(d_skin, -p.y, 0.010f);
     SculptSample res{d_skin, SKIN};
 
+    // Bare toes with CLAW toenails
     if (sd_box(p, {0.19f, 0.04f, 0.18f}, {0.12f, 0.08f, 0.12f}, 0.0f) < res.dist + 0.04f) {
         for (int t = 0; t < 4; ++t) {
             const float ox = (static_cast<float>(t) - 1.5f) * 0.028f;
-            res = op_smooth_union(res, {smax(sd_round_cone(p, ball + Vector3(ox, -0.01f, 0.02f), ball + Vector3(ox, -0.015f, 0.10f), 0.014f, 0.009f), -p.y, 0.006f), SKIN}, 0.008f);
+            const Vector3 t_end = ball + Vector3(ox, -0.015f, 0.10f);
+            res = op_smooth_union(res, {smax(sd_round_cone(p, ball + Vector3(ox, -0.01f, 0.02f), t_end, 0.014f, 0.009f), -p.y, 0.006f), SKIN}, 0.008f);
+            res = op_union(res, {sd_ellipsoid(p, t_end + Vector3(0.0f, 0.008f, 0.002f), {0.007f, 0.003f, 0.007f}), CLAW});
         }
     }
 

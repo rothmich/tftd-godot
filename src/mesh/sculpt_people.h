@@ -31,7 +31,7 @@ inline float fold_ridges(
 }
 
 // Detailed human head & neck (chin y = 2.21, crown y = 2.60, upright forehead at z = 0.140).
-// All skin geometry ends cleanly at y = 2.02 so nothing pokes below a shirt collar.
+// Ears include helix rim, hollow concha, and rounded lobe. All skin ends cleanly at y = 2.02.
 inline SculptSample human_head(const godot::Vector3 &p, float jaw_width = 1.0f) {
     using godot::Vector3;
     const Vector3 mp(std::abs(p.x), p.y, p.z);
@@ -50,7 +50,7 @@ inline SculptSample human_head(const godot::Vector3 &p, float jaw_width = 1.0f) 
         d = smax(d, p.z - 0.140f, 0.020f);
     }
 
-    // Subtle cheekbone swelling (at most ~0.006) & soft chin knob
+    // Subtle cheekbone swelling (<= 0.006) & soft chin knob
     d = smin(d, sd_ellipsoid(mp, {0.068f, 2.345f, 0.092f}, {0.034f, 0.022f, 0.026f}), 0.028f);
     d = smin(d, sd_ellipsoid(p,  {0.0f,   2.228f, 0.120f}, {0.025f, 0.018f, 0.020f}), 0.015f);
 
@@ -66,10 +66,16 @@ inline SculptSample human_head(const godot::Vector3 &p, float jaw_width = 1.0f) 
     d = smin(d, std::min(d_ulip, d_llip), 0.008f);
     d = smax(d, -sd_capsule(p, {0.0f, 2.316f, 0.143f}, {0.0f, 2.294f, 0.143f}, 0.007f), 0.006f);
 
-    // Ears with outer rim and hollow
-    const Vector3 ear_c(0.128f, 2.365f, -0.015f);
-    float d_ear = sd_ellipsoid(mp, ear_c, {0.018f, 0.036f, 0.024f});
-    d_ear = smax(d_ear, -sd_ellipsoid(mp, ear_c + Vector3(0.012f, 0.0f, 0.004f), {0.012f, 0.022f, 0.014f}), 0.006f);
+    // Ears with distinct helix outer rim, hollow concha, and rounded lobe
+    const Vector3 ear_c(0.128f, 2.368f, -0.015f);
+    float d_ear = sd_ellipsoid(mp, ear_c, {0.017f, 0.036f, 0.023f});
+    // Raised outer helix rim curving over top and back of ear
+    const float d_helix = sd_ring(mp, ear_c + Vector3(0.004f, 0.003f, -0.002f), {1.0f, 0.0f, 0.0f}, 0.024f, 0.007f);
+    d_ear = smin(d_ear, smax(d_helix, ear_c.z - 0.002f + (mp.z - ear_c.z) * 0.2f - 0.015f, 0.005f), 0.006f);
+    // Rounded ear lobe at bottom
+    d_ear = smin(d_ear, sd_sphere(mp, ear_c + Vector3(0.001f, -0.032f, 0.002f), 0.012f), 0.006f);
+    // Concha hollow
+    d_ear = smax(d_ear, -sd_ellipsoid(mp, ear_c + Vector3(0.012f, -0.002f, 0.003f), {0.012f, 0.020f, 0.013f}), 0.006f);
     d = smin(d, d_ear, 0.010f);
 
     // Clean neck (radius 0.062) ending at y = 2.04 with subtle tendons contained inside the neck
@@ -109,7 +115,7 @@ inline SculptSample human_head(const godot::Vector3 &p, float jaw_width = 1.0f) 
     return res;
 }
 
-// Relaxed 5-fingered human hand
+// Relaxed 5-fingered human hand with knuckles, palm crease, and flat CLAW fingernails (0.002 raised)
 inline SculptSample person_hand(
     const godot::Vector3 &p,
     const godot::Vector3 &wrist,
@@ -117,6 +123,10 @@ inline SculptSample person_hand(
 ) {
     using godot::Vector3;
     float d = sd_ellipsoid(p, (wrist + palm) * 0.5f, {0.036f, 0.052f, 0.042f});
+    // Palm crease on inner (-X) side of palm
+    d = smax(d, -sd_capsule(p, palm + Vector3(-0.034f, 0.012f, -0.028f), palm + Vector3(-0.034f, 0.002f, 0.028f), 0.006f), 0.005f);
+
+    float d_nails = 10.0f;
     if (sd_sphere(p, palm, 0.16f) < d + 0.05f) {
         static constexpr float FLEN[4] = {0.088f, 0.098f, 0.092f, 0.074f};
         for (int i = 0; i < 4; ++i) {
@@ -124,13 +134,23 @@ inline SculptSample person_hand(
             const Vector3 k = palm + Vector3(0.004f,  0.008f, oz);
             const Vector3 m = k + Vector3(-0.012f, -FLEN[i] * 0.55f, 0.010f);
             const Vector3 t = m + Vector3(-0.018f, -FLEN[i] * 0.45f, 0.005f);
+            // Knuckle bump on dorsal (+X) side
+            d = smin(d, sd_sphere(p, k + Vector3(0.010f, 0.004f, 0.0f), 0.012f), 0.007f);
             d = smin(d, smin(sd_capsule(p, k, m, 0.011f), sd_capsule(p, m, t, 0.0095f), 0.006f), 0.008f);
+            // Flat fingernail (CLAW, ~0.002 proud of dorsal fingertip)
+            d_nails = std::min(d_nails, sd_ellipsoid(p, t + Vector3(0.0085f, 0.004f, 0.0f), {0.003f, 0.007f, 0.0065f}));
         }
         const Vector3 th0 = palm + Vector3(-0.010f, 0.028f, 0.036f);
         const Vector3 th1 = palm + Vector3(-0.036f, -0.025f, 0.058f);
         d = smin(d, sd_capsule(p, th0, th1, 0.0125f), 0.008f);
+        d_nails = std::min(d_nails, sd_ellipsoid(p, th1 + Vector3(0.007f, 0.004f, 0.008f), {0.004f, 0.007f, 0.006f}));
     }
-    return {d, SKIN};
+
+    SculptSample res{d, SKIN};
+    if (d_nails < 1.0f) {
+        res = op_union(res, {d_nails, CLAW});
+    }
+    return res;
 }
 
 } // namespace tftd

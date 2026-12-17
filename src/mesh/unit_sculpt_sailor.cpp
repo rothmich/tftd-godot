@@ -18,7 +18,7 @@ inline AABB make_box(const Vector3 &mn, const Vector3 &mx) {
 static SculptSample sculpt_sailor_torso(const Vector3 &p) {
     const Vector3 mp(std::abs(p.x), p.y, p.z);
 
-    // 1. HEAD & NECK + SHORT HAIR TAPERING INTO NAPE + DIXIE-CUP SAILOR CAP (CLAW)
+    // 1. HEAD & NECK + SHORT HAIR (DARKSKIN) + DIXIE-CUP CAP (CLAW) WITH SEAM RING & ROLLED BRIM
     SculptSample res = human_head(p, 0.96f);
 
     if (sd_sphere(p, {0.0f, 2.52f, -0.02f}, 0.26f) < res.dist + 0.05f) {
@@ -26,18 +26,22 @@ static SculptSample sculpt_sailor_torso(const Vector3 &p) {
         const float hl_y = mixf(2.44f, 2.30f, clampf((-p.z) / 0.14f, 0.0f, 1.0f));
         const float nape_taper = clampf((p.y - hl_y) / 0.06f, 0.0f, 1.0f);
         float d_hair = smax(d_skull - 0.012f * nape_taper, hl_y - p.y, 0.012f);
-        res = op_smooth_union(res, {d_hair, RUBBER}, 0.008f);
+        res = op_smooth_union(res, {d_hair, DARKSKIN}, 0.008f);
 
         const Vector3 q(p.x - 0.015f, p.y - 2.54f, p.z + 0.015f);
         const Vector3 pt(q.x * 0.985f + q.y * 0.17f, -q.x * 0.17f + q.y * 0.985f, q.z);
         float d_crown = sd_ellipsoid(pt, {0.0f, 0.025f, 0.0f}, {0.135f, 0.065f, 0.145f});
+        // Raised seam ring around the crown
+        d_crown = smin(d_crown, sd_torus_y(pt, {0.0f, 0.050f, 0.0f}, 0.105f, 0.008f), 0.005f);
+        // Thick upturned rolled brim
         const float r_brim = std::sqrt(pt.x * pt.x + pt.z * pt.z);
         const float bowl_y = -0.02f + 0.07f * clampf((r_brim - 0.12f) / 0.06f, 0.0f, 1.0f);
-        float d_brim = smax(std::abs(r_brim - 0.145f) - 0.024f, std::abs(pt.y - bowl_y) - 0.042f, 0.016f);
+        float d_brim = smax(std::abs(r_brim - 0.145f) - 0.022f, std::abs(pt.y - bowl_y) - 0.042f, 0.014f);
+        d_brim = smin(d_brim, sd_torus_y(pt, {0.0f, 0.032f, 0.0f}, 0.158f, 0.016f), 0.010f);
         res = op_union(res, {smin(d_crown, d_brim, 0.014f), CLAW});
     }
 
-    // 2. ONE SINGLE SMOOTH TAPERED UNIFORM TOP HANGING STRAIGHT TO HIPS (y=1.20) — no hip bulge/briefs
+    // 2. ONE SMOOTH TAPERED UNIFORM TOP HANGING STRAIGHT TO HIPS (y=1.20)
     const Vector3 p_t(p.x * 0.80f, p.y, p.z * 1.15f);
     float d_core = sd_round_cone(p_t, {0.0f, 1.98f, 0.0f}, {0.0f, 1.20f, 0.0f}, 0.228f, 0.192f) * 0.80f;
     float d_uni = smin(d_core, sd_round_cone(mp, {0.08f, 2.08f, -0.01f}, {0.36f, 1.98f, 0.00f}, 0.092f, 0.085f), 0.055f);
@@ -57,39 +61,32 @@ static SculptSample sculpt_sailor_torso(const Vector3 &p) {
     }
     res = op_union(res, {d_uni, CLOTH});
 
-    // 3. SAILOR COLLAR LYING ON THE BODY (0.012 thick: max(|d_uni - 0.006| - 0.006, col_2d))
-    //    White cloth with two clean straight blue stripes (0.010 wide, 0.012 from outer edge)
-    if (sd_box(p, {0.0f, 1.92f, 0.0f}, {0.32f, 0.24f, 0.26f}, 0.0f) < res.dist + 0.05f) {
+    // 3. SAILOR COLLAR HUGGING THE SHOULDER BLADES FLUSH (0.008 proud via sd_laid_on, never a standing board)
+    if (sd_box(p, {0.0f, 1.92f, 0.0f}, {0.32f, 0.24f, 0.26f}, 0.0f) < res.dist + 0.04f) {
         float col_2d = 1.0f;
-        float outer_dist = 1.0f; // Positive distance inward from the outer hem of the collar
+        float outer_dist = 1.0f;
 
         if (p.z <= 0.0f) {
-            // Back square flap: |x| <= 0.24, y in [1.78, 2.08]
-            col_2d = sd_rect2(p.x, p.y - 1.93f, 0.24f, 0.15f, 0.010f);
-            // Distance inward from left, right, and bottom edges of the square flap
-            outer_dist = std::min(0.24f - mp.x, p.y - 1.78f);
+            col_2d = sd_rect2(p.x, p.y - 1.93f, 0.23f, 0.145f, 0.012f);
+            outer_dist = std::min(0.23f - mp.x, p.y - 1.785f);
         } else {
-            // Front V collar: outer edge slopes from (0.24, 2.08) down to (0.04, 1.78),
-            // inner V opening from (0.08, 2.08) down to (0.00, 1.82)
-            const float out_x = mixf(0.04f, 0.24f, clampf((p.y - 1.78f) / 0.30f, 0.0f, 1.0f));
+            const float out_x = mixf(0.04f, 0.23f, clampf((p.y - 1.785f) / 0.295f, 0.0f, 1.0f));
             const float in_x  = mixf(0.00f, 0.08f, clampf((p.y - 1.82f) / 0.26f, 0.0f, 1.0f));
-            const float d_out = mp.x - out_x;
-            const float d_in  = in_x - mp.x;
-            const float d_y   = std::max(1.78f - p.y, p.y - 2.08f);
-            col_2d = std::max({d_out, d_in, d_y});
-            // Perpendicular distance inward from the slanted outer edge (cos ~ 0.83)
+            col_2d = std::max({mp.x - out_x, in_x - mp.x, 1.785f - p.y, p.y - 2.08f});
             outer_dist = (out_x - mp.x) * 0.83f;
         }
 
-        const float d_collar = std::max(std::abs(d_uni - 0.006f) - 0.006f, col_2d);
-        const bool stripe = (outer_dist >= 0.012f && outer_dist <= 0.022f) ||
-                            (outer_dist >= 0.030f && outer_dist <= 0.040f);
-        res = op_union(res, {d_collar, stripe ? CLOTH : CLAW});
+        // Flush on d_uni surface (only 0.008 proud, blended edges) so it follows the curved back cleanly
+        const float d_collar = sd_laid_on(d_uni, col_2d, 0.008f, 0.004f);
+        // Bands wider than the 0.010 grid, or their edges come out dotted.
+        const bool stripe = (outer_dist >= 0.010f && outer_dist <= 0.026f) ||
+                            (outer_dist >= 0.038f && outer_dist <= 0.054f);
+        res = op_union(res, {d_collar, stripe ? CLAW : HARD}); // navy collar, white bands
     }
 
-    // Dark neckerchief knot (HARD) at the base of the front V
-    float d_knot = sd_ellipsoid(p, {0.0f, 1.82f, 0.168f}, {0.036f, 0.030f, 0.022f});
-    d_knot = smin(d_knot, sd_round_cone(mp, {0.014f, 1.80f, 0.168f}, {0.032f, 1.69f, 0.164f}, 0.018f, 0.013f), 0.010f);
+    // 4. NECKERCHIEF KNOT (HARD) with sculpted square knot & two tucked tails
+    float d_knot = sd_box(p, {0.0f, 1.825f, 0.166f}, {0.028f, 0.024f, 0.018f}, 0.010f);
+    d_knot = smin(d_knot, sd_round_cone(mp, {0.012f, 1.805f, 0.166f}, {0.030f, 1.69f, 0.162f}, 0.016f, 0.012f), 0.008f);
     res = op_union(res, {d_knot, HARD});
 
     return res;
@@ -132,11 +129,13 @@ static SculptSample sculpt_sailor_leg(const Vector3 &p_in, bool is_left) {
     const Vector3 p(is_left ? -p_in.x : p_in.x, p_in.y, p_in.z);
     const Vector3 hip(0.15f, 1.32f,  0.00f);
     const Vector3 kn(0.17f,  0.74f,  0.02f);
-    const Vector3 an(0.18f,  0.14f, -0.01f);
+    const Vector3 an(0.18f,  0.11f, -0.01f);
 
+    // Wide bell bottoms with a distinct hem ridge at the bottom
     float d = sd_sphere(p, hip, 0.116f);
     d = smin(d, sd_round_cone(p, hip, kn, 0.116f, 0.094f), 0.040f);
-    d = smin(d, sd_round_cone(p, kn, an, 0.094f, 0.118f), 0.040f);
+    d = smin(d, sd_round_cone(p, kn, an, 0.094f, 0.132f), 0.040f);
+    d = smin(d, sd_torus_y(p, {0.18f, 0.088f, -0.01f}, 0.128f, 0.012f), 0.008f); // Hem ridge
     d += 0.004f * creases(p, 9.0f);
 
     if (sd_sphere(p, kn, 0.22f) < d + 0.04f) {
@@ -144,10 +143,12 @@ static SculptSample sculpt_sailor_leg(const Vector3 &p_in, bool is_left) {
         static const Vector3 kn_b[3] = {{0.23f, 0.81f,  0.05f}, {0.24f, 0.74f,  0.06f}, {0.23f, 0.68f,  0.05f}};
         d = smin(d, fold_ridges(p, kn_a, kn_b, 3, 0.010f), 0.020f);
     }
-    SculptSample res{smax(d, 0.07f - p.y, 0.012f), CLOTH};
+    SculptSample res{smax(d, 0.07f - p.y, 0.010f), CLOTH};
 
+    // Polished black shoes (RUBBER) with sole & heel
     float d_shoe = sd_round_cone(p, {0.18f, 0.06f, -0.04f}, {0.20f, 0.05f, 0.19f}, 0.072f, 0.060f);
-    res = op_union(res, {smax(d_shoe, -p.y, 0.008f), DARKSKIN});
+    const float d_heel = smax(sd_box(p, {0.18f, 0.012f, -0.05f}, {0.060f, 0.012f, 0.042f}, 0.008f), -p.y, 0.005f);
+    res = op_union(res, {smax(std::min(d_shoe, d_heel), -p.y, 0.008f), RUBBER});
     return res;
 }
 
@@ -182,13 +183,13 @@ const UnitShape &shape_sailor() {
         },
         /* cloth */       {0.03f, 0.17f, 0.20f},
         /* hard */        {0.02f, 0.04f, 0.08f},
-        /* rubber */      {0.10f, 0.045f, 0.015f},
+        /* rubber */      {0.03f, 0.03f, 0.04f},
         /* metal */       {0.50f, 0.45f, 0.30f},
         /* glass */       {0.02f, 0.02f, 0.03f},
         /* lamp */        {0.90f, 0.85f, 0.60f},
         /* skin */        {0.62f, 0.34f, 0.22f},
         /* skin_dark */   {0.48f, 0.24f, 0.15f},
-        /* darkskin */    {0.03f, 0.03f, 0.04f},
+        /* darkskin */    {0.10f, 0.045f, 0.015f},
         /* claw */        {0.82f, 0.84f, 0.84f},
         /* skin_scales */  0.0f
     };

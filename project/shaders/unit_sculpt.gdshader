@@ -146,6 +146,10 @@ float worley_scale3(vec3 p) {
 	return 1.0 - smoothstep(0.06, 0.68, sqrt(min_d2));
 }
 
+// People (civilians, zombie) get their own surfaces; 0 leaves every other unit as it was.
+uniform int people_style = 0; // 1: clean, 2: zombie
+#include "res://shaders/people_detail.gdshaderinc"
+
 // 3D skin micro-relief: smooth organic bumps + optional 0.02 m rounded Worley scales
 float skin_detail3(vec3 bp, float fp) {
 	float bumps = fbm3(bp, 22.0, fp);
@@ -211,12 +215,21 @@ void fragment() {
 
 	float h_cloth = tri_cloth(v_rest_pos, blend, fp);
 	float h_metal = metal_detail3(v_rest_pos, v_rest_normal, blend, fp);
-	float h_skin = w_skin + w_darkskin > 0.01 ? skin_detail3(v_body_pos, fp) : 0.5;
+	float h_skin = w_skin + w_darkskin > 0.01 && people_style == 0 ? skin_detail3(v_body_pos, fp) : 0.5;
+	// The people's detail is written for a body facing +z; this one faces -z.
+	vec3 flip = vec3(1.0, 1.0, -1.0);
+	vec3 body_to_rest = v_body_pos - v_rest_pos;
 
 	if (close_boost > 0.01) {
 		// Slope of the detail, measured on the surface itself (screen derivatives show 2x2 pixel blocks).
 		vec4 w = vec4(w_cloth * 0.45, (w_metal + w_hard * 0.15) * 0.35, (w_skin + w_darkskin) * 0.55, 0.0);
+		if (people_style > 0) {
+			w.x = 0.0;
+			w.y = w_metal * 0.35;
+			w.z = 0.0;
+		}
 		float h0 = dot(w.xyz, vec3(h_cloth, h_metal, h_skin));
+		float ph0 = people_style > 0 ? people_height(v_body_pos * flip, v_rest_normal * flip, fp, w_cloth, w_hard, w_rubber, w_darkskin, w_claw, w_skin, people_style) : 0.0;
 		float e = max(fp, 0.0008);
 		vec3 g;
 		for (int i = 0; i < 3; i++) {
@@ -227,6 +240,9 @@ void fragment() {
 			if (w.y > 0.01) h1 += w.y * metal_detail3(q, v_rest_normal, blend, fp); else h1 += w.y * h_metal;
 			if (w.z > 0.01) h1 += w.z * skin_detail3(q + v_body_pos - v_rest_pos, fp); else h1 += w.z * h_skin;
 			g[i] = (h1 - h0) / e * detail_depth;
+			if (people_style > 0) {
+				g[i] += (people_height((q + body_to_rest) * flip, v_rest_normal * flip, fp, w_cloth, w_hard, w_rubber, w_darkskin, w_claw, w_skin, people_style) - ph0) / e;
+			}
 		}
 		g -= v_rest_normal * dot(g, v_rest_normal);
 		g *= min(1.0, 0.45 / max(length(g), 1e-4));
@@ -258,10 +274,12 @@ void fragment() {
 	skin_base = mix(skin_base, col_skin_dark * 0.85, spots * 0.45);
 	skin_base *= mix(0.88, 1.12, fine_tone);
 	skin_base = mix(skin_base, col_skin * 1.28 + vec3(0.03), pale_under * 0.48);
+	if (people_style > 0) skin_base = col_skin; // no alien blotches, spots or pale belly
 	skin_base *= mix(0.58, 1.0, v_ao);
 	vec3 skin = skin_base * mix(0.92, 1.08, h_skin);
 
-	vec3 albedo = w_cloth * col_cloth * mix(0.90, 1.10, h_cloth) + w_hard * col_hard + w_rubber * col_rubber
+	float cloth_tone = people_style > 0 ? 1.0 : mix(0.90, 1.10, h_cloth);
+	vec3 albedo = w_cloth * col_cloth * cloth_tone + w_hard * col_hard + w_rubber * col_rubber
 	            + w_metal * col_metal * mix(0.85, 1.15, h_metal) + w_glass * col_glass + w_lamp * col_lamp
 	            + w_skin * skin + w_darkskin * col_darkskin + w_claw * col_claw;
 
@@ -271,6 +289,10 @@ void fragment() {
 
 	float metal = w_metal * 0.55 + w_hard * 0.15; // little to reflect down here
 	float clearcoat = w_glass * 1.0 + (w_skin + w_darkskin) * (0.75 * wetness) + w_hard * 0.45 + w_cloth * (0.20 * wetness);
+
+	if (people_style > 0) {
+		people_colour(v_body_pos * flip, v_rest_normal * flip, fp, w_cloth, w_hard, w_rubber, w_darkskin, w_claw, w_skin, people_style, albedo, rough, clearcoat);
+	}
 
 	ALBEDO = albedo;
 	AO = v_ao;

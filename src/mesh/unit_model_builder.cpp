@@ -1245,6 +1245,12 @@ static UnitModel build_sculpted_model(UnitKind kind) {
         for (const auto &[name, colour] : colours) model.material->set_shader_parameter(name, colour);
         model.material->set_shader_parameter("skin_scales", sh->skin_scales);
         model.material->set_shader_parameter("metal_wear", 0.0f);
+        if (kind == UnitKind::Civilian || kind == UnitKind::Sailor || kind == UnitKind::Zombie) {
+            const bool zombie = kind == UnitKind::Zombie;
+            model.material->set_shader_parameter("people_style", zombie ? 2 : 1);
+            model.material->set_shader_parameter("wetness", zombie ? 0.45f : 0.2f); // dry people, a damp corpse
+            model.material->set_shader_parameter("rim_strength", 0.10f);
+        }
         if (shell) {
             model.shell_material.instantiate();
             model.shell_material->set_shader(ResourceLoader::get_singleton()->load("res://shaders/unit_shell.gdshader"));
