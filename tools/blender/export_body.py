@@ -125,7 +125,8 @@ for side in (1, -1):
 def arm_weights(i, p):
     """(arm, forearm) shares of a point, from the flood fill and its place over the shoulder."""
     q = Vector((abs(p.x), p.y, p.z))
-    over_shoulder = smooth(SHOULDER_X - 0.065, SHOULDER_X + 0.035, q.x) * smooth(1.86, 1.94, q.y)
+    # What the arm's own mesh holds keeps its full share; only the trunk beside it fades in from the armpit up.
+    over_shoulder = smooth(SHOULDER_X - 0.065, SHOULDER_X + 0.035, q.x) * (1.0 if on_arm[i] else smooth(1.86, 1.94, q.y))
     blend = smooth(1.80, 1.95, q.y)
     member = (1.0 if on_arm[i] else 0.0) * (1 - blend) + over_shoulder * blend
     t = (q - shoulder).dot(axis)
