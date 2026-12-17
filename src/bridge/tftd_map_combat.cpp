@@ -98,6 +98,8 @@ int TftdMapNode::update_visibility() {
         }
     }
 
+    for (const size_t cell : _craft_fog) _fog[cell] = FOG_VISIBLE;
+
     int newly_spotted = 0;
     for (size_t i = 0; i < _units.size(); ++i) {
         TftdUnitNode *u = _units[i];
@@ -137,7 +139,7 @@ int TftdMapNode::get_tile_fog(const Vector3i &t) const {
 
 Vector3i TftdMapNode::get_tile_parts_xyz(const Vector3i &t) const {
     const auto &tile = _map_data.at(t.x, t.y, t.z);
-    return Vector3i(tile.floor, tile.object, tile.west_wall * 256 + tile.north_wall);
+    return Vector3i(tile.floor, tile.object, tile.west_wall * 65536 + tile.north_wall);
 }
 
 // Some weapons know only the aimed shot.
@@ -592,7 +594,7 @@ bool TftdMapNode::blast_part(const Vector3i &tile, int part, int power) {
     bool any = false;
     for (int stage = 0; stage < 4 && power > 0; ++stage) {
         const auto &t = _map_data.at(tile.x, tile.y, tile.z);
-        const uint8_t slot = part == 0 ? t.floor : part == 1 ? t.west_wall : part == 2 ? t.north_wall : t.object;
+        const uint16_t slot = part == 0 ? t.floor : part == 1 ? t.west_wall : part == 2 ? t.north_wall : t.object;
         const int armor = slot && slot < _mcd_table.size() ? _mcd_table[slot].rec.armor : 255;
         if (!break_part(tile, part, power / 2)) break;
         any = true;
@@ -608,9 +610,9 @@ bool TftdMapNode::break_part(const Vector3i &tile, int part, int damage) {
         return false;
     }
     auto &t = _map_data.at(tile.x, tile.y, tile.z);
-    uint8_t *slots[4] = { &t.floor, &t.west_wall, &t.north_wall, &t.object };
+    uint16_t *slots[4] = { &t.floor, &t.west_wall, &t.north_wall, &t.object };
     if (part < 0 || part > 3) return false;
-    uint8_t &slot = *slots[part];
+    uint16_t &slot = *slots[part];
     if (slot == 0 || slot >= _mcd_table.size()) return false;
 
     const auto &mcd = _mcd_table[slot];
@@ -618,7 +620,7 @@ bool TftdMapNode::break_part(const Vector3i &tile, int part, int damage) {
 
     // die_mcd is local to its own MCD file; 0 means nothing is left.
     const uint32_t next = mcd.rec.die_mcd ? mcd.mcd_offset + mcd.rec.die_mcd : 0;
-    slot = next < _mcd_table.size() ? static_cast<uint8_t>(next) : 0;
+    slot = next < _mcd_table.size() ? static_cast<uint16_t>(next) : 0;
     if (part == 0 && tile.z == 0 && slot == 0) slot = 1; // ground level always keeps a floor (BLANKS 1, scorched earth)
 
     return true;
@@ -771,6 +773,31 @@ void TftdMapNode::_on_unit_step(const Vector3i &tile, TftdUnitNode *unit) {
         if (other && other != unit) unit->cancel_path(); // walked up to a unit nobody had seen
     }
     if (check_reaction_fire(unit)) unit->cancel_path(); // being shot at stops the walk
+    open_doors_ahead(unit);
+}
+
+void TftdMapNode::open_doors_ahead(TftdUnitNode *unit) {
+    Vector3i next;
+    if (!unit->is_alive() || !unit->next_tile(next)) return;
+    const auto opened = _doors.open_for_step(_map_data, _mcd_table, unit->get_grid_pos(), next, unit->get_size());
+    if (opened.empty()) return;
+    show_broken(opened, 0.0f);
+    show_craft_doors(false);
+    emit_signal("door_moved", unit_world_pos(opened.front()), true);
+}
+
+void TftdMapNode::close_doors() {
+    tftd::OccupiedSet living;
+    for (const TftdUnitNode *u : _units) {
+        for (int i = 0; u->is_alive() && i < u->get_size() * u->get_size(); ++i) {
+            living.insert(u->get_grid_pos() + Vector3i(i % u->get_size(), i / u->get_size(), 0));
+        }
+    }
+    const auto closed = _doors.close_all(_map_data, _mcd_table, living);
+    if (closed.empty()) return;
+    show_broken(closed, 0.0f);
+    show_craft_doors(false);
+    emit_signal("door_moved", unit_world_pos(closed.front()), false);
 }
 
 void TftdMapNode::_on_unit_finished(const Vector3i &tile, TftdUnitNode *unit) {

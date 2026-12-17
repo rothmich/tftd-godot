@@ -49,6 +49,7 @@ func _ready() -> void:
 	add_child(ask)
 
 	if _map:
+		add_child(preload("res://scripts/selection_marker.gd").new(_map))
 		_map.unit_selected.connect(_on_unit_selected)
 		_map.turn_changed.connect(_on_turn_changed)
 		_map.unit_moved.connect(_on_unit_moved)
@@ -393,8 +394,7 @@ func _check_win_loss() -> void:
 func _start_battle(map_name: String) -> void:
 	_ai.reset_memory()
 	_map.map_name = map_name
-	_map.load_map_block(_map.tftd_root, _map.mcd_names, map_name, _map.depth)
-	_map.spawn_demo_units(map_name)
+	_map.start()
 	_battle_over = false
 	_result_panel.visible = false
 	_end_turn_btn.disabled = false
@@ -406,6 +406,10 @@ func _on_restart_pressed() -> void:
 	_start_battle(_map.map_name)
 
 func _on_next_map_pressed() -> void:
+	if _map.battlefield:
+		_map.battle_seed = 0
+		_start_battle("")
+		return
 	_start_battle("CORAL%02d" % ((int(_map.map_name.substr(5, 2)) + 1) % 13))
 
 func _on_enemy_spotted(_unit: TftdUnitNode, _count: int) -> void:

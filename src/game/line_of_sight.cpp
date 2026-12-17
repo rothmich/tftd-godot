@@ -77,11 +77,11 @@ static bool check_voxel(
 
     // 2. Check terrain parts (floor, west_wall, north_wall, object)
     const MapTile &tile = map.at(tx, ty, tz);
-    const uint8_t parts[4] = { tile.floor, tile.west_wall, tile.north_wall, tile.object };
+    const uint16_t parts[4] = { tile.floor, tile.west_wall, tile.north_wall, tile.object };
 
     const bool own = tz == own_tile.z && tx >= own_tile.x && tx < own_tile.x + own_size && ty >= own_tile.y && ty < own_tile.y + own_size;
     for (int p = 0; p < 4; ++p) {
-        const uint8_t mcd_idx = parts[p];
+        const uint16_t mcd_idx = parts[p];
         if (mcd_idx == 0 || mcd_idx >= mcd_table.size()) continue;
         if (own && (p == 0 || p == 3)) continue;
 

@@ -105,11 +105,11 @@ struct ResolvedMcd {
     uint32_t mcd_offset = 0; // first index of this MCD set in the combined table
 };
 
-struct MapTile {
-    uint8_t floor;
-    uint8_t west_wall;
-    uint8_t north_wall;
-    uint8_t object;
+struct MapTile { // numbers in the combined table of all MCD sets; 0 = nothing
+    uint16_t floor;
+    uint16_t west_wall;
+    uint16_t north_wall;
+    uint16_t object;
 };
 
 struct MapData {

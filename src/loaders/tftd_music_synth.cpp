@@ -2629,6 +2629,13 @@ float default_instrument_pan(InstrumentId id) {
     }
 }
 
+// The glass pad holds one very high note for most of a minute under water, at nearly full volume in the file: piercing with
+// this sound. It belongs far behind the others, as do the highest notes of the choir that go with it.
+static float balance_of(InstrumentId id) { return id == InstrumentId::BowedGlass ? 0.12f : 1.0f; }
+static uint8_t soften(InstrumentId id, uint8_t note, uint8_t velocity) {
+    return id == InstrumentId::SynthVoice && note > 78 ? static_cast<uint8_t>((velocity + 1) / 2) : velocity;
+}
+
 std::unique_ptr<IInstrument> make_synth_instrument(InstrumentId id, int sample_rate, uint32_t seed) {
     switch (id) {
         case InstrumentId::StringEnsemble:
@@ -2773,7 +2780,7 @@ MusicPcm render_music(
                         ch.held_notes[ev.a & 0x7F] = true;
                         if (ch.current) {
                             ch.current->set_note_length(note_length[ev_idx - 1]);
-                            ch.current->note_on(ev.a & 0x7F, ev.b & 0x7F);
+                            ch.current->note_on(ev.a & 0x7F, soften(ch.active_id, ev.a & 0x7F, ev.b & 0x7F));
                         }
                     } else {
                         const uint8_t note = ev.a & 0x7F;
@@ -2862,8 +2869,9 @@ MusicPcm render_music(
                 }
             }
 
+            const float level = balance_of(ch.active_id);
             for (int i = 0; i < n; ++i) {
-                const float g = ch.vol.step() * ch.expr.step();
+                const float g = ch.vol.step() * ch.expr.step() * level;
                 const float pan_v = ch.pan.step();
                 const float rs = ch.rev_send.step();
                 const float p_ang = (pan_v * 0.5f + 0.5f) * (kPi * 0.5f);

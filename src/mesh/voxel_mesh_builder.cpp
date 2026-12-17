@@ -125,10 +125,10 @@ Ref<ArrayMesh> build_chunk_mesh(
                 if (vx_min > vx_max) continue;
 
                 const MapTile &tile = map.at(tx, ty, tz);
-                const uint8_t parts[4] = { tile.floor, tile.west_wall, tile.north_wall, tile.object };
+                const uint16_t parts[4] = { tile.floor, tile.west_wall, tile.north_wall, tile.object };
 
                 for (int p = 0; p < 4; ++p) {
-                    const uint8_t mcd_idx = parts[p];
+                    const uint16_t mcd_idx = parts[p];
                     if (mcd_idx == 0 || mcd_idx >= mcd_table.size()) continue;
                     const TileShape &shape = shapes[mcd_idx];
                     if (shape.voxels.empty()) continue;
@@ -511,9 +511,9 @@ BuiltMap build_voxel_map(
         for (int ty = 0; ty < map.rows; ++ty) {
             for (int tx = 0; tx < map.cols; ++tx) {
                 const MapTile &tile = map.at(tx, ty, tz);
-                const uint8_t parts[4] = { tile.floor, tile.west_wall, tile.north_wall, tile.object };
+                const uint16_t parts[4] = { tile.floor, tile.west_wall, tile.north_wall, tile.object };
                 for (int p = 0; p < 4; ++p) {
-                    const uint8_t mcd_idx = parts[p];
+                    const uint16_t mcd_idx = parts[p];
                     if (mcd_idx == 0 || mcd_idx >= mcd_table.size()) continue;
                     const McdRecord &mcd = mcd_table[mcd_idx].rec;
                     if (mcd.light_source > 0) {

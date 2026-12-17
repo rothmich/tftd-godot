@@ -71,6 +71,8 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("path_cost_for", "unit", "dest"), &TftdMapNode::path_cost_for);
     ClassDB::bind_method(D_METHOD("update_visibility"), &TftdMapNode::update_visibility);
     ClassDB::bind_method(D_METHOD("get_tile_fog", "tile"), &TftdMapNode::get_tile_fog);
+    ClassDB::bind_method(D_METHOD("load_battlefield", "tftd_root", "mcd_names", "terrain", "seed", "blocks_x", "blocks_y", "depth"), &TftdMapNode::load_battlefield);
+    ClassDB::bind_method(D_METHOD("spawn_battlefield_units", "count"), &TftdMapNode::spawn_battlefield_units);
     ClassDB::bind_method(D_METHOD("get_tile_parts_xyz", "tile"), &TftdMapNode::get_tile_parts_xyz);
     ClassDB::bind_method(D_METHOD("unit_at", "tile"), &TftdMapNode::unit_at);
     ClassDB::bind_method(D_METHOD("can_see", "viewer", "target"), &TftdMapNode::can_see);
@@ -93,6 +95,7 @@ void TftdMapNode::_bind_methods() {
     ADD_SIGNAL(MethodInfo("turn_changed",
         PropertyInfo(Variant::INT, "turn_number"),
         PropertyInfo(Variant::INT, "active_faction")));
+    ADD_SIGNAL(MethodInfo("door_moved", PropertyInfo(Variant::VECTOR3, "where"), PropertyInfo(Variant::BOOL, "open")));
     ADD_SIGNAL(MethodInfo("unit_moved",
         PropertyInfo(Variant::OBJECT, "unit"),
         PropertyInfo(Variant::VECTOR3I, "new_tile")));
@@ -104,6 +107,37 @@ void TftdMapNode::load_map_block(
     const String &map_name,
     int depth
 ) {
+    _field = {};
+    try {
+        std::vector<std::string> sets;
+        for (int i = 0; i < mcd_names.size(); ++i) sets.push_back(mcd_names[i].utf8().get_data());
+        const std::string path = std::string(tftd_root.utf8().get_data()) + "/MAPS/" + map_name.utf8().get_data() + ".MAP";
+        show_map(tftd_root, sets, tftd::load_map(path), depth, map_name);
+    } catch (const std::exception &e) {
+        UtilityFunctions::push_error("TFTD load failed: ", e.what());
+    }
+}
+
+void TftdMapNode::load_battlefield(
+    const String &tftd_root,
+    const PackedStringArray &mcd_names,
+    const String &terrain,
+    int seed,
+    int blocks_x,
+    int blocks_y,
+    int depth
+) {
+    try {
+        std::vector<std::string> sets;
+        for (int i = 0; i < mcd_names.size(); ++i) sets.push_back(mcd_names[i].utf8().get_data());
+        _field = tftd::make_battlefield(tftd_root.utf8().get_data(), terrain.utf8().get_data(), sets, static_cast<uint32_t>(seed), blocks_x, blocks_y);
+        show_map(tftd_root, _field.sets, std::move(_field.map), depth, terrain + String(" battlefield ") + String::num_int64(seed) + ": " + _field.plan.c_str());
+    } catch (const std::exception &e) {
+        UtilityFunctions::push_error("TFTD load failed: ", e.what());
+    }
+}
+
+void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::string> &sets, tftd::MapData &&map, int depth, const String &map_name) {
     for (Node3D *root_node : _level_roots) {
         if (root_node) {
             root_node->queue_free();
@@ -116,10 +150,10 @@ void TftdMapNode::load_map_block(
     _selected_unit = nullptr;
     _turn_number = 1;
     _active_faction = 0;
+    _doors.clear();
 
     _tftd_root = tftd_root.utf8().get_data();
     get_sound_count(); // starts cleaning up the sounds
-    const std::string map_file = map_name.utf8().get_data();
     const int clamped_depth = std::clamp(depth, 0, 3);
     _depth = clamped_depth;
 
@@ -133,8 +167,7 @@ void TftdMapNode::load_map_block(
         std::vector<tftd::Sprite32x40> all_sprites;
         std::vector<std::string> set_of_sprite;
 
-        for (int i = 0; i < mcd_names.size(); ++i) {
-            const std::string name = mcd_names[i].utf8().get_data();
+        for (const std::string &name : sets) {
             const uint32_t sprite_offset = static_cast<uint32_t>(all_sprites.size());
 
             auto set_sprites = tftd::load_pck(
@@ -156,8 +189,9 @@ void TftdMapNode::load_map_block(
             }
         }
 
-        _map_data = tftd::load_map(_tftd_root + "/MAPS/" + map_file + ".MAP");
+        _map_data = std::move(map);
         _tile_shapes = tftd::build_tile_shapes(mcd_table, loftemps, all_sprites);
+        hide_craft_tiles();
         auto built = tftd::build_voxel_map(_map_data, mcd_table, _tile_shapes, all_sprites);
 
         _loftemps = loftemps;
@@ -222,6 +256,7 @@ void TftdMapNode::load_map_block(
         }
 
         add_bubble_columns();
+        add_craft();
         _visible_level = std::max(0, static_cast<int>(_map_data.levels) - 1);
         set_visible_level(_visible_level);
 
@@ -318,42 +353,62 @@ void TftdMapNode::spawn_demo_units(const String &map_name) {
         std::stable_sort(valid_tiles.begin(), valid_tiles.end(), [](const Vector3i &a, const Vector3i &b) {
             return a.x + a.y < b.x + b.y;
         });
-        if (valid_tiles.size() > 8) valid_tiles.erase(valid_tiles.begin() + 4, valid_tiles.end() - 4);
+        const size_t half = std::min<size_t>(4, valid_tiles.size());
+        const size_t rest = std::max(half, valid_tiles.size() - half);
+        spawn_squads({valid_tiles.begin(), valid_tiles.begin() + half}, {valid_tiles.begin() + rest, valid_tiles.end()}, 4);
+    } catch (const std::exception &e) {
+        UtilityFunctions::push_error("Unit spawn failed: ", e.what());
+    }
+}
 
-        ++_squads;
-        int spawned_xcom = 0;
-        int spawned_aliens = 0;
+void TftdMapNode::spawn_battlefield_units(int count) {
+    // Half of the aliens are in and around their sub, the others anywhere else.
+    std::vector<Vector3i> aliens;
+    const size_t inside = std::min<size_t>(_field.aliens_inside, _field.aliens.size());
+    for (size_t i = 0; i < _field.aliens.size(); ++i) {
+        if (i < inside) aliens.push_back(_field.aliens[i]);
+        if (inside + i < _field.aliens.size()) aliens.push_back(_field.aliens[inside + i]);
+    }
+    spawn_squads(_field.squad, aliens, count);
+}
 
-        for (size_t i = 0; i < valid_tiles.size() && (spawned_xcom < 4 || spawned_aliens < 4); ++i) {
-            const Vector3i tile = valid_tiles[i];
-            const bool is_xcom = (spawned_xcom < 4);
+void TftdMapNode::spawn_squads(const std::vector<Vector3i> &xcom, const std::vector<Vector3i> &aliens, int count) {
+    if (_level_roots.empty()) return;
+    ++_squads;
+    int spawned[2] = {0, 0};
+    tftd::OccupiedSet ashore; // where the squad can walk; aliens that walk stay within it
+    for (int side = 0; side < 2; ++side) {
+        const bool is_xcom = side == 0;
+        for (const Vector3i &tile : is_xcom ? xcom : aliens) {
+            int &number = spawned[side];
+            if (number >= count) break;
             String key = is_xcom ? _xcom_armour : _alien_race;
             const bool aquanaut = key.begins_with("TDXCOM_");
-            if (aquanaut && is_xcom) key = key.substr(0, 8) + (spawned_xcom % 2 ? "F" : ""); // men and women by turns
+            if (aquanaut && is_xcom) key = key.substr(0, 8) + (number % 2 ? "F" : ""); // men and women by turns
             TftdUnitNode *unit = create_unit(key, tile, is_xcom ? 3 : 7);
             if (!unit) break;
-            if (aquanaut) unit->set_look(spawned_xcom / 2 + _squads * 2); // the next battle brings the other four faces
+            if (aquanaut) unit->set_look(number / 2 + _squads * 2); // the next battle brings the other four faces
             Vector3i spot = tile;
-            if (unit->get_size() > 1 && !find_room(unit, spot)) {
+            // A large unit may not fit, and some route nodes lie where nobody can stand.
+            if (!find_room(unit, spot)) {
                 memdelete(unit);
-                if (is_xcom) ++spawned_xcom; // no room for a large one near this node
+                continue;
+            }
+            if (is_xcom && ashore.empty() && !_field.squad.empty()) {
+                for (const Vector3i &t : pathfinder_for(unit).get_reachable_tiles(spot, unit->get_facing(), 1 << 20, {})) ashore.insert(t);
+                ashore.insert(spot);
+            } else if (!is_xcom && !unit->is_flying() && !ashore.empty() && !ashore.count(spot)) {
+                memdelete(unit);
                 continue;
             }
             unit->set_grid_pos(spot);
-            int &number = is_xcom ? spawned_xcom : spawned_aliens;
             unit->set_name(unit->get_name() + String("_") + String::num_int64(number++));
             place_unit(unit);
             if (!is_xcom) unit->set_visible(false);
         }
-        update_visibility();
-
-        UtilityFunctions::print(
-            "Spawned units from ", map_name, ".RMP (", (int64_t)rmp_nodes.size(), " nodes): ",
-            spawned_xcom, " Aquanauts, ", spawned_aliens, " ", _alien_race
-        );
-    } catch (const std::exception &e) {
-        UtilityFunctions::push_error("Unit spawn failed: ", e.what());
     }
+    update_visibility();
+    UtilityFunctions::print("Spawned ", spawned[0], " Aquanauts, ", spawned[1], " ", _alien_race);
 }
 
 void TftdMapNode::set_visible_level(int max_level) {
@@ -466,10 +521,10 @@ Vector3i TftdMapNode::pick_tile(const Vector3 &ray_origin, const Vector3 &ray_di
             }
         } else {
             const tftd::MapTile &tile = _map_data.at(tx, ty, tz);
-            const uint8_t parts[4] = { tile.floor, tile.west_wall, tile.north_wall, tile.object };
+            const uint16_t parts[4] = { tile.floor, tile.west_wall, tile.north_wall, tile.object };
 
             for (int p = 0; p < 4; ++p) {
-                const uint8_t mcd_idx = parts[p];
+                const uint16_t mcd_idx = parts[p];
                 if (mcd_idx == 0 || mcd_idx >= _tile_shapes.size()) continue;
                 if (_tile_shapes[mcd_idx].at(lx, ly, lz / 2) != tftd::TileShape::EMPTY) {
                     return Vector3i(tx, ty, tz);
@@ -540,7 +595,7 @@ Vector3 TftdMapNode::unit_world_pos(const Vector3i &t) const {
     const auto &tile = _map_data.at(t.x, t.y, t.z);
     // On what is drawn: the floor, or the rock and slopes set into it.
     float layers = 0.0f;
-    for (const uint8_t part : {tile.floor, tile.object}) {
+    for (const uint16_t part : {tile.floor, tile.object}) {
         if (part && part < _tile_shapes.size() && (_tile_shapes[part].ground || _tile_shapes[part].firm)) layers = std::max(layers, _tile_shapes[part].middle_height());
     }
     pos.y += layers * tftd::VOXEL_Z;
@@ -561,7 +616,7 @@ bool TftdMapNode::drawn_solid(const Vector3 &at) const {
     const int vz = static_cast<int>(std::floor(at.y / tftd::VOXEL_Z));
     if (vx < 0 || vy < 0 || vz < 0 || vx / 16 >= _map_data.cols || vy / 16 >= _map_data.rows || vz / 12 >= _map_data.levels) return false;
     const auto &tile = _map_data.at(vx / 16, vy / 16, vz / 12);
-    for (const uint8_t part : {tile.floor, tile.object, tile.west_wall, tile.north_wall}) {
+    for (const uint16_t part : {tile.floor, tile.object, tile.west_wall, tile.north_wall}) {
         if (part && part < _tile_shapes.size() && _tile_shapes[part].at(vx % 16, vy % 16, vz % 12) != tftd::TileShape::EMPTY) return true;
     }
     return false;
@@ -681,11 +736,13 @@ bool TftdMapNode::unit_move(TftdUnitNode *unit, const Vector3i &dest) {
     }
     _mover_saw_enemy = sees_any_enemy(unit);
     unit->start_path(res.tiles, world_pts, res.costs);
+    open_doors_ahead(unit);
     return true;
 }
 
 void TftdMapNode::end_turn() {
     if (any_unit_moving()) return;
+    close_doors();
     _active_faction = (_active_faction == 0) ? 1 : 0;
     if (_active_faction == 0) {
         ++_turn_number;

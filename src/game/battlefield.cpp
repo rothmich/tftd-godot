@@ -1,0 +1,244 @@
+#include "game/battlefield.h"
+
+#include <algorithm>
+#include <array>
+#include <filesystem>
+#include <random>
+#include <stdexcept>
+
+using namespace godot;
+
+namespace tftd {
+
+namespace {
+
+constexpr int BLOCK = 10; // tiles
+constexpr int BLANKS = 2; // every map file counts these two records of BLANKS.MCD first, then its own sets
+
+struct Place {
+    std::string name;
+    int x, y, w, h; // in blocks
+    enum Kind { GROUND, TRITON, ALIEN_SUB } kind;
+};
+
+// std::shuffle and the distributions differ between compilers; a seed should not.
+int pick(std::mt19937 &rng, int count) { return static_cast<int>(rng() % static_cast<uint32_t>(count)); }
+
+template <class T> void shuffle(std::vector<T> &v, std::mt19937 &rng) {
+    for (size_t i = v.size(); i > 1; --i) std::swap(v[i - 1], v[pick(rng, static_cast<int>(i))]);
+}
+
+class Builder {
+public:
+    Builder(const std::string &root, const std::string &terrain, const std::vector<std::string> &sets, uint32_t seed, int bx, int by)
+        : _root(root), _terrain(terrain), _rng(seed), _bx(bx), _by(by), _taken(static_cast<size_t>(bx) * by, 0) {
+        _out.sets = sets;
+        for (int i = 0; i < 100; ++i) {
+            const std::string name = terrain + (i < 10 ? "0" : "") + std::to_string(i);
+            if (!std::filesystem::exists(root + "/MAPS/" + name + ".MAP")) continue;
+            const MapData m = load_map(root + "/MAPS/" + name + ".MAP");
+            if (m.cols == BLOCK && m.rows == BLOCK) _small.push_back(name);
+            if (m.cols == 2 * BLOCK && m.rows == 2 * BLOCK) _large.push_back(name);
+        }
+        if (_small.empty()) throw std::runtime_error("no map blocks named " + terrain);
+    }
+
+    Battlefield build() {
+        place_vessels();
+        std::vector<std::string> large = _large;
+        shuffle(large, _rng);
+        const size_t wanted = std::max(1, _bx * _by / 10);
+        for (size_t i = 0; i < wanted && !large.empty(); ++i) place_somewhere(large[i % large.size()], 2, 2, Place::GROUND);
+        // All small blocks once before one comes again; the first is bare ground and lies under the vessels already.
+        std::vector<std::string> bag;
+        for (int y = 0; y < _by; ++y) {
+            for (int x = 0; x < _bx; ++x) {
+                if (taken(x, y)) continue;
+                if (bag.empty()) {
+                    bag.assign(_small.begin() + (_small.size() > 1 ? 1 : 0), _small.end());
+                    shuffle(bag, _rng);
+                }
+                put({bag.back(), x, y, 1, 1, Place::GROUND});
+                bag.pop_back();
+            }
+        }
+        stitch();
+        return std::move(_out);
+    }
+
+private:
+    const std::string &_root, &_terrain;
+    std::mt19937 _rng;
+    int _bx, _by;
+    std::vector<uint8_t> _taken;
+    std::vector<std::string> _small, _large;
+    std::vector<Place> _places;
+    Battlefield _out;
+
+    uint8_t &taken(int x, int y) { return _taken[static_cast<size_t>(y) * _bx + x]; }
+
+    void put(const Place &p) {
+        for (int y = p.y; y < p.y + p.h; ++y) {
+            for (int x = p.x; x < p.x + p.w; ++x) taken(x, y) = 1;
+        }
+        _places.push_back(p);
+    }
+
+    bool place_somewhere(const std::string &name, int w, int h, Place::Kind kind, const Place *away_from = nullptr) {
+        std::vector<Place> free;
+        int farthest = 0;
+        for (int y = 0; y + h <= _by; ++y) {
+            for (int x = 0; x + w <= _bx; ++x) {
+                bool room = true;
+                for (int i = 0; i < w * h && room; ++i) room = !taken(x + i % w, y + i / w);
+                if (!room) continue;
+                if (away_from) { // blocks between the two
+                    const int dx = std::max({0, away_from->x - (x + w), x - (away_from->x + away_from->w)});
+                    const int dy = std::max({0, away_from->y - (y + h), y - (away_from->y + away_from->h)});
+                    const int gap = std::min(1, std::max(dx, dy)); // one will do
+                    if (gap < farthest) continue;
+                    if (gap > farthest) free.clear();
+                    farthest = gap;
+                }
+                free.push_back({name, x, y, w, h, kind});
+            }
+        }
+        if (free.empty()) return false;
+        put(free[pick(_rng, static_cast<int>(free.size()))]);
+        return true;
+    }
+
+    void place_vessels() {
+        if (_bx * _by < 6 || _by < 2) return; // a single block or two: no room
+        place_somewhere("TRITON", 1, 2, Place::TRITON);
+        const Place triton = _places.back();
+        static const std::array<const char *, 4> subs = {"UFO01", "UFO02", "UFO03", "UFO04"};
+        const int n = pick(_rng, _bx >= 4 && _by >= 4 ? 4 : 2);
+        const int size = n < 2 ? 1 : 2;
+        if (!place_somewhere(subs[n], size, size, Place::ALIEN_SUB, &triton)) place_somewhere(subs[0], 1, 1, Place::ALIEN_SUB, &triton);
+    }
+
+    // Number of the first record of a vessel's own sets.
+    uint16_t add_sets(std::initializer_list<const char *> names) {
+        size_t count = 0;
+        for (const std::string &s : _out.sets) count += load_mcd(_root + "/TERRAIN/" + s + ".MCD").size();
+        for (const char *n : names) _out.sets.push_back(n);
+        return static_cast<uint16_t>(count);
+    }
+
+    void stitch() {
+        std::vector<MapData> maps;
+        MapData &map = _out.map;
+        map.cols = static_cast<uint8_t>(_bx * BLOCK);
+        map.rows = static_cast<uint8_t>(_by * BLOCK);
+        map.levels = 1;
+        for (const Place &p : _places) {
+            maps.push_back(load_map(_root + "/MAPS/" + p.name + ".MAP"));
+            map.levels = std::max(map.levels, maps.back().levels);
+            _out.plan += p.name + "@" + std::to_string(p.x) + "," + std::to_string(p.y) + " ";
+        }
+        map.tiles.assign(static_cast<size_t>(map.cols) * map.rows * map.levels, MapTile{0, 0, 0, 0});
+
+        const MapData bare = load_map(_root + "/MAPS/" + _small[0] + ".MAP");
+        std::vector<Vector3i> outside;
+        for (size_t i = 0; i < _places.size(); ++i) {
+            const Place &p = _places[i];
+            if (p.kind == Place::GROUND) {
+                copy(maps[i], p.x * BLOCK, p.y * BLOCK);
+                add_nodes(p, maps[i], outside, outside);
+                continue;
+            }
+            for (int b = 0; b < p.w * p.h; ++b) copy(bare, (p.x + b % p.w) * BLOCK, (p.y + b / p.w) * BLOCK);
+            const bool triton = p.kind == Place::TRITON;
+            const uint16_t first = triton ? add_sets({"TRITON"}) : add_sets({"UEXT2", "UEXT3", "UINT1", "UINT2", "UINT3"});
+            set_down(maps[i], p.x * BLOCK, p.y * BLOCK, first);
+            if (triton) {
+                find_deck(maps[i], p.x * BLOCK, p.y * BLOCK);
+                _out.triton = Vector3i(p.x * BLOCK, p.y * BLOCK, 0);
+                _out.triton_first = first;
+                _out.triton_last = static_cast<uint16_t>(first + load_mcd(_root + "/TERRAIN/TRITON.MCD").size() - 1);
+            } else {
+                add_nodes(p, maps[i], _out.aliens, outside);
+                _out.aliens_inside = static_cast<int>(_out.aliens.size());
+            }
+        }
+        shuffle(_out.aliens, _rng);
+        // Not in sight of the squad's door.
+        if (!_out.squad.empty()) {
+            const Vector3i door = _out.squad.front();
+            outside.erase(std::remove_if(outside.begin(), outside.end(), [&](const Vector3i &n) {
+                return std::max(std::abs(n.x - door.x), std::abs(n.y - door.y)) < 12;
+            }), outside.end());
+        }
+        shuffle(outside, _rng);
+        _out.aliens.insert(_out.aliens.end(), outside.begin(), outside.end());
+    }
+
+    void copy(const MapData &from, int x0, int y0) {
+        for (int z = 0; z < from.levels && z < _out.map.levels; ++z) {
+            for (int y = 0; y < from.rows; ++y) {
+                for (int x = 0; x < from.cols; ++x) _out.map.at(x0 + x, y0 + y, z) = from.at(x, y, z);
+            }
+        }
+    }
+
+    // A vessel on the sea bed: the ground shows wherever it has no floor of its own.
+    void set_down(const MapData &from, int x0, int y0, uint16_t first) {
+        auto number = [&](uint16_t part) -> uint16_t { return part < BLANKS ? part : static_cast<uint16_t>(part - BLANKS + first); };
+        for (int z = 0; z < from.levels; ++z) {
+            for (int y = 0; y < from.rows; ++y) {
+                for (int x = 0; x < from.cols; ++x) {
+                    const MapTile &s = from.at(x, y, z);
+                    MapTile &d = _out.map.at(x0 + x, y0 + y, z);
+                    if (s.floor) d = {number(s.floor), 0, 0, 0}; // nothing grows inside
+                    if (s.west_wall) d.west_wall = number(s.west_wall);
+                    if (s.north_wall) d.north_wall = number(s.north_wall);
+                    if (s.object) d.object = number(s.object);
+                }
+            }
+        }
+    }
+
+    // Where the squad stands: clear deck on the lowest level, nearest the door first.
+    void find_deck(const MapData &from, int x0, int y0) {
+        const std::vector<McdRecord> own = load_mcd(_root + "/TERRAIN/TRITON.MCD");
+        auto rec = [&](uint16_t part) { return part >= BLANKS && part < BLANKS + own.size() ? &own[part - BLANKS] : nullptr; };
+        Vector3i door(from.cols / 2, from.rows / 2, 0);
+        for (int y = 0; y < from.rows; ++y) {
+            for (int x = 0; x < from.cols; ++x) {
+                const MapTile &t = from.at(x, y, 0);
+                if (const McdRecord *w = rec(t.west_wall); w && w->ufo_door) door = Vector3i(x - 1, y, 0);
+                const McdRecord *f = rec(t.floor);
+                if (f && f->tu_walk != 255 && !t.object && !t.north_wall) _out.squad.push_back(Vector3i(x, y, 0));
+            }
+        }
+        std::stable_sort(_out.squad.begin(), _out.squad.end(), [&](const Vector3i &a, const Vector3i &b) {
+            return std::max(std::abs(a.x - door.x), std::abs(a.y - door.y)) < std::max(std::abs(b.x - door.x), std::abs(b.y - door.y));
+        });
+        for (Vector3i &s : _out.squad) s += Vector3i(x0, y0, 0);
+    }
+
+    // Nodes with a rank are posts of the crew, the others lie around the sub or in the open.
+    void add_nodes(const Place &p, const MapData &from, std::vector<Vector3i> &posts, std::vector<Vector3i> &others) {
+        const std::string path = _root + "/ROUTES/" + p.name + ".RMP";
+        if (!std::filesystem::exists(path)) return;
+        for (const RmpNode &n : load_rmp(path, from.levels)) {
+            if (n.x < from.cols && n.y < from.rows && n.z >= 0 && n.z < from.levels) (n.rank > 0 ? posts : others).push_back(Vector3i(p.x * BLOCK + n.x, p.y * BLOCK + n.y, n.z));
+        }
+    }
+};
+
+} // namespace
+
+Battlefield make_battlefield(
+    const std::string &tftd_root,
+    const std::string &terrain,
+    const std::vector<std::string> &terrain_sets,
+    uint32_t seed,
+    int blocks_x,
+    int blocks_y
+) {
+    return Builder(tftd_root, terrain, terrain_sets, seed, std::clamp(blocks_x, 1, 10), std::clamp(blocks_y, 1, 10)).build();
+}
+
+} // namespace tftd

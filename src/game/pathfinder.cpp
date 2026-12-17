@@ -1,4 +1,5 @@
 #include "game/pathfinder.h"
+#include "game/doors.h"
 
 #include <algorithm>
 #include <cmath>
@@ -30,7 +31,7 @@ int turn_tu_cost(int from_dir, int to_dir) {
 Pathfinder::Pathfinder(const MapData &map, const std::vector<ResolvedMcd> &mcd_table, int size, bool flies)
     : _map(map), _mcd(mcd_table), _size(size), _flies(flies) {}
 
-const McdRecord *Pathfinder::get_mcd(uint8_t idx) const {
+const McdRecord *Pathfinder::get_mcd(uint16_t idx) const {
     if (idx == 0 || idx >= _mcd.size()) return nullptr;
     return &_mcd[idx].rec;
 }
@@ -72,8 +73,8 @@ bool Pathfinder::is_standable(const Vector3i &pos) const {
             low = std::min(low, tile_t_level(t));
             high = std::max(high, tile_t_level(t));
             // Nothing may stand between the tiles of a large unit.
-            if (x > 0 && is_wall_blocked(t.x, t.y, t.z, -1, 0)) return false;
-            if (y > 0 && is_wall_blocked(t.x, t.y, t.z, 0, -1)) return false;
+            if (x > 0 && is_wall_blocked(t.x, t.y, t.z, -1, 0, true)) return false;
+            if (y > 0 && is_wall_blocked(t.x, t.y, t.z, 0, -1, true)) return false;
             if (_size > 1) {
                 const McdRecord *obj = get_mcd(_map.at(t.x, t.y, t.z).object);
                 if (obj && obj->big_wall != 0) return false;
@@ -115,15 +116,15 @@ bool Pathfinder::strike_open(const Vector3i &from, const Vector3i &to) const {
     const int dx = to.x - from.x, dy = to.y - from.y, z = from.z;
     if (from.z != to.z || std::abs(dx) > 1 || std::abs(dy) > 1 || (dx == 0 && dy == 0)) return false;
     if (!in_bounds(from.x, from.y, z) || !in_bounds(to.x, to.y, z)) return false;
-    if (dx == 0 || dy == 0) return !is_wall_blocked(from.x, from.y, z, dx, dy);
-    return !is_wall_blocked(from.x, from.y, z, dx, 0) && !is_wall_blocked(from.x, from.y, z, 0, dy) &&
-           !is_wall_blocked(to.x, from.y, z, 0, dy) && !is_wall_blocked(from.x, to.y, z, dx, 0);
+    if (dx == 0 || dy == 0) return !is_wall_blocked(from.x, from.y, z, dx, dy, true);
+    return !is_wall_blocked(from.x, from.y, z, dx, 0, true) && !is_wall_blocked(from.x, from.y, z, 0, dy, true) &&
+           !is_wall_blocked(to.x, from.y, z, 0, dy, true) && !is_wall_blocked(from.x, to.y, z, dx, 0, true);
 }
 
-bool Pathfinder::is_wall_blocked(int x, int y, int z, int dx, int dy) const {
-    auto blocks = [&](uint8_t mcd_idx) -> bool {
+bool Pathfinder::is_wall_blocked(int x, int y, int z, int dx, int dy, bool doors_too) const {
+    auto blocks = [&](uint16_t mcd_idx) -> bool {
         const McdRecord *m = get_mcd(mcd_idx);
-        return m != nullptr && m->tu_walk == 255;
+        return m != nullptr && (m->tu_walk == 255 || (doors_too && DoorKeeper::is_closed_door(_mcd, mcd_idx)));
     };
 
     if (dx == -1 && dy == 0) {
@@ -143,15 +144,16 @@ bool Pathfinder::is_wall_blocked(int x, int y, int z, int dx, int dy) const {
 
 int Pathfinder::step_tu_cost(const Vector3i &from, const Vector3i &to, const OccupiedSet &occupied) const {
     if (!is_standable(to)) return -1;
-    int total = 0;
+    int total = 0, door = 0;
     for (int i = 0; i < _size * _size; ++i) {
         const Vector3i part(i % _size, i / _size, 0);
         if (occupied.find(to + part) != occupied.end()) return -1;
         const int cost = tile_step_cost(from + part, to + part);
         if (cost < 0) return -1;
         total += cost;
+        door = std::max(door, DoorKeeper::crossing_cost(_map, _mcd, from + part, to + part));
     }
-    return (total + _size * _size - 1) / (_size * _size); // the tiles of a large unit share the cost
+    return door + (total + _size * _size - 1) / (_size * _size); // the tiles of a large unit share the cost
 }
 
 int Pathfinder::tile_step_cost(const Vector3i &from, const Vector3i &to) const {
@@ -202,14 +204,14 @@ int Pathfinder::tile_step_cost(const Vector3i &from, const Vector3i &to) const {
         if (big_wall(from.x + dx, from.y) || big_wall(from.x, from.y + dy)) {
             return -1;
         }
-        if (is_wall_blocked(from.x, from.y, check_z, dx, 0) ||
-            is_wall_blocked(from.x, from.y, check_z, 0, dy) ||
-            is_wall_blocked(from.x + dx, from.y, check_z, 0, dy) ||
-            is_wall_blocked(from.x, from.y + dy, check_z, dx, 0)) {
+        if (is_wall_blocked(from.x, from.y, check_z, dx, 0, true) ||
+            is_wall_blocked(from.x, from.y, check_z, 0, dy, true) ||
+            is_wall_blocked(from.x + dx, from.y, check_z, 0, dy, true) ||
+            is_wall_blocked(from.x, from.y + dy, check_z, dx, 0, true)) {
             return -1;
         }
     } else {
-        if (is_wall_blocked(from.x, from.y, check_z, dx, dy)) {
+        if (is_wall_blocked(from.x, from.y, check_z, dx, dy, dz != 0)) { // doors open on the level only
             return -1;
         }
     }

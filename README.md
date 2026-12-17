@@ -18,6 +18,19 @@ It reads the original game files from your own installation. No game assets are 
 3. Open `project/project.godot` in Godot 4.6, open `scenes/main.tscn`, and set **Tftd Root** on `TftdMapNode`
    to the folder that contains `GEODATA/`, `MAPS/` and `TERRAIN/`.
 
+## Battlefields
+
+The game starts `scenes/battle.tscn`: 4 x 4 map blocks of 10 x 10 tiles, put together by `src/game/battlefield.cpp` from a
+seed (**Battle Seed**, 0 = another one every time). The squad of eight starts aboard the Triton; half of the aliens are in and around
+their sub (`UFO01` to `UFO04`), the others at route nodes elsewhere. An alien sub uses the tile sets
+`BLANKS`, `UEXT2`, `UEXT3`, `UINT1`, `UINT2`, `UINT3`, in this order.
+The Triton is one model (`src/mesh/triton_model.cpp`, shown by `tftd_map_craft.cpp`, painted by `shaders/triton.gdshader`) in place of
+its tile pictures; the rules keep using its tiles. The player sees it in full from the start, as in the original.
+`scenes/main.tscn` is the same with a single map block (**Map Name**); most tests use it.
+
+Doors (`src/game/doors.cpp`) open when somebody walks through, for the TU in their record, and let sight and shots through.
+Sliding doors close when a side ends its turn, unless somebody stands in them; hinged ones stay open.
+
 ## Map textures
 
 The 32 x 40 pixel tile pictures are enlarged eight times in memory when a map loads (`src/mesh/tile_art.cpp`): dithering
@@ -80,6 +93,7 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 | `picking_and_chunks.gd` | Tile picking against real ray hits, stale chunks after destruction |
 | `mesh_performance.gd -- <screenshot-prefix>` | Vertex count, rebuild time, reference pictures |
 | `unit_models.gd -- <screenshot-prefix>` | The aquanaut and aquatoid models from the original viewing angle |
+| `battlefield.gd` | Twelve battlefields: same seed, same field; places, ways to the enemy, the doors of the Triton, a battle |
 | `weapons_and_melee.gd` | Weapon values per race, melee reach and walls, strikes in battle |
 | `terror_units.gd` | Large and swimming units, zombies, battles of every terror unit |
 | `displacer.gd` | Both Displacers: values, swimming, steered torpedoes, explosions on every map, waypoint controls |

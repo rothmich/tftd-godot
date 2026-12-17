@@ -38,12 +38,12 @@ private:
     const MapData &_map;
     const std::vector<ResolvedMcd> &_mcd;
 
-    const McdRecord *rec(const Vector3i &p, uint8_t MapTile::*part) const {
+    const McdRecord *rec(const Vector3i &p, uint16_t MapTile::*part) const {
         if (!inside(p)) return nullptr;
-        const uint8_t i = _map.at(p.x, p.y, p.z).*part;
+        const uint16_t i = _map.at(p.x, p.y, p.z).*part;
         return i && i < _mcd.size() ? &_mcd[i].rec : nullptr;
     }
-    int wall(const Vector3i &p, uint8_t MapTile::*part) const {
+    int wall(const Vector3i &p, uint16_t MapTile::*part) const {
         const McdRecord *r = rec(p, part);
         return r ? r->he_block : 0;
     }

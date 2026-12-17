@@ -23,6 +23,9 @@ func _ready() -> void:
 func recenter() -> void:
 	if _map and _map.get_map_cols() > 0:
 		_pivot = Vector3(_map.get_map_cols(), 0.0, _map.get_map_rows())
+		if _map.get("battlefield") and _map.get_unit_count() > 0: # too large to look at as a whole: start at the squad
+			_pivot = _map.unit_world_pos(_map.get_units()[0].get_grid_pos())
+			_distance = 15.0
 	_update_camera_transform()
 
 func _create_tile_cursor() -> void:

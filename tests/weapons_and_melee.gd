@@ -58,7 +58,7 @@ func _initialize() -> void:
 			ck(not map.has_shot_from(c, p, p + Vector3i(2, 0, 0)), "distance 2"); ck(not map.has_shot_from(c, p, p), "distance 0")
 			if z > 0: ck(not map.has_shot_from(c, p, p + Vector3i(1, 0, -1)), "other level")
 			var ok: bool = map.has_shot_from(c, p, p + Vector3i(1, 0, 0))
-			var west: int = int(map.get_tile_parts_xyz(p + Vector3i(1, 0, 0)).z) >> 8
+			var west: int = int(map.get_tile_parts_xyz(p + Vector3i(1, 0, 0)).z) >> 16
 			if west == 0: ck(ok, "open neighbour refused " + str(p)); open += 1
 			elif not ok: walled += 1
 			ck(ok == map.has_shot_from(c, p + Vector3i(1, 0, 0), p), "reach differs by direction")

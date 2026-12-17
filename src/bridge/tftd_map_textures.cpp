@@ -33,11 +33,11 @@ Ref<ImageTexture> grain_texture() { // the same for every map; freed with the la
 } // namespace
 
 void TftdMapNode::make_tile_art(const std::vector<tftd::Sprite32x40> &sprites, const std::vector<std::string> &set_of_sprite) {
-    // Only pictures this map can show: the parts on it, and what they break into.
+    // Only pictures this map can show: the parts on it, and what they break or open into.
     std::vector<uint8_t> part_used(_mcd_table.size(), 0);
     std::vector<size_t> open = {1}; // scorched earth
     for (const tftd::MapTile &t : _map_data.tiles) {
-        for (const uint8_t part : {t.floor, t.west_wall, t.north_wall, t.object}) open.push_back(part);
+        for (const uint16_t part : {t.floor, t.west_wall, t.north_wall, t.object}) open.push_back(part);
     }
     std::vector<int> layer_of(sprites.size(), -1);
     std::vector<size_t> used;
@@ -48,6 +48,7 @@ void TftdMapNode::make_tile_art(const std::vector<tftd::Sprite32x40> &sprites, c
         part_used[part] = 1;
         const auto &mcd = _mcd_table[part];
         if (mcd.rec.die_mcd) open.push_back(mcd.mcd_offset + mcd.rec.die_mcd);
+        if (mcd.rec.ufo_door || mcd.rec.door) open.push_back(mcd.mcd_offset + mcd.rec.alt_mcd);
         const size_t sprite = mcd.sprite_offset + mcd.rec.frame[0];
         if (sprite < sprites.size() && layer_of[sprite] < 0) {
             layer_of[sprite] = static_cast<int>(used.size());

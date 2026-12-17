@@ -1,0 +1,35 @@
+#pragma once
+
+#include "loaders/tftd_formats.h"
+
+#include <cstdint>
+#include <godot_cpp/variant/vector3i.hpp>
+#include <string>
+#include <vector>
+
+namespace tftd {
+
+struct Battlefield {
+    MapData map;
+    std::vector<std::string> sets; // MCD files, in the order the tile numbers count them
+    std::vector<godot::Vector3i> squad; // tiles on the deck of the Triton
+    std::vector<godot::Vector3i> aliens; // route nodes, those inside the alien sub first
+    int aliens_inside = 0;
+    godot::Vector3i triton{-1, -1, -1}; // first tile of the Triton's blocks
+    uint16_t triton_first = 0, triton_last = 0; // its records in the combined table
+    std::string plan; // what lies where, for the log
+};
+
+// Puts a battlefield of blocks_x by blocks_y map blocks of 10 x 10 tiles together as the original does: the Triton and an
+// alien sub first, flat ground under them, one or more blocks of 20 x 20, and small ones in what is left.
+// `terrain`: the name the map files share, as in CORAL00.MAP. The same seed gives the same battlefield.
+Battlefield make_battlefield(
+    const std::string &tftd_root,
+    const std::string &terrain,
+    const std::vector<std::string> &terrain_sets,
+    uint32_t seed,
+    int blocks_x,
+    int blocks_y
+);
+
+} // namespace tftd

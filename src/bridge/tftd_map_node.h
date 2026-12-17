@@ -1,6 +1,8 @@
 #pragma once
 
 #include "bridge/tftd_unit_node.h"
+#include "game/battlefield.h"
+#include "game/doors.h"
 #include "game/line_of_sight.h"
 #include "game/pathfinder.h"
 #include "loaders/tftd_formats.h"
@@ -42,6 +44,9 @@ private:
     tftd::MapData _map_data;
     std::vector<tftd::ResolvedMcd> _mcd_table;
     std::vector<Node3D *> _level_roots;
+    tftd::Battlefield _field; // where the units start, empty for a single map block
+    void show_map(const String &tftd_root, const std::vector<std::string> &sets, tftd::MapData &&map, int depth, const String &map_name);
+    void spawn_squads(const std::vector<Vector3i> &xcom, const std::vector<Vector3i> &aliens, int count);
     String _alien_race = "AQUA";
     String _xcom_armour = "TDXCOM_0";
     int _squads = -1; // sent out so far, less one
@@ -68,6 +73,12 @@ private:
     void apply_terrain_shader();
     Ref<Image> _fog_image;
     Ref<ImageTexture> _fog_texture;
+    std::vector<size_t> _craft_fog; // cells of the Triton, which the player always sees in full
+    MeshInstance3D *_craft_doors[2] = {nullptr, nullptr};
+    bool is_craft_part(uint16_t part) const { return part && part >= _field.triton_first && part <= _field.triton_last; }
+    void hide_craft_tiles();
+    void add_craft();
+    void show_craft_doors(bool at_once);
     std::vector<uint8_t> _fog; // what X-COM knows: 0 unseen, 128 explored, 255 visible
 
     std::vector<tftd::UnitVoxelBox> unit_boxes() const;
@@ -103,6 +114,9 @@ private:
     void settle(TftdUnitNode *u, float delay);
     void show_place(TftdUnitNode *u);
     void show_settled();
+    tftd::DoorKeeper _doors;
+    void open_doors_ahead(TftdUnitNode *unit); // of the step it is about to take
+    void close_doors();
     void _on_unit_step(const Vector3i &tile, TftdUnitNode *unit);
     void _on_unit_footfall(int phase, TftdUnitNode *unit);
     int tile_footstep(const Vector3i &tile) const;
@@ -131,6 +145,10 @@ public:
     );
 
     void spawn_demo_units(const String &map_name);
+
+    // Many map blocks with the Triton and an alien sub, see make_battlefield. Squads of up to `count` go aboard.
+    void load_battlefield(const String &tftd_root, const PackedStringArray &mcd_names, const String &terrain, int seed, int blocks_x, int blocks_y, int depth);
+    void spawn_battlefield_units(int count);
 
     void set_visible_level(int max_level);
     int get_visible_level() const { return _visible_level; }
@@ -167,7 +185,7 @@ public:
     // tftd_map_combat.cpp
     int update_visibility(); // returns how many aliens came into view
     int get_tile_fog(const Vector3i &tile) const;
-    Vector3i get_tile_parts_xyz(const Vector3i &tile) const; // (floor, object, west * 256 + north), for tests
+    Vector3i get_tile_parts_xyz(const Vector3i &tile) const; // (floor, object, west * 65536 + north), for tests
     TftdUnitNode *unit_at(const Vector3i &tile) const;
     bool can_see(TftdUnitNode *viewer, TftdUnitNode *target) const;
     bool has_clear_shot(TftdUnitNode *shooter, const Vector3i &tile) const;
