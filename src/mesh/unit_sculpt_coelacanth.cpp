@@ -41,24 +41,24 @@ static SculptSample sculpt_coelacanth_torso(const Vector3 &p) {
     // 2. MASSIVE YELLOW FRONT BUMPER BAR: x -1.40..1.40, y 0.38..0.80, z 1.35..1.75,
     //    cast-metal rounding 0.10, curving back at ends, round bay in the middle
     const float curve_z = 0.22f * std::pow(clampf((mp.x - 0.85f) / 0.55f, 0.0f, 1.0f), 2.0f);
-    float d_bumper = sd_box(p, {0.0f, 0.59f, 1.55f - curve_z}, {1.40f, 0.21f, 0.20f}, 0.10f);
+    float d_bumper = sd_box(p, {0.0f, 0.59f, 1.55f - curve_z}, {0.72f, 0.21f, 0.20f}, 0.10f); // between the tracks
     // Round bay recessed into the middle of the bumper
     d_bumper = smax(d_bumper, -sd_cylinder_y(p, {0.0f, 0.59f, 1.82f}, 0.36f, 0.30f, 0.04f), 0.03f);
 
     SculptSample res{smin(d_hull, d_bumper, 0.03f), CLOTH};
 
     // 3. HEADLAMPS IN BUMPER: square rounded frames, dark recess, big white domed LAMP discs (r=0.15) at (+-0.95, 0.60, 1.74)
-    if (sd_box(mp, {0.95f, 0.60f, 1.62f}, {0.32f, 0.26f, 0.26f}, 0.0f) < res.dist + 0.08f) {
-        const Vector3 hl_c(0.95f, 0.60f, 1.74f);
+    if (sd_box(mp, {0.58f, 0.60f, 1.62f}, {0.24f, 0.22f, 0.26f}, 0.0f) < res.dist + 0.08f) {
+        const Vector3 hl_c(0.58f, 0.60f, 1.74f); // in the bumper, not in the tracks
         // Dark recess cut into bumper face
-        const float d_rec = sd_box(mp, hl_c - Vector3(0.0f, 0.0f, 0.05f), {0.175f, 0.155f, 0.09f}, 0.035f);
+        const float d_rec = sd_box(mp, hl_c - Vector3(0.0f, 0.0f, 0.05f), {0.120f, 0.110f, 0.09f}, 0.030f);
         res = op_subtract(res, d_rec, RUBBER, 0.012f);
         // Square rounded METAL frame around the recess (with real hole cut through)
-        const float d_f_out = sd_box(mp, hl_c - Vector3(0.0f, 0.0f, 0.02f), {0.205f, 0.185f, 0.045f}, 0.045f);
-        const float d_f_in  = sd_box(mp, hl_c, {0.162f, 0.145f, 0.12f}, 0.030f);
+        const float d_f_out = sd_box(mp, hl_c - Vector3(0.0f, 0.0f, 0.02f), {0.145f, 0.132f, 0.045f}, 0.040f);
+        const float d_f_in  = sd_box(mp, hl_c, {0.114f, 0.104f, 0.12f}, 0.026f);
         res = op_union(res, {smax(d_f_out, -d_f_in, 0.010f), METAL});
         // Domed white LAMP disc sticking out of the recess (visible from front)
-        const float d_lamp = sd_ellipsoid(mp, hl_c, {0.15f, 0.15f, 0.055f});
+        const float d_lamp = sd_ellipsoid(mp, hl_c, {0.105f, 0.105f, 0.050f});
         res = op_union(res, {d_lamp, LAMP});
     }
 
@@ -79,7 +79,10 @@ static SculptSample sculpt_coelacanth_torso(const Vector3 &p) {
     if (sd_box(mp, {1.06f, 0.78f, 0.0f}, {0.40f, 0.42f, 1.72f}, 0.0f) < res.dist + 0.08f) {
         // Curved fender top & front/back drops
         const float end_drop = 0.28f * std::pow(clampf((std::abs(p.z) - 1.15f) / 0.48f, 0.0f, 1.0f), 2.0f);
-        float d_fend = sd_box(mp, {1.06f, 0.96f - end_drop, 0.0f}, {0.32f, 0.048f, 1.60f}, 0.032f);
+        const float ez = std::max(0.0f, std::abs(p.z) - 1.18f);
+        const float track_top = 0.44f + std::sqrt(std::max(0.0f, 0.425f * 0.425f - ez * ez));
+        const float fy = std::max(0.96f - end_drop, track_top + 0.10f); // never down into the track
+        float d_fend = sd_box(mp, {1.06f, fy, 0.0f}, {0.32f, 0.048f, 1.60f}, 0.032f);
         // 9 broad diagonal ribs across the top of the fender (~0.09 wide, ~0.04 deep)
         if (p.y > 0.88f && std::abs(p.z) < 1.35f) {
             const float diag = p.z + mp.x * 0.45f;
