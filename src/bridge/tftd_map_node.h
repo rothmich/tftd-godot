@@ -60,6 +60,12 @@ private:
     int _chunks_y = 0;
     std::vector<MeshInstance3D *> _chunk_meshes; // (level * _chunks_y + cy) * _chunks_x + cx
     Ref<ShaderMaterial> _terrain_mat;
+    bool _textures_enhanced = true;
+    Ref<Image> _tops_image; // per tile: the picture on its level top, see show_tops
+    Ref<ImageTexture> _tops_texture;
+    void make_tile_art(const std::vector<tftd::Sprite32x40> &sprites, const std::vector<std::string> &set_of_sprite);
+    void show_tops(int x0, int y0, int x1, int y1, int level);
+    void apply_terrain_shader();
     Ref<Image> _fog_image;
     Ref<ImageTexture> _fog_texture;
     std::vector<uint8_t> _fog; // what X-COM knows: 0 unseen, 128 explored, 255 visible
@@ -108,6 +114,9 @@ protected:
 public:
     int play_sound(int sound, const Vector3 &world_pos); // returns the entry of SAMPLE.CAT, or -1
     int get_sound_count() const;
+    void set_textures_enhanced(bool v);
+    bool get_textures_enhanced() const;
+    Ref<AudioStreamWAV> get_battle_music() const; // empty while it is being recorded: ask again
     void set_sound_enhanced(bool v);
     bool get_sound_enhanced() const;
     Ref<AudioStreamWAV> get_sound_stream(int entry, bool enhanced) const;

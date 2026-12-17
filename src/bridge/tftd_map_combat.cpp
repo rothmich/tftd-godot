@@ -694,6 +694,7 @@ void TftdMapNode::rebuild_chunk(int cx, int cy, int level) {
     if (mesh.is_valid() && mesh->get_surface_count() > 0) {
         mesh_inst->set_surface_override_material(0, _terrain_mat);
     }
+    show_tops(cx * tftd::CHUNK_TILES, cy * tftd::CHUNK_TILES, (cx + 1) * tftd::CHUNK_TILES, (cy + 1) * tftd::CHUNK_TILES, level);
 }
 
 // The chunks whose picture a change on this tile may alter, as indices into _chunk_meshes.

@@ -18,6 +18,13 @@ It reads the original game files from your own installation. No game assets are 
 3. Open `project/project.godot` in Godot 4.6, open `scenes/main.tscn`, and set **Tftd Root** on `TftdMapNode`
    to the folder that contains `GEODATA/`, `MAPS/` and `TERRAIN/`.
 
+## Map textures
+
+The 32 x 40 pixel tile pictures are enlarged eight times in memory when a map loads (`src/mesh/tile_art.cpp`): dithering
+is smoothed, edges are followed. `shaders/terrain.gdshader` cuts the painted light and shade in as relief, adds fine grain
+and lets natural ground run on across tile borders. How rough or shiny a surface is depends on its terrain set
+(`surface_of`). **Enhanced textures** in the battle panel switches back to the original pixels (`tftd_fog.gdshader`).
+
 ## Units and weapons
 
 25 unit types: the aquanauts (men and women on CC0 bodies), the aliens and the two SWS tanks are made by Blender scripts (`tools/blender/creatures`, see `project/meshes/README.md`; the older sculptures in code, `src/mesh/unit_sculpt*.cpp`, only step in if a mesh file is missing), the people and the zombie are made from CC0 bodies. They are listed in `src/game/unit_types.h`.
@@ -35,9 +42,17 @@ work underwater also work on land so far.
 The other weapons and items get their models from your own game files at load time.
 
 Sound effects are read from `SOUND/SAMPLE.CAT` in your own game folder when the game runs. Which number belongs to which
-weapon and unit is in `weapon_types.h` and `unit_types.h`; music is not played yet.
+weapon and unit is in `weapon_types.h` and `unit_types.h`.
 The 8-bit, 11 kHz originals are cleaned up in memory (`tftd_sound_enhance.cpp`: clicks, clipping, hiss, missing highs);
 **Enhanced sound** in the battle panel switches back to the untouched originals.
+
+## Music
+
+The battle tunes are the original ones, note for note: they are read from `SOUND/GM.CAT` in your own game folder
+(`tftd_music.cpp`) and played by recorded orchestral instruments while the battle starts (about 5 seconds in the background;
+tune 18 under water, 19 on land). `tftd_music_synth.cpp` mixes them into a hall and also synthesizes the instruments without
+recordings: the choir voice, the glass pad and the piano. The recordings are in `project/sounds/orchestra.bin` (27 MB), made by
+`tools/make_orchestra.py`; without that file everything is synthesized. **Music** in the battle panel switches it off.
 
 ## Controls
 
@@ -70,6 +85,8 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 | `displacer.gd` | Both Displacers: values, swimming, steered torpedoes, explosions on every map, waypoint controls |
 | `export_models.gd` | Not a test: saves all unit models to `project/models/` (not in git) for the Godot editor |
 | `sounds.gd` | Sound archive and numbering, sounds of every unit, footsteps, loudness of a shot |
+| `textures.gd` | Enlarged tile pictures: colours kept, seams after terrain breaks, the switch |
+| `music.gd` | Both battle tunes: recorded in the background, length, level, loop, the switch |
 | `sounds_enhanced.gd` | Format, length and ends of the cleaned-up sounds |
 | `model_viewer.gd` | Opens a window to look at every unit model by hand |
 | `unit_gallery.gd -- <screenshot-prefix> [type ...]` | All unit types side by side, front and back |
@@ -78,3 +95,6 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 
 Several game rules follow the source code and rulesets of [OpenXcom](https://github.com/OpenXcom/OpenXcom) (GPL-3.0).
 Keep that licence in mind before distributing this project.
+
+The instruments in `orchestra.bin` come from [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE)
+by Versilian Studios (CC0 1.0).

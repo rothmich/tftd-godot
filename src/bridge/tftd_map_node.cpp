@@ -60,6 +60,10 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_units"), &TftdMapNode::get_units);
     ClassDB::bind_method(D_METHOD("play_sound", "sound", "world_pos"), &TftdMapNode::play_sound);
     ClassDB::bind_method(D_METHOD("get_sound_count"), &TftdMapNode::get_sound_count);
+    ClassDB::bind_method(D_METHOD("set_textures_enhanced", "enhanced"), &TftdMapNode::set_textures_enhanced);
+    ClassDB::bind_method(D_METHOD("get_textures_enhanced"), &TftdMapNode::get_textures_enhanced);
+    ADD_PROPERTY(PropertyInfo(Variant::BOOL, "textures_enhanced"), "set_textures_enhanced", "get_textures_enhanced");
+    ClassDB::bind_method(D_METHOD("get_battle_music"), &TftdMapNode::get_battle_music);
     ClassDB::bind_method(D_METHOD("set_sound_enhanced", "enhanced"), &TftdMapNode::set_sound_enhanced);
     ClassDB::bind_method(D_METHOD("get_sound_enhanced"), &TftdMapNode::get_sound_enhanced);
     ClassDB::bind_method(D_METHOD("get_sound_stream", "entry", "enhanced"), &TftdMapNode::get_sound_stream);
@@ -127,6 +131,7 @@ void TftdMapNode::load_map_block(
         auto &mcd_table = _mcd_table;
         mcd_table.clear();
         std::vector<tftd::Sprite32x40> all_sprites;
+        std::vector<std::string> set_of_sprite;
 
         for (int i = 0; i < mcd_names.size(); ++i) {
             const std::string name = mcd_names[i].utf8().get_data();
@@ -138,6 +143,7 @@ void TftdMapNode::load_map_block(
                 _palette
             );
             all_sprites.insert(all_sprites.end(), set_sprites.begin(), set_sprites.end());
+            set_of_sprite.resize(all_sprites.size(), name);
 
             auto set_mcd = tftd::load_mcd(_tftd_root + "/TERRAIN/" + name + ".MCD");
             // Data fix from OpenXcom mcdPatches.rul: these low coral slopes are not walls.
@@ -167,13 +173,13 @@ void TftdMapNode::load_map_block(
         _fog_texture = ImageTexture::create_from_image(_fog_image);
 
         _terrain_mat.instantiate();
-        Ref<Shader> fog_shader = ResourceLoader::get_singleton()->load("res://shaders/tftd_fog.gdshader");
-        _terrain_mat->set_shader(fog_shader);
         _terrain_mat->set_shader_parameter("albedo_tex", built.atlas);
         _terrain_mat->set_shader_parameter("fog_tex", _fog_texture);
         _terrain_mat->set_shader_parameter("map_cols", static_cast<int>(_map_data.cols));
         _terrain_mat->set_shader_parameter("map_rows", static_cast<int>(_map_data.rows));
         _terrain_mat->set_shader_parameter("map_levels", static_cast<int>(_map_data.levels));
+        make_tile_art(all_sprites, set_of_sprite);
+        apply_terrain_shader();
 
         _chunks_x = built.chunks_x;
         _chunks_y = built.chunks_y;

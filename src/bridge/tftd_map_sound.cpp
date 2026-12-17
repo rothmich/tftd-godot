@@ -1,5 +1,6 @@
 // Sounds of the battle, from the player's own SAMPLE.CAT.
 #include "bridge/tftd_map_node.h"
+#include "bridge/tftd_music_bank.h"
 #include "bridge/tftd_sound_bank.h"
 #include "loaders/tftd_sound.h"
 
@@ -42,6 +43,11 @@ void TftdMapNode::set_sound_enhanced(bool v) {
 
 bool TftdMapNode::get_sound_enhanced() const {
     return _sound_enhanced;
+}
+
+Ref<AudioStreamWAV> TftdMapNode::get_battle_music() const {
+    if (_tftd_root.empty()) return {};
+    return tftd::get_music(_tftd_root, _depth > 0 ? 18 : 19); // "Tactical game - aquatic", "- on dry ground"
 }
 
 int TftdMapNode::get_sound_count() const {

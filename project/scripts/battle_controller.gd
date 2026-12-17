@@ -22,6 +22,8 @@ const AlienAI := preload("res://scripts/alien_ai.gd")
 var _ai: Node
 var _effects: ShotEffects
 var _battle_over := false
+var _music: AudioStreamPlayer
+var _music_on := true
 var _result_panel: PanelContainer
 var _result_label: Label
 
@@ -38,6 +40,13 @@ func _ready() -> void:
 	_build_hud()
 	_effects = ShotEffects.new()
 	add_child(_effects)
+	_music = AudioStreamPlayer.new()
+	add_child(_music)
+	var ask := Timer.new() # the music is recorded while the battle starts
+	ask.wait_time = 0.5
+	ask.autostart = true
+	ask.timeout.connect(_keep_music)
+	add_child(ask)
 
 	if _map:
 		_map.unit_selected.connect(_on_unit_selected)
@@ -111,13 +120,37 @@ func _build_hud() -> void:
 	sound_btn.button_pressed = not AudioServer.is_bus_mute(0)
 	sound_btn.toggled.connect(func(on: bool): AudioServer.set_bus_mute(0, not on))
 	vbox.add_child(sound_btn)
+	var music_btn := CheckButton.new()
+	music_btn.text = "Music"
+	music_btn.focus_mode = Control.FOCUS_NONE
+	music_btn.button_pressed = _music_on
+	music_btn.toggled.connect(func(on: bool): _music_on = on; _keep_music())
+	vbox.add_child(music_btn)
 	var enhanced_btn := CheckButton.new()
 	enhanced_btn.text = "Enhanced sound"
 	enhanced_btn.focus_mode = Control.FOCUS_NONE
 	enhanced_btn.button_pressed = true
 	enhanced_btn.toggled.connect(func(on: bool): _map.set_sound_enhanced(on))
 	vbox.add_child(enhanced_btn)
+	var textures_btn := CheckButton.new()
+	textures_btn.text = "Enhanced textures"
+	textures_btn.focus_mode = Control.FOCUS_NONE
+	textures_btn.button_pressed = not _map or _map.get_textures_enhanced()
+	textures_btn.toggled.connect(func(on: bool): _map.set_textures_enhanced(on))
+	vbox.add_child(textures_btn)
 	_build_result_panel(canvas)
+
+# Plays the tune that fits the map, from its start after a pause in the switch or on another kind of map.
+func _keep_music() -> void:
+	if not _music_on:
+		_music.stop()
+		return
+	var tune: AudioStreamWAV = _map.get_battle_music() if _map else null
+	if tune and (_music.stream != tune or not _music.playing):
+		_music.stream = tune
+		_music.volume_db = -40.0
+		_music.play()
+		create_tween().tween_property(_music, "volume_db", 0.0, 2.5).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not _map or not _cam:

@@ -1,4 +1,5 @@
 #include "mesh/voxel_mesh_builder.h"
+#include "mesh/tile_art.h"
 
 #include <algorithm>
 #include <array>
@@ -15,48 +16,6 @@ using namespace godot;
 namespace tftd {
 
 constexpr uint16_t EMPTY_VOXEL = 0xFFFF;
-
-// Fills the transparent part with the nearest colours, so that no face of a solid has holes.
-static Sprite32x40 bleed_opaque_edges(const Sprite32x40 &src, int passes) {
-    Sprite32x40 cur = src;
-    constexpr int W = Sprite32x40::WIDTH;
-    constexpr int H = Sprite32x40::HEIGHT;
-
-    for (int pass = 0; pass < passes; ++pass) {
-        Sprite32x40 next = cur;
-        for (int y = 0; y < H; ++y) {
-            for (int x = 0; x < W; ++x) {
-                if (cur.pixels[y * W + x].a > 0) continue;
-
-                static constexpr int dx[4] = {-1, 1, 0, 0};
-                static constexpr int dy[4] = {0, 0, -1, 1};
-                int r = 0, g = 0, b = 0, count = 0;
-                for (int d = 0; d < 4; ++d) {
-                    const int nx = x + dx[d];
-                    const int ny = y + dy[d];
-                    if (nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
-                    const RGBA8 &nb = cur.pixels[ny * W + nx];
-                    if (nb.a > 0) {
-                        r += nb.r;
-                        g += nb.g;
-                        b += nb.b;
-                        ++count;
-                    }
-                }
-                if (count > 0) {
-                    next.pixels[y * W + x] = {
-                        static_cast<uint8_t>(r / count),
-                        static_cast<uint8_t>(g / count),
-                        static_cast<uint8_t>(b / count),
-                        255
-                    };
-                }
-            }
-        }
-        cur = next;
-    }
-    return cur;
-}
 
 static Ref<ImageTexture> build_sprite_atlas(const std::vector<Sprite32x40> &sprites) {
     if (sprites.empty()) {
