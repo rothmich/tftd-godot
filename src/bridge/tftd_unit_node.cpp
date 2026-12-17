@@ -30,6 +30,9 @@ void TftdUnitNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("is_moving"), &TftdUnitNode::is_moving);
     ClassDB::bind_method(D_METHOD("aim_at", "world_target"), &TftdUnitNode::aim_at);
     ClassDB::bind_method(D_METHOD("take_damage", "raw_damage"), &TftdUnitNode::take_damage);
+    ClassDB::bind_method(D_METHOD("set_death_blow", "travel", "damage"), &TftdUnitNode::set_death_blow);
+    ClassDB::bind_method(D_METHOD("set_corpse_room", "open_directions"), &TftdUnitNode::set_corpse_room);
+    ClassDB::bind_method(D_METHOD("get_body_extent"), &TftdUnitNode::get_body_extent);
 
     ClassDB::bind_method(D_METHOD("get_size"), &TftdUnitNode::get_size);
     ClassDB::bind_method(D_METHOD("is_flying"), &TftdUnitNode::is_flying);
@@ -71,6 +74,7 @@ void TftdUnitNode::setup_from_model(
     _strength = type.strength;
     if (const auto *weapon = tftd::find_weapon_type(type.weapon)) _weapon_type = weapon;
     _back_depth = model.back_depth;
+    _rig = &model.rig; // the model lives in the cache
     _body_height = model.height;
     _current_yaw = -static_cast<float>(_facing) * (PI_F / 4.0f);
 
@@ -121,11 +125,11 @@ void TftdUnitNode::setup_from_model(
         _skeleton = memnew(Skeleton3D);
         _skeleton->set_name("Skeleton");
         _body_pivot->add_child(_skeleton);
-        const MeshInstance3D *bones[7] = {_torso, _left_arm, _right_arm, _left_forearm, _right_forearm, _left_leg, _right_leg};
-        static const char *NAMES[7] = {"Torso", "LeftArm", "RightArm", "LeftForearm", "RightForearm", "LeftLeg", "RightLeg"};
-        for (int i = 0; i < 7; ++i) {
+        static const char *NAMES[tftd::RIG_PARTS] = {"Torso", "LeftArm", "RightArm", "LeftForearm", "RightForearm",
+            "LeftLeg", "RightLeg", "LeftShin", "RightShin", "Head"};
+        for (int i = 0; i < tftd::RIG_PARTS; ++i) {
             _skeleton->add_bone(NAMES[i]);
-            _skeleton->set_bone_rest(i, Transform3D(Basis(), bones[i]->get_position()));
+            _skeleton->set_bone_rest(i, Transform3D(Basis(), model.rig.joint[i]));
         }
         for (int lod = 0; lod < 2; ++lod) {
             const Ref<ArrayMesh> &mesh = lod == 0 ? model.skinned : model.skinned_far;
@@ -150,6 +154,11 @@ void TftdUnitNode::update_skeleton() {
     if (!_skeleton) return;
     const MeshInstance3D *bones[7] = {_torso, _left_arm, _right_arm, _left_forearm, _right_forearm, _left_leg, _right_leg};
     for (int i = 0; i < 7; ++i) _skeleton->set_bone_pose(i, bones[i]->get_transform());
+    for (int i = tftd::RIG_SHIN_L; i < tftd::RIG_PARTS; ++i) { // these hang on the legs and on the torso
+        const int owner = i == tftd::RIG_HEAD ? tftd::RIG_TORSO : i - 2;
+        const Transform3D joint(Basis(_bend[i - tftd::RIG_SHIN_L]), _rig->joint[i] - _rig->joint[owner]);
+        _skeleton->set_bone_pose(i, bones[owner]->get_transform() * joint);
+    }
 }
 
 MeshInstance3D *TftdUnitNode::add_mesh(Node3D *parent, const char *name, const Ref<ArrayMesh> &mesh,
@@ -301,30 +310,6 @@ void TftdUnitNode::pose_special(float dt) {
     _body_pivot->set_position(Basis(Vector3(0, 1, 0), _current_yaw).xform(Vector3(0.0f, lift, -forward)));
 }
 
-// Dying, t from 0 to 1.
-void TftdUnitNode::fall(float t) {
-    switch (_type->gait) {
-        case tftd::Gait::Hover: // sinks to the floor and sags
-            _body_pivot->set_rotation(Vector3(0.0f, _current_yaw, t * 0.22f));
-            _body_pivot->set_position(Vector3(0.0f, -t * t * _hold.y * 0.45f, 0.0f));
-            _body_pivot->set_scale(Vector3(1.0f + 0.12f * t, 1.0f - 0.35f * t, 1.0f + 0.12f * t));
-            break;
-        case tftd::Gait::AllFours: // rolls over on its side
-            _body_pivot->set_rotation(Vector3(0.0f, _current_yaw, t * t * PI_F * 0.5f));
-            _body_pivot->set_position(Basis(Vector3(0, 1, 0), _current_yaw).xform(Vector3(t * _body_height * 0.5f, t * _back_depth, 0.0f)));
-            break;
-        case tftd::Gait::Tracks: // a wreck stays where it is
-            _body_pivot->set_rotation(Vector3(t * 0.05f, _current_yaw, t * 0.09f));
-            _right_arm->set_rotation(Vector3(-t * 0.22f, _turret_yaw + t * 0.5f, 0.0f));
-            break;
-        default: { // on the back, ending flat on the floor and centred on the tile
-            const Vector3 forward(-std::sin(_current_yaw), 0.0f, -std::cos(_current_yaw));
-            _body_pivot->set_rotation(Vector3(t * t * PI_F * 0.5f, _current_yaw, 0.0f));
-            _body_pivot->set_position(forward * (t * _body_height * 0.5f) + Vector3(0.0f, t * _back_depth, 0.0f));
-        }
-    }
-}
-
 void TftdUnitNode::vanish() {
     _dying = false;
     _dead = true;
@@ -395,7 +380,6 @@ void TftdUnitNode::take_damage(int raw_damage) {
     if (_health == 0) {
         _moving = false;
         _dying = true;
-        _death_timer = 0.0f;
         if (_weapon) {
             // Dropped: it belongs to the tile now, not to the falling body.
             _weapon_fall_from = _body_pivot->get_transform() * _weapon->get_transform();
@@ -403,6 +387,7 @@ void TftdUnitNode::take_damage(int raw_damage) {
             add_child(_weapon);
             _weapon->set_transform(_weapon_fall_from);
         }
+        begin_death();
         emit_signal("unit_died");
     }
 }
@@ -424,17 +409,8 @@ void TftdUnitNode::start_path(
 
 void TftdUnitNode::_process(double delta) {
     if (_dying) {
-        _death_timer += static_cast<float>(delta);
-        const float t = std::min(1.0f, _death_timer / 0.5f);
-        if (_body_pivot) fall(t);
-        if (_type->gait == tftd::Gait::Walk) pose_arms(0.0f, std::min(1.0f, static_cast<float>(delta) * 8.0f));
-        if (_weapon) {
-            const Basis turn(Vector3(0, 1, 0), _current_yaw + 0.15f);
-            const Transform3D lying(turn * Basis(Vector3(0, 0, 1), PI_F * 0.5f), Basis(Vector3(0, 1, 0), _current_yaw).xform(Vector3(0.98f, 0.06f, 0.10f)));
-            _weapon->set_transform(_weapon_fall_from.interpolate_with(lying, t * t));
-        }
-        update_skeleton();
-        if (t >= 1.0f) {
+        animate_death(static_cast<float>(delta));
+        if (_death.clock >= _death.time) {
             _dying = false;
             _dead = true;
         }

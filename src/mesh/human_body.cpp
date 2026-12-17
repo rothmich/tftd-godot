@@ -129,7 +129,7 @@ enum Slot { CLOTH = 0, HARD = 1, RUBBER = 2, METAL = 3, GLASS = 4, LAMP = 5, SKI
 
 } // namespace
 
-Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style) {
+Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style, Vector3 joints[3]) {
     const bool woman = style == HumanStyle::Passenger;
     const bool tourist = style == HumanStyle::Tourist;
     const BodyData &b = body_data(fine, woman ? 1 : tourist ? 2 : 0);
@@ -146,6 +146,13 @@ Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style) {
     verts.resize(nv); norms.resize(nv); cols.resize(nv); c0.resize(nv * 4); c1.resize(nv * 4);
     bones.resize(nv * 4); weights.resize(nv * 4); rest.resize(nv * 3);
     uint8_t *w0 = c0.ptrw(), *w1 = c1.ptrw();
+    // The file knows seven bones; the knees and the neck are split off here, by height on the standing body.
+    constexpr float KNEE = 0.74f, NECK = 2.17f;
+    Vector3 lo[3], hi[3];
+    for (int j = 0; j < 3; ++j) {
+        lo[j] = Vector3(1e9f, 1e9f, 1e9f);
+        hi[j] = -lo[j];
+    }
     const float hair = woman ? 0.0f : tourist ? 0.003f : zombie ? 0.002f : style == HumanStyle::Sailor ? 0.006f : 0.011f;
 
     for (int64_t i = 0; i < nv; ++i) {
@@ -180,7 +187,24 @@ Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style) {
             bones.set(i * 4 + k, b.bones[i][k]);
             weights.set(i * 4 + k, b.weights[i][k] / 255.0f);
         }
+        if (b.weights[i][1] == 0 && b.weights[i][2] == 0) { // not on an arm: the two arm slots are free
+            const float leg = b.weights[i][3] / 255.0f, trunk = b.weights[i][0] / 255.0f;
+            const float shin = leg * smooth(KNEE + 0.075f, KNEE - 0.075f, r.y), head = trunk * smooth(NECK - 0.05f, NECK + 0.05f, r.y);
+            bones.set(i * 4 + 1, b.bones[i][3] + 2); // 5, 6 -> 7, 8
+            weights.set(i * 4 + 1, shin);
+            weights.set(i * 4 + 3, leg - shin);
+            bones.set(i * 4 + 2, 9);
+            weights.set(i * 4 + 2, head);
+            weights.set(i * 4, trunk - head);
+            const int j = leg > 0.5f && std::abs(r.y - KNEE) < 0.03f ? (b.bones[i][3] == 5 ? 0 : 1)
+                : trunk > 0.5f && std::abs(r.y - NECK) < 0.03f && std::abs(r.x) < 0.14f && b.part[i] == 0 ? 2 : -1;
+            if (j >= 0) {
+                lo[j] = lo[j].min(verts[i]);
+                hi[j] = hi[j].max(verts[i]);
+            }
+        }
     }
+    for (int j = 0; j < 3; ++j) joints[j] = (lo[j] + hi[j]) * 0.5f;
     // Blender winds its faces the other way round; with the mirror in z they come out as Godot wants them.
     inds.resize(static_cast<int64_t>(b.idx.size()));
     for (size_t t = 0; t < b.idx.size(); ++t) inds.set(static_cast<int64_t>(t), b.idx[t]);
@@ -206,10 +230,10 @@ Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style) {
     return mesh;
 }
 
-Ref<Skin> human_body_skin(const std::array<Vector3, 7> &pivots) {
+Ref<Skin> human_body_skin(const std::array<Vector3, 10> &pivots) {
     Ref<Skin> skin;
     skin.instantiate();
-    for (int i = 0; i < 7; ++i) skin->add_bind(i, Transform3D(Basis(), -pivots[i]));
+    for (int i = 0; i < 10; ++i) skin->add_bind(i, Transform3D(Basis(), -pivots[i]));
     return skin;
 }
 

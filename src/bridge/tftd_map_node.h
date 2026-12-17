@@ -63,7 +63,8 @@ private:
     Vector3 world_pos_of(const TftdUnitNode *unit, const Vector3i &tile) const; // the middle of all its tiles
     bool find_room(const TftdUnitNode *unit, Vector3i &tile) const;
     void place_unit(TftdUnitNode *unit); // adds it to the battle
-    void hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *striker);
+    void hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *attacker, bool by_hand);
+    int open_directions(const TftdUnitNode *unit) const; // for a falling body: bit k = direction k, 0 = N .. 7 = NW
     int unit_index(const TftdUnitNode *unit) const;
     bool find_aim_point(const std::vector<tftd::UnitVoxelBox> &boxes, int shooter, const Vector3i &tile, Vector3i &aim) const;
     Dictionary execute_shot(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed);

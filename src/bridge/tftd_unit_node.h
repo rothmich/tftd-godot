@@ -14,6 +14,7 @@
 #include <godot_cpp/variant/transform3d.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 #include <godot_cpp/variant/vector3i.hpp>
+#include <godot_cpp/variant/vector4.hpp>
 #include <vector>
 
 namespace godot {
@@ -69,7 +70,30 @@ private:
     int _reactions = 45;
     bool _dying = false;
     bool _dead = false;
-    float _death_timer = 0.0f;
+
+    // Dying: see tftd_unit_death.cpp.
+    enum class Lies { OnBack, FaceDown, OnSide };
+    struct Death {
+        float clock = 0.0f, time = 1.45f;
+        Lies lies = Lies::OnBack;
+        bool knees_first = false;
+        bool hard = false; // thrown off his feet
+        bool room = true;  // there is an open tile to fall toward
+        Vector3 dir = Vector3(0, 0, 1); // the head falls this way
+        float side = 1.0f, yaw_from = 0.0f, yaw_turn = 0.0f;
+        int variant = 0;
+        float rnd[12] = {};
+        Quaternion from[6]; // arms as in _arm_rot, then the legs
+        Vector3 start;
+        Vector3 weapon_to;
+        float weapon_yaw = 0.0f, weapon_spin = 1.0f;
+        AABB weapon_box;
+    } _death;
+    Vector3 _blow;            // the way the deadly shot flew; zero: unknown
+    int _blow_damage = 0;
+    uint8_t _corpse_room = 0xFF; // bit k: the tile in direction k (0 = N .. 7 = NW) is open
+    const tftd::UnitRig *_rig = nullptr;
+    Quaternion _bend[3]; // left knee, right knee, neck
 
     std::vector<Vector3i> _path_tiles;
     std::vector<int> _path_costs;
@@ -83,7 +107,18 @@ private:
     void animate(float dt);
     void pose_arms(float swing, float blend);
     void pose_special(float dt); // units that do not walk on two legs
-    void fall(float t);
+    void begin_death();
+    void animate_death(float dt);
+    void die_walking(float t);
+    void die_hovering(float t);
+    void die_on_fours(float t);
+    void die_as_wreck(float t);
+    void drop_weapon(float t);
+    void lay_down(Transform3D body, const Quaternion *q, float rest, float hop);
+    float lowest(int piece, const Transform3D &xf) const;
+    Transform3D sink(int piece, const Transform3D &xf, float weight, float limit, const Transform3D *hanging = nullptr) const;
+    void apply_bends();
+    void set_part_parameter(const char *name, const Variant &value);
 
 protected:
     static void _bind_methods();
@@ -130,6 +165,10 @@ public:
     void set_reactions(int r) { _reactions = r; }
     int get_reactions() const { return _reactions; }
     float reaction_score() const { return static_cast<float>(_reactions) * _tu / (_max_tu > 0 ? _max_tu : 1); }
+    // Where the next damage comes from, so that he falls the right way; travel: the flight of the shot, in the world.
+    void set_death_blow(const Vector3 &travel, int damage);
+    void set_corpse_room(int open_directions) { _corpse_room = static_cast<uint8_t>(open_directions); }
+    Vector2 get_body_extent() const;
     void take_damage(int raw_damage);
     bool is_moving() const { return _moving; }
 

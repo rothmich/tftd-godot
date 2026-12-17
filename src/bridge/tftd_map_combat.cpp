@@ -261,7 +261,7 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
 
     if (hit.type == tftd::VoxelHitType::UNIT) {
         TftdUnitNode *victim = _units[hit.unit_index];
-        hurt(victim, damage, nullptr);
+        hurt(victim, damage, shooter, false);
         res["unit"] = victim;
     } else if (hit.type == tftd::VoxelHitType::TERRAIN) {
         res["destroyed"] = apply_terrain_damage(hit.tile, hit.part, damage);
@@ -271,9 +271,30 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
     return res;
 }
 
-// Damage to a unit, and what may come of its death. `striker` is set for hand-to-hand attacks only.
-void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *striker) {
+// The directions in which a body can fall: an open tile on the same level, no wall between, nobody standing there.
+int TftdMapNode::open_directions(const TftdUnitNode *unit) const {
+    static constexpr int DX[8] = {0, 1, 1, 1, 0, -1, -1, -1}, DY[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
+    const tftd::Pathfinder pf(_map_data, _mcd_table);
+    const Vector3i from = unit->get_grid_pos();
+    int open = 0;
+    for (int k = 0; k < 8; ++k) {
+        const Vector3i to = from + Vector3i(DX[k], DY[k], 0);
+        if (to.x < 0 || to.y < 0 || to.x >= _map_data.cols || to.y >= _map_data.rows) continue;
+        const TftdUnitNode *other = unit_at(to);
+        if (pf.is_standable(to) && pf.has_support(to) && pf.can_strike(from, to) && !other &&
+                std::abs(unit_world_pos(to).y - unit_world_pos(from).y) < 0.15f) {
+            open |= 1 << k;
+        }
+    }
+    return open;
+}
+
+// Damage to a unit, and what may come of its death. by_hand: a blow of claws or tentacles.
+void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *attacker, bool by_hand) {
     const int before = victim->get_health();
+    const TftdUnitNode *striker = by_hand ? attacker : nullptr;
+    if (attacker) victim->set_death_blow(victim->get_position() - attacker->get_position(), damage);
+    if (victim->get_size() == 1) victim->set_corpse_room(open_directions(victim));
     victim->take_damage(damage);
     const char *rises = victim->get_type().leaves;
     if (striker && *striker->get_type().victim_becomes && victim->get_health() < before &&
@@ -310,7 +331,7 @@ Dictionary TftdMapNode::execute_strike(TftdUnitNode *attacker, const Vector3i &t
     res["damage"] = damage;
     res["unit"] = Variant();
     if (hit) {
-        hurt(victim, damage, attacker);
+        hurt(victim, damage, attacker, true);
         res["unit"] = victim;
     }
     update_visibility();

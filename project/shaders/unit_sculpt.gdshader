@@ -19,6 +19,12 @@ uniform vec3 rim_color : source_color = vec3(0.25, 0.72, 0.88);
 
 uniform float skin_scales : hint_range(0.0, 1.0) = 0.0;
 uniform float metal_wear : hint_range(0.0, 1.0) = 1.0; // 1: brushed and scratched, 0: stained
+instance uniform float lamp_glow = 1.0;
+instance uniform float burnt = 0.0; // 0..1: a wreck
+// A joint within a part, for dying: what lies above it (w > 0) or below it (w < 0) turns by the quaternion joint_turn;
+// |w| is half the height over which the bend is spread, 0: none.
+instance uniform vec4 joint_at = vec4(0.0);
+instance uniform vec4 joint_turn = vec4(0.0, 0.0, 0.0, 1.0);
 instance uniform vec3 part_offset = vec3(0.0); // joint of this part, so that patterns run on over the joints
 
 varying vec3 v_rest_pos;
@@ -183,10 +189,20 @@ float metal_detail3(vec3 p, vec3 n, vec3 blend, float fp) {
 	return mix(soft_m, legacy, metal_wear);
 }
 
+vec3 turn_by(vec4 q, vec3 v) {
+	return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
 void vertex() {
 	v_rest_pos = skinned_body ? CUSTOM2.xyz : VERTEX;
 	v_body_pos = v_rest_pos + part_offset;
 	v_rest_normal = normalize(NORMAL);
+	if (joint_at.w != 0.0) {
+		float k = smoothstep(-1.0, 1.0, (VERTEX.y - joint_at.y) / joint_at.w);
+		vec4 q = normalize(mix(vec4(0.0, 0.0, 0.0, 1.0), joint_turn * (joint_turn.w < 0.0 ? -1.0 : 1.0), k));
+		VERTEX = joint_at.xyz + turn_by(q, VERTEX - joint_at.xyz);
+		NORMAL = turn_by(q, NORMAL);
+	}
 	v_c0 = CUSTOM0;
 	v_c1 = CUSTOM1;
 	v_ao = COLOR.a;
@@ -372,6 +388,13 @@ void fragment() {
 	}
 
 	albedo *= 1.0 - 0.6 * clamp(fray, 0.0, 1.0);
+	if (burnt > 0.0) {
+		float soot = burnt * smoothstep(0.15, 0.55, fbm3(v_body_pos, 3.0, fp) + 0.25);
+		albedo = mix(albedo, vec3(0.012, 0.011, 0.010), soot);
+		rough = mix(rough, 0.95, soot);
+		clearcoat *= 1.0 - soot;
+		metal *= 1.0 - soot;
+	}
 	ALBEDO = albedo;
 	AO = v_ao;
 	AO_LIGHT_AFFECT = 0.4;
@@ -388,6 +411,6 @@ void fragment() {
 
 	float fresnel = pow(1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 3.2);
 	vec3 rim = rim_color * (fresnel * rim_strength);
-	vec3 glow = col_lamp * (w_lamp * 1.2);
+	vec3 glow = col_lamp * (w_lamp * 1.2 * lamp_glow * (1.0 - burnt));
 	EMISSION = rim * v_ao + glow;
 }

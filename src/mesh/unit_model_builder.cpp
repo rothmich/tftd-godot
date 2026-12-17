@@ -1236,10 +1236,12 @@ static UnitModel build_sculpted_model(UnitKind kind) {
             : kind == UnitKind::Zombie ? HumanStyle::Zombie
             : kind == UnitKind::Passenger ? HumanStyle::Passenger
             : kind == UnitKind::Tourist ? HumanStyle::Tourist : HumanStyle::Civilian;
-        model.skinned = build_human_body(true, style);
-        model.skinned_far = build_human_body(false, style);
+        Vector3 far_joints[3];
+        model.skinned = build_human_body(true, style, model.skin_joint);
+        model.skinned_far = build_human_body(false, style, far_joints);
         model.skin = human_body_skin({model.torso.pivot, model.left_arm.pivot, model.right_arm.pivot,
-            model.left_forearm.pivot, model.right_forearm.pivot, model.left_leg.pivot, model.right_leg.pivot});
+            model.left_forearm.pivot, model.right_forearm.pivot, model.left_leg.pivot, model.right_leg.pivot,
+            model.skin_joint[0], model.skin_joint[1], model.skin_joint[2]});
     }
     model.right_palm = Vector3(0.655f, 1.09f, -0.13f); // the aquanaut's
     model.hold = Vector3(0.28f, 1.53f, -0.36f);
@@ -1278,6 +1280,8 @@ static UnitModel build_sculpted_model(UnitKind kind) {
         }
         if (kind == UnitKind::Triscene) model.back_depth = body.size.x * 0.5f; // it falls on its side
     }
+    const bool two_legs = !large && kind != UnitKind::Tentaculat && kind != UnitKind::BioDrone;
+    build_rig(model, two_legs);
     model.valid = true;
     return model;
 }

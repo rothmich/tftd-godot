@@ -1,6 +1,7 @@
 #pragma once
 
 #include "loaders/tftd_formats.h"
+#include "mesh/unit_rig.h"
 
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
@@ -35,6 +36,8 @@ struct UnitModel {
     // then carry only what is sculpted on top, like the sailor's cap.
     godot::Ref<godot::ArrayMesh> skinned, skinned_far;
     godot::Ref<godot::Skin> skin;
+    godot::Vector3 skin_joint[3]; // left knee, right knee, neck: bones 7 to 9
+    UnitRig rig;
     float back_depth = 0.0f; // how far the body reaches behind its centre, for lying on the floor
     float height = 0.0f;
     bool valid = false;
