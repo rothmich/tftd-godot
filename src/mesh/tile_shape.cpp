@@ -223,7 +223,8 @@ TileShape build_shape(const McdRecord &rec, const std::vector<LoftSlice> &loftem
     }
     if (stack.size() == LAYERS) height = LAYERS; // reaches the next level: no gap below what stands on it
 
-    if (flat || wall || (from == 0 && plan >= 250 && best > 0.6f)) {
+    const bool raised = rec.t_level <= -4; // weeds may start with a full layer too, but nobody stands on them
+    if (flat || wall || (raised && from == 0 && plan >= 250 && best > 0.6f)) {
         if (flat) height = 1;
         s.ground = !wall && from == 0 && plan >= 250;
         s.art_row = flat ? 26.5f : 24.5f; // the floor's picture lies on its surface, one layer up
@@ -246,12 +247,15 @@ TileShape build_shape(const McdRecord &rec, const std::vector<LoftSlice> &loftem
             for (const Mask &piece : pieces(art)) add_lump(s, piece, start);
         }
         drop_loose(s, start);
+        s.firm = rec.tu_walk != 255 && rec.p_object == 0 && rec.t_level <= -3 && (plan < 250 || rec.t_level <= -12);
     }
     for (int z = 0; z < LAYERS; ++z) {
         for (int i = 0; i < 256; ++i) {
             if (s.voxels[z * 256 + i] != TileShape::EMPTY) s.top[i] = static_cast<uint8_t>(z + 1);
         }
     }
+    s.bushy = !s.ground && !s.firm && !wall && rec.p_object == 0 &&
+        std::count_if(s.top.begin(), s.top.end(), [](uint8_t h) { return h >= 3; }) >= 150;
     s.flat_top = s.ground && *std::min_element(s.top.begin(), s.top.end()) + 1 >= *std::max_element(s.top.begin(), s.top.end());
     return s;
 }

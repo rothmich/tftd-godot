@@ -89,11 +89,15 @@ private:
         Vector3 weapon_to;
         float weapon_yaw = 0.0f, weapon_spin = 1.0f;
         AABB weapon_box;
+        float weapon_floor = 0.0f; // the body on which the weapon lies
     } _death;
     Vector3 _blow;            // the way the deadly shot flew; zero: unknown
     int _blow_damage = 0;
     float _death_delay = 0.0f, _corpse_floor = 0.0f, _fall_height = 0.0f;
+    bool _vanished = false, _vanish_pending = false;
+    float _rise_delay = 0.0f;
     uint8_t _corpse_neighbours = 0;
+    void finish_vanish();
     uint8_t _corpse_room = 0xFF; // bit k: the tile in direction k (0 = N .. 7 = NW) is open
     const tftd::UnitRig *_rig = nullptr;
     Quaternion _bend[3]; // left knee, right knee, neck
@@ -194,7 +198,10 @@ public:
         const Vector3i d = tile - _grid_pos;
         return d.z == 0 && d.x >= 0 && d.y >= 0 && d.x < _type->size && d.y < _type->size;
     }
-    void vanish(); // the body is gone: something else stands up in its place
+    void vanish(); // the body is gone when the shot arrives: something else stands up in its place
+    bool has_vanished() const { return _vanished; }
+    void set_rise_delay(float seconds); // it is seen only then
+    float get_death_delay() const { return _death_delay; }
 };
 
 } // namespace godot

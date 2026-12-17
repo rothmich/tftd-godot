@@ -71,6 +71,10 @@ private:
     // For a falling body on `from`: bit k = direction k, 0 = N .. 7 = NW. open: room to fall; otherwise: bodies lie there.
     int directions_around(const Vector3i &from, bool open) const;
     void prepare_death(TftdUnitNode *victim);
+    float bush_height(const Vector3i &tile) const;
+    bool drawn_solid(const Vector3 &at) const;
+    bool damage_terrain(const Vector3i &tile, int part, int damage, float delay); // delay: until it is seen
+    void _on_unit_fallen();
     int unit_index(const TftdUnitNode *unit) const;
     bool find_aim_point(const std::vector<tftd::UnitVoxelBox> &boxes, int shooter, const Vector3i &tile, Vector3i &aim) const;
     Dictionary execute_shot(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed);

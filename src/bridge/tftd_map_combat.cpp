@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <godot_cpp/classes/scene_tree.hpp>
+#include <godot_cpp/classes/scene_tree_timer.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <random>
 
@@ -85,7 +87,7 @@ int TftdMapNode::update_visibility() {
 
     for (size_t i = 0; i < _units.size(); ++i) {
         const TftdUnitNode *u = _units[i];
-        if (!u->is_alive() || u->get_faction() != 0) continue;
+        if ((!u->is_alive() && !u->is_dying()) || u->get_faction() != 0) continue; // he sees until he is down
         const Vector3i eye = tftd::unit_eye_voxel(boxes[i]);
         for (int z = 0; z < _map_data.levels; ++z) {
             for (int y = 0; y < _map_data.rows; ++y) {
@@ -105,14 +107,14 @@ int TftdMapNode::update_visibility() {
     for (size_t i = 0; i < _units.size(); ++i) {
         TftdUnitNode *u = _units[i];
         if (u->get_faction() != 1) continue;
-        if (!u->is_alive()) { // corpses stay on show once their tile has been seen
-            u->set_visible(_fog[fog_idx(u->get_grid_pos())] != FOG_UNSEEN);
+        if (!u->is_alive()) { // corpses stay on show once they or their tile have been seen
+            if (!u->is_visible()) u->set_visible(_fog[fog_idx(u->get_grid_pos())] != FOG_UNSEEN);
             continue;
         }
         bool seen = false;
         for (size_t j = 0; j < _units.size() && !seen; ++j) {
             const TftdUnitNode *v = _units[j];
-            seen = v->is_alive() && v->get_faction() == 0 &&
+            seen = (v->is_alive() || v->is_dying()) && v->get_faction() == 0 &&
                 tftd::unit_sees_unit(_map_data, _mcd_table, _loftemps, boxes[j], v->get_facing(), boxes[i]);
         }
         if (seen && !u->is_visible()) ++newly_spotted;
@@ -126,6 +128,10 @@ int TftdMapNode::update_visibility() {
     _fog_texture->update(_fog_image);
     for (const auto &[tile, node] : _bubble_columns) node->set_visible(_fog[fog_idx(tile)] != FOG_UNSEEN);
     return newly_spotted;
+}
+
+void TftdMapNode::_on_unit_fallen() {
+    update_visibility();
 }
 
 int TftdMapNode::get_tile_fog(const Vector3i &t) const {
@@ -253,7 +259,17 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
     res["fired"] = true;
     res["melee"] = false;
     res["arc"] = shooter->get_weapon_type().arcing; // only the tracer curves, the hit test is straight
-    const Vector3 muzzle = shooter->aim_at(tftd::voxel_to_world(hit.voxel)), struck = tftd::voxel_to_world(hit.voxel);
+    // The rules know only rough heights: show the hit on what is drawn.
+    Vector3 struck = tftd::voxel_to_world(hit.voxel);
+    if (hit.type == tftd::VoxelHitType::UNIT) {
+        const TftdUnitNode *victim = _units[hit.unit_index];
+        const auto &box = boxes[hit.unit_index];
+        struck.y += world_pos_of(victim, victim->get_grid_pos()).y - (box.tile.z * 24 + box.base_z_offset) * tftd::TILE_Z / 24.0f;
+    } else if (hit.type == tftd::VoxelHitType::TERRAIN) {
+        const Vector3 back = (tftd::voxel_to_world(eye) - struck).normalized() * 0.05f;
+        for (int i = 0; i < 40 && drawn_solid(struck); ++i) struck += back;
+    }
+    const Vector3 muzzle = shooter->aim_at(struck);
     res["start_world"] = muzzle;
     res["end_world"] = struck;
     const float flight = shooter->get_weapon_type().arcing ? std::clamp(muzzle.distance_to(struck) / 16.0f, 0.35f, 0.9f)
@@ -272,7 +288,7 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
         hurt(victim, damage, shooter, false);
         res["unit"] = victim;
     } else if (hit.type == tftd::VoxelHitType::TERRAIN) {
-        res["destroyed"] = apply_terrain_damage(hit.tile, hit.part, damage);
+        res["destroyed"] = damage_terrain(hit.tile, hit.part, damage, flight);
     }
     update_visibility();
     emit_signal("shot_fired", shooter, res);
@@ -284,18 +300,18 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
 int TftdMapNode::directions_around(const Vector3i &from, bool open) const {
     static constexpr int DX[8] = {0, 1, 1, 1, 0, -1, -1, -1}, DY[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
     const tftd::Pathfinder pf(_map_data, _mcd_table);
-    const float here = unit_world_pos(from).y;
+    const float here = unit_world_pos(from).y + bush_height(from);
     int mask = 0;
     for (int k = 0; k < 8; ++k) {
         const Vector3i to = from + Vector3i(DX[k], DY[k], 0);
         if (to.x < 0 || to.y < 0 || to.x >= _map_data.cols || to.y >= _map_data.rows) continue;
         if (open) {
             if (pf.is_standable(to) && pf.has_support(to) && pf.can_strike(from, to) && !unit_at(to) &&
-                    std::abs(unit_world_pos(to).y - here) < 0.25f) mask |= 1 << k;
+                    std::abs(unit_world_pos(to).y + bush_height(to) - here) < 0.25f) mask |= 1 << k;
             continue;
         }
         for (const TftdUnitNode *u : _units) {
-            if (!u->is_alive() && u->get_grid_pos() == to) mask |= 1 << k;
+            if (!u->is_alive() && !u->has_vanished() && u->covers(to)) mask |= 1 << k;
         }
     }
     return mask;
@@ -309,9 +325,9 @@ void TftdMapNode::prepare_death(TftdUnitNode *victim) {
         while (ground.z > 0 && !pf.has_support(ground)) --ground.z;
         victim->set_fall_height(world_pos_of(victim, victim->get_grid_pos()).y - world_pos_of(victim, ground).y);
     }
-    float floor = 0.0f;
+    float floor = bush_height(ground);
     for (const TftdUnitNode *u : _units) {
-        if (u != victim && !u->is_alive() && u->get_grid_pos() == ground) floor += 0.2f; // on top of another
+        if (u != victim && !u->is_alive() && !u->has_vanished() && u->covers(ground)) floor += 0.2f; // on top of another
     }
     if (victim->get_size() == 1) {
         victim->set_corpse_floor(floor);
@@ -341,6 +357,7 @@ void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *att
     if (!risen) return;
     victim->vanish();
     place_unit(risen);
+    risen->set_rise_delay(victim->get_death_delay());
     risen->spend_tu(risen->get_max_tu()); // it acts from its next turn on
 }
 
@@ -359,8 +376,16 @@ Dictionary TftdMapNode::execute_strike(TftdUnitNode *attacker, const Vector3i &t
     res["flight_time"] = 0.12f; // until the arms have swung
     res["underwater"] = _depth > 0;
     res["arc"] = false;
-    res["start_world"] = world_pos_of(attacker, attacker->get_grid_pos()) + chest;
-    res["end_world"] = unit_world_pos(target_tile) + chest;
+    const Vector3 from = world_pos_of(attacker, attacker->get_grid_pos()) + chest;
+    Vector3 at = (victim ? world_pos_of(victim, victim->get_grid_pos()) : unit_world_pos(target_tile)) + chest;
+    if (victim) { // on the side that faces the attacker, not inside the body
+        Vector3 d = from - at;
+        d.y = 0.0f;
+        const float gap = d.length(), out = std::min(victim->get_size() > 1 ? 1.5f : 0.55f, gap * 0.6f);
+        if (gap > 0.01f) at += d / gap * out;
+    }
+    res["start_world"] = from;
+    res["end_world"] = at;
     res["hit_type"] = static_cast<int>(hit ? tftd::VoxelHitType::UNIT : tftd::VoxelHitType::NONE);
     res["hit_tile"] = target_tile;
     res["damage"] = damage;
@@ -376,6 +401,10 @@ Dictionary TftdMapNode::execute_strike(TftdUnitNode *attacker, const Vector3i &t
 }
 
 bool TftdMapNode::apply_terrain_damage(const Vector3i &tile, int part, int damage) {
+    return damage_terrain(tile, part, damage, 0.0f);
+}
+
+bool TftdMapNode::damage_terrain(const Vector3i &tile, int part, int damage, float delay) {
     if (tile.x < 0 || tile.x >= _map_data.cols || tile.y < 0 || tile.y >= _map_data.rows ||
         tile.z < 0 || tile.z >= _map_data.levels) {
         return false;
@@ -395,7 +424,11 @@ bool TftdMapNode::apply_terrain_damage(const Vector3i &tile, int part, int damag
     if (part == 0 && tile.z == 0 && slot == 0) slot = 1; // ground level always keeps a floor (BLANKS 1, scorched earth)
 
     const bool top_layer_changed = true; // the old or the new part may reach the next level
-    rebuild_chunks_for_tile(tile, top_layer_changed);
+    if (delay > 0.0f && is_inside_tree()) { // the rules at once, the picture when the shot arrives
+        get_tree()->create_timer(delay)->connect("timeout", callable_mp(this, &TftdMapNode::rebuild_chunks_for_tile).bind(tile, top_layer_changed));
+    } else {
+        rebuild_chunks_for_tile(tile, top_layer_changed);
+    }
     settle_units();
     return true;
 }

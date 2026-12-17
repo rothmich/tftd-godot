@@ -51,6 +51,7 @@ void TftdUnitNode::_bind_methods() {
     ADD_SIGNAL(MethodInfo("footfall", PropertyInfo(Variant::INT, "phase")));
     ADD_SIGNAL(MethodInfo("step_completed", PropertyInfo(Variant::VECTOR3I, "tile")));
     ADD_SIGNAL(MethodInfo("unit_died"));
+    ADD_SIGNAL(MethodInfo("death_finished")); // the body has come to rest
     ADD_SIGNAL(MethodInfo("movement_finished", PropertyInfo(Variant::VECTOR3I, "new_tile")));
 }
 
@@ -313,6 +314,18 @@ void TftdUnitNode::pose_special(float dt) {
 }
 
 void TftdUnitNode::vanish() {
+    _vanished = true;
+    _vanish_pending = _dying && _death.clock < 0.0f;
+    if (!_vanish_pending) finish_vanish();
+}
+
+void TftdUnitNode::set_rise_delay(float seconds) {
+    _rise_delay = seconds;
+    if (_body_pivot && seconds > 0.0f) _body_pivot->set_visible(false);
+}
+
+void TftdUnitNode::finish_vanish() {
+    _vanish_pending = false;
     _dying = false;
     _dead = true;
     if (_body_pivot) _body_pivot->set_visible(false);
@@ -411,11 +424,23 @@ void TftdUnitNode::start_path(
 }
 
 void TftdUnitNode::_process(double delta) {
+    if (_rise_delay > 0.0f) {
+        _rise_delay -= static_cast<float>(delta);
+        if (_rise_delay <= 0.0f && _body_pivot) _body_pivot->set_visible(true);
+    }
+    if (_vanish_pending) {
+        _death.clock += static_cast<float>(delta);
+        if (_death.clock < 0.0f) return;
+        finish_vanish();
+        emit_signal("death_finished");
+        return;
+    }
     if (_dying) {
         animate_death(static_cast<float>(delta));
         if (_death.clock >= _death.time) {
             _dying = false;
             _dead = true;
+            emit_signal("death_finished");
         }
         return;
     }

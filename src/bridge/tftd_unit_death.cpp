@@ -208,6 +208,7 @@ void TftdUnitNode::begin_death() {
         if (!open(to_side) && open(-to_side)) to_side = -to_side;
         const bool beside = open(to_side); // or between his feet and the wall
         d.weapon_to = across * (to_side * (beside ? 1.12f + 0.12f * d.rnd[7] : 0.55f)) + d.dir * (0.30f * d.rnd[8]);
+        d.weapon_floor = beside ? 0.0f : _corpse_floor;
         d.weapon_yaw = std::atan2(-d.dir.x, -d.dir.z) + (d.rnd[9] - 0.5f) * (beside ? 1.2f : 0.3f);
         d.weapon_spin = d.rnd[10] < 0.5f ? -1.0f : 1.0f;
         const Ref<Mesh> mesh = _weapon->get_mesh();
@@ -630,7 +631,7 @@ void TftdUnitNode::drop_weapon(float t) {
     Vector3 pos = _weapon_fall_from.origin.lerp(d.weapon_to, u);
     const float from_y = _weapon_fall_from.origin.y, to_y = reach_down(flat);
     pos.y = from_y + (to_y - from_y) * u * u + 0.45f * u * (1.0f - u) + 0.10f * std::sin(v * PI_F);
-    pos.y = std::max(static_cast<float>(pos.y), reach_down(turn)) + _corpse_floor * u;
+    pos.y = std::max(static_cast<float>(pos.y), reach_down(turn)) + d.weapon_floor * u;
     _weapon->set_transform(Transform3D(turn, pos));
 }
 

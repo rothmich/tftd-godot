@@ -250,6 +250,7 @@ void TftdMapNode::place_unit(TftdUnitNode *unit) {
     _units.push_back(unit);
     unit->connect("footfall", callable_mp(this, &TftdMapNode::_on_unit_footfall).bind(unit));
     unit->connect("step_completed", callable_mp(this, &TftdMapNode::_on_unit_step).bind(unit));
+    unit->connect("death_finished", callable_mp(this, &TftdMapNode::_on_unit_fallen));
     unit->connect("movement_finished", callable_mp(this, &TftdMapNode::_on_unit_finished).bind(unit));
 }
 
@@ -524,10 +525,30 @@ Vector3 TftdMapNode::unit_world_pos(const Vector3i &t) const {
     // On what is drawn: the floor, or the rock and slopes set into it.
     float layers = 0.0f;
     for (const uint8_t part : {tile.floor, tile.object}) {
-        if (part && part < _tile_shapes.size() && _tile_shapes[part].ground) layers = std::max(layers, _tile_shapes[part].middle_height());
+        if (part && part < _tile_shapes.size() && (_tile_shapes[part].ground || _tile_shapes[part].firm)) layers = std::max(layers, _tile_shapes[part].middle_height());
     }
     pos.y += layers * tftd::VOXEL_Z;
     return pos;
+}
+
+// How far a plant that fills the tile would bury a body lying there.
+float TftdMapNode::bush_height(const Vector3i &t) const {
+    const uint8_t part = _map_data.at(t.x, t.y, t.z).object;
+    if (part >= _tile_shapes.size() || !_tile_shapes[part].bushy) return 0.0f;
+    const float top = tile_to_world(t).y + 0.8f * _tile_shapes[part].middle_height() * tftd::VOXEL_Z; // it gives a little
+    return std::max(0.0f, top - static_cast<float>(unit_world_pos(t).y));
+}
+
+// Is this point inside something that is drawn?
+bool TftdMapNode::drawn_solid(const Vector3 &at) const {
+    const int vx = static_cast<int>(std::floor(at.x * 16.0f / tftd::TILE_XY)), vy = static_cast<int>(std::floor(at.z * 16.0f / tftd::TILE_XY));
+    const int vz = static_cast<int>(std::floor(at.y / tftd::VOXEL_Z));
+    if (vx < 0 || vy < 0 || vz < 0 || vx / 16 >= _map_data.cols || vy / 16 >= _map_data.rows || vz / 12 >= _map_data.levels) return false;
+    const auto &tile = _map_data.at(vx / 16, vy / 16, vz / 12);
+    for (const uint8_t part : {tile.floor, tile.object, tile.west_wall, tile.north_wall}) {
+        if (part && part < _tile_shapes.size() && _tile_shapes[part].at(vx % 16, vy % 16, vz % 12) != tftd::TileShape::EMPTY) return true;
+    }
+    return false;
 }
 
 tftd::Pathfinder TftdMapNode::pathfinder_for(const TftdUnitNode *unit) const {

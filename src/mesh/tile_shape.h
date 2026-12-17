@@ -19,6 +19,8 @@ struct TileShape {
     float art_row = 24.5f;          // picture row of the corner (0, 0, 0)
     bool ground = false;            // fills its tile: replaces the floor, and units stand on it
     bool flat_top = false; // ground of one height all over: a block, not a slope
+    bool firm = false;              // a mound or boulder standing on the floor that units climb
+    bool bushy = false;             // a plant that fills most of its tile: a body comes to lie on it
     bool bubbles = false;           // a rising column of bubbles, not a solid
     std::array<uint8_t, 256> top{}; // layers up to the surface, per column
 
