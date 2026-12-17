@@ -27,4 +27,9 @@ included. To build one again, near and far:
 
     blender -b human_base_meshes_bundle.blend --factory-startup --python tools/blender/creature.py -- gillman <full path of project/meshes/creatures>
 
+`craft/petrel.bin` is the Petrel, a transport sub of our own design, sculpted from nothing by `tools/blender/petrel.py`
+(hull, roof and the two door leaves, with the colours of its materials); `src/bridge/tftd_map_craft.cpp` reads it:
+
+    blender -b --factory-startup --python tools/blender/petrel.py -- <full path of project/meshes/craft/petrel.bin>
+
 Nothing in this folder comes from the original game.

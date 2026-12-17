@@ -5,11 +5,13 @@
 #include "mesh/voxel_mesh_builder.h"
 
 #include <godot_cpp/classes/array_mesh.hpp>
+#include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/omni_light3d.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
 #include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/classes/tween.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
 #include <godot_cpp/classes/property_tweener.hpp>
 
 #include <cstring>
@@ -48,6 +50,53 @@ Ref<ArrayMesh> to_mesh(const tftd::TritonMesh &m) {
 
 constexpr float DOOR_WAY = 1.85f; // how far each panel slides into the side
 
+// A craft sculpted in Blender (tools/blender/petrel.py). File 'TRM1': u32 size, then that many bytes packed by zlib:
+// 16 materials of 5 floats (colour, roughness, metal), then the four parts in the order of TritonPart, each with
+// u32 points, u32 indices, positions, normals (3 floats a point), colours (4 bytes a point) and the indices (u32).
+struct CraftFile {
+    tftd::TritonMesh parts[4];
+    PackedColorArray paint;      // of the 16 materials
+    PackedVector2Array surface;  // roughness, metal
+};
+
+bool read_craft(const String &path, CraftFile &out) {
+    const PackedByteArray raw = FileAccess::get_file_as_bytes(path);
+    uint32_t size = 0;
+    if (raw.size() < 8 || std::memcmp(raw.ptr(), "TRM1", 4) != 0) return false;
+    std::memcpy(&size, raw.ptr() + 4, 4);
+    const PackedByteArray data = raw.slice(8).decompress(size, FileAccess::COMPRESSION_DEFLATE);
+    if (data.size() != static_cast<int64_t>(size) || size < 16 * 20) return false;
+    const uint8_t *p = data.ptr();
+    size_t at = 0;
+    for (int i = 0; i < 16; ++i, at += 20) {
+        float m[5];
+        std::memcpy(m, p + at, 20);
+        out.paint.push_back(Color(m[0], m[1], m[2]));
+        out.surface.push_back(Vector2(m[3], m[4]));
+    }
+    for (auto &part : out.parts) {
+        uint32_t n[2];
+        if (at + 8 > size) return false;
+        std::memcpy(n, p + at, 8);
+        at += 8;
+        const size_t points = n[0], need = points * 28 + static_cast<size_t>(n[1]) * 4;
+        if (at + need > size) return false;
+        part.pos.resize(points * 3);
+        part.nrm.resize(points * 3);
+        part.col.resize(points * 4);
+        part.idx.resize(n[1]);
+        std::memcpy(part.pos.data(), p + at, points * 12);
+        std::memcpy(part.nrm.data(), p + at + points * 12, points * 12);
+        std::memcpy(part.col.data(), p + at + points * 24, points * 4);
+        std::memcpy(part.idx.data(), p + at + points * 28, static_cast<size_t>(n[1]) * 4);
+        at += need;
+        for (const uint32_t i : part.idx) {
+            if (i >= points) return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 // Its tiles keep their heights, which units stand on, but are not drawn.
@@ -77,12 +126,21 @@ void TftdMapNode::add_craft() {
 
     Ref<ShaderMaterial> mat;
     mat.instantiate();
-    mat->set_shader(ResourceLoader::get_singleton()->load("res://shaders/triton.gdshader"));
+    CraftFile file;
+    const bool sculpted = _craft_model != "triton" && read_craft("res://meshes/craft/" + _craft_model + ".bin", file);
+    if (sculpted) {
+        mat->set_shader(ResourceLoader::get_singleton()->load("res://shaders/craft.gdshader"));
+        mat->set_shader_parameter("paint", file.paint);
+        mat->set_shader_parameter("surface", file.surface);
+    } else {
+        if (_craft_model != "triton") UtilityFunctions::push_warning("No craft model '", _craft_model, "': showing the Triton.");
+        mat->set_shader(ResourceLoader::get_singleton()->load("res://shaders/triton.gdshader"));
+    }
     const Vector3 at(_field.triton.x * tftd::TILE_XY, 0.0f, _field.triton.y * tftd::TILE_XY);
     auto add = [&](tftd::TritonPart part, int level, const char *name) {
         auto *node = memnew(MeshInstance3D);
         node->set_name(name);
-        node->set_mesh(to_mesh(tftd::build_triton(part)));
+        node->set_mesh(to_mesh(sculpted ? file.parts[static_cast<int>(part)] : tftd::build_triton(part)));
         node->set_material_override(mat);
         node->set_position(at);
         _level_roots[level]->add_child(node);

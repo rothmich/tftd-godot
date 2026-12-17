@@ -34,6 +34,9 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_alien_race", "key"), &TftdMapNode::set_alien_race);
     ClassDB::bind_method(D_METHOD("get_alien_race"), &TftdMapNode::get_alien_race);
     ADD_PROPERTY(PropertyInfo(Variant::STRING, "alien_race"), "set_alien_race", "get_alien_race");
+    ClassDB::bind_method(D_METHOD("set_craft_model", "name"), &TftdMapNode::set_craft_model);
+    ClassDB::bind_method(D_METHOD("get_craft_model"), &TftdMapNode::get_craft_model);
+    ADD_PROPERTY(PropertyInfo(Variant::STRING, "craft_model"), "set_craft_model", "get_craft_model");
     ClassDB::bind_method(D_METHOD("set_xcom_armour", "key"), &TftdMapNode::set_xcom_armour);
     ClassDB::bind_method(D_METHOD("get_xcom_armour"), &TftdMapNode::get_xcom_armour);
     ADD_PROPERTY(PropertyInfo(Variant::STRING, "xcom_armour"), "set_xcom_armour", "get_xcom_armour");

@@ -48,6 +48,7 @@ private:
     void show_map(const String &tftd_root, const std::vector<std::string> &sets, tftd::MapData &&map, int depth, const String &map_name);
     void spawn_squads(const std::vector<Vector3i> &xcom, const std::vector<Vector3i> &aliens, int count);
     String _alien_race = "AQUA";
+    String _craft_model = "triton"; // or the name of a file in res://meshes/craft, without .bin
     String _xcom_armour = "TDXCOM_0";
     int _squads = -1; // sent out so far, less one
     std::vector<TftdUnitNode *> _units;
@@ -164,6 +165,8 @@ public:
     // Keys of UNIT_TYPES; used the next time units are placed.
     void set_alien_race(const String &key) { _alien_race = key; }
     String get_alien_race() const { return _alien_race; }
+    void set_craft_model(const String &name) { _craft_model = name; }
+    String get_craft_model() const { return _craft_model; }
     void set_xcom_armour(const String &key) { _xcom_armour = key; }
     String get_xcom_armour() const { return _xcom_armour; }
     // A new unit of the given type with its weapon, not yet part of the battle.

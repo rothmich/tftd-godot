@@ -26,6 +26,8 @@ their sub (`UFO01` to `UFO04`), the others at route nodes elsewhere. An alien su
 `BLANKS`, `UEXT2`, `UEXT3`, `UINT1`, `UINT2`, `UINT3`, in this order.
 The Triton is one model (`src/mesh/triton_model.cpp`, shown by `tftd_map_craft.cpp`, painted by `shaders/triton.gdshader`) in place of
 its tile pictures; the rules keep using its tiles. The player sees it in full from the start, as in the original.
+**Craft** on the map node chooses another hull for the same floor plan: `petrel` is a transport sub of our own design,
+sculpted in Blender (`tools/blender/petrel.py` writes `meshes/craft/petrel.bin`; painted by `shaders/craft.gdshader`).
 `scenes/main.tscn` is the same with a single map block (**Map Name**); most tests use it.
 
 Doors (`src/game/doors.cpp`) open when somebody walks through, for the TU in their record, and let sight and shots through.

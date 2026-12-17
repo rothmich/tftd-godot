@@ -10,6 +10,8 @@ extends TftdMapNode
 @export var battle_seed := 0 ## 0: another one every time
 @export_range(2, 6) var blocks := 4 ## along each side, 10 tiles each
 @export_range(1, 12) var squad_size := 8
+## The squad's craft: "triton" (built in code) or a model sculpted in Blender, such as "petrel" (meshes/craft)
+@export var craft := "triton"
 
 func _ready() -> void:
 	if tftd_root.is_empty():
@@ -25,6 +27,7 @@ func start() -> void:
 	if battle_seed == 0:
 		battle_seed = randi_range(1, 999999)
 	map_name = "%s battlefield %d" % [terrain, battle_seed]
+	craft_model = craft
 	load_battlefield(tftd_root, mcd_names, terrain, battle_seed, blocks, blocks, depth)
 	spawn_battlefield_units(squad_size)
 	set_visible_level(0) # the squad is under the roof of the Triton
