@@ -1,6 +1,17 @@
-"""The Petrel, a deep-sea transport sub of our own design: a rounded pressure hull with a glass observation dome at the
-bow, stub wings with thruster pods, a sail with a sonar ball. Sculpted as one smooth skin and then cut open: cabin,
-viewports, doorway, lift-off roof. It fits the floor plan the battle rules use for the squad's craft.
+"""The Petrel, a deep-sea transport sub of our own design: a rounded pressure hull between two ballast tanks, a boarding
+ramp up the bow to the roof deck, a work deck to starboard, a sail with a sonar ball. Sculpted as one smooth skin and
+then cut open: cabin, doorway, lift-off roof.
+
+Its solid parts follow what the battle rules say about the squad's craft, tile by tile (2 units a tile, the craft's
+tiles x 0..8, y 0..11), because that decides where one can walk, hide and shoot:
+  cabin        x 3..5, y 2..7, deck at 0.2; furniture blocks (3, 2..5); the pilots' row y 8 is closed off by a bulkhead
+  hull         blocks x 2, y 2..8 to port and x 6, y 2..5 to starboard, and the stern x 3..5, y 1
+  door         two leaves on the line x = 12 for the tiles (6, 6) and (6, 7), which are free
+  bow          x 3 and x 5, y 9..11 are blocked; between them one walks up: 0.9 at y 11, 1.4 at y 10, 2.4 at y 9
+  roof         one stands at 2.6 on x 3..5, y 2..8, but for the sail on (4, 2) and (4, 3)
+  outside      one stands on things at (7, 2..3) 0.8, (8, 2) 1.05, (8, 3) 0.4, (8, 4) 0.7, (6, 1) 0.65, (1, 1) 0.95;
+               everything else around is free sea bed, so nothing of the model may stand there
+tests/craft_model.gd checks the model against the rules.
 
 blender -b --factory-startup --python tools/blender/petrel.py -- <out.bin> [render prefix]
 
@@ -80,13 +91,10 @@ def sec(a, b, cy, n):
     return out
 
 
-FULL = sec(3.36, 1.47, 1.47, 7)
-STATIONS = [(3.62, sec(2.50, 1.08, 1.52, 3)), (4.35, sec(3.20, 1.42, 1.48, 5)), (6.2, FULL), (8.2, FULL), (10.1, FULL), (11.7, FULL), (14.0, FULL), (16.4, FULL),
-            (18.2, sec(3.33, 1.46, 1.47, 6)), (19.45, sec(2.60, 1.45, 1.49, 3.2)), (20.5, sec(1.50, 1.46, 1.50, 2))]
-# A stub wing grows out of each side between the stations 1 and 4: (reach, front z, rear z, top y, thickness)
-WING = [(4.5, 9.3, 4.5, 1.04, 0.36), (5.9, 9.1, 4.7, 1.00, 0.28), (7.3, 8.9, 4.9, 0.95, 0.20)]
-POD = (7.42, 0.53, 0.42)  # thruster pods: reach, height of the axis, radius
-
+FULL = sec(3.36, 1.32, 1.32, 7)
+STATIONS = [(2.25, sec(2.30, 0.95, 1.36, 3)), (3.1, sec(3.15, 1.28, 1.33, 5)), (6.2, FULL), (8.2, FULL), (10.1, FULL), (11.7, FULL), (14.0, FULL), (16.4, FULL),
+            (18.1, FULL), (19.0, sec(3.25, 1.0, 1.0, 5)), (20.0, sec(3.18, 0.74, 0.74, 4.5)), (21.0, sec(3.10, 0.54, 0.54, 4)), (23.0, sec(2.95, 0.36, 0.36, 3)), (23.85, sec(2.60, 0.20, 0.24, 2.5))]
+WING = []  # nothing grows out of the sides: the sea bed beside the hull is free
 
 def skin():
     bm = bmesh.new()
@@ -202,15 +210,8 @@ def band(z0, z1):
 
 
 SIDE, DOWN = (-1, 0, 0), (0, -1, 0)
-both = [(C + 6, 1.80, z) for z in (5.3, 7.1, 8.9, 10.7, 17.3)]
-port = [(C - 6, 1.80, z) for z in (13.0, 15.0)]
-recess([(disc(*p, 0.36, "x"), SIDE, 0, 4.5) for p in both], 0.03, METAL)
-recess([(disc(*p, 0.25, "x"), SIDE, 0, 4.5) for p in both], 0.11, GLASS)
-recess([(disc(*p, 0.36, "x"), (1, 0, 0), 0, 4.5) for p in port], 0.03, METAL, mirror=False)
-recess([(disc(*p, 0.25, "x"), (1, 0, 0), 0, 4.5) for p in port], 0.11, GLASS, mirror=False)
 recess([band(11.02, 11.62)], 0.004, TRIM, TRIM, mirror=False)                       # the orange band
 recess([band(z - 0.013, z + 0.013) for z in (5.0, 7.0, 9.0, 12.4, 14.4, 16.4, 18.35)], 0.014, RUBBER, RUBBER, mirror=False)  # ring frames
-recess([([(C + 5.0, 4, 5.3), (C + 6.6, 4, 5.4), (C + 6.6, 4, 8.4), (C + 5.0, 4, 8.6)], DOWN, 0, 3.6)], 0.012, PANEL, RUBBER)  # tread plates on the wings
 print("CUT viewports and joints:", len(body.data.polygons), "faces")
 
 
@@ -224,7 +225,7 @@ def box_obj(x0, x1, y0, y1, z0, z1, mat):
 roof = copy_of(body, "roof")
 boolean(body, box_obj(-5, 25, 2.40, 9, -5, 30, RIB))          # the rim that shows when the roof is off
 boolean(roof, box_obj(-5, 25, -5, 2.40, -5, 30, WALL))
-boolean(roof, box_obj(6.35, 11.65, 1, 2.69, 4.1, 17.9, WALL))
+boolean(roof, box_obj(6.35, 11.65, 1, 2.50, 4.1, 17.9, WALL))
 boolean(body, box_obj(6.0, 12.0, 0.18, 5, 4.0, 18.0, WALL))
 boolean(body, box_obj(11.9, 14, 0.18, 2.2, 12.0, 16.0, METAL))
 
@@ -390,17 +391,19 @@ for k in range(6):
         box(fit, 6.09 + k, 6.91 + k, y0, y1, 4.0, 4.035, WALL, 0.03, 3)
         box(fit, 6.09 + k, 6.91 + k, y0, y1, 17.965, 18.0, WALL, 0.03, 3)
     box(fit, 6.14 + k, 6.86 + k, 2.13, 2.19, 4.0, 4.05, LAMP, 0.008, 1)
-# Bulkhead in front of the pilots, with a round pressure hatch and its wheel.
+# Bulkhead in front of the pilots. The rules let nobody through and nobody see through: lockers, no hatch.
 box(fit, 6.0, 12.0, 0.2, 2.40, 15.95, 16.05, WALL, 0.012, 1)
 for z, s in ((15.95, -1), (16.05, 1)):
-    lathe(fit, (9, 1.22, z), "z", [(0.86, 0), (0.86, s * 0.05), (0.76, s * 0.07), (0.70, s * 0.05), (0.66, s * 0.09), (0.3, s * 0.12), (0, s * 0.12)], [RIB, RIB, RIB, CONSOLE, CONSOLE, CONSOLE], 40)
-    tube(fit, [(9 + 0.22 * math.cos(a), 1.22 + 0.22 * math.sin(a), z + s * 0.19) for a in [k * math.tau / 24 for k in range(25)]], 0.02, TRIM, 6)
-    for a in (0.5, 2.6, 4.7):
-        tube(fit, [(9, 1.22, z + s * 0.12), (9 + 0.22 * math.cos(a), 1.22 + 0.22 * math.sin(a), z + s * 0.19)], 0.013, METAL, 6)
-    for x0, x1 in ((6.12, 7.9), (10.1, 11.88)):
-        f = tuple(sorted((z, z + s * 0.03)))
+    f = tuple(sorted((z, z + s * 0.03)))
+    for x0, x1 in ((6.12, 7.9), (8.1, 9.9), (10.1, 11.88)):
         box(fit, x0, x1, 0.34, 1.22, *f, WALL, 0.03, 3)
         box(fit, x0, x1, 1.48, 2.2, *f, WALL, 0.03, 3)
+for k in range(5):
+    x0 = 6.3 + k * 1.1
+    box(fit, x0, x0 + 1.0, 0.24, 2.0, 15.62, 15.95, CONSOLE, 0.04, 3)
+    box(fit, x0 + 0.06, x0 + 0.94, 0.34, 1.9, 15.60, 15.64, WALL, 0.03, 2)
+    box(fit, x0 + 0.78, x0 + 0.84, 1.0, 1.3, 15.57, 15.61, METAL, 0.01, 1)
+    box(fit, x0 + 0.2, x0 + 0.6, 1.62, 1.74, 15.585, 15.61, TRIM, 0.005, 1)
 
 
 def seat(x, z, face):
@@ -493,74 +496,92 @@ for i, d in enumerate(doors):
     e = z1 - 0.03 if i == 0 else z0 + 0.03
     box(d, 12.02, 12.16, 0.21, 2.19, e - 0.03, e + 0.03, RUBBER, 0.01, 2)
 
-# Bow: the observation dome in a collar, ribs over it, a bumper with floodlights and two folded arms.
-DOME = (C, 1.50, 20.42)
-lathe(fit, DOME, "z", ball(1.50, 0, 90, 16), GLASS, 48)
-lathe(fit, DOME, "z", [(1.47, -0.10), (1.60, -0.08), (1.62, 0.06), (1.54, 0.14), (1.48, 0.10)], [TRIM, TRIM, METAL, METAL], 48)
-for a in range(6):
-    c, s = math.cos(a * math.pi / 3), math.sin(a * math.pi / 3)
-    tube(fit, [(C + 1.52 * math.cos(t) * c, 1.50 + 1.52 * math.cos(t) * s, 20.42 + 1.52 * math.sin(t)) for t in [math.radians(4 + 86 * k / 12) for k in range(13)]], 0.035, METAL, 8)
-lathe(fit, (C, 1.50, 21.90), "z", [(0.20, 0.0), (0.20, 0.06), (0, 0.08)], METAL, 16)
-for s in (-1, 1):
-    bar = [(C + s * 1.9, 0.22, 18.6), (C + s * 1.75, 0.20, 20.6), (C + s * 1.2, 0.26, 22.3), (C + s * 0.5, 0.36, 22.85), (C, 0.38, 22.92)]
-    tube(fit, bar, 0.075, TRIM, 10)
-    tube(fit, [(C + s * 1.2, 0.26, 22.3), (C + s * 1.25, 0.5, 21.2)], 0.045, METAL, 8)
-    lathe(fit, (C + s * 0.85, 0.52, 22.55), "z", [(0, 0.11), (0.13, 0.10), (0.16, 0.02), (0.15, -0.2), (0, -0.24)], [LAMP, METAL, METAL, METAL], 18)
-    tube(fit, [(C + s * 0.85, 0.36, 22.5), (C + s * 0.85, 0.45, 22.5)], 0.03, METAL, 6)
-    arm = [(C + s * 2.05, 0.62, 19.9), (C + s * 2.25, 0.60, 21.3), (C + s * 1.75, 0.72, 22.2)]
-    tube(fit, arm[:2], 0.07, PANEL, 10)
-    tube(fit, arm[1:], 0.055, PANEL, 10)
-    for q in arm:
-        lathe(fit, q, "y", [(0, -0.09), (0.10, -0.09), (0.10, 0.09), (0, 0.09)], METAL, 14)
-    for dz, dx in ((0.22, 0.05), (0.22, -0.12)):
-        tube(fit, [arm[2], (arm[2][0] + s * dx, arm[2][1], arm[2][2] + dz)], 0.022, METAL, 6)
-# Thruster pods at the wing tips: a shrouded screw behind, a lamp in front.
-for s in (-1, 1):
-    x, y, r = C + s * POD[0], POD[1], POD[2]
-    lathe(fit, (x, y, 3.2), "z", [(0, 0.0), (r * 0.55, 0.02), (r * 0.85, 0.35), (r, 0.9), (r, 6.2), (r * 0.8, 6.9), (r * 0.35, 7.25), (0, 7.3)],
-          [RUBBER, TRIM, TRIM, PAINT, TRIM, TRIM, TRIM], 28)
-    lathe(fit, (x, y, 3.2), "z", [(r + 0.02, 0.45), (r + 0.16, 0.35), (r + 0.18, -0.25), (r + 0.10, -0.42), (r + 0.06, -0.25), (r + 0.08, 0.3)], [METAL, PANEL, METAL, RUBBER, RUBBER], 32)
-    for k in range(5):
-        a = k * math.tau / 5
+# Ballast tanks along the sides, where the rules let nobody stand: to port beside the whole cabin and the pilots, to
+# starboard up to the door.
+def tank(x, z0, z1):
+    r = 1.0
+    prof = [(0, 0.0), (r * 0.55, 0.06), (r * 0.88, 0.32), (r, 0.75)] + [(r, 0.75), (r, z1 - z0 - 0.75), (r * 0.88, z1 - z0 - 0.32), (r * 0.55, z1 - z0 - 0.06), (0, z1 - z0)]
+    lathe(fit, (x, 1.08, z0), "z", prof, [KEEL, PAINT, PAINT, PAINT, PAINT, PAINT, PAINT, KEEL], 36)
+    for z in (z0 + 1.0, z1 - 1.0):
+        lathe(fit, (x, 1.08, z), "z", [(r + 0.005, -0.16), (r + 0.03, -0.14), (r + 0.03, 0.14), (r + 0.005, 0.16)], [TRIM, TRIM, TRIM], 36)
+    for z in [z0 + 2.0 + 2.0 * k for k in range(int((z1 - z0 - 3.0) / 2.0))]:
+        lathe(fit, (x, 1.08, z), "z", [(r + 0.004, -0.05), (r + 0.045, -0.04), (r + 0.045, 0.04), (r + 0.004, 0.05)], METAL, 36)
+        box(fit, min(x, C + (x - C) * 0.72), max(x, C + (x - C) * 0.72), 0.9, 1.3, z - 0.12, z + 0.12, METAL, 0.03, 2)   # saddle to the hull
+    lathe(fit, (x, 2.08, (z0 + z1) / 2), "y", [(0.22, 0.0), (0.22, 0.06), (0.16, 0.09), (0, 0.10)], METAL, 16)
 
-        def blade(q, a=a, x=x, y=y):
-            ang = a + q.z * 0.5 + q.x * 0.6
-            return Vector((x + q.x * math.cos(ang), y + q.x * math.sin(ang), 3.05 + q.z * 0.2 + q.y))
-        box(fit, 0.1, r + 0.07, -0.012, 0.012, -0.5, 0.5, METAL, 0, 1, blade)
-    lathe(fit, (x, y, 3.2), "z", [(0.12, 0.1), (0.12, -0.3), (0, -0.4)], METAL, 12)
-    lathe(fit, (x, y, 10.5), "z", [(0.14, 0.0), (0.10, 0.07), (0, 0.09)], LAMP, 14)
-    for z in (5.2, 8.4):   # struts under the wing
-        tube(fit, [(C + s * 4.4, 0.35, z), (C + s * 6.6, 0.55, z)], 0.05, METAL, 8)
-    tube(fit, [(C + s * 2.2, 0.06, 5.0), (C + s * 2.2, 0.05, 18.0), (C + s * 1.9, 0.12, 19.6)], 0.10, KEEL, 8)  # keel runners
-# Stern: an escape hatch between two grilles, a rudder.
-lathe(fit, (C, 1.55, 3.62), "z", [(0.62, 0.05), (0.62, -0.06), (0.54, -0.10), (0.50, -0.07), (0.2, -0.12), (0, -0.12)], [METAL, METAL, RUBBER, PAINT, PAINT], 32)
-tube(fit, [(C + 0.2 * math.cos(a), 1.55 + 0.2 * math.sin(a), 3.44) for a in [k * math.tau / 20 for k in range(21)]], 0.018, TRIM, 6)
+
+tank(5.0, 4.05, 17.95)
+tank(13.0, 4.05, 11.95)
+
+
+# What one can stand on outside: a block with its top where the rules have the feet (0.2 less: units stand 0.2 up).
+def stand(tx, ty, top, mat=PANEL, lid=DECK):
+    x0, z0 = tx * 2.0, ty * 2.0
+    box(fit, x0 + 0.08, x0 + 1.92, 0.0, top - 0.04, z0 + 0.08, z0 + 1.92, mat, 0.05, 3)
+    box(fit, x0 + 0.14, x0 + 1.86, top - 0.05, top, z0 + 0.14, z0 + 1.86, lid, 0.012, 1)
+    for k in range(3):
+        box(fit, x0 + 0.3 + k * 0.5, x0 + 0.62 + k * 0.5, top * 0.35, top * 0.35 + 0.06, z0 + 0.065, z0 + 0.085, RUBBER, 0, 1)
+
+
+for tx, ty, feet in ((7, 2, 0.8), (7, 3, 0.8), (8, 2, 1.05), (8, 3, 0.4), (8, 4, 0.7), (6, 1, 0.65), (1, 1, 0.95)):
+    stand(tx, ty, feet, TRIM if (tx, ty) in ((8, 2), (1, 1)) else PANEL)
+for x in (14.0, 16.0):   # the work deck hangs on the starboard tank
+    tube(fit, [(13.6, 0.55, 5.0 + (x - 14.0)), (14.2, 0.45, 5.0 + (x - 14.0))], 0.06, METAL, 8)
+
+# Bow: the boarding ramp between two shoulders. The rules: feet at 0.9, 1.4 and 2.4 on the three tiles going up.
+def ramp_y(z):
+    pts = ((24.0, 0.36), (23.5, 0.9), (22.25, 0.9), (21.75, 1.4), (20.5, 1.4), (19.5, 2.4), (18.0, 2.4))  # a landing on each tile
+    for (z1, y1), (z0, y0) in zip(pts, pts[1:]):
+        if z >= z0:
+            return y0 + (y1 - y0) * (z - z0) / (z1 - z0)
+    return 2.4
+
+
+STEPS = 16
+for k in range(STEPS):
+    z0 = 18.05 + k * (5.9 / STEPS)
+    z1 = z0 + 5.9 / STEPS
+    top = ramp_y((z0 + z1) / 2)
+    box(fit, 8.06, 9.94, 0.02, top - 0.03, z0, z1 + 0.01, PANEL, 0, 1)
+    box(fit, 8.08, 9.92, top - 0.035, top, z0 + 0.012, z1 - 0.012, DECK, 0.008, 1)
+    box(fit, 8.08, 9.92, top - 0.03, top + 0.004, z1 - 0.07, z1 - 0.012, TRIM if k % 2 else RUBBER, 0, 1)
+for s in (-1, 1):
+    x = C + s * 1.02
+    rail = [(x, ramp_y(z) + 0.95, z) for z in (18.3, 19.0, 21.0, 23.0, 23.9)]
+    tube(fit, rail + [(x, 0.3, 24.0)], 0.035, TRIM, 8)
+    for q in rail[1:-1]:
+        tube(fit, [(q[0], 0.1, q[2]), q], 0.028, METAL, 8)
+    # the shoulders: a closed coaming beside the ramp, so nobody takes them for a way
+    for k in range(STEPS):
+        z0 = 18.05 + k * (5.9 / STEPS)
+        z1 = z0 + 5.9 / STEPS
+        top = ramp_y((z0 + z1) / 2) + 0.38
+        a, b = sorted((C + s * 1.06, C + s * 1.3))
+        box(fit, a, b, 0.05, top, z0 - 0.01, z1 + 0.01, PAINT, 0, 1)
+    lathe(fit, (C + s * 2.0, 0.62, 23.72), "z", [(0, 0.12), (0.15, 0.11), (0.19, 0.02), (0.18, -0.3), (0, -0.34)], [LAMP, METAL, METAL, METAL], 18)
+    lathe(fit, (C + s * 2.0, 1.02, 21.9), "z", [(0, 0.12), (0.15, 0.11), (0.19, 0.02), (0.18, -0.3), (0, -0.34)], [LAMP, METAL, METAL, METAL], 18)
+    tube(fit, [(C + s * 2.2, 0.06, 3.0), (C + s * 2.2, 0.05, 18.0), (C + s * 1.9, 0.10, 21.5)], 0.10, KEEL, 8)  # keel runners
+# Stern: an escape hatch between two grilles.
+lathe(fit, (C, 1.40, 2.25), "z", [(0.62, 0.05), (0.62, -0.06), (0.54, -0.10), (0.50, -0.07), (0.2, -0.12), (0, -0.12)], [METAL, METAL, RUBBER, PAINT, PAINT], 32)
+tube(fit, [(C + 0.2 * math.cos(a), 1.40 + 0.2 * math.sin(a), 2.07) for a in [k * math.tau / 20 for k in range(21)]], 0.018, TRIM, 6)
 for s in (-1, 1):
     for k in range(6):
-        box(fit, C + s * 1.55 - 0.38, C + s * 1.55 + 0.38, 1.18 + k * 0.11, 1.23 + k * 0.11, 3.53, 3.66, RUBBER, 0.01, 1)
-    lathe(fit, (C + s * 2.0, 2.0, 3.64), "z", [(0, -0.07), (0.07, -0.06), (0.09, 0.0), (0, 0.03)], [LAMP, METAL, METAL], 14)
-fin = lambda q: Vector((C + q.x * (1.0 - 0.75 * q.y), 0.5 + q.y * 0.0 + q.z, 3.66 - q.y * (0.55 + 0.3 * abs(q.z - 0.3))))
-box(fit, -0.06, 0.06, 0, 1, -0.3, 0.7, TRIM, 0, 1, fin)
+        box(fit, C + s * 1.45 - 0.34, C + s * 1.45 + 0.34, 1.05 + k * 0.11, 1.10 + k * 0.11, 2.16, 2.29, RUBBER, 0.01, 1)
+    lathe(fit, (C + s * 1.9, 1.85, 2.27), "z", [(0, -0.07), (0.07, -0.06), (0.09, 0.0), (0, 0.03)], [LAMP, METAL, METAL], 14)
 
 # Roof: one big hatch, two skylights, handrails, a sail with a sonar ball.
-ROOF_Y = 2.93
-lathe(fit_roof, (C, ROOF_Y - 0.03, 12.6), "y", [(0.90, 0.0), (0.90, 0.10), (0.82, 0.14), (0.76, 0.14), (0.72, 0.10), (0.62, 0.11), (0.3, 0.17), (0, 0.18)],
+ROOF_Y = 2.62
+lathe(fit_roof, (C, ROOF_Y - 0.03, 12.6), "y", [(0.90, 0.0), (0.90, 0.045), (0.82, 0.06), (0.76, 0.06), (0.72, 0.045), (0.62, 0.05), (0.3, 0.07), (0, 0.075)],
       [METAL, METAL, METAL, RUBBER, TRIM, TRIM, TRIM], 40)
-tube(fit_roof, [(C + 0.24 * math.cos(a), ROOF_Y + 0.24, 12.6 + 0.24 * math.sin(a)) for a in [k * math.tau / 24 for k in range(25)]], 0.022, METAL, 6)
-for a in (0.3, 2.4, 4.5):
-    tube(fit_roof, [(C, ROOF_Y + 0.14, 12.6), (C + 0.24 * math.cos(a), ROOF_Y + 0.24, 12.6 + 0.24 * math.sin(a))], 0.014, METAL, 6)
+box(fit_roof, 8.08, 9.92, 2.36, ROOF_Y + 0.0, 18.0, 18.45, DECK, 0.01, 1)   # the last step of the bow ramp
 for s in (-1, 1):
     x = C + s * 1.75
     box(fit_roof, x - 0.36, x + 0.36, ROOF_Y - 0.10, ROOF_Y + 0.0, 9.3, 16.2, METAL, 0.03, 2)
     for k in range(3):
         box(fit_roof, x - 0.27, x + 0.27, ROOF_Y - 0.06, ROOF_Y + 0.012, 9.45 + k * 2.25, 11.55 + k * 2.25, GLASS, 0.02, 2)
-    rail = [(C + s * 2.72, 3.12, z) for z in (8.8, 11.2, 13.6, 16.0, 17.6)]
-    tube(fit_roof, [(C + s * 2.72, 2.80, 8.6)] + rail + [(C + s * 2.72, 2.80, 17.8)], 0.022, METAL, 8)
-    for q in rail[:-1]:
-        tube(fit_roof, [(q[0], 2.76, q[2]), q], 0.018, METAL, 6)
 sail = bmesh.new()
 loops = []
-for y, w, zf, zr in ((2.78, 0.95, 8.2, 4.0), (3.05, 0.80, 8.0, 4.1), (3.60, 0.62, 7.5, 4.35), (3.95, 0.50, 7.15, 4.55), (4.05, 0.30, 6.9, 4.75)):
+for y, w, zf, zr in ((2.50, 0.93, 7.9, 4.05), (2.80, 0.80, 7.75, 4.1), (3.40, 0.62, 7.35, 4.35), (3.80, 0.50, 7.05, 4.55), (3.92, 0.30, 6.8, 4.75)):
     loop = []
     for k in range(12):   # a drop: round in front, drawn out behind
         a = k * math.tau / 12
@@ -584,14 +605,14 @@ SAIL = copy_of(sail, "sail_pristine")
 SAIL.data.shade_smooth()
 KEEP, hull = PRISTINE, body
 PRISTINE, body = SAIL, sail
-recess([([(C + 3, 3.30, 3), (C + 3, 3.30, 9), (C + 3, 3.52, 9), (C + 3, 3.52, 3)], SIDE, 0, 6)], 0.004, TRIM, TRIM, mirror=False)
+recess([([(C + 3, 3.10, 3), (C + 3, 3.10, 9), (C + 3, 3.32, 9), (C + 3, 3.32, 3)], SIDE, 0, 6)], 0.004, TRIM, TRIM, mirror=False)
 sail, body, PRISTINE = body, hull, KEEP
-lathe(fit_roof, (C, 4.0, 6.6), "y", [(0.10, 0.0), (0.08, 0.34), (0.12, 0.36), (0.12, 0.40)], METAL, 14)
-lathe(fit_roof, (C, 4.72, 6.6), "y", ball(0.42, -62, 90, 16), PAINT, 28)
-lathe(fit_roof, (C, 4.72, 6.6), "y", [(0.425, -0.03), (0.44, 0.0), (0.425, 0.03)], [TRIM, TRIM], 28)
-tube(fit_roof, [(C, 4.0, 5.2), (C, 5.3, 5.2)], 0.05, METAL, 8, 0.035)
-lathe(fit_roof, (C, 5.3, 5.2), "y", [(0.05, 0), (0.07, 0.03), (0.07, 0.10), (0, 0.13)], LAMP, 12)
-tube(fit_roof, [(C + 0.14, 3.95, 5.6), (C + 0.14, 4.9, 5.6)], 0.016, METAL, 6, 0.008)
+lathe(fit_roof, (C, 3.85, 6.6), "y", [(0.10, 0.0), (0.08, 0.34), (0.12, 0.36), (0.12, 0.40)], METAL, 14)
+lathe(fit_roof, (C, 4.57, 6.6), "y", ball(0.42, -62, 90, 16), PAINT, 28)
+lathe(fit_roof, (C, 4.57, 6.6), "y", [(0.425, -0.03), (0.44, 0.0), (0.425, 0.03)], [TRIM, TRIM], 28)
+tube(fit_roof, [(C, 3.85, 5.2), (C, 5.15, 5.2)], 0.05, METAL, 8, 0.035)
+lathe(fit_roof, (C, 5.15, 5.2), "y", [(0.05, 0), (0.07, 0.03), (0.07, 0.10), (0, 0.13)], LAMP, 12)
+tube(fit_roof, [(C + 0.14, 3.8, 5.6), (C + 0.14, 4.75, 5.6)], 0.016, METAL, 6, 0.008)
 
 
 # ---------------------------------------------------------------- putting it together
@@ -758,7 +779,7 @@ if len(ARGS) > 1:
     sc.cycles.samples = 48
     sc.cycles.use_denoising = True
     sc.render.resolution_x, sc.render.resolution_y = 1280, 720
-    for name, at, to, lens, show_roof in (("bow", (21.5, 5.6, 33.0), (9.3, 1.3, 13.5), 42, True), ("side", (33, 6.5, 17), (9.5, 1.2, 12.5), 42, True), ("stern", (22, 7.2, -9), (9, 1.4, 10), 38, True),
+    for name, at, to, lens, show_roof in (("bow", (22.5, 7.0, 35.0), (9.3, 1.0, 13.5), 42, True), ("side", (33, 6.5, 17), (9.5, 1.2, 12.5), 42, True), ("stern", (-6, 7.2, -9), (9, 1.4, 10), 38, True),
                                           ("open", (21, 15.5, 29), (9, 0.2, 12), 40, False), ("cabin", (11.7, 4.9, 15.6), (7.2, 0.7, 8.2), 26, False), ("cockpit", (12.5, 5.2, 13.2), (8.6, 0.8, 17.4), 30, False)):
         cam.location = B(*at)
         cam.rotation_euler = (B(*to) - B(*at)).to_track_quat("-Z", "Y").to_euler()

@@ -27,7 +27,7 @@ their sub (`UFO01` to `UFO04`), the others at route nodes elsewhere. An alien su
 The Triton is one model (`src/mesh/triton_model.cpp`, shown by `tftd_map_craft.cpp`, painted by `shaders/triton.gdshader`) in place of
 its tile pictures; the rules keep using its tiles. The player sees it in full from the start, as in the original.
 **Craft** on the map node chooses another hull for the same floor plan: `petrel` is a transport sub of our own design,
-sculpted in Blender (`tools/blender/petrel.py` writes `meshes/craft/petrel.bin`; painted by `shaders/craft.gdshader`).
+sculpted in Blender to what the rules block and carry on each tile (`tools/blender/petrel.py` writes `meshes/craft/petrel.bin`; painted by `shaders/craft.gdshader`).
 `scenes/main.tscn` is the same with a single map block (**Map Name**); most tests use it.
 
 Doors (`src/game/doors.cpp`) open when somebody walks through, for the TU in their record, and let sight and shots through.
@@ -96,6 +96,7 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 | `mesh_performance.gd -- <screenshot-prefix>` | Vertex count, rebuild time, reference pictures |
 | `unit_models.gd -- <screenshot-prefix>` | The aquanaut and aquatoid models from the original viewing angle |
 | `battlefield.gd` | Twelve battlefields: same seed, same field; places, ways to the enemy, the doors of the Triton, a battle |
+| `craft_model.gd` | Each craft model against the rules, tile by tile: room where one can stand, a top under the feet, a hull where the way is blocked |
 | `weapons_and_melee.gd` | Weapon values per race, melee reach and walls, strikes in battle |
 | `terror_units.gd` | Large and swimming units, zombies, battles of every terror unit |
 | `displacer.gd` | Both Displacers: values, swimming, steered torpedoes, explosions on every map, waypoint controls |
