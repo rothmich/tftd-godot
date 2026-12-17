@@ -36,6 +36,7 @@ struct UnitModel {
     // then carry only what is sculpted on top, like the sailor's cap.
     godot::Ref<godot::ArrayMesh> skinned, skinned_far;
     godot::Ref<godot::Skin> skin;
+    godot::Ref<godot::ShaderMaterial> skin_material; // for the skinned mesh, if it differs from `material`
     godot::Vector3 skin_joint[3]; // left knee, right knee, neck: bones 7 to 9
     UnitRig rig;
     float back_depth = 0.0f; // how far the body reaches behind its centre, for lying on the floor

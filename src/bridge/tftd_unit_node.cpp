@@ -141,7 +141,7 @@ void TftdUnitNode::setup_from_model(
             body->set_name(lod == 0 ? "Body" : "BodyFar");
             body->set_mesh(mesh);
             body->set_skin(model.skin);
-            body->set_surface_override_material(0, model.material);
+            body->set_surface_override_material(0, model.skin_material.is_valid() ? model.skin_material : model.material);
             if (model.skinned_far.is_valid()) {
                 if (lod == 0) body->set_visibility_range_end(FINE_MESH_RANGE);
                 else body->set_visibility_range_begin(FINE_MESH_RANGE);

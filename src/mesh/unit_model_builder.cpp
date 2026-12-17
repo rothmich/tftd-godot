@@ -1,4 +1,5 @@
 #include "mesh/unit_model_builder.h"
+#include "mesh/creature_model.h"
 #include "mesh/human_body.h"
 #include "mesh/unit_sculpt_mesher.h"
 #include "mesh/unit_sculpt_more.h"
@@ -1328,7 +1329,8 @@ const UnitModel &get_cached_unit_model(
         return it->second;
     }
     const auto kind = SCULPTED.find(cache_key);
-    UnitModel model = kind != SCULPTED.end() ? build_sculpted_model(kind->second) : build_unit_model(sprites, mirror_arms);
+    UnitModel model = load_creature(String(cache_key.c_str()).to_lower().utf8().get_data());
+    if (!model.valid) model = kind != SCULPTED.end() ? build_sculpted_model(kind->second) : build_unit_model(sprites, mirror_arms);
     auto [ins, _] = cache.emplace(cache_key, model);
     return ins->second;
 }
