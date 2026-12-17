@@ -1,6 +1,7 @@
 #pragma once
 
 #include "loaders/tftd_formats.h"
+#include "mesh/tile_shape.h"
 
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
@@ -41,7 +42,7 @@ struct BuiltMap {
 godot::Ref<godot::ArrayMesh> build_chunk_mesh(
     const MapData &map,
     const std::vector<ResolvedMcd> &mcd_table,
-    const std::vector<LoftSlice> &loftemps,
+    const std::vector<TileShape> &shapes,
     int sprite_count,
     int cx,
     int cy,
@@ -52,7 +53,7 @@ godot::Ref<godot::ArrayMesh> build_chunk_mesh(
 BuiltMap build_voxel_map(
     const MapData &map,
     const std::vector<ResolvedMcd> &mcd_table,
-    const std::vector<LoftSlice> &loftemps,
+    const std::vector<TileShape> &shapes,
     const std::vector<Sprite32x40> &sprites
 );
 

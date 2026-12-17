@@ -124,6 +124,7 @@ int TftdMapNode::update_visibility() {
     std::memcpy(bytes.ptrw(), _fog.data(), _fog.size());
     _fog_image->set_data(_map_data.cols, _map_data.rows * _map_data.levels, false, Image::FORMAT_R8, bytes);
     _fog_texture->update(_fog_image);
+    for (const auto &[tile, node] : _bubble_columns) node->set_visible(_fog[fog_idx(tile)] != FOG_UNSEEN);
     return newly_spotted;
 }
 
@@ -283,14 +284,14 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
 int TftdMapNode::directions_around(const Vector3i &from, bool open) const {
     static constexpr int DX[8] = {0, 1, 1, 1, 0, -1, -1, -1}, DY[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
     const tftd::Pathfinder pf(_map_data, _mcd_table);
-    const float here = unit_world_pos(from).y + ground_above_feet(from);
+    const float here = unit_world_pos(from).y;
     int mask = 0;
     for (int k = 0; k < 8; ++k) {
         const Vector3i to = from + Vector3i(DX[k], DY[k], 0);
         if (to.x < 0 || to.y < 0 || to.x >= _map_data.cols || to.y >= _map_data.rows) continue;
         if (open) {
             if (pf.is_standable(to) && pf.has_support(to) && pf.can_strike(from, to) && !unit_at(to) &&
-                    std::abs(unit_world_pos(to).y + ground_above_feet(to) - here) < 0.25f) mask |= 1 << k;
+                    std::abs(unit_world_pos(to).y - here) < 0.25f) mask |= 1 << k;
             continue;
         }
         for (const TftdUnitNode *u : _units) {
@@ -298,25 +299,6 @@ int TftdMapNode::directions_around(const Vector3i &from, bool open) const {
         }
     }
     return mask;
-}
-
-// Feet sink into coral and rubble; a body lies on top of it. How far the solid ground that is drawn in the middle of
-// the tile reaches above the feet.
-float TftdMapNode::ground_above_feet(const Vector3i &tile) const {
-    const auto &parts = _map_data.at(tile.x, tile.y, tile.z);
-    if (!parts.object || parts.object >= _mcd_table.size()) return 0.0f;
-    const auto &loft = _mcd_table[parts.object].rec.loft;
-    int top = 0;
-    for (int layer = 0; layer < 12; ++layer) {
-        if (!loft[layer] || loft[layer] >= _loftemps.size()) continue;
-        int solid = 0;
-        for (int y = 2; y < 14; ++y) {
-            for (int x = 2; x < 14; ++x) solid += _loftemps[loft[layer]].is_solid(x, y) ? 1 : 0;
-        }
-        if (solid > 100) top = layer + 1; // of 144: not a weed or a post
-    }
-    const float drawn = tile_to_world(tile).y + static_cast<float>(top * 2) * tftd::TILE_Z / 24.0f;
-    return std::clamp(drawn - static_cast<float>(unit_world_pos(tile).y), 0.0f, 1.2f);
 }
 
 // Tells a victim, before the damage, where its body can fall.
@@ -327,7 +309,7 @@ void TftdMapNode::prepare_death(TftdUnitNode *victim) {
         while (ground.z > 0 && !pf.has_support(ground)) --ground.z;
         victim->set_fall_height(world_pos_of(victim, victim->get_grid_pos()).y - world_pos_of(victim, ground).y);
     }
-    float floor = ground_above_feet(ground);
+    float floor = 0.0f;
     for (const TftdUnitNode *u : _units) {
         if (u != victim && !u->is_alive() && u->get_grid_pos() == ground) floor += 0.2f; // on top of another
     }
@@ -412,7 +394,7 @@ bool TftdMapNode::apply_terrain_damage(const Vector3i &tile, int part, int damag
     slot = next < _mcd_table.size() ? static_cast<uint8_t>(next) : 0;
     if (part == 0 && tile.z == 0 && slot == 0) slot = 1; // ground level always keeps a floor (BLANKS 1, scorched earth)
 
-    const bool top_layer_changed = mcd.rec.loft[11] != 0 || (slot != 0 && _mcd_table[slot].rec.loft[11] != 0);
+    const bool top_layer_changed = true; // the old or the new part may reach the next level
     rebuild_chunks_for_tile(tile, top_layer_changed);
     settle_units();
     return true;
@@ -442,7 +424,7 @@ void TftdMapNode::rebuild_chunk(int cx, int cy, int level) {
     MeshInstance3D *mesh_inst = _chunk_meshes[idx];
     if (!mesh_inst) return;
 
-    auto mesh = tftd::build_chunk_mesh(_map_data, _mcd_table, _loftemps, _sprite_count, cx, cy, level);
+    auto mesh = tftd::build_chunk_mesh(_map_data, _mcd_table, _tile_shapes, _sprite_count, cx, cy, level);
     mesh_inst->set_mesh(mesh);
     if (mesh.is_valid() && mesh->get_surface_count() > 0) {
         mesh_inst->set_surface_override_material(0, _terrain_mat);

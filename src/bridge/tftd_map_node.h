@@ -5,6 +5,7 @@
 #include "game/pathfinder.h"
 #include "loaders/tftd_formats.h"
 #include "mesh/item_model_builder.h"
+#include "mesh/tile_shape.h"
 
 #include <godot_cpp/classes/audio_stream_player3d.hpp>
 #include <godot_cpp/classes/audio_stream_wav.hpp>
@@ -48,6 +49,9 @@ private:
     int _active_faction = 0; // 0 = X-COM, 1 = Alien
 
     std::vector<tftd::LoftSlice> _loftemps;
+    std::vector<tftd::TileShape> _tile_shapes; // what is drawn, by MCD index
+    std::vector<std::pair<Vector3i, Node3D *>> _bubble_columns;
+    void add_bubble_columns();
     int _sprite_count = 0;
     int _chunks_x = 0;
     int _chunks_y = 0;
@@ -66,7 +70,6 @@ private:
     void hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *attacker, bool by_hand);
     // For a falling body on `from`: bit k = direction k, 0 = N .. 7 = NW. open: room to fall; otherwise: bodies lie there.
     int directions_around(const Vector3i &from, bool open) const;
-    float ground_above_feet(const Vector3i &tile) const;
     void prepare_death(TftdUnitNode *victim);
     int unit_index(const TftdUnitNode *unit) const;
     bool find_aim_point(const std::vector<tftd::UnitVoxelBox> &boxes, int shooter, const Vector3i &tile, Vector3i &aim) const;

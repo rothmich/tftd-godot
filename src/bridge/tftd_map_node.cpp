@@ -4,10 +4,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <godot_cpp/classes/cpu_particles3d.hpp>
 #include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/classes/omni_light3d.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
 #include <godot_cpp/classes/shader.hpp>
+#include <godot_cpp/classes/sphere_mesh.hpp>
 #include <godot_cpp/variant/callable_method_pointer.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -102,6 +104,7 @@ void TftdMapNode::load_map_block(
     _level_roots.clear();
     _units.clear();
     _chunk_meshes.clear();
+    _bubble_columns.clear();
     _selected_unit = nullptr;
     _turn_number = 1;
     _active_faction = 0;
@@ -144,7 +147,8 @@ void TftdMapNode::load_map_block(
         }
 
         _map_data = tftd::load_map(_tftd_root + "/MAPS/" + map_file + ".MAP");
-        auto built = tftd::build_voxel_map(_map_data, mcd_table, loftemps, all_sprites);
+        _tile_shapes = tftd::build_tile_shapes(mcd_table, loftemps, all_sprites);
+        auto built = tftd::build_voxel_map(_map_data, mcd_table, _tile_shapes, all_sprites);
 
         _loftemps = loftemps;
         _sprite_count = static_cast<int>(all_sprites.size());
@@ -207,6 +211,7 @@ void TftdMapNode::load_map_block(
             _level_roots[l.level]->add_child(light);
         }
 
+        add_bubble_columns();
         _visible_level = std::max(0, static_cast<int>(_map_data.levels) - 1);
         set_visible_level(_visible_level);
 
@@ -445,14 +450,11 @@ Vector3i TftdMapNode::pick_tile(const Vector3 &ray_origin, const Vector3 &ray_di
         } else {
             const tftd::MapTile &tile = _map_data.at(tx, ty, tz);
             const uint8_t parts[4] = { tile.floor, tile.west_wall, tile.north_wall, tile.object };
-            const int loft_layer = lz / 2;
 
             for (int p = 0; p < 4; ++p) {
                 const uint8_t mcd_idx = parts[p];
-                if (mcd_idx == 0 || mcd_idx >= _mcd_table.size()) continue;
-                const uint8_t loft_idx = _mcd_table[mcd_idx].rec.loft[loft_layer];
-                if (loft_idx == 0 || loft_idx >= _loftemps.size()) continue;
-                if (_loftemps[loft_idx].is_solid(lx, ly)) {
+                if (mcd_idx == 0 || mcd_idx >= _tile_shapes.size()) continue;
+                if (_tile_shapes[mcd_idx].at(lx, ly, lz / 2) != tftd::TileShape::EMPTY) {
                     return Vector3i(tx, ty, tz);
                 }
             }
@@ -492,7 +494,6 @@ bool TftdMapNode::is_standable(const Vector3i &t) const {
     return tftd::Pathfinder(_map_data, _mcd_table).is_standable(t);
 }
 
-// T_Level is the (negative) height of a surface in voxels; 24 voxels = one level.
 const tftd::ItemModel *TftdMapNode::item_model(const std::string &name) {
     const tftd::ItemDef *def = tftd::find_item_def(name);
     if (!def) return nullptr;
@@ -520,16 +521,12 @@ Ref<ShaderMaterial> TftdMapNode::get_item_material(const String &name) {
 Vector3 TftdMapNode::unit_world_pos(const Vector3i &t) const {
     Vector3 pos = tile_to_world(t);
     const auto &tile = _map_data.at(t.x, t.y, t.z);
-    int level = 0;
-    if (tile.floor < _mcd_table.size()) level = std::min(level, static_cast<int>(_mcd_table[tile.floor].rec.t_level));
-    if (tile.object && tile.object < _mcd_table.size()) level = std::min(level, static_cast<int>(_mcd_table[tile.object].rec.t_level));
-    // Stand on top of the floor slab that is drawn (solid collision layers, 2 units each).
-    int slab = 0;
-    if (tile.floor && tile.floor < _mcd_table.size()) {
-        const auto &loft = _mcd_table[tile.floor].rec.loft;
-        while (slab < 12 && loft[slab] < _loftemps.size() && loft[slab] != 0 && _loftemps[loft[slab]].is_solid(8, 8)) ++slab;
+    // On what is drawn: the floor, or the rock and slopes set into it.
+    float layers = 0.0f;
+    for (const uint8_t part : {tile.floor, tile.object}) {
+        if (part && part < _tile_shapes.size() && _tile_shapes[part].ground) layers = std::max(layers, _tile_shapes[part].middle_height());
     }
-    pos.y += static_cast<float>(std::max(-level, slab * 2)) * tftd::TILE_Z / 24.0f;
+    pos.y += layers * tftd::VOXEL_Z;
     return pos;
 }
 
@@ -705,4 +702,51 @@ Vector3i TftdMapNode::pick_unit(const Vector3 &ray_origin, const Vector3 &ray_di
         }
     }
     return best;
+}
+
+// The original marks rising bubbles by a few flickering dots in one tile above the other. Here they are bubbles.
+void TftdMapNode::add_bubble_columns() {
+    auto is_column = [&](int x, int y, int z) {
+        const uint8_t part = z >= 0 && z < _map_data.levels ? _map_data.at(x, y, z).object : 0;
+        return part && part < _tile_shapes.size() && _tile_shapes[part].bubbles;
+    };
+    Ref<ShaderMaterial> material;
+    Ref<SphereMesh> ball;
+    for (int z = 0; z < _map_data.levels; ++z) {
+        for (int y = 0; y < _map_data.rows; ++y) {
+            for (int x = 0; x < _map_data.cols; ++x) {
+                if (!is_column(x, y, z)) continue;
+                if (material.is_null()) {
+                    material.instantiate();
+                    material->set_shader(ResourceLoader::get_singleton()->load("res://shaders/fx_bubble.gdshader"));
+                    ball.instantiate();
+                    ball->set_radius(0.04f);
+                    ball->set_height(0.08f);
+                    ball->set_radial_segments(10);
+                    ball->set_rings(6);
+                    ball->set_material(material);
+                }
+                auto *bubbles = memnew(CPUParticles3D);
+                bubbles->set_amount(14);
+                bubbles->set_lifetime(tftd::TILE_Z / 0.8f);
+                bubbles->set_pre_process_time(tftd::TILE_Z / 0.8f);
+                bubbles->set_randomness_ratio(0.6f);
+                bubbles->set_mesh(ball);
+                bubbles->set_emission_shape(CPUParticles3D::EMISSION_SHAPE_BOX);
+                bubbles->set_emission_box_extents(Vector3(0.12f, 0.02f, 0.12f));
+                bubbles->set_direction(Vector3(0, 1, 0));
+                bubbles->set_spread(4.0f);
+                bubbles->set_gravity(Vector3());
+                bubbles->set_param_min(CPUParticles3D::PARAM_INITIAL_LINEAR_VELOCITY, 0.7f);
+                bubbles->set_param_max(CPUParticles3D::PARAM_INITIAL_LINEAR_VELOCITY, 0.8f);
+                bubbles->set_param_min(CPUParticles3D::PARAM_SCALE, 0.4f);
+                bubbles->set_param_max(CPUParticles3D::PARAM_SCALE, 1.5f);
+                bubbles->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+                bubbles->set_position(tile_to_world(Vector3i(x, y, z)) + Vector3(0.0f, 0.1f, 0.0f));
+                bubbles->set_visible(false);
+                _level_roots[z]->add_child(bubbles);
+                _bubble_columns.emplace_back(Vector3i(x, y, z), bubbles);
+            }
+        }
+    }
 }

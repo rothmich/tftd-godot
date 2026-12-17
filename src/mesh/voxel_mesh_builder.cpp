@@ -16,7 +16,8 @@ namespace tftd {
 
 constexpr uint16_t EMPTY_VOXEL = 0xFFFF;
 
-static Sprite32x40 bleed_opaque_edges(const Sprite32x40 &src, int passes = 2) {
+// Fills the transparent part with the nearest colours, so that no face of a solid has holes.
+static Sprite32x40 bleed_opaque_edges(const Sprite32x40 &src, int passes) {
     Sprite32x40 cur = src;
     constexpr int W = Sprite32x40::WIDTH;
     constexpr int H = Sprite32x40::HEIGHT;
@@ -75,7 +76,7 @@ static Ref<ImageTexture> build_sprite_atlas(const std::vector<Sprite32x40> &spri
     for (size_t i = 0; i < sprites.size(); ++i) {
         const int cell_x = static_cast<int>(i % out_cols) * Sprite32x40::WIDTH;
         const int cell_y = static_cast<int>(i / out_cols) * Sprite32x40::HEIGHT;
-        const Sprite32x40 spr = bleed_opaque_edges(sprites[i], 2);
+        const Sprite32x40 spr = bleed_opaque_edges(sprites[i], Sprite32x40::WIDTH + Sprite32x40::HEIGHT);
 
         for (int y = 0; y < Sprite32x40::HEIGHT; ++y) {
             for (int x = 0; x < Sprite32x40::WIDTH; ++x) {
@@ -93,16 +94,16 @@ static Ref<ImageTexture> build_sprite_atlas(const std::vector<Sprite32x40> &spri
     return ImageTexture::create_from_image(img);
 }
 
-static inline bool uv_in_linear_range(float vx, float vy, float vz) {
+static inline bool uv_in_linear_range(const TileShape &shape, float vx, float vy, float vz) {
     const float u = 16.0f + (vx - vy);
-    const float v = 26.0f + 0.5f * (vx + vy) - 2.0f * vz;
+    const float v = shape.art_row + 0.5f * (vx + vy) - 2.0f * vz;
     return (u >= 0.5f && u <= 31.5f && v >= 0.5f && v <= 39.5f);
 }
 
 Ref<ArrayMesh> build_chunk_mesh(
     const MapData &map,
     const std::vector<ResolvedMcd> &mcd_table,
-    const std::vector<LoftSlice> &loftemps,
+    const std::vector<TileShape> &shapes,
     int sprite_count,
     int cx,
     int cy,
@@ -170,29 +171,18 @@ Ref<ArrayMesh> build_chunk_mesh(
                 for (int p = 0; p < 4; ++p) {
                     const uint8_t mcd_idx = parts[p];
                     if (mcd_idx == 0 || mcd_idx >= mcd_table.size()) continue;
-                    const ResolvedMcd &rmcd = mcd_table[mcd_idx];
-
-                    uint32_t gspr = rmcd.sprite_offset + rmcd.rec.frame[0];
-                    if (gspr >= static_cast<uint32_t>(sprite_count)) gspr = 0;
-                    const uint16_t sprite_id = static_cast<uint16_t>(gspr);
-
+                    const TileShape &shape = shapes[mcd_idx];
+                    if (shape.voxels.empty()) continue;
+                    // Rock and slopes take the place of the floor they are set into; everything else stands on it.
+                    const bool replaces = p == 3 && shape.ground;
                     for (int vz = vz_min; vz <= vz_max; ++vz) {
-                        const uint8_t loft_idx = rmcd.rec.loft[vz];
-                        if (loft_idx == 0 || loft_idx >= loftemps.size()) continue;
-                        const LoftSlice &slice = loftemps[loft_idx];
                         const int lz = (tz * 12 + vz) - gz_origin;
-
                         for (int vy = vy_min; vy <= vy_max; ++vy) {
-                            if (slice.rows[vy] == 0) continue;
                             const int ly = (ty * 16 + vy) - gy_origin;
                             for (int vx = vx_min; vx <= vx_max; ++vx) {
-                                if (slice.is_solid(vx, vy)) {
-                                    const int lx = (tx * 16 + vx) - gx_origin;
-                                    const size_t idx = pad_idx(lx, ly, lz);
-                                    // Earlier parts (floor -> west -> north -> object) are never overwritten
-                                    if (grid[idx] != EMPTY_VOXEL) continue;
-                                    grid[idx] = sprite_id;
-                                }
+                                if (shape.at(vx, vy, vz) == TileShape::EMPTY) continue;
+                                uint16_t &cell = grid[pad_idx((tx * 16 + vx) - gx_origin, ly, lz)];
+                                if (cell == EMPTY_VOXEL || replaces) cell = mcd_idx;
                             }
                         }
                     }
@@ -201,20 +191,27 @@ Ref<ArrayMesh> build_chunk_mesh(
         }
     }
 
-    // 2. Greedy mesh per tile, per face direction, per sprite id.
-    // Only a voxel of the same sprite hides a face: other sprites can have transparent
-    // texels, and culling behind those leaves see-through holes (e.g. floor under rocks).
+    // 2. Greedy mesh per tile, per face direction, per tile part. The atlas has no transparent texels where a solid
+    // is drawn, so any solid neighbour hides a face.
     const int atlas_cols = static_cast<int>(std::ceil(std::sqrt(static_cast<double>(sprite_count))));
     const int atlas_rows = (sprite_count + atlas_cols - 1) / atlas_cols;
     const float atlas_w = static_cast<float>(atlas_cols * Sprite32x40::WIDTH);
     const float atlas_h = static_cast<float>(atlas_rows * Sprite32x40::HEIGHT);
 
-    auto project_uv = [&](float vx, float vy, float vz, uint16_t spr) -> Vector2 {
-        const float u_px = std::clamp(16.0f + (vx - vy), 0.5f, 31.5f);
-        const float v_px = std::clamp(26.0f + 0.5f * (vx + vy) - 2.0f * vz, 0.5f, 39.5f);
+    auto atlas_uv = [&](uint16_t part, float u_px, float v_px) -> Vector2 {
+        uint32_t spr = mcd_table[part].sprite_offset + mcd_table[part].rec.frame[0];
+        if (spr >= static_cast<uint32_t>(sprite_count)) spr = 0;
         const float cell_x = static_cast<float>((spr % atlas_cols) * Sprite32x40::WIDTH);
         const float cell_y = static_cast<float>((spr / atlas_cols) * Sprite32x40::HEIGHT);
         return Vector2((cell_x + u_px) / atlas_w, (cell_y + v_px) / atlas_h);
+    };
+    uint16_t texel = TileShape::PAINTED; // of the rectangle being emitted
+    auto project_uv = [&](float vx, float vy, float vz, uint16_t part) -> Vector2 {
+        if (texel < TileShape::PAINTED) {
+            return atlas_uv(part, texel % Sprite32x40::WIDTH + 0.5f, texel / Sprite32x40::WIDTH + 0.5f);
+        }
+        return atlas_uv(part, std::clamp(16.0f + (vx - vy), 0.5f, 31.5f),
+            std::clamp(shapes[part].art_row + 0.5f * (vx + vy) - 2.0f * vz, 0.5f, 39.5f));
     };
 
     PackedVector3Array vertices;
@@ -252,6 +249,7 @@ Ref<ArrayMesh> build_chunk_mesh(
     struct MaskCell {
         uint16_t spr = EMPTY_VOXEL;
         bool mergeable = false;
+        uint16_t tex = TileShape::PAINTED;
     };
 
     // Generic 2D greedy sweep over a W x H mask (max 16x16)
@@ -287,6 +285,7 @@ Ref<ArrayMesh> build_chunk_mesh(
                     }
                 }
 
+                texel = cell.tex;
                 emit_rect(a, b, a + w, b + h, cell.spr);
 
                 for (int y = b; y < b + h; ++y) {
@@ -321,17 +320,18 @@ Ref<ArrayMesh> build_chunk_mesh(
                             mask[lvy * 16 + lvx] = {};
                             continue;
                         }
-                        const bool emit = (lvz == 11) || (grid[pad_idx(px_base + lvx, py_base + lvy, pz + 1)] != spr);
+                        const bool emit = (lvz == 11) || (grid[pad_idx(px_base + lvx, py_base + lvy, pz + 1)] == EMPTY_VOXEL);
                         if (!emit) {
                             mask[lvy * 16 + lvx] = {};
                             continue;
                         }
                         const float fz = static_cast<float>(lvz + 1);
-                        const bool ok = uv_in_linear_range(lvx, lvy, fz) &&
-                                        uv_in_linear_range(lvx + 1, lvy, fz) &&
-                                        uv_in_linear_range(lvx, lvy + 1, fz) &&
-                                        uv_in_linear_range(lvx + 1, lvy + 1, fz);
-                        mask[lvy * 16 + lvx] = {spr, ok};
+                        const uint16_t tex = shapes[spr].at(lvx, lvy, lvz);
+                        const bool ok = tex == TileShape::PAINTED && uv_in_linear_range(shapes[spr], lvx, lvy, fz) &&
+                                        uv_in_linear_range(shapes[spr], lvx + 1, lvy, fz) &&
+                                        uv_in_linear_range(shapes[spr], lvx, lvy + 1, fz) &&
+                                        uv_in_linear_range(shapes[spr], lvx + 1, lvy + 1, fz);
+                        mask[lvy * 16 + lvx] = {spr, ok, tex};
                     }
                 }
                 greedy_sweep(mask, 16, 16, [&](int a0, int b0, int a1, int b1, uint16_t spr) {
@@ -340,7 +340,8 @@ Ref<ArrayMesh> build_chunk_mesh(
                     const float z0 = tile_z_world + b0 * VOXEL_XY;
                     const float z1 = tile_z_world + b1 * VOXEL_XY;
                     const float y  = level_y_world + (lvz + 1) * VOXEL_Z;
-                    const float fz = static_cast<float>(lvz + 1);
+                    // Half a step up: the last row of a top must not catch the painted side below it.
+                    const float fz = static_cast<float>(lvz + 1) + (shapes[spr].ground ? 0.5f : 0.0f);
                     emit_quad(
                         {x0, y, z0}, {x0, y, z1}, {x1, y, z1}, {x1, y, z0},
                         project_uv(a0, b0, fz, spr), project_uv(a0, b1, fz, spr),
@@ -353,16 +354,17 @@ Ref<ArrayMesh> build_chunk_mesh(
                 for (int lvy = 0; lvy < 16; ++lvy) {
                     for (int lvx = 0; lvx < 16; ++lvx) {
                         const uint16_t spr = grid[pad_idx(px_base + lvx, py_base + lvy, pz)];
-                        if (spr == EMPTY_VOXEL || grid[pad_idx(px_base + lvx, py_base + lvy, pz - 1)] == spr) {
+                        if (spr == EMPTY_VOXEL || grid[pad_idx(px_base + lvx, py_base + lvy, pz - 1)] != EMPTY_VOXEL) {
                             mask[lvy * 16 + lvx] = {};
                             continue;
                         }
                         const float fz = static_cast<float>(lvz);
-                        const bool ok = uv_in_linear_range(lvx, lvy, fz) &&
-                                        uv_in_linear_range(lvx + 1, lvy, fz) &&
-                                        uv_in_linear_range(lvx, lvy + 1, fz) &&
-                                        uv_in_linear_range(lvx + 1, lvy + 1, fz);
-                        mask[lvy * 16 + lvx] = {spr, ok};
+                        const uint16_t tex = shapes[spr].at(lvx, lvy, lvz);
+                        const bool ok = tex == TileShape::PAINTED && uv_in_linear_range(shapes[spr], lvx, lvy, fz) &&
+                                        uv_in_linear_range(shapes[spr], lvx + 1, lvy, fz) &&
+                                        uv_in_linear_range(shapes[spr], lvx, lvy + 1, fz) &&
+                                        uv_in_linear_range(shapes[spr], lvx + 1, lvy + 1, fz);
+                        mask[lvy * 16 + lvx] = {spr, ok, tex};
                     }
                 }
                 greedy_sweep(mask, 16, 16, [&](int a0, int b0, int a1, int b1, uint16_t spr) {
@@ -389,16 +391,17 @@ Ref<ArrayMesh> build_chunk_mesh(
                 for (int lvz = 0; lvz < 12; ++lvz) {
                     for (int lvy = 0; lvy < 16; ++lvy) {
                         const uint16_t spr = grid[pad_idx(px, py_base + lvy, lvz + 1)];
-                        if (spr == EMPTY_VOXEL || grid[pad_idx(px + 1, py_base + lvy, lvz + 1)] == spr) {
+                        if (spr == EMPTY_VOXEL || grid[pad_idx(px + 1, py_base + lvy, lvz + 1)] != EMPTY_VOXEL) {
                             mask[lvz * 16 + lvy] = {};
                             continue;
                         }
                         const float fx = static_cast<float>(lvx + 1);
-                        const bool ok = uv_in_linear_range(fx, lvy, lvz) &&
-                                        uv_in_linear_range(fx, lvy + 1, lvz) &&
-                                        uv_in_linear_range(fx, lvy, lvz + 1) &&
-                                        uv_in_linear_range(fx, lvy + 1, lvz + 1);
-                        mask[lvz * 16 + lvy] = {spr, ok};
+                        const uint16_t tex = shapes[spr].at(lvx, lvy, lvz);
+                        const bool ok = tex == TileShape::PAINTED && uv_in_linear_range(shapes[spr], fx, lvy, lvz) &&
+                                        uv_in_linear_range(shapes[spr], fx, lvy + 1, lvz) &&
+                                        uv_in_linear_range(shapes[spr], fx, lvy, lvz + 1) &&
+                                        uv_in_linear_range(shapes[spr], fx, lvy + 1, lvz + 1);
+                        mask[lvz * 16 + lvy] = {spr, ok, tex};
                     }
                 }
                 greedy_sweep(mask, 16, 12, [&](int a0, int b0, int a1, int b1, uint16_t spr) {
@@ -420,16 +423,17 @@ Ref<ArrayMesh> build_chunk_mesh(
                 for (int lvz = 0; lvz < 12; ++lvz) {
                     for (int lvy = 0; lvy < 16; ++lvy) {
                         const uint16_t spr = grid[pad_idx(px, py_base + lvy, lvz + 1)];
-                        if (spr == EMPTY_VOXEL || grid[pad_idx(px - 1, py_base + lvy, lvz + 1)] == spr) {
+                        if (spr == EMPTY_VOXEL || grid[pad_idx(px - 1, py_base + lvy, lvz + 1)] != EMPTY_VOXEL) {
                             mask[lvz * 16 + lvy] = {};
                             continue;
                         }
-                        const float fx = static_cast<float>(lvx);
-                        const bool ok = uv_in_linear_range(fx, lvy, lvz) &&
-                                        uv_in_linear_range(fx, lvy + 1, lvz) &&
-                                        uv_in_linear_range(fx, lvy, lvz + 1) &&
-                                        uv_in_linear_range(fx, lvy + 1, lvz + 1);
-                        mask[lvz * 16 + lvy] = {spr, ok};
+                        const float fx = shapes[spr].flat_top ? 16.0f : static_cast<float>(lvx); // never painted: borrow the east side
+                        const uint16_t tex = shapes[spr].at(lvx, lvy, lvz);
+                        const bool ok = tex == TileShape::PAINTED && uv_in_linear_range(shapes[spr], fx, lvy, lvz) &&
+                                        uv_in_linear_range(shapes[spr], fx, lvy + 1, lvz) &&
+                                        uv_in_linear_range(shapes[spr], fx, lvy, lvz + 1) &&
+                                        uv_in_linear_range(shapes[spr], fx, lvy + 1, lvz + 1);
+                        mask[lvz * 16 + lvy] = {spr, ok, tex};
                     }
                 }
                 greedy_sweep(mask, 16, 12, [&](int a0, int b0, int a1, int b1, uint16_t spr) {
@@ -438,7 +442,7 @@ Ref<ArrayMesh> build_chunk_mesh(
                     const float z1 = tile_z_world + a1 * VOXEL_XY;
                     const float y0 = level_y_world + b0 * VOXEL_Z;
                     const float y1 = level_y_world + b1 * VOXEL_Z;
-                    const float fx = static_cast<float>(lvx);
+                    const float fx = shapes[spr].flat_top ? 16.0f : static_cast<float>(lvx); // never painted: borrow the east side
                     emit_quad(
                         {x, y0, z1}, {x, y1, z1}, {x, y1, z0}, {x, y0, z0},
                         project_uv(fx, a1, b0, spr), project_uv(fx, a1, b1, spr),
@@ -456,16 +460,17 @@ Ref<ArrayMesh> build_chunk_mesh(
                 for (int lvz = 0; lvz < 12; ++lvz) {
                     for (int lvx = 0; lvx < 16; ++lvx) {
                         const uint16_t spr = grid[pad_idx(px_base + lvx, py, lvz + 1)];
-                        if (spr == EMPTY_VOXEL || grid[pad_idx(px_base + lvx, py + 1, lvz + 1)] == spr) {
+                        if (spr == EMPTY_VOXEL || grid[pad_idx(px_base + lvx, py + 1, lvz + 1)] != EMPTY_VOXEL) {
                             mask[lvz * 16 + lvx] = {};
                             continue;
                         }
                         const float fy = static_cast<float>(lvy + 1);
-                        const bool ok = uv_in_linear_range(lvx, fy, lvz) &&
-                                        uv_in_linear_range(lvx + 1, fy, lvz) &&
-                                        uv_in_linear_range(lvx, fy, lvz + 1) &&
-                                        uv_in_linear_range(lvx + 1, fy, lvz + 1);
-                        mask[lvz * 16 + lvx] = {spr, ok};
+                        const uint16_t tex = shapes[spr].at(lvx, lvy, lvz);
+                        const bool ok = tex == TileShape::PAINTED && uv_in_linear_range(shapes[spr], lvx, fy, lvz) &&
+                                        uv_in_linear_range(shapes[spr], lvx + 1, fy, lvz) &&
+                                        uv_in_linear_range(shapes[spr], lvx, fy, lvz + 1) &&
+                                        uv_in_linear_range(shapes[spr], lvx + 1, fy, lvz + 1);
+                        mask[lvz * 16 + lvx] = {spr, ok, tex};
                     }
                 }
                 greedy_sweep(mask, 16, 12, [&](int a0, int b0, int a1, int b1, uint16_t spr) {
@@ -487,16 +492,17 @@ Ref<ArrayMesh> build_chunk_mesh(
                 for (int lvz = 0; lvz < 12; ++lvz) {
                     for (int lvx = 0; lvx < 16; ++lvx) {
                         const uint16_t spr = grid[pad_idx(px_base + lvx, py, lvz + 1)];
-                        if (spr == EMPTY_VOXEL || grid[pad_idx(px_base + lvx, py - 1, lvz + 1)] == spr) {
+                        if (spr == EMPTY_VOXEL || grid[pad_idx(px_base + lvx, py - 1, lvz + 1)] != EMPTY_VOXEL) {
                             mask[lvz * 16 + lvx] = {};
                             continue;
                         }
-                        const float fy = static_cast<float>(lvy);
-                        const bool ok = uv_in_linear_range(lvx, fy, lvz) &&
-                                        uv_in_linear_range(lvx + 1, fy, lvz) &&
-                                        uv_in_linear_range(lvx, fy, lvz + 1) &&
-                                        uv_in_linear_range(lvx + 1, fy, lvz + 1);
-                        mask[lvz * 16 + lvx] = {spr, ok};
+                        const float fy = shapes[spr].flat_top ? 16.0f : static_cast<float>(lvy); // borrow the south side
+                        const uint16_t tex = shapes[spr].at(lvx, lvy, lvz);
+                        const bool ok = tex == TileShape::PAINTED && uv_in_linear_range(shapes[spr], lvx, fy, lvz) &&
+                                        uv_in_linear_range(shapes[spr], lvx + 1, fy, lvz) &&
+                                        uv_in_linear_range(shapes[spr], lvx, fy, lvz + 1) &&
+                                        uv_in_linear_range(shapes[spr], lvx + 1, fy, lvz + 1);
+                        mask[lvz * 16 + lvx] = {spr, ok, tex};
                     }
                 }
                 greedy_sweep(mask, 16, 12, [&](int a0, int b0, int a1, int b1, uint16_t spr) {
@@ -505,7 +511,7 @@ Ref<ArrayMesh> build_chunk_mesh(
                     const float x1 = tile_x_world + a1 * VOXEL_XY;
                     const float y0 = level_y_world + b0 * VOXEL_Z;
                     const float y1 = level_y_world + b1 * VOXEL_Z;
-                    const float fy = static_cast<float>(lvy);
+                    const float fy = shapes[spr].flat_top ? 16.0f : static_cast<float>(lvy); // borrow the south side
                     emit_quad(
                         {x1, y0, z}, {x0, y0, z}, {x0, y1, z}, {x1, y1, z},
                         project_uv(a1, fy, b0, spr), project_uv(a0, fy, b0, spr),
@@ -533,7 +539,7 @@ Ref<ArrayMesh> build_chunk_mesh(
 BuiltMap build_voxel_map(
     const MapData &map,
     const std::vector<ResolvedMcd> &mcd_table,
-    const std::vector<LoftSlice> &loftemps,
+    const std::vector<TileShape> &shapes,
     const std::vector<Sprite32x40> &sprites
 ) {
     BuiltMap result;
@@ -572,7 +578,7 @@ BuiltMap build_voxel_map(
             for (int cx = 0; cx < result.chunks_x; ++cx) {
                 result.chunks.push_back({
                     cx, cy, z,
-                    build_chunk_mesh(map, mcd_table, loftemps, sprite_count, cx, cy, z)
+                    build_chunk_mesh(map, mcd_table, shapes, sprite_count, cx, cy, z)
                 });
             }
         }
