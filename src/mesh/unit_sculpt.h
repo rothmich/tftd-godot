@@ -8,7 +8,8 @@ namespace tftd {
 
 enum class UnitKind : uint8_t {
     Aquanaut, Aquatoid, GaussRifle, SonicBlasta,
-    AquaPlastic, IonArmour, Gillman, Lobsterman, Tasoth, Calcinite, DeepOne
+    AquaPlastic, IonArmour, Gillman, Lobsterman, Tasoth, Calcinite, DeepOne,
+    Tentaculat, BioDrone, Hallucinoid, Triscene, Xarquid, Coelacanth, Civilian, Sailor, Zombie
 };
 
 enum class UnitPart : uint8_t { Torso = 0, LeftArm = 1, RightArm = 2, LeftLeg = 3, RightLeg = 4, LeftForearm = 5, RightForearm = 6 };

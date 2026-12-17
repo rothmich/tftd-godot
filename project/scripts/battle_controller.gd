@@ -249,7 +249,7 @@ func _build_result_panel(canvas: CanvasLayer) -> void:
 func _check_win_loss() -> void:
 	if _battle_over:
 		return
-	var alive := [0, 0]
+	var alive := [0, 0, 0] # X-COM, aliens, civilians
 	for u in _map.get_units():
 		if u.is_alive():
 			alive[u.get_faction()] += 1

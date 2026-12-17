@@ -20,9 +20,12 @@ It reads the original game files from your own installation. No game assets are 
 
 ## Units and weapons
 
-Nine unit types are sculpted in code (`src/mesh/unit_sculpt*.cpp`) and listed in `src/game/unit_types.h`.
+18 unit types are sculpted in code (`src/mesh/unit_sculpt*.cpp`) and listed in `src/game/unit_types.h`.
 **Alien Race** and **Xcom Armour** on `TftdMapNode` choose who fights:
-`AQUA`, `GILLMAN`, `LOBSTER`, `TASOTHS`, `CALCIN`, `DEEPONE` and `TDXCOM_0`, `TDXCOM_1`, `TDXCOM_2`.
+`AQUA`, `GILLMAN`, `LOBSTER`, `TASOTHS`, `CALCIN`, `DEEPONE`, `TENTAC`, `BIODRON`, `ZOMBIE`, `HALLUCIN`, `TRISCEN`,
+`XARQUID` and `TDXCOM_0`, `TDXCOM_1`, `TDXCOM_2`, `TANK01` (Coelacanth with gas cannon).
+Hallucinoid, Triscene, Xarquid and the tank stand on 2 x 2 tiles. A soldier wounded by a Tentaculat rises as a zombie,
+and a killed zombie releases a Tentaculat. Civilians (`CIVIL_1`, `CIVIL_2`) exist but are not placed in battles yet.
 Weapon strength, accuracy and TU costs are in `src/game/weapon_types.h`. The Calcinite only fights hand to hand; the Deep One has a built-in arcing shot (drawn curved, but still tested as a straight line).
 The other weapons and items get their models from your own game files at load time.
 
@@ -52,6 +55,8 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 | `mesh_performance.gd -- <screenshot-prefix>` | Vertex count, rebuild time, reference pictures |
 | `unit_models.gd -- <screenshot-prefix>` | The aquanaut and aquatoid models from the original viewing angle |
 | `weapons_and_melee.gd` | Weapon values per race, melee reach and walls, strikes in battle |
+| `terror_units.gd` | Large and swimming units, zombies, battles of every terror unit |
+| `export_models.gd` | Not a test: saves all unit models to `project/models/` (not in git) for the Godot editor |
 | `model_viewer.gd` | Opens a window to look at every unit model by hand |
 | `unit_gallery.gd -- <screenshot-prefix> [type ...]` | All unit types side by side, front and back |
 

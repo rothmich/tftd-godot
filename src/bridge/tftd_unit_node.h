@@ -30,6 +30,10 @@ private:
     MeshInstance3D *_left_forearm = nullptr;
     MeshInstance3D *_right_forearm = nullptr;
     MeshInstance3D *_weapon = nullptr;
+    const tftd::UnitType *_type = &tftd::UNIT_TYPES[0];
+    MeshInstance3D *_shell = nullptr; // glass dome or jelly bell
+    float _hover_time = 0.0f;
+    float _turret_yaw = 0.0f;
     Vector3 _elbow_l, _elbow_r, _palm_r, _hold; // resting places in the body
     Vector3 _support, _muzzle;                  // on the weapon
     Quaternion _arm_rot[4];                     // left upper, left fore, right upper, right fore
@@ -75,6 +79,8 @@ private:
     MeshInstance3D *add_mesh(Node3D *parent, const char *name, const Ref<ArrayMesh> &mesh, const Ref<ArrayMesh> &far_mesh, const Ref<ShaderMaterial> &material);
     void animate(float dt);
     void pose_arms(float swing, float blend);
+    void pose_special(float dt); // units that do not walk on two legs
+    void fall(float t);
 
 protected:
     static void _bind_methods();
@@ -123,6 +129,15 @@ public:
     void set_facing(int dir);
     int get_facing() const { return _facing; }
     Vector3i get_grid_pos() const { return _grid_pos; }
+    const tftd::UnitType &get_type() const { return *_type; }
+    String get_type_key() const { return _type->key; }
+    int get_size() const { return _type->size; }
+    bool is_flying() const { return _type->gait == tftd::Gait::Hover; }
+    bool covers(const Vector3i &tile) const {
+        const Vector3i d = tile - _grid_pos;
+        return d.z == 0 && d.x >= 0 && d.y >= 0 && d.x < _type->size && d.y < _type->size;
+    }
+    void vanish(); // the body is gone: something else stands up in its place
 };
 
 } // namespace godot

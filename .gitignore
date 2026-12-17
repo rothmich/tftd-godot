@@ -26,3 +26,6 @@ tftd_data/
 
 # Downloaded dependency, see README for the pinned commit
 thirdparty/godot-cpp/
+
+# Written by tests/export_models.gd
+project/models/

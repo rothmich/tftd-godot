@@ -24,20 +24,29 @@ static int roll(int lo, int hi) {
     return hi <= lo ? lo : std::uniform_int_distribution<int>(lo, hi)(rng());
 }
 
-static int direction_to(const Vector3i &from, const Vector3i &to) {
-    const double ang = std::atan2(static_cast<double>(to.x - from.x), static_cast<double>(from.y - to.y));
+// From the middle of one unit to the middle of another.
+static int direction_to(const Vector3i &from, const Vector3i &to, int from_size = 1, int to_size = 1) {
+    const int dx = to.x * 2 + to_size - from.x * 2 - from_size, dy = to.y * 2 + to_size - from.y * 2 - from_size;
+    const double ang = std::atan2(static_cast<double>(dx), static_cast<double>(-dy));
     return (static_cast<int>(std::llround(ang / (3.14159265358979323846 / 4.0))) % 8 + 8) % 8;
 }
 
-std::vector<tftd::UnitVoxelBox> TftdMapNode::unit_boxes() const {
+// Highest ground under a unit, in voxels above the level.
+int TftdMapNode::ground_height(const Vector3i &tile, int size) const {
     const tftd::Pathfinder pf(_map_data, _mcd_table);
+    int h = 0;
+    for (int i = 0; i < size * size; ++i) h = std::max(h, -pf.tile_t_level(tile + Vector3i(i % size, i / size, 0)));
+    return h;
+}
+
+std::vector<tftd::UnitVoxelBox> TftdMapNode::unit_boxes() const {
     std::vector<tftd::UnitVoxelBox> boxes;
     boxes.reserve(_units.size());
     for (int i = 0; i < static_cast<int>(_units.size()); ++i) {
         const TftdUnitNode *u = _units[i];
         const Vector3i pos = u->get_grid_pos();
-        boxes.push_back({i, pos, std::max(0, -pf.tile_t_level(pos)),
-            u->get_loft_id(), u->get_stand_height(), u->is_alive()});
+        boxes.push_back({i, pos, ground_height(pos, u->get_size()),
+            u->get_loft_id(), u->get_stand_height(), u->is_alive(), u->get_size()});
     }
     return boxes;
 }
@@ -51,7 +60,7 @@ int TftdMapNode::unit_index(const TftdUnitNode *unit) const {
 
 TftdUnitNode *TftdMapNode::unit_at(const Vector3i &tile) const {
     for (TftdUnitNode *u : _units) {
-        if (u->is_alive() && u->get_grid_pos() == tile) return u;
+        if (u->is_alive() && u->covers(tile)) return u;
     }
     return nullptr;
 }
@@ -95,7 +104,7 @@ int TftdMapNode::update_visibility() {
     int newly_spotted = 0;
     for (size_t i = 0; i < _units.size(); ++i) {
         TftdUnitNode *u = _units[i];
-        if (u->get_faction() == 0) continue;
+        if (u->get_faction() != 1) continue;
         if (!u->is_alive()) { // corpses stay on show once their tile has been seen
             u->set_visible(_fog[fog_idx(u->get_grid_pos())] != FOG_UNSEEN);
             continue;
@@ -153,14 +162,13 @@ bool TftdMapNode::find_aim_point(
         return true;
     }
     const int vi = unit_index(victim);
-    const int base = boxes[vi].tile.z * 24 + boxes[vi].base_z_offset;
     for (const int h : {12, 19, 4}) {
-        aim = Vector3i(tile.x * 16 + 8, tile.y * 16 + 8, base + h);
+        aim = tftd::unit_middle_voxel(boxes[vi], h);
         const auto hit = tftd::trace_voxel_ray(_map_data, _mcd_table, _loftemps, boxes, eye,
-            Vector3(aim - eye), 1000, shooter, boxes[shooter].tile);
+            Vector3(aim - eye), 1000, shooter, boxes[shooter].tile, boxes[shooter].size);
         if (hit.type == tftd::VoxelHitType::UNIT && hit.unit_index == vi) return true;
     }
-    aim.z = base + 12;
+    aim = tftd::unit_middle_voxel(boxes[vi], 12);
     return false;
 }
 
@@ -170,7 +178,7 @@ bool TftdMapNode::has_clear_shot(TftdUnitNode *shooter, const Vector3i &tile) co
     if (shooter->is_melee()) {
         const TftdUnitNode *victim = unit_at(tile);
         return victim && victim->is_alive() && victim->get_faction() != shooter->get_faction() &&
-               tftd::Pathfinder(_map_data, _mcd_table).can_strike(shooter->get_grid_pos(), tile);
+               pathfinder_for(shooter).can_strike(shooter->get_grid_pos(), victim->get_grid_pos(), victim->get_size());
     }
     Vector3i aim;
     return find_aim_point(unit_boxes(), si, tile, aim);
@@ -180,10 +188,13 @@ bool TftdMapNode::has_clear_shot(TftdUnitNode *shooter, const Vector3i &tile) co
 bool TftdMapNode::has_shot_from(TftdUnitNode *shooter, const Vector3i &from, const Vector3i &target) const {
     const int si = unit_index(shooter);
     if (si < 0) return false;
-    if (shooter->is_melee()) return tftd::Pathfinder(_map_data, _mcd_table).can_strike(from, target);
+    if (shooter->is_melee()) {
+        const TftdUnitNode *victim = unit_at(target);
+        return pathfinder_for(shooter).can_strike(from, victim ? victim->get_grid_pos() : target, victim ? victim->get_size() : 1);
+    }
     auto boxes = unit_boxes();
     boxes[si].tile = from;
-    boxes[si].base_z_offset = std::max(0, -tftd::Pathfinder(_map_data, _mcd_table).tile_t_level(from));
+    boxes[si].base_z_offset = ground_height(from, shooter->get_size());
     Vector3i aim;
     return find_aim_point(boxes, si, target, aim);
 }
@@ -197,7 +208,7 @@ Dictionary TftdMapNode::unit_fire(TftdUnitNode *shooter, const Vector3i &target_
     res["fired"] = false;
     const int si = unit_index(shooter);
     if (si < 0 || !shooter->is_alive() || any_unit_moving() || shooter->get_faction() != _active_faction ||
-        target_tile == shooter->get_grid_pos() || target_tile.x < 0 || target_tile.x >= _map_data.cols ||
+        shooter->covers(target_tile) || target_tile.x < 0 || target_tile.x >= _map_data.cols ||
         target_tile.y < 0 || target_tile.y >= _map_data.rows || target_tile.z < 0 || target_tile.z >= _map_data.levels) {
         return res;
     }
@@ -211,7 +222,9 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
     Dictionary res;
     const int si = unit_index(shooter);
     const int cost = get_shot_tu(shooter, aimed);
-    shooter->set_facing(direction_to(shooter->get_grid_pos(), target_tile));
+    const TftdUnitNode *target = unit_at(target_tile);
+    shooter->set_facing(direction_to(shooter->get_grid_pos(), target ? target->get_grid_pos() : target_tile,
+        shooter->get_size(), target ? target->get_size() : 1));
     shooter->spend_tu(cost);
     if (shooter->is_melee()) return execute_strike(shooter, target_tile);
 
@@ -233,7 +246,7 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
     if (aim == eye) aim.x += 1;
 
     const auto hit = tftd::trace_voxel_ray(
-        _map_data, _mcd_table, _loftemps, boxes, eye, Vector3(aim - eye), 1000, si, boxes[si].tile);
+        _map_data, _mcd_table, _loftemps, boxes, eye, Vector3(aim - eye), 1000, si, boxes[si].tile, boxes[si].size);
     const int damage = roll(0, shooter->get_weapon_type().power * 2);
 
     res["fired"] = true;
@@ -248,15 +261,34 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
 
     if (hit.type == tftd::VoxelHitType::UNIT) {
         TftdUnitNode *victim = _units[hit.unit_index];
-        victim->take_damage(damage);
+        hurt(victim, damage, nullptr);
         res["unit"] = victim;
-        if (!victim->is_alive() && victim == _selected_unit) _selected_unit = nullptr;
     } else if (hit.type == tftd::VoxelHitType::TERRAIN) {
         res["destroyed"] = apply_terrain_damage(hit.tile, hit.part, damage);
     }
     update_visibility();
     emit_signal("shot_fired", shooter, res);
     return res;
+}
+
+// Damage to a unit, and what may come of its death. `striker` is set for hand-to-hand attacks only.
+void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *striker) {
+    const int before = victim->get_health();
+    victim->take_damage(damage);
+    const char *rises = victim->get_type().leaves;
+    if (striker && *striker->get_type().victim_becomes && victim->get_health() < before &&
+            victim->get_faction() != 1 && victim->get_size() == 1) {
+        victim->take_damage(100000); // one wound is enough
+        rises = striker->get_type().victim_becomes;
+    }
+    if (victim->is_alive()) return;
+    if (victim == _selected_unit) _selected_unit = nullptr;
+    if (!*rises) return;
+    TftdUnitNode *risen = create_unit(rises, victim->get_grid_pos(), victim->get_facing());
+    if (!risen) return;
+    victim->vanish();
+    place_unit(risen);
+    risen->spend_tu(risen->get_max_tu()); // it acts from its next turn on
 }
 
 // Hand-to-hand attack on a neighbouring tile; TUs are already spent.
@@ -271,16 +303,15 @@ Dictionary TftdMapNode::execute_strike(TftdUnitNode *attacker, const Vector3i &t
     res["fired"] = true;
     res["melee"] = true;
     res["arc"] = false;
-    res["start_world"] = unit_world_pos(attacker->get_grid_pos()) + chest;
+    res["start_world"] = world_pos_of(attacker, attacker->get_grid_pos()) + chest;
     res["end_world"] = unit_world_pos(target_tile) + chest;
     res["hit_type"] = static_cast<int>(hit ? tftd::VoxelHitType::UNIT : tftd::VoxelHitType::NONE);
     res["hit_tile"] = target_tile;
     res["damage"] = damage;
     res["unit"] = Variant();
     if (hit) {
-        victim->take_damage(damage);
+        hurt(victim, damage, attacker);
         res["unit"] = victim;
-        if (!victim->is_alive() && victim == _selected_unit) _selected_unit = nullptr;
     }
     update_visibility();
     emit_signal("shot_fired", attacker, res);
@@ -314,16 +345,16 @@ bool TftdMapNode::apply_terrain_damage(const Vector3i &tile, int part, int damag
 
 // Drop units whose support was shot away, and fit the rest to the new ground height.
 void TftdMapNode::settle_units() {
-    const tftd::Pathfinder pf(_map_data, _mcd_table);
     for (TftdUnitNode *u : _units) {
         if (u->is_moving()) continue;
+        const tftd::Pathfinder pf(_map_data, _mcd_table, u->get_size(), u->is_flying() && u->is_alive());
         Vector3i p = u->get_grid_pos();
         while (p.z > 0 && !pf.has_support(p)) --p.z;
         if (p != u->get_grid_pos()) {
             u->set_grid_pos(p);
             if (u->get_parent() != _level_roots[p.z]) u->reparent(_level_roots[p.z]);
         }
-        u->set_position(unit_world_pos(p));
+        u->set_position(world_pos_of(u, p));
     }
 }
 
@@ -369,8 +400,8 @@ bool TftdMapNode::order_turn(const Vector3i &toward) {
 
 bool TftdMapNode::unit_turn(TftdUnitNode *unit, const Vector3i &toward) {
     if (!unit || !unit->is_alive() || any_unit_moving() || unit->get_faction() != _active_faction) return false;
-    if (toward == unit->get_grid_pos()) return false;
-    const int dir = direction_to(unit->get_grid_pos(), toward);
+    if (unit->covers(toward)) return false;
+    const int dir = direction_to(unit->get_grid_pos(), toward, unit->get_size());
     const int cost = tftd::turn_tu_cost(unit->get_facing(), dir);
     if (cost == 0 || cost > unit->get_tu()) return false;
     unit->spend_tu(cost);
@@ -381,7 +412,7 @@ bool TftdMapNode::unit_turn(TftdUnitNode *unit, const Vector3i &toward) {
 
 bool TftdMapNode::sees_any_enemy(TftdUnitNode *unit) const {
     for (TftdUnitNode *u : _units) {
-        if (u->get_faction() != unit->get_faction() && can_see(unit, u)) return true;
+        if (u->get_faction() != unit->get_faction() && u->get_faction() != 2 && can_see(unit, u)) return true;
     }
     return false;
 }
@@ -391,7 +422,7 @@ bool TftdMapNode::check_reaction_fire(TftdUnitNode *mover) {
     TftdUnitNode *best = nullptr;
     float best_score = mover->reaction_score();
     for (TftdUnitNode *e : _units) {
-        if (!e->is_alive() || e->get_faction() == mover->get_faction()) continue;
+        if (!e->is_alive() || e->get_faction() == mover->get_faction() || e->get_faction() == 2 || mover->get_faction() == 2) continue;
         if (e->get_tu() < get_shot_tu(e, false) || e->reaction_score() <= best_score) continue;
         if (!can_see(e, mover) || !has_clear_shot(e, mover->get_grid_pos())) continue;
         best = e;
@@ -414,7 +445,11 @@ void TftdMapNode::_on_unit_step(const Vector3i &tile, TftdUnitNode *unit) {
         unit->cancel_path();
     }
     Vector3i next;
-    if (unit->next_tile(next) && unit_at(next)) unit->cancel_path(); // walked up to a unit nobody had seen
+    const int size = unit->get_size();
+    for (int i = 0; i < size * size && unit->next_tile(next); ++i) {
+        const TftdUnitNode *other = unit_at(next + Vector3i(i % size, i / size, 0));
+        if (other && other != unit) unit->cancel_path(); // walked up to a unit nobody had seen
+    }
     if (check_reaction_fire(unit)) unit->cancel_path(); // being shot at stops the walk
 }
 

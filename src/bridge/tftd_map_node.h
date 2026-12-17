@@ -2,6 +2,7 @@
 
 #include "bridge/tftd_unit_node.h"
 #include "game/line_of_sight.h"
+#include "game/pathfinder.h"
 #include "loaders/tftd_formats.h"
 #include "mesh/item_model_builder.h"
 
@@ -50,6 +51,12 @@ private:
     std::vector<uint8_t> _fog; // what X-COM knows: 0 unseen, 128 explored, 255 visible
 
     std::vector<tftd::UnitVoxelBox> unit_boxes() const;
+    int ground_height(const Vector3i &tile, int size) const;
+    tftd::Pathfinder pathfinder_for(const TftdUnitNode *unit) const;
+    Vector3 world_pos_of(const TftdUnitNode *unit, const Vector3i &tile) const; // the middle of all its tiles
+    bool find_room(const TftdUnitNode *unit, Vector3i &tile) const;
+    void place_unit(TftdUnitNode *unit); // adds it to the battle
+    void hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *striker);
     int unit_index(const TftdUnitNode *unit) const;
     bool find_aim_point(const std::vector<tftd::UnitVoxelBox> &boxes, int shooter, const Vector3i &tile, Vector3i &aim) const;
     Dictionary execute_shot(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed);

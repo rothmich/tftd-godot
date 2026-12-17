@@ -162,4 +162,52 @@ inline float creases(const Vector3 &p, float f) {
     return (a * b + b * g + g * a) * 0.5f;
 }
 
+// Organic brain lobes: 0 in the narrow grooves, 1 on the round crests. Costly, so only call it near the surface.
+inline float brain_folds(const godot::Vector3 &p, float size) {
+    // A slow bend of space makes the lobes turn; a faster or stronger one would tear them into fur.
+    const float f = 1.5f / size, a = 0.42f * size;
+    const godot::Vector3 q = (p + godot::Vector3(
+        std::sin(p.y * f + 1.3f * std::sin(p.z * f * 0.6f)),
+        std::sin(p.z * f * 1.1f + 1.1f * std::sin(p.x * f * 0.7f)),
+        std::sin(p.x * f * 0.9f + 1.2f * std::sin(p.y * f * 0.5f))) * a) / size;
+    const godot::Vector3 s(q.x * 1.15f, q.y * 0.80f, q.z * 0.95f);
+    const int ix = static_cast<int>(std::floor(s.x)), iy = static_cast<int>(std::floor(s.y)), iz = static_cast<int>(std::floor(s.z));
+    float d1 = 1e9f, d2 = 1e9f;
+    for (int z = iz - 1; z <= iz + 1; ++z) {
+        for (int y = iy - 1; y <= iy + 1; ++y) {
+            for (int x = ix - 1; x <= ix + 1; ++x) {
+                uint32_t h = static_cast<uint32_t>(x) * 374761393u + static_cast<uint32_t>(y) * 668265263u + static_cast<uint32_t>(z) * 2147483647u;
+                h = (h ^ (h >> 13)) * 1274126177u;
+                h ^= h >> 16;
+                const godot::Vector3 c(x + 0.15f + 0.70f * (h & 1023u) / 1023.0f, y + 0.15f + 0.70f * ((h >> 10) & 1023u) / 1023.0f,
+                    z + 0.15f + 0.70f * ((h >> 20) & 1023u) / 1023.0f);
+                const float d = (c - s).length_squared();
+                if (d < d1) {
+                    d2 = d1;
+                    d1 = d;
+                } else if (d < d2) {
+                    d2 = d;
+                }
+            }
+        }
+    }
+    const float t = clampf((std::sqrt(d2) - std::sqrt(d1)) / 0.42f, 0.0f, 1.0f);
+    return std::sqrt(t * (2.0f - t));
+}
+
+// Torus around an arbitrary unit axis `axis_unit`, centred at `c`, major radius `R`, tube radius `r`.
+inline float sd_ring(
+    const godot::Vector3 &p,
+    const godot::Vector3 &c,
+    const godot::Vector3 &axis_unit,
+    float R,
+    float r
+) {
+    const godot::Vector3 q = p - c;
+    const float h = q.dot(axis_unit);
+    const godot::Vector3 radial_v = q - axis_unit * h;
+    const float dr = radial_v.length() - R;
+    return std::sqrt(dr * dr + h * h) - r;
+}
+
 } // namespace tftd

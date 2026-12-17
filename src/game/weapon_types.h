@@ -21,6 +21,11 @@ inline constexpr WeaponType WEAPON_TYPES[] = {
     {"sonic-blasta rifle", 95,  75,  40, 110, 60, false, false},
     {"deep one",           100, 75,  30, 110, 60, false, true},
     {"calcinite",          0,   100, 15, 100, 15, true,  false},
+    {"claws and tentacles", 0,  100, 15, 100, 15, true,  false},
+    {"built-in sonic",     110, 86,  30, 100, 60, false, false}, // Triscene, Bio-Drone
+    {"xarquid",            130, 75,  30, 100, 60, false, false},
+    {"gas cannon",         60,  60,  30, 90,  80, false, false}, // solid harpoon bolts
+    {"unarmed",            0,   0,   100, 0, 100, false, false},
 };
 
 inline constexpr const WeaponType *find_weapon_type(std::string_view key) {

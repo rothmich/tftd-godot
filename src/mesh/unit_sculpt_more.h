@@ -54,7 +54,32 @@ SculptSample sculpt_ionarmour(UnitPart part, const godot::Vector3 &p);
 const UnitShape &shape_aquaplastic();
 const UnitShape &shape_ionarmour();
 
-// The shape of one of the seven units above, or nullptr for any other kind.
+// Units that are not built like a person. LeftLeg and RightLeg are the two halves of what hangs down (tentacles),
+// LeftForearm is a transparent shell, RightArm of the Coelacanth is its turret, and `hold` is the muzzle.
+SculptSample sculpt_tentaculat(UnitPart part, const godot::Vector3 &p);
+SculptSample sculpt_biodrone(UnitPart part, const godot::Vector3 &p);
+SculptSample sculpt_hallucinoid(UnitPart part, const godot::Vector3 &p);
+SculptSample sculpt_triscene(UnitPart part, const godot::Vector3 &p);
+SculptSample sculpt_xarquid(UnitPart part, const godot::Vector3 &p);
+SculptSample sculpt_coelacanth(UnitPart part, const godot::Vector3 &p);
+
+const UnitShape &shape_tentaculat();
+const UnitShape &shape_biodrone();
+const UnitShape &shape_hallucinoid();
+const UnitShape &shape_triscene();
+const UnitShape &shape_xarquid();
+const UnitShape &shape_coelacanth();
+
+// People
+SculptSample sculpt_civilian(UnitPart part, const godot::Vector3 &p);
+SculptSample sculpt_sailor(UnitPart part, const godot::Vector3 &p);
+SculptSample sculpt_zombie(UnitPart part, const godot::Vector3 &p);
+
+const UnitShape &shape_civilian();
+const UnitShape &shape_sailor();
+const UnitShape &shape_zombie();
+
+// The shape of one of the units above, or nullptr for any other kind.
 const UnitShape *shape_of(UnitKind kind);
 
 } // namespace tftd

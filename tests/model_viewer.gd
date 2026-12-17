@@ -4,7 +4,9 @@ extends SceneTree
 # godot --path project --script ../tests/model_viewer.gd [-- <type> [screenshot.png]]
 const TYPES := [["TDXCOM_0", "Aquanaut"], ["TDXCOM_1", "Plastic Aqua-Armour"], ["TDXCOM_2", "Ion Armour"],
 	["AQUA", "Aquatoid"], ["GILLMAN", "Gillman"], ["LOBSTER", "Lobsterman"], ["TASOTHS", "Tasoth"],
-	["CALCIN", "Calcinite"], ["DEEPONE", "Deep One"]]
+	["CALCIN", "Calcinite"], ["DEEPONE", "Deep One"],
+	["TENTAC", "Tentaculat"], ["BIODRON", "Bio-Drone"], ["ZOMBIE", "Zombie"], ["HALLUCIN", "Hallucinoid"],
+	["TRISCEN", "Triscene"], ["XARQUID", "Xarquid"], ["TANK01", "Coelacanth"], ["CIVIL_1", "Civilian"], ["CIVIL_2", "Sailor"]]
 var map
 var world: Node3D
 var cam: Camera3D
@@ -89,7 +91,7 @@ func _on_input(e: InputEvent) -> void:
 		pitch = clampf(pitch + e.relative.y * 0.008, -0.6, 1.4)
 	elif e is InputEventMouseButton and e.pressed:
 		if e.button_index == MOUSE_BUTTON_WHEEL_UP: dist = maxf(0.7, dist * 0.9)
-		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN: dist = minf(9.0, dist * 1.1)
+		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN: dist = minf(12.0, dist * 1.1)
 	move_camera()
 
 func _on_key(e: InputEvent) -> void:

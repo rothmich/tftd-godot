@@ -428,6 +428,7 @@ static Ref<ArrayMesh> raw_to_array_mesh(const RawMeshData &raw) {
 } // namespace
 
 Ref<ArrayMesh> build_sculpt_mesh(UnitKind kind, UnitPart part, float cell) {
+    if (sculpt_bounds(kind, part).size.length() < 0.05f) return Ref<ArrayMesh>(); // this unit has no such part
     return raw_to_array_mesh(build_raw_sculpt_mesh(kind, part, cell));
 }
 

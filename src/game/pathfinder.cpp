@@ -27,8 +27,8 @@ int turn_tu_cost(int from_dir, int to_dir) {
     return std::min(diff, 8 - diff);
 }
 
-Pathfinder::Pathfinder(const MapData &map, const std::vector<ResolvedMcd> &mcd_table)
-    : _map(map), _mcd(mcd_table) {}
+Pathfinder::Pathfinder(const MapData &map, const std::vector<ResolvedMcd> &mcd_table, int size, bool flies)
+    : _map(map), _mcd(mcd_table), _size(size), _flies(flies) {}
 
 const McdRecord *Pathfinder::get_mcd(uint8_t idx) const {
     if (idx == 0 || idx >= _mcd.size()) return nullptr;
@@ -64,10 +64,37 @@ bool Pathfinder::is_tile_passable(int x, int y, int z) const {
 }
 
 bool Pathfinder::is_standable(const Vector3i &pos) const {
-    return is_tile_passable(pos.x, pos.y, pos.z) && has_support(pos);
+    int low = 0, high = -1000;
+    for (int y = 0; y < _size; ++y) {
+        for (int x = 0; x < _size; ++x) {
+            const Vector3i t(pos.x + x, pos.y + y, pos.z);
+            if (!is_tile_passable(t.x, t.y, t.z) || !(_flies || tile_has_support(t))) return false;
+            low = std::min(low, tile_t_level(t));
+            high = std::max(high, tile_t_level(t));
+            // Nothing may stand between the tiles of a large unit.
+            if (x > 0 && is_wall_blocked(t.x, t.y, t.z, -1, 0)) return false;
+            if (y > 0 && is_wall_blocked(t.x, t.y, t.z, 0, -1)) return false;
+            if (_size > 1) {
+                const McdRecord *obj = get_mcd(_map.at(t.x, t.y, t.z).object);
+                if (obj && obj->big_wall != 0) return false;
+            }
+        }
+    }
+    return _size == 1 || high - low <= 8; // a large unit needs fairly level ground
 }
 
 bool Pathfinder::has_support(const Vector3i &pos) const {
+    if (_flies) return true;
+    for (int y = 0; y < _size; ++y) {
+        for (int x = 0; x < _size; ++x) {
+            const Vector3i t(pos.x + x, pos.y + y, pos.z);
+            if (in_bounds(t.x, t.y, t.z) && tile_has_support(t)) return true;
+        }
+    }
+    return false;
+}
+
+bool Pathfinder::tile_has_support(const Vector3i &pos) const {
     const MapTile &t = _map.at(pos.x, pos.y, pos.z);
     const McdRecord *flr = get_mcd(t.floor);
     if (flr != nullptr && flr->no_floor == 0) return true;
@@ -75,7 +102,16 @@ bool Pathfinder::has_support(const Vector3i &pos) const {
     return pos.z > 0 && tile_t_level(Vector3i(pos.x, pos.y, pos.z - 1)) <= -24;
 }
 
-bool Pathfinder::can_strike(const Vector3i &from, const Vector3i &to) const {
+bool Pathfinder::can_strike(const Vector3i &from, const Vector3i &to, int target_size) const {
+    for (int i = 0; i < _size * _size; ++i) {
+        for (int j = 0; j < target_size * target_size; ++j) {
+            if (strike_open(from + Vector3i(i % _size, i / _size, 0), to + Vector3i(j % target_size, j / target_size, 0))) return true;
+        }
+    }
+    return false;
+}
+
+bool Pathfinder::strike_open(const Vector3i &from, const Vector3i &to) const {
     const int dx = to.x - from.x, dy = to.y - from.y, z = from.z;
     if (from.z != to.z || std::abs(dx) > 1 || std::abs(dy) > 1 || (dx == 0 && dy == 0)) return false;
     if (!in_bounds(from.x, from.y, z) || !in_bounds(to.x, to.y, z)) return false;
@@ -106,10 +142,20 @@ bool Pathfinder::is_wall_blocked(int x, int y, int z, int dx, int dy) const {
 }
 
 int Pathfinder::step_tu_cost(const Vector3i &from, const Vector3i &to, const OccupiedSet &occupied) const {
-    if (!in_bounds(to.x, to.y, to.z)) return -1;
-    if (occupied.find(to) != occupied.end()) return -1;
     if (!is_standable(to)) return -1;
+    int total = 0;
+    for (int i = 0; i < _size * _size; ++i) {
+        const Vector3i part(i % _size, i / _size, 0);
+        if (occupied.find(to + part) != occupied.end()) return -1;
+        const int cost = tile_step_cost(from + part, to + part);
+        if (cost < 0) return -1;
+        total += cost;
+    }
+    return (total + _size * _size - 1) / (_size * _size); // the tiles of a large unit share the cost
+}
 
+int Pathfinder::tile_step_cost(const Vector3i &from, const Vector3i &to) const {
+    if (!in_bounds(to.x, to.y, to.z) || !in_bounds(from.x, from.y, from.z)) return -1;
     const int dx = to.x - from.x;
     const int dy = to.y - from.y;
     const int dz = to.z - from.z;
@@ -121,6 +167,9 @@ int Pathfinder::step_tu_cost(const Vector3i &from, const Vector3i &to, const Occ
         if (f_from && f_to && f_from->grav_lift != 0 && f_to->grav_lift != 0) {
             return 8;
         }
+        // Swimming up or down through an open ceiling.
+        const McdRecord *between = dz > 0 ? f_to : f_from;
+        if (_flies && (!between || between->no_floor != 0)) return 8;
         return -1;
     }
 
@@ -135,7 +184,7 @@ int Pathfinder::step_tu_cost(const Vector3i &from, const Vector3i &to, const Occ
 
     // A unit can step up at most 8 voxels (a third of a level), as in OpenXcom.
     const int rise = (to.z * 24 - tile_t_level(to)) - (from.z * 24 - tile_t_level(from));
-    if (rise > 8) return -1;
+    if (rise > 8 && !_flies) return -1;
     // Changing level needs an open ceiling above the lower tile.
     if (dz != 0) {
         const Vector3i &low = (dz == 1) ? from : to;
@@ -197,7 +246,7 @@ PathResult Pathfinder::find_path(
         result.valid = true;
         return result;
     }
-    if (!in_bounds(goal.x, goal.y, goal.z) || occupied.find(goal) != occupied.end() || !is_standable(goal)) {
+    if (occupied.find(goal) != occupied.end() || !is_standable(goal)) {
         return result;
     }
 

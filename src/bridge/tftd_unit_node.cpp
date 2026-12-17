@@ -31,6 +31,9 @@ void TftdUnitNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("aim_at", "world_target"), &TftdUnitNode::aim_at);
     ClassDB::bind_method(D_METHOD("take_damage", "raw_damage"), &TftdUnitNode::take_damage);
 
+    ClassDB::bind_method(D_METHOD("get_size"), &TftdUnitNode::get_size);
+    ClassDB::bind_method(D_METHOD("is_flying"), &TftdUnitNode::is_flying);
+    ClassDB::bind_method(D_METHOD("get_type_key"), &TftdUnitNode::get_type_key);
     ClassDB::bind_method(D_METHOD("is_melee"), &TftdUnitNode::is_melee);
     ClassDB::bind_method(D_METHOD("get_reactions"), &TftdUnitNode::get_reactions);
     ClassDB::bind_method(D_METHOD("is_alive"), &TftdUnitNode::is_alive);
@@ -47,6 +50,8 @@ void TftdUnitNode::setup_from_model(
     int facing,
     const tftd::UnitType &type
 ) {
+    _type = &type;
+    _hover_time = static_cast<float>(grid_pos.x * 7 + grid_pos.y * 3); // so that they do not bob in step
     _grid_pos = grid_pos;
     _facing = ((facing % 8) + 8) % 8;
     _faction = type.faction;
@@ -88,13 +93,21 @@ void TftdUnitNode::setup_from_model(
     _right_arm = add_part("RightArm", model.right_arm);
     _left_leg  = add_part("LeftLeg", model.left_leg);
     _right_leg = add_part("RightLeg", model.right_leg);
+    _hold = model.hold;
+    if (model.shell.mesh.is_valid()) {
+        _shell = add_mesh(_body_pivot, "Shell", model.shell.mesh, model.shell.far_mesh, model.shell_material);
+        _shell->set_position(model.shell.pivot);
+        _shell->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+        if (auto *far = _shell->get_node_or_null(NodePath("Far"))) {
+            static_cast<MeshInstance3D *>(far)->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+        }
+    }
     if (model.right_forearm.mesh.is_valid()) {
         _left_forearm = add_part("LeftForearm", model.left_forearm);
         _right_forearm = add_part("RightForearm", model.right_forearm);
         _elbow_l = model.left_forearm.pivot;
         _elbow_r = model.right_forearm.pivot;
         _palm_r = model.right_palm;
-        _hold = model.hold;
     }
 }
 
@@ -132,7 +145,23 @@ void TftdUnitNode::set_held_item(const tftd::ItemModel &item) {
 }
 
 Vector3 TftdUnitNode::aim_at(const Vector3 &world_target) {
-    if (!_weapon || !_body_pivot) return get_global_position() + Vector3(0.0f, _body_height * 0.6f, 0.0f);
+    if (!_body_pivot) return get_global_position();
+    if (_type->gait != tftd::Gait::Walk) {
+        // The weapon is part of the body, or sits in the turret.
+        const Vector3 to = world_target - get_global_position();
+        _aim_yaw = std::atan2(-to.x, -to.z);
+        _aim_timer = AIM_TIME;
+        const Transform3D body = get_global_transform() * _body_pivot->get_transform();
+        if (_type->gait == tftd::Gait::Tracks) {
+            _turret_yaw = wrap_angle(_aim_yaw - _current_yaw);
+            _right_arm->set_rotation(Vector3(0.0f, _turret_yaw, 0.0f));
+            return body.xform(_right_arm->get_transform().xform(_hold - _right_arm->get_position()));
+        }
+        _current_yaw = _aim_yaw;
+        _body_pivot->set_rotation(Vector3(0.0f, _current_yaw, 0.0f));
+        return get_global_transform().xform(_body_pivot->get_transform().xform(_hold));
+    }
+    if (!_weapon) return get_global_position() + Vector3(0.0f, _body_height * 0.6f, 0.0f);
     const Vector3 d = world_target - get_global_position() - _hold.y * Vector3(0, 1, 0);
     _aim_yaw = std::atan2(-d.x, -d.z);
     _aim_pitch = std::clamp(std::atan2(d.y, std::sqrt(d.x * d.x + d.z * d.z)), -0.8f, 0.8f);
@@ -210,6 +239,57 @@ void TftdUnitNode::pose_arms(float swing, float blend) {
     }
 }
 
+// Tentacles that drift, a turret, an attack with the whole body.
+void TftdUnitNode::pose_special(float dt) {
+    _hover_time += dt;
+    float lift = 0.0f, forward = 0.0f, lean = 0.0f;
+    if (_lunge_timer > 0.0f) forward = std::sin((1.0f - _lunge_timer / LUNGE_TIME) * PI_F) * 0.55f;
+    if (_type->gait == tftd::Gait::Hover) {
+        lift = 0.10f + std::sin(_hover_time * 1.7f) * 0.05f;
+        lean = _moving ? -0.12f : 0.0f;
+        const float reach = _moving ? 0.16f : 0.07f, speed = _moving ? 5.0f : 1.7f;
+        const float trail = _moving ? -0.18f : 0.0f;
+        _left_leg->set_rotation(Vector3(trail + std::sin(_hover_time * speed - 1.0f) * reach, 0.0f, std::sin(_hover_time * speed * 0.8f) * reach * 0.7f));
+        _right_leg->set_rotation(Vector3(trail + std::sin(_hover_time * speed + 0.9f) * reach, 0.0f, std::sin(_hover_time * speed * 0.8f + 2.0f) * reach * 0.7f));
+    } else if (_type->gait == tftd::Gait::Tracks) {
+        const float want = _aim_timer > 0.0f ? wrap_angle(_aim_yaw - _current_yaw) : 0.0f;
+        _turret_yaw = wrap_angle(_turret_yaw + wrap_angle(want - _turret_yaw) * std::min(1.0f, dt * 5.0f));
+        _right_arm->set_rotation(Vector3(0.0f, _turret_yaw, 0.0f));
+    }
+    _body_pivot->set_rotation(Vector3(lean, _current_yaw, 0.0f));
+    _body_pivot->set_position(Basis(Vector3(0, 1, 0), _current_yaw).xform(Vector3(0.0f, lift, -forward)));
+}
+
+// Dying, t from 0 to 1.
+void TftdUnitNode::fall(float t) {
+    switch (_type->gait) {
+        case tftd::Gait::Hover: // sinks to the floor and sags
+            _body_pivot->set_rotation(Vector3(0.0f, _current_yaw, t * 0.22f));
+            _body_pivot->set_position(Vector3(0.0f, -t * t * _hold.y * 0.45f, 0.0f));
+            _body_pivot->set_scale(Vector3(1.0f + 0.12f * t, 1.0f - 0.35f * t, 1.0f + 0.12f * t));
+            break;
+        case tftd::Gait::AllFours: // rolls over on its side
+            _body_pivot->set_rotation(Vector3(0.0f, _current_yaw, t * t * PI_F * 0.5f));
+            _body_pivot->set_position(Basis(Vector3(0, 1, 0), _current_yaw).xform(Vector3(t * _body_height * 0.5f, t * _back_depth, 0.0f)));
+            break;
+        case tftd::Gait::Tracks: // a wreck stays where it is
+            _body_pivot->set_rotation(Vector3(t * 0.05f, _current_yaw, t * 0.09f));
+            _right_arm->set_rotation(Vector3(-t * 0.22f, _turret_yaw + t * 0.5f, 0.0f));
+            break;
+        default: { // on the back, ending flat on the floor and centred on the tile
+            const Vector3 forward(-std::sin(_current_yaw), 0.0f, -std::cos(_current_yaw));
+            _body_pivot->set_rotation(Vector3(t * t * PI_F * 0.5f, _current_yaw, 0.0f));
+            _body_pivot->set_position(forward * (t * _body_height * 0.5f) + Vector3(0.0f, t * _back_depth, 0.0f));
+        }
+    }
+}
+
+void TftdUnitNode::vanish() {
+    _dying = false;
+    _dead = true;
+    if (_body_pivot) _body_pivot->set_visible(false);
+}
+
 void TftdUnitNode::set_facing(int dir) {
     _facing = ((dir % 8) + 8) % 8;
 }
@@ -219,9 +299,15 @@ void TftdUnitNode::animate(float dt) {
     if (!_body_pivot) return;
     _aim_timer = std::max(0.0f, _aim_timer - dt);
     _lunge_timer = std::max(0.0f, _lunge_timer - dt);
-    const float target_yaw = _aim_timer > 0.0f ? _aim_yaw - (_two_handed ? AIM_TWIST : 0.0f) : -static_cast<float>(_facing) * (PI_F / 4.0f);
+    const bool tracks = _type->gait == tftd::Gait::Tracks; // only its turret turns to aim
+    const float target_yaw = _aim_timer > 0.0f && !tracks ? _aim_yaw - (_two_handed ? AIM_TWIST : 0.0f) : -static_cast<float>(_facing) * (PI_F / 4.0f);
     _current_yaw = wrap_angle(_current_yaw + wrap_angle(target_yaw - _current_yaw) * std::min(1.0f, dt * 14.0f));
-    _body_pivot->set_rotation(Vector3(0.0f, _current_yaw, 0.0f));
+    if (_type->gait == tftd::Gait::Walk) {
+        _body_pivot->set_rotation(Vector3(0.0f, _current_yaw, 0.0f));
+    } else {
+        pose_special(dt);
+        if (_type->gait != tftd::Gait::AllFours) return;
+    }
 
     float swing = _left_leg->get_rotation().x;
     float bob = 0.0f;
@@ -297,14 +383,9 @@ void TftdUnitNode::start_path(
 void TftdUnitNode::_process(double delta) {
     if (_dying) {
         _death_timer += static_cast<float>(delta);
-        // Fall on the back, ending flat on the floor and centred on the tile.
         const float t = std::min(1.0f, _death_timer / 0.5f);
-        if (_body_pivot) {
-            const Vector3 forward(-std::sin(_current_yaw), 0.0f, -std::cos(_current_yaw));
-            _body_pivot->set_rotation(Vector3(t * t * PI_F * 0.5f, _current_yaw, 0.0f));
-            _body_pivot->set_position(forward * (t * _body_height * 0.5f) + Vector3(0.0f, t * _back_depth, 0.0f));
-        }
-        pose_arms(0.0f, std::min(1.0f, static_cast<float>(delta) * 8.0f));
+        if (_body_pivot) fall(t);
+        if (_type->gait == tftd::Gait::Walk) pose_arms(0.0f, std::min(1.0f, static_cast<float>(delta) * 8.0f));
         if (_weapon) {
             const Basis turn(Vector3(0, 1, 0), _current_yaw + 0.15f);
             const Transform3D lying(turn * Basis(Vector3(0, 0, 1), PI_F * 0.5f), Basis(Vector3(0, 1, 0), _current_yaw).xform(Vector3(0.98f, 0.06f, 0.10f)));

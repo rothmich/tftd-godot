@@ -12,8 +12,15 @@ namespace tftd {
 static constexpr float DIR_VX[8] = {  0.0f,  0.7071f, 1.0f,  0.7071f, 0.0f, -0.7071f, -1.0f, -0.7071f };
 static constexpr float DIR_VY[8] = { -1.0f, -0.7071f, 0.0f,  0.7071f, 1.0f,  0.7071f,  0.0f, -0.7071f };
 
+// Outlines of the four tiles of a large unit: north-west, north-east, south-west, south-east.
+static constexpr uint8_t LARGE_LOFTS[4] = {92, 89, 90, 91};
+
+Vector3i unit_middle_voxel(const UnitVoxelBox &u, int height) {
+    return Vector3i(u.tile.x * 16 + u.size * 8, u.tile.y * 16 + u.size * 8, u.tile.z * 24 + u.base_z_offset + height);
+}
+
 Vector3i unit_eye_voxel(const UnitVoxelBox &u) {
-    return Vector3i(u.tile.x * 16 + 8, u.tile.y * 16 + 8, u.tile.z * 24 + u.base_z_offset + 18);
+    return unit_middle_voxel(u, 18);
 }
 
 Vector3 voxel_to_world(const Vector3i &voxel) {
@@ -32,6 +39,7 @@ static bool check_voxel(
     const Vector3i &v,
     int ignore_unit_index,
     const Vector3i &own_tile,
+    int own_size,
     VoxelHit &out_hit
 ) {
     const int tx = v.x / 16;
@@ -50,13 +58,15 @@ static bool check_voxel(
     // 1. Check units in this tile
     for (const auto &u : units) {
         if (!u.alive || u.unit_index == ignore_unit_index) continue;
-        if (u.tile.x != tx || u.tile.y != ty) continue;
+        const int qx = tx - u.tile.x, qy = ty - u.tile.y;
+        if (qx < 0 || qx >= u.size || qy < 0 || qy >= u.size) continue;
 
         // On raised ground a unit reaches into the level above, so compare absolute heights.
         const int local_z = v.z - (u.tile.z * 24 + u.base_z_offset);
         if (local_z < 0 || local_z >= u.height) continue;
 
-        if (u.loft_id < loftemps.size() && loftemps[u.loft_id].is_solid(lx, ly)) {
+        const uint8_t loft_id = u.size > 1 ? LARGE_LOFTS[qy * 2 + qx] : u.loft_id;
+        if (loft_id < loftemps.size() && loftemps[loft_id].is_solid(lx, ly)) {
             out_hit.type = VoxelHitType::UNIT;
             out_hit.tile = u.tile;
             out_hit.voxel = v;
@@ -69,7 +79,7 @@ static bool check_voxel(
     const MapTile &tile = map.at(tx, ty, tz);
     const uint8_t parts[4] = { tile.floor, tile.west_wall, tile.north_wall, tile.object };
 
-    const bool own = own_tile == Vector3i(tx, ty, tz);
+    const bool own = tz == own_tile.z && tx >= own_tile.x && tx < own_tile.x + own_size && ty >= own_tile.y && ty < own_tile.y + own_size;
     for (int p = 0; p < 4; ++p) {
         const uint8_t mcd_idx = parts[p];
         if (mcd_idx == 0 || mcd_idx >= mcd_table.size()) continue;
@@ -99,7 +109,8 @@ VoxelHit trace_voxel_ray(
     const Vector3 &direction,
     int max_voxels,
     int ignore_unit_index,
-    const Vector3i &own_tile
+    const Vector3i &own_tile,
+    int own_size
 ) {
     VoxelHit hit;
     const float len = direction.length();
@@ -132,7 +143,7 @@ VoxelHit trace_voxel_ray(
             break;
         }
 
-        if (step > 0 && check_voxel(map, mcd_table, loftemps, units, Vector3i(vx, vy, vz), ignore_unit_index, own_tile, hit)) {
+        if (step > 0 && check_voxel(map, mcd_table, loftemps, units, Vector3i(vx, vy, vz), ignore_unit_index, own_tile, own_size, hit)) {
             return hit;
         }
 
@@ -204,11 +215,10 @@ bool unit_sees_unit(
     if (!in_view_cone(viewer.tile, facing, target.tile)) return false;
     const std::vector<UnitVoxelBox> only_target{target};
     const Vector3i eye = unit_eye_voxel(viewer);
-    const int base = target.tile.z * 24 + target.base_z_offset;
     for (const int h : {19, 12, 4}) {
-        const Vector3i aim(target.tile.x * 16 + 8, target.tile.y * 16 + 8, base + h);
+        const Vector3i aim = unit_middle_voxel(target, h);
         const VoxelHit hit = trace_voxel_ray(
-            map, mcd_table, loftemps, only_target, eye, Vector3(aim - eye), 1000, viewer.unit_index, viewer.tile);
+            map, mcd_table, loftemps, only_target, eye, Vector3(aim - eye), 1000, viewer.unit_index, viewer.tile, viewer.size);
         if (hit.type == VoxelHitType::UNIT) return true;
     }
     return false;

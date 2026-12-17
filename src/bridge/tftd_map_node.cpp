@@ -230,6 +230,35 @@ TftdUnitNode *TftdMapNode::create_unit(const String &key, const Vector3i &tile, 
     return unit;
 }
 
+void TftdMapNode::place_unit(TftdUnitNode *unit) {
+    const Vector3i tile = unit->get_grid_pos();
+    unit->set_position(world_pos_of(unit, tile));
+    _level_roots[tile.z]->add_child(unit);
+    _units.push_back(unit);
+    unit->connect("step_completed", callable_mp(this, &TftdMapNode::_on_unit_step).bind(unit));
+    unit->connect("movement_finished", callable_mp(this, &TftdMapNode::_on_unit_finished).bind(unit));
+}
+
+// The nearest free place for a unit around `tile`.
+bool TftdMapNode::find_room(const TftdUnitNode *unit, Vector3i &tile) const {
+    const tftd::Pathfinder pf(_map_data, _mcd_table, unit->get_size()); // on the ground, even for swimmers
+    const int size = unit->get_size();
+    for (int r = 0; r < 12; ++r) {
+        for (int y = -r; y <= r; ++y) {
+            for (int x = -r; x <= r; ++x) {
+                if (std::max(std::abs(x), std::abs(y)) != r) continue;
+                const Vector3i at = tile + Vector3i(x, y, 0);
+                bool room = pf.is_standable(at);
+                for (int i = 0; i < size * size && room; ++i) room = !unit_at(at + Vector3i(i % size, i / size, 0));
+                if (!room) continue;
+                tile = at;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 void TftdMapNode::spawn_demo_units(const String &map_name) {
     if (_tftd_root.empty() || _map_data.tiles.empty()) return;
 
@@ -273,13 +302,16 @@ void TftdMapNode::spawn_demo_units(const String &map_name) {
             const bool is_xcom = (spawned_xcom < 4);
             TftdUnitNode *unit = create_unit(is_xcom ? _xcom_armour : _alien_race, tile, is_xcom ? 3 : 7);
             if (!unit) break;
+            Vector3i spot = tile;
+            if (unit->get_size() > 1 && !find_room(unit, spot)) {
+                memdelete(unit);
+                if (is_xcom) ++spawned_xcom; // no room for a large one near this node
+                continue;
+            }
+            unit->set_grid_pos(spot);
             int &number = is_xcom ? spawned_xcom : spawned_aliens;
             unit->set_name(unit->get_name() + String("_") + String::num_int64(number++));
-            unit->set_position(unit_world_pos(tile));
-            _level_roots[tile.z]->add_child(unit);
-            _units.push_back(unit);
-            unit->connect("step_completed", callable_mp(this, &TftdMapNode::_on_unit_step).bind(unit));
-            unit->connect("movement_finished", callable_mp(this, &TftdMapNode::_on_unit_finished).bind(unit));
+            place_unit(unit);
             if (!is_xcom) unit->set_visible(false);
         }
         update_visibility();
@@ -492,12 +524,24 @@ Vector3 TftdMapNode::unit_world_pos(const Vector3i &t) const {
     return pos;
 }
 
+tftd::Pathfinder TftdMapNode::pathfinder_for(const TftdUnitNode *unit) const {
+    return tftd::Pathfinder(_map_data, _mcd_table, unit->get_size(), unit->is_flying());
+}
+
+Vector3 TftdMapNode::world_pos_of(const TftdUnitNode *unit, const Vector3i &tile) const {
+    Vector3 pos = unit_world_pos(tile);
+    if (unit->get_size() == 1) return pos;
+    for (int i = 1; i < 4; ++i) pos.y = std::max(pos.y, unit_world_pos(tile + Vector3i(i % 2, i / 2, 0)).y);
+    return pos + Vector3(0.5f * tftd::TILE_XY, 0.0f, 0.5f * tftd::TILE_XY);
+}
+
 static tftd::OccupiedSet collect_occupied(const std::vector<TftdUnitNode *> &units, const TftdUnitNode *ignore) {
     tftd::OccupiedSet occ;
     for (const TftdUnitNode *u : units) {
         // A player order must not give away aliens nobody has spotted.
         if (u && u != ignore && u->is_alive() && (ignore->get_faction() != 0 || u->is_visible())) {
-            occ.insert(u->get_grid_pos());
+            const int size = u->get_size();
+            for (int i = 0; i < size * size; ++i) occ.insert(u->get_grid_pos() + Vector3i(i % size, i / size, 0));
         }
     }
     return occ;
@@ -505,7 +549,7 @@ static tftd::OccupiedSet collect_occupied(const std::vector<TftdUnitNode *> &uni
 
 bool TftdMapNode::select_unit_at(const Vector3i &tile) {
     for (TftdUnitNode *u : _units) {
-        if (u && u->is_alive() && u->get_faction() == _active_faction && u->get_grid_pos() == tile) {
+        if (u && u->is_alive() && u->get_faction() == _active_faction && u->covers(tile)) {
             _selected_unit = u;
             emit_signal("unit_selected", u);
             return true;
@@ -521,7 +565,7 @@ Array TftdMapNode::get_reachable_tiles() const {
 Array TftdMapNode::reachable_tiles_for(TftdUnitNode *unit, int max_tu) const {
     Array out;
     if (!unit || !unit->is_alive() || _map_data.tiles.empty()) return out;
-    const tftd::Pathfinder pf(_map_data, _mcd_table);
+    const auto pf = pathfinder_for(unit);
     for (const auto &t : pf.get_reachable_tiles(
             unit->get_grid_pos(), unit->get_facing(), max_tu, collect_occupied(_units, unit))) {
         out.push_back(t);
@@ -531,7 +575,7 @@ Array TftdMapNode::reachable_tiles_for(TftdUnitNode *unit, int max_tu) const {
 
 int TftdMapNode::path_cost_for(TftdUnitNode *unit, const Vector3i &dest) const {
     if (!unit || !unit->is_alive() || _map_data.tiles.empty()) return -1;
-    const tftd::Pathfinder pf(_map_data, _mcd_table);
+    const auto pf = pathfinder_for(unit);
     const auto res = pf.find_path(
         unit->get_grid_pos(), unit->get_facing(), dest, -1, collect_occupied(_units, unit));
     return res.valid ? res.total_tu : -1;
@@ -553,7 +597,7 @@ Dictionary TftdMapNode::preview_path(const Vector3i &dest) const {
 
     if (!_selected_unit || _map_data.tiles.empty()) return d;
 
-    tftd::Pathfinder pf(_map_data, _mcd_table);
+    const auto pf = pathfinder_for(_selected_unit);
     auto occ = collect_occupied(_units, _selected_unit);
     auto res = pf.find_path(
         _selected_unit->get_grid_pos(),
@@ -582,7 +626,7 @@ bool TftdMapNode::unit_move(TftdUnitNode *unit, const Vector3i &dest) {
     if (!unit || !unit->is_alive() || any_unit_moving() || _map_data.tiles.empty()) return false;
     if (unit->get_faction() != _active_faction) return false;
 
-    tftd::Pathfinder pf(_map_data, _mcd_table);
+    const auto pf = pathfinder_for(unit);
     auto res = pf.find_path(
         unit->get_grid_pos(), unit->get_facing(), dest, unit->get_tu(), collect_occupied(_units, unit));
     if (!res.valid || res.tiles.size() < 2) return false;
@@ -590,7 +634,7 @@ bool TftdMapNode::unit_move(TftdUnitNode *unit, const Vector3i &dest) {
     std::vector<Vector3> world_pts;
     world_pts.reserve(res.tiles.size());
     for (const auto &t : res.tiles) {
-        world_pts.push_back(unit_world_pos(t));
+        world_pts.push_back(world_pos_of(unit, t));
     }
     _mover_saw_enemy = sees_any_enemy(unit);
     unit->start_path(res.tiles, world_pts, res.costs);
@@ -625,8 +669,9 @@ Vector3i TftdMapNode::pick_unit(const Vector3 &ray_origin, const Vector3 &ray_di
     float best_t = 1e9f;
     for (const TftdUnitNode *u : _units) {
         if (!u || !u->is_alive() || !u->is_visible() || u->get_grid_pos().z > _visible_level) continue;
-        const Vector3 lo = u->get_global_position() - Vector3(0.6f, 0.0f, 0.6f);
-        const Vector3 hi = lo + Vector3(1.2f, 2.2f, 1.2f);
+        const float half = u->get_size() > 1 ? 1.5f : 0.6f;
+        const Vector3 lo = u->get_global_position() - Vector3(half, 0.0f, half);
+        const Vector3 hi = lo + Vector3(half * 2.0f, 2.2f, half * 2.0f);
         float t0 = 0.0f, t1 = best_t;
         for (int a = 0; a < 3 && t0 <= t1; ++a) {
             if (std::abs(ray_dir[a]) < 1e-6f) {

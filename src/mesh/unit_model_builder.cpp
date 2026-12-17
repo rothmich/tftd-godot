@@ -1216,10 +1216,13 @@ UnitModel build_unit_model(const std::vector<Sprite32x40> &sprites, bool mirror_
 // Hand-measured sculptures replace the carved shapes for the units that have one.
 static UnitModel build_sculpted_model(UnitKind kind) {
     UnitModel model;
-    const auto near = build_all_sculpt_meshes(kind, 0.010f);
-    const auto far = build_all_sculpt_meshes(kind, 0.030f);
+    // Units on 2 x 2 tiles are seen from further away.
+    const bool large = kind == UnitKind::Hallucinoid || kind == UnitKind::Triscene || kind == UnitKind::Xarquid || kind == UnitKind::Coelacanth;
+    const bool shell = kind == UnitKind::BioDrone || kind == UnitKind::Hallucinoid;
+    const auto near = build_all_sculpt_meshes(kind, large ? 0.018f : 0.010f);
+    const auto far = build_all_sculpt_meshes(kind, large ? 0.050f : 0.030f);
     UnitPartMesh *parts[7] = {&model.torso, &model.left_arm, &model.right_arm, &model.left_leg, &model.right_leg,
-        &model.left_forearm, &model.right_forearm};
+        shell ? &model.shell : &model.left_forearm, &model.right_forearm};
     for (int i = 0; i < 7; ++i) {
         const Vector3 p = sculpt_pivot(kind, static_cast<UnitPart>(i));
         *parts[i] = {near[i], far[i], Vector3(p.x, p.y, -p.z)};
@@ -1242,6 +1245,12 @@ static UnitModel build_sculpted_model(UnitKind kind) {
         for (const auto &[name, colour] : colours) model.material->set_shader_parameter(name, colour);
         model.material->set_shader_parameter("skin_scales", sh->skin_scales);
         model.material->set_shader_parameter("metal_wear", 0.0f);
+        if (shell) {
+            model.shell_material.instantiate();
+            model.shell_material->set_shader(ResourceLoader::get_singleton()->load("res://shaders/unit_shell.gdshader"));
+            model.shell_material->set_shader_parameter("tint", sh->glass);
+        }
+        if (kind == UnitKind::Triscene) model.back_depth = body.size.x * 0.5f; // it falls on its side
     }
     model.valid = true;
     return model;
@@ -1251,6 +1260,9 @@ static const std::unordered_map<std::string, UnitKind> SCULPTED = {
     {"TDXCOM_0", UnitKind::Aquanaut}, {"TDXCOM_1", UnitKind::AquaPlastic}, {"TDXCOM_2", UnitKind::IonArmour},
     {"AQUA", UnitKind::Aquatoid}, {"GILLMAN", UnitKind::Gillman}, {"LOBSTER", UnitKind::Lobsterman},
     {"TASOTHS", UnitKind::Tasoth}, {"CALCIN", UnitKind::Calcinite}, {"DEEPONE", UnitKind::DeepOne},
+    {"TENTAC", UnitKind::Tentaculat}, {"BIODRON", UnitKind::BioDrone}, {"HALLUCIN", UnitKind::Hallucinoid},
+    {"TRISCEN", UnitKind::Triscene}, {"XARQUID", UnitKind::Xarquid}, {"TANK01", UnitKind::Coelacanth},
+    {"CIVIL_1", UnitKind::Civilian}, {"CIVIL_2", UnitKind::Sailor}, {"ZOMBIE", UnitKind::Zombie},
 };
 
 static std::unordered_map<std::string, UnitModel> &model_cache() {

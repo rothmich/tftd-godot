@@ -357,6 +357,15 @@ const UnitShape *shape_of(UnitKind kind) {
         case UnitKind::Tasoth: return &shape_tasoth();
         case UnitKind::Calcinite: return &shape_calcinite();
         case UnitKind::DeepOne: return &shape_deepone();
+        case UnitKind::Tentaculat: return &shape_tentaculat();
+        case UnitKind::BioDrone: return &shape_biodrone();
+        case UnitKind::Hallucinoid: return &shape_hallucinoid();
+        case UnitKind::Coelacanth: return &shape_coelacanth();
+        case UnitKind::Zombie: return &shape_zombie();
+        case UnitKind::Sailor: return &shape_sailor();
+        case UnitKind::Civilian: return &shape_civilian();
+        case UnitKind::Xarquid: return &shape_xarquid();
+        case UnitKind::Triscene: return &shape_triscene();
         default: return nullptr;
     }
 }
@@ -382,6 +391,15 @@ SculptSample sculpt(UnitKind kind, UnitPart part, const Vector3 &p) {
         case UnitKind::Tasoth: return sculpt_tasoth(part, p);
         case UnitKind::Calcinite: return sculpt_calcinite(part, p);
         case UnitKind::DeepOne: return sculpt_deepone(part, p);
+        case UnitKind::Tentaculat: return sculpt_tentaculat(part, p);
+        case UnitKind::BioDrone: return sculpt_biodrone(part, p);
+        case UnitKind::Hallucinoid: return sculpt_hallucinoid(part, p);
+        case UnitKind::Coelacanth: return sculpt_coelacanth(part, p);
+        case UnitKind::Zombie: return sculpt_zombie(part, p);
+        case UnitKind::Sailor: return sculpt_sailor(part, p);
+        case UnitKind::Civilian: return sculpt_civilian(part, p);
+        case UnitKind::Xarquid: return sculpt_xarquid(part, p);
+        case UnitKind::Triscene: return sculpt_triscene(part, p);
         default: break;
     }
     if (kind == UnitKind::GaussRifle) return sculpt_gauss_rifle(p);

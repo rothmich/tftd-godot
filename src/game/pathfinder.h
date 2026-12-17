@@ -30,13 +30,14 @@ int turn_tu_cost(int from_dir, int to_dir);
 
 class Pathfinder {
 public:
-    Pathfinder(const MapData &map, const std::vector<ResolvedMcd> &mcd_table);
+    // size 2: a unit on 2 x 2 tiles, addressed by the north-west one. flies: needs no floor.
+    Pathfinder(const MapData &map, const std::vector<ResolvedMcd> &mcd_table, int size = 1, bool flies = false);
 
-    bool is_standable(const godot::Vector3i &pos) const;
-    bool has_support(const godot::Vector3i &pos) const; // floor, or a full-height object below
+    bool is_standable(const godot::Vector3i &pos) const; // the whole unit fits here
+    bool has_support(const godot::Vector3i &pos) const;  // floor, or a full-height object below (any of its tiles)
     int tile_t_level(const godot::Vector3i &pos) const;
-    // Neighbouring tiles of one level with no wall between them.
-    bool can_strike(const godot::Vector3i &from, const godot::Vector3i &to) const;
+    // Do the two units stand next to each other on one level with no wall between them?
+    bool can_strike(const godot::Vector3i &from, const godot::Vector3i &to, int target_size = 1) const;
 
     PathResult find_path(
         const godot::Vector3i &start,
@@ -56,11 +57,16 @@ public:
 private:
     const MapData &_map;
     const std::vector<ResolvedMcd> &_mcd;
+    int _size;
+    bool _flies;
 
     const McdRecord *get_mcd(uint8_t idx) const;
     bool in_bounds(int x, int y, int z) const;
     bool is_wall_blocked(int x, int y, int z, int dx, int dy) const;
     bool is_tile_passable(int x, int y, int z) const;
+    bool tile_has_support(const godot::Vector3i &pos) const;
+    bool strike_open(const godot::Vector3i &from, const godot::Vector3i &to) const;
+    int tile_step_cost(const godot::Vector3i &from, const godot::Vector3i &to) const;
     int step_tu_cost(const godot::Vector3i &from, const godot::Vector3i &to, const OccupiedSet &occupied) const;
 };
 

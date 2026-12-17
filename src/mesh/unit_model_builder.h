@@ -25,8 +25,10 @@ struct UnitModel {
     // Only sculpted units have arms that bend; for the others these stay empty.
     UnitPartMesh left_forearm;
     UnitPartMesh right_forearm;
+    UnitPartMesh shell; // transparent dome over the body; mostly empty
+    godot::Ref<godot::ShaderMaterial> shell_material;
     godot::Vector3 right_palm; // resting place of the right palm, the left one mirrors it
-    godot::Vector3 hold;       // where the right hand holds a two-handed weapon
+    godot::Vector3 hold;       // where the right hand holds a two-handed weapon, or the muzzle of a built-in one
     godot::Ref<godot::ShaderMaterial> material; // shared by all units of this type
     float back_depth = 0.0f; // how far the body reaches behind its centre, for lying on the floor
     float height = 0.0f;
