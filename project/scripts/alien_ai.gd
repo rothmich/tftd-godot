@@ -141,7 +141,7 @@ func _count_adjacent_cover(tile: Vector3i) -> int:
 
 func _wait_until_idle(battle: int) -> void:
 	var waited := 0.0
-	while battle == _battle and _map.any_unit_moving() and waited < MAX_WAIT_SEC:
+	while battle == _battle and (_map.any_unit_moving() or _map.any_unit_dying()) and waited < MAX_WAIT_SEC:
 		await get_tree().process_frame
 		waited += get_process_delta_time()
 

@@ -31,8 +31,10 @@ void TftdUnitNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("aim_at", "world_target"), &TftdUnitNode::aim_at);
     ClassDB::bind_method(D_METHOD("take_damage", "raw_damage"), &TftdUnitNode::take_damage);
     ClassDB::bind_method(D_METHOD("set_death_blow", "travel", "damage"), &TftdUnitNode::set_death_blow);
+    ClassDB::bind_method(D_METHOD("set_death_delay", "seconds"), &TftdUnitNode::set_death_delay);
     ClassDB::bind_method(D_METHOD("set_corpse_room", "open_directions"), &TftdUnitNode::set_corpse_room);
-    ClassDB::bind_method(D_METHOD("get_body_extent"), &TftdUnitNode::get_body_extent);
+    ClassDB::bind_method(D_METHOD("is_dying"), &TftdUnitNode::is_dying);
+    ClassDB::bind_method(D_METHOD("get_body_extent", "only_part"), &TftdUnitNode::get_body_extent, DEFVAL(-1));
 
     ClassDB::bind_method(D_METHOD("get_size"), &TftdUnitNode::get_size);
     ClassDB::bind_method(D_METHOD("is_flying"), &TftdUnitNode::is_flying);
@@ -314,6 +316,7 @@ void TftdUnitNode::vanish() {
     _dying = false;
     _dead = true;
     if (_body_pivot) _body_pivot->set_visible(false);
+    if (_weapon && _rig) drop_weapon(_death.clock = _death.time); // what he held is left lying there
 }
 
 void TftdUnitNode::set_facing(int dir) {

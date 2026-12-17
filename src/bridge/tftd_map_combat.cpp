@@ -252,8 +252,14 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
     res["fired"] = true;
     res["melee"] = false;
     res["arc"] = shooter->get_weapon_type().arcing; // only the tracer curves, the hit test is straight
-    res["start_world"] = shooter->aim_at(tftd::voxel_to_world(hit.voxel));
-    res["end_world"] = tftd::voxel_to_world(hit.voxel);
+    const Vector3 muzzle = shooter->aim_at(tftd::voxel_to_world(hit.voxel)), struck = tftd::voxel_to_world(hit.voxel);
+    res["start_world"] = muzzle;
+    res["end_world"] = struck;
+    const float flight = shooter->get_weapon_type().arcing ? std::clamp(muzzle.distance_to(struck) / 16.0f, 0.35f, 0.9f)
+        : std::clamp(muzzle.distance_to(struck) / 42.0f, 0.06f, 0.5f);
+    res["flight_time"] = flight; // the damage is done at once, but he falls when the shot arrives
+    res["shot"] = static_cast<int>(shooter->get_weapon_type().shot);
+    res["underwater"] = _depth > 0;
     res["hit_type"] = static_cast<int>(hit.type);
     res["hit_tile"] = hit.tile;
     res["damage"] = damage;
@@ -261,6 +267,7 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
 
     if (hit.type == tftd::VoxelHitType::UNIT) {
         TftdUnitNode *victim = _units[hit.unit_index];
+        victim->set_death_delay(flight);
         hurt(victim, damage, shooter, false);
         res["unit"] = victim;
     } else if (hit.type == tftd::VoxelHitType::TERRAIN) {
@@ -271,22 +278,64 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
     return res;
 }
 
-// The directions in which a body can fall: an open tile on the same level, no wall between, nobody standing there.
-int TftdMapNode::open_directions(const TftdUnitNode *unit) const {
+// Directions with an open tile on the same level, no wall between and nobody standing there; or, if not `open`, with
+// a body lying there.
+int TftdMapNode::directions_around(const Vector3i &from, bool open) const {
     static constexpr int DX[8] = {0, 1, 1, 1, 0, -1, -1, -1}, DY[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
     const tftd::Pathfinder pf(_map_data, _mcd_table);
-    const Vector3i from = unit->get_grid_pos();
-    int open = 0;
+    const float here = unit_world_pos(from).y + ground_above_feet(from);
+    int mask = 0;
     for (int k = 0; k < 8; ++k) {
         const Vector3i to = from + Vector3i(DX[k], DY[k], 0);
         if (to.x < 0 || to.y < 0 || to.x >= _map_data.cols || to.y >= _map_data.rows) continue;
-        const TftdUnitNode *other = unit_at(to);
-        if (pf.is_standable(to) && pf.has_support(to) && pf.can_strike(from, to) && !other &&
-                std::abs(unit_world_pos(to).y - unit_world_pos(from).y) < 0.15f) {
-            open |= 1 << k;
+        if (open) {
+            if (pf.is_standable(to) && pf.has_support(to) && pf.can_strike(from, to) && !unit_at(to) &&
+                    std::abs(unit_world_pos(to).y + ground_above_feet(to) - here) < 0.25f) mask |= 1 << k;
+            continue;
+        }
+        for (const TftdUnitNode *u : _units) {
+            if (!u->is_alive() && u->get_grid_pos() == to) mask |= 1 << k;
         }
     }
-    return open;
+    return mask;
+}
+
+// Feet sink into coral and rubble; a body lies on top of it. How far the solid ground that is drawn in the middle of
+// the tile reaches above the feet.
+float TftdMapNode::ground_above_feet(const Vector3i &tile) const {
+    const auto &parts = _map_data.at(tile.x, tile.y, tile.z);
+    if (!parts.object || parts.object >= _mcd_table.size()) return 0.0f;
+    const auto &loft = _mcd_table[parts.object].rec.loft;
+    int top = 0;
+    for (int layer = 0; layer < 12; ++layer) {
+        if (!loft[layer] || loft[layer] >= _loftemps.size()) continue;
+        int solid = 0;
+        for (int y = 2; y < 14; ++y) {
+            for (int x = 2; x < 14; ++x) solid += _loftemps[loft[layer]].is_solid(x, y) ? 1 : 0;
+        }
+        if (solid > 100) top = layer + 1; // of 144: not a weed or a post
+    }
+    const float drawn = tile_to_world(tile).y + static_cast<float>(top * 2) * tftd::TILE_Z / 24.0f;
+    return std::clamp(drawn - static_cast<float>(unit_world_pos(tile).y), 0.0f, 1.2f);
+}
+
+// Tells a victim, before the damage, where its body can fall.
+void TftdMapNode::prepare_death(TftdUnitNode *victim) {
+    Vector3i ground = victim->get_grid_pos();
+    if (victim->is_flying()) { // it sinks to the bottom
+        const tftd::Pathfinder pf(_map_data, _mcd_table, victim->get_size(), false);
+        while (ground.z > 0 && !pf.has_support(ground)) --ground.z;
+        victim->set_fall_height(world_pos_of(victim, victim->get_grid_pos()).y - world_pos_of(victim, ground).y);
+    }
+    float floor = ground_above_feet(ground);
+    for (const TftdUnitNode *u : _units) {
+        if (u != victim && !u->is_alive() && u->get_grid_pos() == ground) floor += 0.2f; // on top of another
+    }
+    if (victim->get_size() == 1) {
+        victim->set_corpse_floor(floor);
+        victim->set_corpse_room(directions_around(ground, true));
+        victim->set_corpse_neighbours(directions_around(ground, false));
+    }
 }
 
 // Damage to a unit, and what may come of its death. by_hand: a blow of claws or tentacles.
@@ -294,7 +343,7 @@ void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *att
     const int before = victim->get_health();
     const TftdUnitNode *striker = by_hand ? attacker : nullptr;
     if (attacker) victim->set_death_blow(victim->get_position() - attacker->get_position(), damage);
-    if (victim->get_size() == 1) victim->set_corpse_room(open_directions(victim));
+    prepare_death(victim);
     victim->take_damage(damage);
     const char *rises = victim->get_type().leaves;
     if (striker && *striker->get_type().victim_becomes && victim->get_health() < before &&
@@ -303,6 +352,7 @@ void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *att
         rises = striker->get_type().victim_becomes;
     }
     if (victim->is_alive()) return;
+    if (victim->is_flying()) settle_units(); // the body belongs to the ground now; it is seen sinking there
     if (victim == _selected_unit) _selected_unit = nullptr;
     if (!*rises) return;
     TftdUnitNode *risen = create_unit(rises, victim->get_grid_pos(), victim->get_facing());
@@ -323,6 +373,9 @@ Dictionary TftdMapNode::execute_strike(TftdUnitNode *attacker, const Vector3i &t
     const Vector3 chest(0.0f, 1.2f, 0.0f);
     res["fired"] = true;
     res["melee"] = true;
+    res["shot"] = static_cast<int>(attacker->get_weapon_type().shot);
+    res["flight_time"] = 0.12f; // until the arms have swung
+    res["underwater"] = _depth > 0;
     res["arc"] = false;
     res["start_world"] = world_pos_of(attacker, attacker->get_grid_pos()) + chest;
     res["end_world"] = unit_world_pos(target_tile) + chest;
@@ -331,6 +384,7 @@ Dictionary TftdMapNode::execute_strike(TftdUnitNode *attacker, const Vector3i &t
     res["damage"] = damage;
     res["unit"] = Variant();
     if (hit) {
+        victim->set_death_delay(0.12f);
         hurt(victim, damage, attacker, true);
         res["unit"] = victim;
     }

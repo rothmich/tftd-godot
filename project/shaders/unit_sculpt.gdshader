@@ -25,6 +25,12 @@ instance uniform float burnt = 0.0; // 0..1: a wreck
 // |w| is half the height over which the bend is spread, 0: none.
 instance uniform vec4 joint_at = vec4(0.0);
 instance uniform vec4 joint_turn = vec4(0.0, 0.0, 0.0, 1.0);
+// A limp tail within the torso: root and length (0: none), direction and radius, the axis it bends about, and the
+// angles near its root and along the rest. The same sum as Tail::bent() in unit_rig.cpp.
+instance uniform vec4 tail_root = vec4(0.0);
+instance uniform vec4 tail_dir = vec4(0.0, 0.0, 1.0, 0.0);
+instance uniform vec3 tail_axis = vec3(1.0, 0.0, 0.0);
+instance uniform vec2 tail_bend = vec2(0.0);
 instance uniform vec3 part_offset = vec3(0.0); // joint of this part, so that patterns run on over the joints
 
 varying vec3 v_rest_pos;
@@ -202,6 +208,24 @@ void vertex() {
 		vec4 q = normalize(mix(vec4(0.0, 0.0, 0.0, 1.0), joint_turn * (joint_turn.w < 0.0 ? -1.0 : 1.0), k));
 		VERTEX = joint_at.xyz + turn_by(q, VERTEX - joint_at.xyz);
 		NORMAL = turn_by(q, NORMAL);
+	}
+	if (tail_root.w > 0.0) {
+		vec3 r = VERTEX - tail_root.xyz;
+		float s = dot(r, tail_dir.xyz);
+		vec3 off = r - tail_dir.xyz * s;
+		if (s > 0.0 && length(off) < tail_dir.w) {
+			float u = s / tail_root.w;
+			vec3 at = vec3(0.0);
+			for (int i = 0; i < 8; i++) {
+				float k = (float(i) + 0.5) / 8.0 * u;
+				float a = tail_bend.x * smoothstep(0.0, 0.4, k) + tail_bend.y * smoothstep(0.3, 1.0, k);
+				at += turn_by(vec4(tail_axis * sin(a * 0.5), cos(a * 0.5)), tail_dir.xyz) * (s / 8.0);
+			}
+			float a = tail_bend.x * smoothstep(0.0, 0.4, u) + tail_bend.y * smoothstep(0.3, 1.0, u);
+			vec4 q = vec4(tail_axis * sin(a * 0.5), cos(a * 0.5));
+			VERTEX = tail_root.xyz + at + turn_by(q, off);
+			NORMAL = turn_by(q, NORMAL);
+		}
 	}
 	v_c0 = CUSTOM0;
 	v_c1 = CUSTOM1;

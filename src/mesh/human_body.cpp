@@ -147,7 +147,7 @@ Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style, Vector3 joints[3]) 
     bones.resize(nv * 4); weights.resize(nv * 4); rest.resize(nv * 3);
     uint8_t *w0 = c0.ptrw(), *w1 = c1.ptrw();
     // The file knows seven bones; the knees and the neck are split off here, by height on the standing body.
-    constexpr float KNEE = 0.74f, NECK = 2.17f;
+    constexpr float KNEE = 0.74f, NECK = 2.23f;
     Vector3 lo[3], hi[3];
     for (int j = 0; j < 3; ++j) {
         lo[j] = Vector3(1e9f, 1e9f, 1e9f);
@@ -189,7 +189,8 @@ Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style, Vector3 joints[3]) 
         }
         if (b.weights[i][1] == 0 && b.weights[i][2] == 0) { // not on an arm: the two arm slots are free
             const float leg = b.weights[i][3] / 255.0f, trunk = b.weights[i][0] / 255.0f;
-            const float shin = leg * smooth(KNEE + 0.075f, KNEE - 0.075f, r.y), head = trunk * smooth(NECK - 0.05f, NECK + 0.05f, r.y);
+            const float shin = leg * smooth(KNEE + 0.075f, KNEE - 0.075f, r.y), head = trunk * smooth(NECK - 0.05f, NECK + 0.05f, r.y) *
+                (r.y < NECK + 0.01f ? 1.0f - smooth(0.12f, 0.17f, std::abs(r.x)) : 1.0f); // not the slope of the shoulders
             bones.set(i * 4 + 1, b.bones[i][3] + 2); // 5, 6 -> 7, 8
             weights.set(i * 4 + 1, shin);
             weights.set(i * 4 + 3, leg - shin);

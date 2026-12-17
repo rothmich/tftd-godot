@@ -78,6 +78,7 @@ private:
         Lies lies = Lies::OnBack;
         bool knees_first = false;
         bool hard = false; // thrown off his feet
+        bool swap = false; // the mirrored pose
         bool room = true;  // there is an open tile to fall toward
         Vector3 dir = Vector3(0, 0, 1); // the head falls this way
         float side = 1.0f, yaw_from = 0.0f, yaw_turn = 0.0f;
@@ -91,9 +92,13 @@ private:
     } _death;
     Vector3 _blow;            // the way the deadly shot flew; zero: unknown
     int _blow_damage = 0;
+    float _death_delay = 0.0f, _corpse_floor = 0.0f, _fall_height = 0.0f;
+    uint8_t _corpse_neighbours = 0;
     uint8_t _corpse_room = 0xFF; // bit k: the tile in direction k (0 = N .. 7 = NW) is open
     const tftd::UnitRig *_rig = nullptr;
     Quaternion _bend[3]; // left knee, right knee, neck
+    Vector3 _tail_axis = Vector3(1, 0, 0);
+    float _tail_near = 0.0f, _tail_far = 0.0f;
 
     std::vector<Vector3i> _path_tiles;
     std::vector<int> _path_costs;
@@ -118,6 +123,7 @@ private:
     float lowest(int piece, const Transform3D &xf) const;
     Transform3D sink(int piece, const Transform3D &xf, float weight, float limit, const Transform3D *hanging = nullptr) const;
     void apply_bends();
+    void hang_tail(const Transform3D &torso, float rest);
     void set_part_parameter(const char *name, const Variant &value);
 
 protected:
@@ -168,7 +174,12 @@ public:
     // Where the next damage comes from, so that he falls the right way; travel: the flight of the shot, in the world.
     void set_death_blow(const Vector3 &travel, int damage);
     void set_corpse_room(int open_directions) { _corpse_room = static_cast<uint8_t>(open_directions); }
-    Vector2 get_body_extent() const;
+    void set_corpse_neighbours(int directions) { _corpse_neighbours = static_cast<uint8_t>(directions); } // bodies lying there
+    void set_corpse_floor(float height) { _corpse_floor = height; } // drawn ground above the feet
+    void set_fall_height(float height) { _fall_height = height; }   // a swimmer sinks this far to the ground
+    bool is_dying() const { return _dying; }
+    void set_death_delay(float seconds) { _death_delay = seconds; } // until the shot arrives
+    Vector2 get_body_extent(int only = -1) const;
     void take_damage(int raw_damage);
     bool is_moving() const { return _moving; }
 

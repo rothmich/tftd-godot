@@ -417,7 +417,7 @@ def dress(codes, flare, man):
         idx = [i for i, cc in enumerate(codes) if cc == c and all(codes[j] == c for j in NB[i])]
         # Cloth bridges hollows (between the chest muscles, the grooves of the belly, between the toes) instead of
         # following them: a point moves fully toward its neighbours when that is outward, only a little when inward.
-        for k in range(passes):
+        for k in range(passes if level >= 1 else passes // 4):
             new = {}
             for i in idx:
                 d = sum((P[j] for j in NB[i]), Vector()) / len(NB[i]) - P[i]
@@ -813,7 +813,7 @@ def fatten():
             new = {i: P[i].lerp(sum((P[j] for j in NB[i]), Vector()) / len(NB[i]), 0.5 * smooth(2.20, 2.06, V[i].y)) for i in idx}
             for i, p in new.items():
                 P[i] = p
-    relax(free, 14)
+    relax(free, 14 if level >= 1 else 4)  # the coarse mesh has edges twice as long
     ax2 = (lowered(wrist) - shoulder).normalized()
     cen = {}
     for i in free:
@@ -867,7 +867,7 @@ def fatten():
                 return math.exp(-((ax_ - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2) / (r * r))
             p = p + N[i] * (0.024 * swell(0.088, 2.320, 0.075, 0.050) + 0.010 * swell(0.105, 2.270, 0.020, 0.045) + 0.024 * swell(0.0, 2.232, 0.065, 0.055) + 0.006 * swell(0.0, 2.376, 0.172, 0.018))
         P[i] = p
-    relax([i for i in free if 1.30 < V[i].y < 2.0 and WEIGHTS[i][1] + WEIGHTS[i][2] < 60], 2)
+    relax([i for i in free if 1.30 < V[i].y < 2.0 and WEIGHTS[i][1] + WEIGHTS[i][2] < 60], 2 if level >= 1 else 1)
     return P
 
 def shorts(p):
@@ -898,8 +898,11 @@ def add_sheet(P, outer, inner, slot, away, crown=False):
     """A closed shell from two grids of points of the same size; away(c) points outward from the outer one. crown: the
     first row is a ring round a pole, closed with a fan instead of a rim."""
     nc, nr = len(outer), len(outer[0])
-    o = [[add_point(P, q, slot, 4) for q in line] for line in outer]
-    j = [[add_point(P, q, slot, 4) for q in line] for line in inner]
+    closed = 1 if crown else 0  # a ring all round: its last column is its first
+    o = [[add_point(P, q, slot, 4) for q in line] for line in outer[:nc - closed]]
+    j = [[add_point(P, q, slot, 4) for q in line] for line in inner[:nc - closed]]
+    if crown:
+        o.append(o[0]); j.append(j[0])
     for c in range(nc - 1):
         for r in range(nr - 1):
             add_face(P, [o[c][r], o[c + 1][r], o[c + 1][r + 1], o[c][r + 1]], away)
@@ -914,7 +917,7 @@ def add_sheet(P, outer, inner, slot, away, crown=False):
         for r in ((nr - 1,) if crown else (0, nr - 1)):
             add_face(P, [o[c][r], o[c + 1][r], j[c + 1][r], j[c][r]], lambda c_: c_ - mid)
     for r in range(nr - 1):
-        for c in (0, nc - 1):
+        for c in (() if crown else (0, nc - 1)):
             add_face(P, [o[c][r], o[c][r + 1], j[c][r + 1], j[c][r]], lambda c_: c_ - mid)
 
 def add_cap(P):

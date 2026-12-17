@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string_view>
+#include <utility>
 
 #include <godot_cpp/classes/mesh.hpp>
 
@@ -43,9 +44,9 @@ struct Pose {
     float a[9][2];
 };
 
-constexpr Pose FLAIL = {{{70, -30}, {85, 25}, {95, -10}, {110, 60}, {10, 18}, {8, 30}, {12, -25}, {8, 5}, {0, -18}}};
+constexpr Pose FLAIL = {{{66, -30}, {72, 25}, {60, -10}, {75, 50}, {0, 14}, {2, 24}, {0, -38}, {0, -22}, {0, -18}}};
 constexpr Pose STAGGER = {{{35, -35}, {28, -50}, {45, 10}, {35, -20}, {6, -14}, {8, 24}, {6, -34}, {8, -6}, {0, -22}}};
-constexpr Pose KNEEL = {{{14, 10}, {12, 2}, {18, 24}, {16, 12}, {12, 8}, {14, 14}, {10, -84}, {12, -80}, {0, 30}}};
+constexpr Pose KNEEL = {{{14, 10}, {12, 2}, {18, 24}, {16, 12}, {12, 8}, {14, 14}, {10, -103}, {12, -100}, {0, 30}}};
 
 // On the back: arms thrown out, legs slack.
 constexpr Pose ON_BACK[] = {
@@ -91,7 +92,7 @@ void TftdUnitNode::begin_death() {
 
     const Vector3 front(-std::sin(_current_yaw), 0.0f, -std::cos(_current_yaw));
     const Vector3 travel = _blow.length() > 0.01f ? _blow.normalized() : (-front).rotated(up(), (d.rnd[0] - 0.5f) * 1.2f);
-    d.hard = _blow_damage > _max_health * 1.3f;
+    d.hard = std::max(0, _blow_damage - _armor) > _max_health * 1.1f;
     // 0: hit from behind, PI: from the front.
     const float angle = std::abs(wrap(std::atan2(travel.x, travel.z) - std::atan2(front.x, front.z)));
 
@@ -106,9 +107,6 @@ void TftdUnitNode::begin_death() {
     } else {
         d.lies = pick < 0.46f ? Lies::OnSide : pick < 0.78f ? Lies::OnBack : Lies::FaceDown;
         d.knees_first = !d.hard && d.rnd[2] < 0.25f;
-    }
-    if (d.lies == Lies::OnBack && std::string_view(_type->key) == "TASOTHS") { // its tail would hold it up like a prop
-        d.lies = d.rnd[2] < 0.6f ? Lies::OnSide : Lies::FaceDown;
     }
     if (d.knees_first) { // from the knees there is only one way
         d.lies = Lies::FaceDown;
@@ -126,7 +124,8 @@ void TftdUnitNode::begin_death() {
             const float a = -static_cast<float>(k) * (PI_F / 4.0f);
             const Vector3 dir(-std::sin(a), 0.0f, -std::cos(a));
             const bool behind = (_corpse_room & (1 << ((k + 4) % 8))) != 0; // where the feet point
-            const float score = dir.dot(want) + (behind ? 0.5f : 0.0f);
+            const bool body = (_corpse_neighbours & (1 << k)) != 0;
+            const float score = dir.dot(want) + (behind ? 0.5f : 0.0f) - (body ? 0.6f : 0.0f);
             if (score > best) {
                 best = score;
                 to = dir;
@@ -138,17 +137,37 @@ void TftdUnitNode::begin_death() {
             want = to.rotated(up(), std::clamp(off, -0.35f, 0.35f));
         }
     }
+    if (!d.room) { // hemmed in: curled up, corner to corner
+        const float a = std::round((std::atan2(want.x, want.z) - PI_F / 4.0f) / (PI_F / 2.0f)) * (PI_F / 2.0f) + PI_F / 4.0f;
+        want = Vector3(std::sin(a), 0.0f, std::cos(a));
+        d.lies = Lies::OnSide;
+        d.knees_first = false;
+    }
     d.dir = want.normalized();
+    // The open direction may be another than the one he would have fallen: no pirouettes.
+    const float ahead = d.dir.dot(front);
+    if (d.knees_first && ahead < 0.5f) d.knees_first = false;
+    if (d.lies == Lies::OnBack && ahead > 0.5f) d.lies = Lies::FaceDown;
+    if (d.lies == Lies::FaceDown && ahead < -0.5f) d.lies = Lies::OnBack;
+    const std::string_view key = _type->key;
+    if (d.lies == Lies::OnBack && key == "TASOTHS") d.lies = Lies::OnSide; // its crest would hold it up
+    if (d.lies == Lies::OnSide && key == "LOBSTER") d.lies = ahead > 0.0f ? Lies::FaceDown : Lies::OnBack; // and here the claws
 
     // The body turns while it falls, so that its back, front or side meets the floor.
     const float prone = std::atan2(-d.dir.x, -d.dir.z) + (d.rnd[4] - 0.5f) * 0.45f; // the yaw at which he falls on his face
     d.side = d.rnd[5] < 0.5f ? -1.0f : 1.0f;
     float end = d.lies == Lies::OnBack ? prone + PI_F : prone;
     if (d.lies == Lies::OnSide) {
-        const float left = prone - 78.0f * DEG, right = prone + 78.0f * DEG; // the shorter turn
+        const float roll = (_skeleton ? 78.0f : 38.0f) * DEG; // broad shoulders do not stay on edge: they slump onto the chest
+        const float left = prone - roll, right = prone + roll; // the shorter turn
         d.side = std::abs(wrap(left - _current_yaw)) < std::abs(wrap(right - _current_yaw)) ? -1.0f : 1.0f;
         end = d.side < 0.0f ? left : right;
     }
+    if (_type->gait == Gait::AllFours) { // rolls away from the shot
+        const float across = travel.dot(Vector3(std::cos(_current_yaw), 0.0f, -std::sin(_current_yaw)));
+        if (std::abs(across) > 0.25f) d.side = across < 0.0f ? 1.0f : -1.0f;
+    }
+    d.swap = d.lies == Lies::OnSide ? d.side < 0.0f : d.rnd[11] < 0.5f;
     d.yaw_from = _current_yaw;
     d.yaw_turn = wrap(end - _current_yaw);
     d.variant = std::min(2, static_cast<int>(d.rnd[6] * 3.0f));
@@ -160,7 +179,13 @@ void TftdUnitNode::begin_death() {
     }
     d.from[4] = _left_leg->get_quaternion();
     d.from[5] = _right_leg->get_quaternion();
-    d.start = _body_pivot->get_position();
+    d.start = _body_pivot->get_position() + Vector3(0.0f, _fall_height, 0.0f);
+    _torso->set_position(_rig->joint[RIG_TORSO]); // without the bob of the stride
+    _bob = 0.0f;
+    for (MeshInstance3D *part : {_torso, _left_leg, _right_leg}) { // the shader bends them out of their boxes
+        part->set_extra_cull_margin(1.0f);
+        if (auto *far = Object::cast_to<MeshInstance3D>(part->get_node_or_null(NodePath("Far")))) far->set_extra_cull_margin(1.0f);
+    }
 
     switch (_type->gait) {
         case Gait::Walk: d.time = d.knees_first ? 1.75f : d.hard ? 1.35f : 1.45f; break;
@@ -168,12 +193,22 @@ void TftdUnitNode::begin_death() {
         case Gait::AllFours: d.time = 1.7f; break;
         case Gait::Tracks: d.time = 1.3f; break;
     }
+    d.time += std::sqrt(_fall_height) * 0.5f;
+    d.clock = -_death_delay;
+    if (_fall_height > 0.0f) _body_pivot->set_position(d.start); // the unit itself is already at the bottom
     if (_weapon) {
         // Thrown out of the hands, to come down beside the legs.
         const Vector3 across = d.dir.cross(up()).normalized();
-        const float to_side = across.dot(_weapon_fall_from.origin) >= 0.0f ? 1.0f : -1.0f;
-        d.weapon_to = across * (to_side * (0.92f + 0.12f * d.rnd[7])) - d.dir * (0.35f * d.rnd[8]);
-        d.weapon_yaw = std::atan2(-d.dir.x, -d.dir.z) + (d.rnd[9] - 0.5f) * 1.2f;
+        float to_side = across.dot(_weapon_fall_from.origin) >= 0.0f ? 1.0f : -1.0f;
+        auto open = [&](float s) {
+            const Vector3 w = across * s;
+            const int k = static_cast<int>(std::lround(std::atan2(w.x, -w.z) / (PI_F / 4.0f)) + 8) % 8;
+            return (_corpse_room & (1 << k)) != 0;
+        };
+        if (!open(to_side) && open(-to_side)) to_side = -to_side;
+        const bool beside = open(to_side); // or between his feet and the wall
+        d.weapon_to = across * (to_side * (beside ? 1.12f + 0.12f * d.rnd[7] : 0.55f)) + d.dir * (0.30f * d.rnd[8]);
+        d.weapon_yaw = std::atan2(-d.dir.x, -d.dir.z) + (d.rnd[9] - 0.5f) * (beside ? 1.2f : 0.3f);
         d.weapon_spin = d.rnd[10] < 0.5f ? -1.0f : 1.0f;
         const Ref<Mesh> mesh = _weapon->get_mesh();
         if (mesh.is_valid()) d.weapon_box = mesh->get_aabb();
@@ -195,8 +230,12 @@ Transform3D TftdUnitNode::sink(int piece, const Transform3D &xf, float weight, f
     Vector3 middle;
     for (const Vector3 &p : hull) middle += p - _rig->joint[piece];
     const Vector3 along = xf.basis.xform(middle / static_cast<float>(hull.size()));
-    const Vector3 flat(along.x, 0.0f, along.z);
-    if (flat.length() < 0.02f) return xf;
+    Vector3 flat(along.x, 0.0f, along.z);
+    if (flat.length() < 0.02f) { // straight up or down: toward its own front
+        const Vector3 front = xf.basis.xform(Vector3(0, 0, -1));
+        flat = Vector3(front.x, 0.0f, front.z);
+        if (flat.length() < 0.02f) return xf;
+    }
     const Vector3 axis = flat.normalized().cross(Vector3(0, -1, 0)).normalized(); // turns the limb downward
     auto turned = [&](float a) { return Transform3D(Basis(axis, a) * xf.basis, xf.origin); };
     const Transform3D lower = hanging ? xf.affine_inverse() * *hanging : Transform3D();
@@ -210,7 +249,7 @@ Transform3D TftdUnitNode::sink(int piece, const Transform3D &xf, float weight, f
     const float now = raw + dip;
     if (std::abs(now) < 0.002f || (raw < 0.0f && now > 0.0f)) return xf;
     const bool above = now > 0.0f;
-    const float goal = above ? limit : -limit;
+    const float goal = above ? limit : -std::max(limit, 125.0f * DEG); // out of the floor at any price
     // Coarse steps first: the height of the lowest point need not fall evenly.
     constexpr int STEPS = 12;
     float best = 0.0f, best_y = now;
@@ -237,6 +276,7 @@ Transform3D TftdUnitNode::sink(int piece, const Transform3D &xf, float weight, f
 void TftdUnitNode::animate_death(float dt) {
     Death &d = _death;
     d.clock = std::min(d.clock + dt, d.time);
+    if (d.clock <= 0.0f) return; // not hit yet
     switch (_type->gait) {
         case Gait::Walk: die_walking(d.clock); break;
         case Gait::Hover: die_hovering(d.clock); break;
@@ -265,7 +305,7 @@ void TftdUnitNode::die_walking(float t) {
     const Basis turn = Basis(up().cross(d.dir).normalized(), lean * DEG) * Basis(up(), yaw);
 
     const Pose &last = d.lies == Lies::OnBack ? ON_BACK[d.variant] : d.lies == Lies::FaceDown ? FACE_DOWN[d.variant] : ON_SIDE[d.variant % 2];
-    const bool swap = d.lies == Lies::OnSide ? d.side < 0.0f : d.rnd[11] < 0.5f; // the mirrored pose
+    const bool swap = d.swap;
     const float to_first = ramp(0.0f, d.knees_first ? 0.45f : 0.22f, t);
     const float to_flail = d.knees_first ? 0.0f : ramp(0.18f, strike - 0.12f, t);
     const float to_last = ramp(strike - 0.22f, strike + 0.28f, t);
@@ -280,9 +320,10 @@ void TftdUnitNode::die_walking(float t) {
             return limb(s, p.a[k][0], p.a[k][1]);
         };
         q[i] = (i == 8 ? Quaternion() : d.from[FROM[i]]).slerp(at(first, i, 1.0f), to_first);
-        q[i] = q[i].slerp(at(FLAIL, i, 1.0f), to_flail);
+        q[i] = q[i].slerp(at(FLAIL, i == 8 || d.rnd[9] < 0.5f ? i : i ^ 1, 1.0f), to_flail);
         Quaternion end = at(last, i == 8 || !swap ? i : i ^ 1, swap ? -1.0f : 1.0f);
         end = end * Quaternion(Vector3(1, 0, 0), (d.rnd[(i + 3) % 12] - 0.5f) * 14.0f * DEG);
+        if (d.lies == Lies::FaceDown && i >= 4 && i < 8) end = end * Quaternion(up(), -s * (_skeleton ? 45.0f : 62.0f) * DEG); // toes outward, or he would stand on them
         q[i] = q[i].slerp(end, i >= 4 && i < 8 ? legs_last : to_last).normalized();
     }
 
@@ -306,6 +347,38 @@ void TftdUnitNode::lay_down(Transform3D body, const Quaternion *q, float rest, f
             piece[i] = Transform3D(body.basis * Basis(q[i - 1]), at);
         }
     };
+    if (rest > 0.0f) { // neither shoulders nor hips stay in the air: level the trunk until both ends touch
+        const std::vector<Vector3> &hull = rig.hull[RIG_TORSO];
+        float lo_y = 1e9f, hi_y = -1e9f;
+        for (const Vector3 &p : hull) {
+            lo_y = std::min(lo_y, static_cast<float>(p.y));
+            hi_y = std::max(hi_y, static_cast<float>(p.y));
+        }
+        const float middle = (lo_y + hi_y) * 0.5f;
+        const Vector3 spine = body.basis.xform(up());
+        const Vector3 flat(spine.x, 0.0f, spine.z);
+        if (flat.length() > 0.3f) {
+            const Vector3 axis = flat.normalized().cross(Vector3(0, -1, 0)); // lowers the shoulders
+            auto uneven = [&](float a) {
+                const Basis b = Basis(axis, a) * body.basis;
+                float upper = 1e9f, lower = 1e9f;
+                for (const Vector3 &p : hull) {
+                    float &end = p.y > middle ? upper : lower;
+                    end = std::min(end, static_cast<float>(b.xform(p).y));
+                }
+                return upper - lower;
+            };
+            float lo = -24.0f * DEG, hi = 24.0f * DEG; // uneven() falls from lo to hi
+            for (int i = 0; i < 12; ++i) {
+                const float mid = (lo + hi) * 0.5f;
+                if (uneven(mid) > 0.0f) lo = mid;
+                else hi = mid;
+            }
+            const Basis tilt(axis, (lo + hi) * 0.5f * rest);
+            const Vector3 about = body.xform(Vector3(0, middle, 0));
+            body = Transform3D(tilt * body.basis, about + tilt.xform(body.origin - about));
+        }
+    }
     build();
     const float trunk = lowest(RIG_TORSO, piece[RIG_TORSO]);
     float all = trunk;
@@ -329,8 +402,10 @@ void TftdUnitNode::lay_down(Transform3D body, const Quaternion *q, float rest, f
         if (rig.neck) piece[RIG_HEAD] = sink(RIG_HEAD, piece[RIG_HEAD], rest, 38.0f * DEG);
     }
 
-    _body_pivot->set_transform(body);
+    hang_tail(piece[RIG_TORSO], rest);
+
     const Transform3D inv = body.affine_inverse();
+    _body_pivot->set_transform(body.translated(Vector3(0.0f, _corpse_floor * rest, 0.0f)));
     MeshInstance3D *nodes[7] = {_torso, _left_arm, _right_arm, _left_forearm, _right_forearm, _left_leg, _right_leg};
     for (int i = 0; i < 7; ++i) {
         if (nodes[i]) nodes[i]->set_transform(inv * piece[i]);
@@ -339,6 +414,53 @@ void TftdUnitNode::lay_down(Transform3D body, const Quaternion *q, float rest, f
     _bend[1] = (piece[RIG_THIGH_R].basis.inverse() * piece[RIG_SHIN_R].basis).get_rotation_quaternion();
     _bend[2] = (body.basis.inverse() * piece[RIG_HEAD].basis).get_rotation_quaternion();
     apply_bends();
+}
+
+// Lets the tail drop from a torso placed by `torso`: it bends at the root and along its length until it lies on the floor.
+// Out of the floor it bends at once, down to it as far as `rest` (0..1) says.
+void TftdUnitNode::hang_tail(const Transform3D &torso, float rest) {
+    const Tail &tail = _rig->tail;
+    if (tail.length <= 0.0f) return;
+    const Vector3 along = torso.basis.xform(tail.dir);
+    const Vector3 flat(along.x, 0.0f, along.z);
+    const Vector3 level = flat.length() > 0.05f ? flat.normalized().cross(Vector3(0, -1, 0)) : torso.basis.get_column(0);
+    _tail_axis = torso.basis.xform_inv(level).normalized();
+    // The torso only turns here, so xform_inv is its inverse.
+    auto cost = [&](float near, float far) {
+        float sum = 0.003f * (near * near + far * far);
+        for (const std::vector<Vector3> &bin : tail.hull) {
+            if (bin.empty()) continue;
+            float low = 1e9f;
+            for (const Vector3 &p : bin) low = std::min(low, static_cast<float>(torso.xform(tail.bent(p, _tail_axis, near, far) - _rig->joint[RIG_TORSO]).y));
+            sum += low < 0.0f ? 12.0f * low * low : rest * low * low;
+        }
+        return sum;
+    };
+    // From where it was a moment ago, so that it moves smoothly.
+    float best = cost(_tail_near, _tail_far);
+    for (float step : {0.30f, 0.15f, 0.07f, 0.03f, 0.012f}) {
+        for (int tries = 0; tries < 6; ++tries) {
+            bool better = false;
+            for (const auto &[a, b] : {std::pair{step, 0.0f}, {-step, 0.0f}, {0.0f, step}, {0.0f, -step}, {step, -step}, {-step, step}}) {
+                const float near = std::clamp(_tail_near + a, -1.9f, 1.9f), far = std::clamp(_tail_far + b, -1.8f, 1.8f);
+                const float c = cost(near, far);
+                if (c < best - 1e-6f) {
+                    best = c;
+                    _tail_near = near;
+                    _tail_far = far;
+                    better = true;
+                }
+            }
+            if (!better) break;
+        }
+    }
+    const Vector3 root = tail.root - _rig->joint[RIG_TORSO];
+    const Variant values[4] = {Vector4(root.x, root.y, root.z, tail.length), Vector4(tail.dir.x, tail.dir.y, tail.dir.z, tail.radius),
+        _tail_axis, Vector2(_tail_near, _tail_far)};
+    static const char *NAMES[4] = {"tail_root", "tail_dir", "tail_axis", "tail_bend"};
+    for (MeshInstance3D *part : {_torso, Object::cast_to<MeshInstance3D>(_torso->get_node_or_null(NodePath("Far")))}) {
+        for (int i = 0; part && i < 4; ++i) part->set_instance_shader_parameter(NAMES[i], values[i]);
+    }
 }
 
 // Knees and neck of sculpted models are bent by the shader; skinned bodies have bones for them (update_skeleton).
@@ -379,18 +501,20 @@ void TftdUnitNode::die_hovering(float t) {
     const bool machine = std::string_view(_type->key) == "BIODRON", jelly = std::string_view(_type->key) == "HALLUCIN";
     const bool large = _type->size == 2;
     const float shudder = std::exp(-t * 5.0f) * std::sin(t * 55.0f);
-    const float down = large ? 1.35f : 0.85f; // touches the floor
+    const float down = (large ? 1.35f : 0.85f) + std::sqrt(_fall_height) * 0.5f; // touches the floor
     const float u = std::clamp((t - 0.22f) / (down - 0.22f), 0.0f, 1.0f);
     const float fall = large ? ramp(0.0f, 1.0f, u) : u * u;
     const float after = std::clamp((t - down) / 0.35f, 0.0f, 1.0f);
     const float bounce = (machine ? 0.16f : large ? 0.04f : 0.07f) * std::sin(after * PI_F) * (1.0f - 0.4f * after);
 
     // The drone comes to rest on its rim, the brain on its side, the great ones lean over.
-    const float lean_end = machine ? 19.0f : jelly ? 7.0f : large ? 24.0f : 74.0f;
+    const float lean_end = machine ? 33.0f : jelly ? 7.0f : large ? 24.0f : 74.0f;
     const float sway = large ? 9.0f * std::sin(t * 4.2f) * (1.0f - ramp(0.5f, 1.0f, u)) * ramp(0.0f, 0.3f, t) : 0.0f;
     const float lean = lean_end * ramp(machine ? 0.1f : 0.35f, 1.0f, t / (down + 0.25f)) + sway + shudder * 7.0f;
     const float yaw = d.yaw_from + (machine ? 1.4f : 0.35f) * d.side * ramp(0.0f, down + 0.4f, t) + shudder * 0.10f;
-    const float sag = jelly ? 0.48f * ramp(down * 0.7f, d.time, t) : 0.0f;
+    const float sag = jelly ? 0.48f * ramp(down * 0.5f, d.time, t) : 0.0f;
+    const float splay = jelly ? ramp(down - 0.3f, d.time * 0.85f, t) : 0.0f; // the arms give way sideways
+    const Basis arms = Basis().scaled(Vector3(1.0f + 0.35f * splay, 1.0f - 0.68f * splay, 1.0f + 0.35f * splay));
     const Basis shape = Basis(up().cross(d.dir).normalized(), lean * DEG) * Basis(up(), yaw) *
         Basis().scaled(Vector3(1.0f + sag * 0.35f, 1.0f - sag, 1.0f + sag * 0.35f));
 
@@ -402,7 +526,7 @@ void TftdUnitNode::die_hovering(float t) {
         const float s = i == 0 ? -1.0f : 1.0f;
         const Quaternion slack = limb(s, (large ? 10.0f : 6.0f) * loose, (d.rnd[i] - 0.5f) * 30.0f * loose);
         const Quaternion q = d.from[4 + i].slerp(limb(s, 5.0f * loose, (-18.0f + shudder * 20.0f) * loose), ramp(0.0f, 0.3f, t)).slerp(slack, ramp(down - 0.2f, down + 0.5f, t));
-        leg[i] = Transform3D(shape * Basis(q), body.xform(_rig->joint[RIG_THIGH_L + i]));
+        leg[i] = Transform3D(shape * Basis(q) * arms, body.xform(_rig->joint[RIG_THIGH_L + i]));
     }
     // The body itself comes to lie; tentacles give way, more or less. What hangs under a machine does not.
     float low = lowest(RIG_TORSO, Transform3D(shape, body.xform(_rig->joint[RIG_TORSO])));
@@ -414,8 +538,8 @@ void TftdUnitNode::die_hovering(float t) {
     }
     body.origin = Vector3(d.start.x, 0.0f, d.start.z).lerp(d.dir * (d.room ? 0.18f : 0.0f), ramp(0.0f, 1.0f, u));
     body.origin.y = (d.start.y + shudder * 0.03f) * (1.0f - fall) - low * fall + bounce;
-    _body_pivot->set_transform(body);
     const Transform3D inv = body.affine_inverse();
+    _body_pivot->set_transform(body.translated(Vector3(0.0f, _corpse_floor * fall, 0.0f)));
     MeshInstance3D *nodes[2] = {_left_leg, _right_leg};
     for (int i = 0; i < 2; ++i) {
         leg[i].origin += body.origin;
@@ -432,7 +556,7 @@ void TftdUnitNode::die_on_fours(float t) {
     const float u = std::clamp((t - 0.35f) / (strike - 0.35f), 0.0f, 1.0f);
     const float after = std::clamp((t - strike) / 0.35f, 0.0f, 1.0f);
     const float roll = std::pow(u, 1.8f) * 82.0f - 6.0f * std::sin(after * PI_F) * (1.0f - after);
-    const Basis turn = Basis(up(), d.yaw_from) * Basis(Vector3(0, 0, 1), d.side * roll * DEG) * Basis(Vector3(1, 0, 0), -13.0f * stumble * DEG);
+    const Basis turn = Basis(up(), d.yaw_from) * Basis(Vector3(0, 0, 1), d.side * roll * DEG) * Basis(Vector3(1, 0, 0), -20.0f * stumble * DEG);
 
     static constexpr float SLACK[4][2] = {{4, 24}, {10, -6}, {6, -22}, {2, 12}}; // out, forward: forelegs, hind legs
     static constexpr int PIECES[4] = {RIG_ARM_L, RIG_ARM_R, RIG_THIGH_L, RIG_THIGH_R};
@@ -442,17 +566,23 @@ void TftdUnitNode::die_on_fours(float t) {
     float trunk = lowest(RIG_TORSO, Transform3D(turn, body.xform(_rig->joint[RIG_TORSO]))), all = trunk;
     for (int i = 0; i < 4; ++i) {
         const float s = i % 2 == 0 ? -1.0f : 1.0f;
-        Quaternion q = d.from[FROM[i]].slerp(limb(s, 8.0f, i < 2 ? 52.0f : -8.0f), ramp(0.0f, 0.4f, t));
+        Quaternion q = d.from[FROM[i]].slerp(limb(s, 8.0f, i < 2 ? 52.0f : 20.0f), ramp(0.0f, 0.4f, t));
         q = q.slerp(limb(s, SLACK[i][0], SLACK[i][1] + (d.rnd[i] - 0.5f) * 14.0f), ramp(0.5f, strike + 0.2f, t));
         xf[i] = Transform3D(turn * Basis(q), body.xform(_rig->joint[PIECES[i]]));
         all = std::min(all, lowest(PIECES[i], xf[i]));
+        // It lies on shoulder and haunch as much as on its ribs.
+        for (const Vector3 &p : _rig->hull[PIECES[i]]) {
+            const Vector3 r = p - _rig->joint[PIECES[i]];
+            if (r.length() < 0.42f) trunk = std::min(trunk, static_cast<float>(xf[i].xform(r).y) + 0.03f);
+        }
     }
-    const float rest = ramp(strike - 0.15f, strike + 0.4f, t);
+    const float rest = ramp(0.45f, strike + 0.1f, t);
     // It topples over its feet: the middle of the body stays over the tiles.
     const Vector3 middle = turn.xform(Vector3(0, _body_height * 0.5f, 0));
     body.origin = d.start * (1.0f - ramp(0.0f, 0.3f, t)) - Vector3(middle.x, 0.0f, middle.z) * 0.8f;
     body.origin.y = -(all + (trunk - all) * rest);
-    _body_pivot->set_transform(body);
+    _body_pivot->set_transform(body.translated(Vector3(0.0f, _corpse_floor * rest, 0.0f)));
+    hang_tail(Transform3D(turn, body.xform(_rig->joint[RIG_TORSO])), rest);
     const Transform3D inv = body.affine_inverse();
     MeshInstance3D *nodes[4] = {_left_arm, _right_arm, _left_leg, _right_leg};
     for (int i = 0; i < 4; ++i) {
@@ -500,23 +630,32 @@ void TftdUnitNode::drop_weapon(float t) {
     Vector3 pos = _weapon_fall_from.origin.lerp(d.weapon_to, u);
     const float from_y = _weapon_fall_from.origin.y, to_y = reach_down(flat);
     pos.y = from_y + (to_y - from_y) * u * u + 0.45f * u * (1.0f - u) + 0.10f * std::sin(v * PI_F);
-    pos.y = std::max(static_cast<float>(pos.y), reach_down(turn));
+    pos.y = std::max(static_cast<float>(pos.y), reach_down(turn)) + _corpse_floor * u;
     _weapon->set_transform(Transform3D(turn, pos));
 }
 
 // For tests and tools: the lowest and the highest point of the body over the floor it lies on.
-Vector2 TftdUnitNode::get_body_extent() const {
+Vector2 TftdUnitNode::get_body_extent(int only) const {
     if (!_rig || !_body_pivot) return Vector2();
     float low = 1e9f, high = -1e9f;
-    const Transform3D body = _body_pivot->get_transform();
+    const Transform3D body = _body_pivot->get_transform().translated(Vector3(0.0f, _dead || _dying ? -_corpse_floor : 0.0f, 0.0f));
     const MeshInstance3D *nodes[7] = {_torso, _left_arm, _right_arm, _left_forearm, _right_forearm, _left_leg, _right_leg};
     for (int i = 0; i < RIG_PARTS; ++i) {
         const int owner = i < RIG_SHIN_L ? i : i == RIG_HEAD ? RIG_TORSO : i - 2;
-        if (!nodes[owner] || _rig->hull[i].empty()) continue;
+        if (!nodes[owner] || _rig->hull[i].empty() || (only >= 0 && i != only)) continue;
         Transform3D xf = body * nodes[owner]->get_transform();
         if (i >= RIG_SHIN_L) xf = xf * Transform3D(Basis(_bend[i - RIG_SHIN_L]), _rig->joint[i] - _rig->joint[owner]);
         for (const Vector3 &p : _rig->hull[i]) {
             const float y = xf.xform(p - _rig->joint[i]).y;
+            low = std::min(low, y);
+            high = std::max(high, y);
+        }
+    }
+    if (only >= 0) return Vector2(low, high);
+    const Transform3D torso = body * _torso->get_transform();
+    for (const std::vector<Vector3> &bin : _rig->tail.hull) {
+        for (const Vector3 &p : bin) {
+            const float y = torso.xform(_rig->tail.bent(p, _tail_axis, _tail_near, _tail_far) - _rig->joint[RIG_TORSO]).y;
             low = std::min(low, y);
             high = std::max(high, y);
         }

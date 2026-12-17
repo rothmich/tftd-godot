@@ -152,12 +152,13 @@ func _initialize() -> void:
 		for u in us:
 			if not u.is_alive():
 				var body: Node3D = u.get_child(0); var pose := body.transform
+				for k in 5: await process_frame
 				for k in 4:
 					s.get_node("Camera3D").set("_yaw", k * 1.5); s.get_node("Camera3D").call("_update_camera_transform")
 				ck(body.transform == pose, "corpse lies still")
 				if body.visible and u.get_type_key() != "TANK01":
 					var e: Vector2 = u.get_body_extent()
-					ck(absf(e.x) < 0.05 and e.y < 1.5, "%s lies on the floor: %.2f to %.2f" % [u.name, e.x, e.y])
+					ck(absf(e.x) < 0.10 and e.y < 1.15, "%s lies on the floor: %.2f to %.2f" % [u.name, e.x, e.y])
 		var cam = s.get_node("Camera3D")
 		for u in us:
 			if not u.is_alive() and u.get_faction() == 1:

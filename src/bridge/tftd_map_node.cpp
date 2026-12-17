@@ -50,6 +50,7 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_active_faction"), &TftdMapNode::get_active_faction);
 
     ClassDB::bind_method(D_METHOD("any_unit_moving"), &TftdMapNode::any_unit_moving);
+    ClassDB::bind_method(D_METHOD("any_unit_dying"), &TftdMapNode::any_unit_dying);
     ClassDB::bind_method(D_METHOD("pick_unit", "ray_origin", "ray_dir"), &TftdMapNode::pick_unit);
 
     ClassDB::bind_method(D_METHOD("unit_turn", "unit", "toward"), &TftdMapNode::unit_turn);
@@ -662,6 +663,13 @@ void TftdMapNode::end_turn() {
     }
     update_visibility();
     emit_signal("turn_changed", _turn_number, _active_faction);
+}
+
+bool TftdMapNode::any_unit_dying() const {
+    for (const TftdUnitNode *u : _units) {
+        if (u && u->is_dying() && u->is_visible()) return true;
+    }
+    return false;
 }
 
 bool TftdMapNode::any_unit_moving() const {

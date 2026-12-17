@@ -1,0 +1,467 @@
+class_name ShotEffects
+extends Node3D
+## Draws shots in flight, their trails and what happens where they strike, one look per kind of shot.
+## The looks follow the original's sprites: red gauss bolts, lime-green sonic pulses with a teal trail, harpoon bolts
+## with fire and gas, the Deep One's green gob; cyan rings where energy strikes, yellow sparks for bolts, a star for claws.
+##
+## play() takes the dictionary of TftdMapNode's shot_fired signal. Everything removes itself.
+
+enum Shot { NONE, GAUSS, SONIC, HARPOON, ACID, CLAW } # as tftd::Shot in weapon_types.h
+
+const GLOW := preload("res://shaders/fx_glow.gdshader")
+const BUBBLE := preload("res://shaders/fx_bubble.gdshader")
+
+const LOOKS := {
+	Shot.GAUSS: {
+		"core": Color(1.0, 0.92, 0.45), "hull": Color(1.0, 0.10, 0.04), "trail": Color(1.0, 0.07, 0.03),
+		"light": Color(1.0, 0.25, 0.12), "length": 0.62, "radius": 0.050, "halo": 0.50, "tail": 3.0, "width": 0.085, "bubbles": 2.2},
+	Shot.SONIC: {
+		"core": Color(0.92, 1.0, 0.55), "hull": Color(0.45, 1.0, 0.08), "trail": Color(0.10, 0.62, 0.42),
+		"light": Color(0.50, 1.0, 0.25), "length": 0.34, "radius": 0.095, "halo": 0.72, "tail": 2.4, "width": 0.11, "bubbles": 2.0},
+	Shot.HARPOON: {
+		"core": Color(1.0, 0.85, 0.35), "hull": Color(1.0, 0.45, 0.06), "trail": Color(0.55, 0.60, 0.66),
+		"light": Color(1.0, 0.62, 0.25), "length": 0.0, "radius": 0.0, "halo": 0.34, "tail": 1.5, "width": 0.10, "bubbles": 6.0},
+	Shot.ACID: {
+		"core": Color(0.80, 1.0, 0.35), "hull": Color(0.25, 0.85, 0.05), "trail": Color(0.16, 0.52, 0.05),
+		"light": Color(0.40, 1.0, 0.15), "length": 0.0, "radius": 0.13, "halo": 0.55, "tail": 1.4, "width": 0.13, "bubbles": 0.0},
+}
+
+static var _meshes := {}
+
+var _flights: Array[Dictionary] = []
+var _bursts: Array[Dictionary] = []
+
+
+func play(result: Dictionary) -> void:
+	var kind: int = result.get("shot", Shot.NONE)
+	var from: Vector3 = result.get("start_world", Vector3.ZERO)
+	var to: Vector3 = result.get("end_world", Vector3.ZERO)
+	var struck: bool = result.get("hit_type", 0) != 0
+	if kind == Shot.CLAW:
+		if struck:
+			get_tree().create_timer(result.get("flight_time", 0.1)).timeout.connect(_strike.bind(kind, to, to - from, false))
+		return
+	if not LOOKS.has(kind) or from.distance_to(to) < 0.05:
+		return
+	_launch(kind, from, to, result.get("flight_time", 0.2), struck, result.get("underwater", true))
+
+
+func is_busy() -> bool:
+	return not _flights.is_empty() or not _bursts.is_empty()
+
+
+func _launch(kind: int, from: Vector3, to: Vector3, time: float, struck: bool, wet: bool) -> void:
+	var look: Dictionary = LOOKS[kind]
+	var head := Node3D.new()
+	add_child(head)
+	head.global_position = from
+	match kind:
+		Shot.GAUSS:
+			head.add_child(_glow_mesh(_capsule(), look.core, look.hull, Vector3(look.radius, look.radius, look.length) * 2.0))
+		Shot.SONIC:
+			head.add_child(_glow_mesh(_ball(), look.core, look.hull, Vector3(1.0, 1.0, 1.9) * look.radius * 2.0))
+			for i in 3: # rings running ahead of one another, like a pulse of sound
+				var ring := _glow_mesh(_ring(), look.hull, look.hull, Vector3.ONE * (0.26 - 0.05 * i))
+				ring.position.z = 0.16 + 0.17 * i
+				ring.set_instance_shader_parameter("strength", 1.5 - 0.4 * i)
+				ring.name = "Ring%d" % i
+				head.add_child(ring)
+		Shot.HARPOON:
+			head.add_child(_harpoon())
+			var fire := _glow_mesh(_ball(), look.core, look.hull, Vector3(0.10, 0.10, 0.34))
+			fire.position.z = 0.36
+			head.add_child(fire)
+		Shot.ACID:
+			for i in 3:
+				var gob := _glow_mesh(_ball(), look.core, look.hull, Vector3.ONE * look.radius * (2.0 - 0.55 * i))
+				gob.position = Vector3(0.05 * sin(i * 2.1), 0.05 * cos(i * 2.1), 0.15 * i)
+				head.add_child(gob)
+	var halo := _halo(look.light, look.halo)
+	head.add_child(halo)
+	var lamp := OmniLight3D.new()
+	lamp.light_color = look.light
+	lamp.light_energy = 2.2
+	lamp.omni_range = 5.0
+	head.add_child(lamp)
+
+	var ribbon := MeshInstance3D.new()
+	ribbon.mesh = ImmediateMesh.new()
+	ribbon.material_override = _glow_material(look.trail, look.trail, 2)
+	ribbon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ribbon.extra_cull_margin = 100.0
+	ribbon.top_level = true # its points are in world space
+	add_child(ribbon)
+	ribbon.global_transform = Transform3D.IDENTITY
+
+	var apex := clampf(from.distance_to(to) * 0.25, 0.3, 3.5) if kind == Shot.ACID else 0.0
+	_flights.append({"kind": kind, "look": look, "from": from, "to": to, "apex": apex, "time": maxf(time, 0.03), "clock": 0.0,
+		"head": head, "ribbon": ribbon, "struck": struck, "wet": wet, "landed": false, "bubbled": 0.0})
+	_muzzle(kind, look, from, (to - from).normalized(), wet)
+
+
+func _process(delta: float) -> void:
+	for i in range(_flights.size() - 1, -1, -1):
+		if not _fly(_flights[i], delta):
+			_flights.remove_at(i)
+	for i in range(_bursts.size() - 1, -1, -1):
+		if not _drift(_bursts[i], delta):
+			_bursts[i].node.queue_free()
+			_bursts.remove_at(i)
+
+
+static func _at(f: Dictionary, t: float) -> Vector3:
+	return f.from.lerp(f.to, t) + Vector3.UP * 4.0 * f.apex * t * (1.0 - t)
+
+
+func _fly(f: Dictionary, delta: float) -> bool:
+	f.clock += delta
+	var look: Dictionary = f.look
+	var t: float = minf(f.clock / f.time, 1.0)
+	var here := _at(f, t)
+	var length: float = maxf(f.from.distance_to(f.to), 0.1)
+	if not f.landed:
+		var ahead := _at(f, minf(t + 0.02, 1.0)) - _at(f, maxf(t - 0.02, 0.0))
+		f.head.global_position = here
+		if ahead.length() > 0.001:
+			f.head.look_at(here + ahead, Vector3.RIGHT if absf(ahead.normalized().y) > 0.98 else Vector3.UP)
+		if f.kind == Shot.SONIC:
+			for i in 3:
+				f.head.get_node("Ring%d" % i).scale = Vector3.ONE * (0.15 + 0.20 * fposmod(f.clock * 9.0 + i / 3.0, 1.0)) * 1.4
+		elif f.kind == Shot.ACID:
+			f.head.scale = Vector3(1.0 + 0.14 * sin(f.clock * 31.0), 1.0 - 0.14 * sin(f.clock * 31.0), 1.0 + 0.1 * cos(f.clock * 23.0))
+		while f.wet and look.bubbles > 0.0 and f.bubbled < t * length:
+			f.bubbled += 1.0 / look.bubbles
+			_bubble(_at(f, minf(f.bubbled / length, t)), f.kind == Shot.HARPOON)
+		if t >= 1.0:
+			f.landed = true
+			f.head.queue_free()
+			if f.struck:
+				_strike(f.kind, f.to, f.to - f.from, f.wet)
+	# The tail runs on into the point of impact.
+	var tail_t: float = t - look.tail / length
+	if f.landed:
+		tail_t += (f.clock - f.time) / f.time * maxf(1.0, look.tail / length)
+	tail_t = maxf(tail_t, 0.0)
+	_draw_ribbon(f, tail_t, t)
+	if f.landed and (tail_t >= 1.0 or f.clock > f.time + 0.5):
+		f.ribbon.queue_free()
+		return false
+	return true
+
+
+# A band along the last stretch of the path, always turned to the camera.
+func _draw_ribbon(f: Dictionary, a: float, b: float) -> void:
+	var mesh: ImmediateMesh = f.ribbon.mesh
+	mesh.clear_surfaces()
+	var cam := get_viewport().get_camera_3d()
+	if b - a < 0.001 or cam == null:
+		return
+	const STEPS := 18
+	var width: float = f.look.width
+	var eye := cam.global_position
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for i in STEPS + 1:
+		var k := float(i) / STEPS
+		var t := lerpf(a, b, k)
+		var p := _at(f, t)
+		var along := (_at(f, minf(t + 0.01, 1.0)) - _at(f, maxf(t - 0.01, 0.0))).normalized()
+		var side := along.cross(eye - p).normalized()
+		if f.kind == Shot.SONIC:
+			p += (side * sin(t * 60.0 - f.clock * 40.0) + Vector3.UP * cos(t * 60.0 - f.clock * 40.0)) * 0.045 * (1.0 - k)
+		var w := width * (0.35 + 0.65 * k)
+		mesh.surface_set_uv(Vector2(0.0, k))
+		mesh.surface_add_vertex(p - side * w)
+		mesh.surface_set_uv(Vector2(1.0, k))
+		mesh.surface_add_vertex(p + side * w)
+	mesh.surface_end()
+
+
+func _muzzle(kind: int, look: Dictionary, at: Vector3, dir: Vector3, wet: bool) -> void:
+	_flash(at, look.light, 4.0, 5.0, 0.12)
+	_puff(at + dir * 0.1, look.core, look.hull, 0.06, 0.22, 0.10)
+	if kind == Shot.HARPOON:
+		if wet:
+			for i in 14:
+				_bubble(at + dir * randf_range(0.0, 0.6) + _jitter(0.12), true)
+		_burst(at, 10, 2.5, 0.25, 0.030, Color(1.0, 0.7, 0.25), dir * 4.0, 2.0)
+
+
+func _strike(kind: int, at: Vector3, dir: Vector3, wet: bool) -> void:
+	var back := -dir.normalized()
+	var p := at + back * 0.06
+	match kind:
+		Shot.GAUSS, Shot.SONIC:
+			var big := 1.25 if kind == Shot.SONIC else 1.0
+			_flash(p, Color(0.25, 0.95, 1.0), 6.0, 7.0, 0.22)
+			_puff(p, Color(0.55, 0.95, 1.0), Color(0.03, 0.60, 1.0), 0.10, 0.32 * big, 0.14)
+			_shock_ring(p, Color(0.02, 0.62, 1.0), 1.15 * big, 0.34)
+			_burst(p, 16, 3.4, 0.42, 0.028, Color(0.25, 0.9, 1.0), back * 1.2, 0.0)
+		Shot.HARPOON:
+			_flash(p, Color(1.0, 0.8, 0.35), 5.0, 6.0, 0.16)
+			_puff(p, Color(1.0, 1.0, 0.75), Color(1.0, 0.75, 0.15), 0.10, 0.34, 0.10)
+			_burst(p, 26, 5.5, 0.55, 0.026, Color(1.0, 0.85, 0.25), back * 2.6, 7.0)
+		Shot.ACID:
+			_flash(p, Color(0.45, 1.0, 0.15), 4.0, 6.0, 0.30)
+			_puff(p, Color(0.55, 0.95, 0.15), Color(0.14, 0.55, 0.03), 0.10, 0.40, 0.26)
+			_burst(p, 30, 3.6, 0.80, 0.055, Color(0.35, 0.95, 0.08), back * 1.6 + Vector3.UP * 1.5, 9.0)
+		Shot.CLAW:
+			_flash(p, Color(1.0, 0.9, 0.3), 3.0, 4.0, 0.14)
+			_star(p)
+			_burst(p, 12, 3.2, 0.30, 0.024, Color(1.0, 0.92, 0.35), back * 0.8, 4.0)
+	if wet and kind != Shot.CLAW:
+		for i in 9:
+			_bubble(p + _jitter(0.22), kind == Shot.HARPOON)
+
+
+# --- building blocks ---
+
+func _flash(at: Vector3, color: Color, energy: float, reach: float, time: float) -> void:
+	var lamp := OmniLight3D.new()
+	lamp.light_color = color
+	lamp.light_energy = energy
+	lamp.omni_range = reach
+	add_child(lamp)
+	lamp.global_position = at
+	var tw := lamp.create_tween()
+	tw.tween_property(lamp, "light_energy", 0.0, time).set_ease(Tween.EASE_IN)
+	tw.tween_callback(lamp.queue_free)
+
+
+func _puff(at: Vector3, core: Color, hull: Color, from: float, to: float, time: float) -> void:
+	_grow(_glow_mesh(_ball(), core, hull, Vector3.ONE), at, from * 1.2, to * 0.8, time * 0.6) # the hot heart
+	var shell := _glow_mesh(_ball(), core, hull, Vector3.ONE)
+	shell.material_override.set_shader_parameter("shape", 3)
+	_grow(shell, at, from * 2.0, to * 2.0, time * 1.3)
+
+
+func _shock_ring(at: Vector3, color: Color, size: float, time: float) -> void:
+	for i in 2:
+		var ring := _glow_mesh(_ring(), color, color, Vector3.ONE)
+		_grow(ring, at, 0.12, size * (1.0 - 0.38 * i), time * (1.0 - 0.2 * i))
+		_face_camera(ring)
+
+
+func _star(at: Vector3) -> void:
+	var star := MeshInstance3D.new()
+	star.mesh = _star_mesh()
+	star.material_override = _glow_material(Color(1.0, 0.80, 0.08), Color(1.0, 0.72, 0.04), 0)
+	star.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_grow(star, at, 0.35, 1.05, 0.24)
+	_face_camera(star)
+	star.rotate_object_local(Vector3.BACK, randf_range(-0.4, 0.4))
+
+
+func _face_camera(node: Node3D) -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam and cam.global_position.distance_to(node.global_position) > 0.1:
+		var s := node.scale
+		node.look_at(cam.global_position, Vector3.UP if absf((cam.global_position - node.global_position).normalized().y) < 0.98 else Vector3.RIGHT)
+		node.scale = s
+
+
+# Swells from one size to the other while it fades.
+func _grow(node: MeshInstance3D, at: Vector3, from: float, to: float, time: float) -> void:
+	add_child(node)
+	node.global_position = at
+	node.scale = Vector3.ONE * from
+	var tw := node.create_tween().set_parallel()
+	tw.tween_property(node, "scale", Vector3.ONE * to, time).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_method(func(v: float) -> void: node.set_instance_shader_parameter("strength", v), 1.6, 0.0, time).set_ease(Tween.EASE_IN)
+	tw.chain().tween_callback(node.queue_free)
+
+
+# Glowing specks: thrown out evenly plus `push`, slowed by the water, pulled down by `fall`.
+func _burst(at: Vector3, count: int, speed: float, life: float, size: float, color: Color, push: Vector3, fall: float) -> void:
+	var specks := []
+	for i in count:
+		specks.append({"p": at, "v": _jitter(1.0).normalized() * speed * randf_range(0.35, 1.0) + push * randf_range(0.5, 1.0),
+			"life": life * randf_range(0.55, 1.0), "size": size * randf_range(0.6, 1.3)})
+	_add_cloud(specks, _ball(), _glow_material(color.lerp(Color.WHITE, 0.5), color, 0), fall, 2.6, false)
+
+
+func _bubble(at: Vector3, large: bool) -> void:
+	# One cloud takes them all until it is half a second old.
+	var cloud: Dictionary = {}
+	for b in _bursts:
+		if b.bubbles and b.clock < 0.5 and b.specks.size() < 120:
+			cloud = b
+			break
+	if cloud.is_empty():
+		var mat := ShaderMaterial.new()
+		mat.shader = BUBBLE
+		cloud = _add_cloud([], _ball(), mat, -1.1, 1.8, true)
+	cloud.specks.append({"p": at + _jitter(0.03), "v": _jitter(0.25) + Vector3.UP * 0.25, "life": cloud.clock + randf_range(0.7, 1.5),
+		"born": cloud.clock, "size": randf_range(0.022, 0.045) * (1.6 if large else 1.0)})
+
+
+func _add_cloud(specks: Array, mesh: Mesh, mat: Material, fall: float, drag: float, bubbles: bool) -> Dictionary:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = mesh
+	mm.instance_count = 120 if bubbles else specks.size()
+	mm.visible_instance_count = 0
+	var node := MultiMeshInstance3D.new()
+	node.multimesh = mm
+	node.material_override = mat
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.extra_cull_margin = 100.0
+	add_child(node)
+	var cloud := {"node": node, "specks": specks, "clock": 0.0, "fall": fall, "drag": drag, "bubbles": bubbles}
+	_bursts.append(cloud)
+	return cloud
+
+
+func _drift(b: Dictionary, delta: float) -> bool:
+	b.clock += delta
+	var mm: MultiMesh = b.node.multimesh
+	var shown := 0
+	for s in b.specks:
+		if b.clock >= s.life:
+			continue
+		s.v += Vector3.DOWN * b.fall * delta
+		s.v *= exp(-b.drag * delta)
+		s.p += s.v * delta
+		var left: float = 1.0 - (b.clock - s.get("born", 0.0)) / (s.life - s.get("born", 0.0))
+		var size: float = s.size * 2.0 * (minf(left * 5.0, 1.0) if b.bubbles else left)
+		var xf := Transform3D(Basis().scaled(Vector3.ONE * size), s.p)
+		if not b.bubbles and s.v.length() > 0.4: # sparks are drawn out along their way
+			var along: Vector3 = s.v.normalized()
+			var side := along.cross(Vector3.RIGHT if absf(along.y) > 0.9 else Vector3.UP).normalized()
+			xf.basis = Basis(side * size, side.cross(along) * size, along * size * (1.0 + s.v.length() * 0.7))
+		mm.set_instance_transform(shown, b.node.global_transform.affine_inverse() * xf)
+		shown += 1
+	mm.visible_instance_count = shown
+	return shown > 0 or b.clock < 0.1
+
+
+static func _jitter(r: float) -> Vector3:
+	return Vector3(randf_range(-r, r), randf_range(-r, r), randf_range(-r, r))
+
+
+# shape 0: solid, bright in the middle; 1: soft disc facing the camera; 2: ribbon, fading toward its tail.
+static func _glow_material(core: Color, hull: Color, shape: int) -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = GLOW
+	mat.set_shader_parameter("core", core)
+	mat.set_shader_parameter("hull", hull)
+	mat.set_shader_parameter("shape", shape)
+	return mat
+
+
+static func _glow_mesh(mesh: Mesh, core: Color, hull: Color, size: Vector3) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = _glow_material(core, hull, 0)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.scale = size
+	return mi
+
+
+static func _halo(color: Color, radius: float) -> MeshInstance3D:
+	if not _meshes.has("quad"):
+		_meshes.quad = QuadMesh.new()
+	var mi := MeshInstance3D.new()
+	mi.mesh = _meshes.quad
+	mi.material_override = _glow_material(color, color, 1)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.scale = Vector3.ONE * radius * 2.0
+	mi.extra_cull_margin = radius * 2.0
+	return mi
+
+
+static func _ball() -> Mesh: # 1 m across
+	if not _meshes.has("ball"):
+		var m := SphereMesh.new()
+		m.radius = 0.5
+		m.height = 1.0
+		m.radial_segments = 16
+		m.rings = 8
+		_meshes.ball = m
+	return _meshes.ball
+
+
+static func _capsule() -> Mesh: # 1 m across and long, pointed, along z
+	if not _meshes.has("capsule"):
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		const N := 12
+		var profile := [[-0.5, 0.0], [-0.42, 0.34], [-0.28, 0.48], [0.0, 0.46], [0.5, 0.0]] # the point of flight is at -z
+		for r in profile.size() - 1:
+			for i in N:
+				var quad := []
+				for c in [[r, i], [r, i + 1], [r + 1, i + 1], [r + 1, i]]:
+					var a: float = TAU * c[1] / N
+					quad.append(Vector3(cos(a) * profile[c[0]][1], sin(a) * profile[c[0]][1], profile[c[0]][0]))
+				for k in [0, 2, 1, 0, 3, 2]:
+					var n := Vector3(quad[k].x, quad[k].y, 0.0)
+					st.set_normal(n.normalized() if n.length() > 0.001 else Vector3(0, 0, signf(quad[k].z)))
+					st.add_vertex(quad[k])
+		_meshes.capsule = st.commit()
+	return _meshes.capsule
+
+
+static func _ring() -> Mesh: # 1 m across, its axis along z
+	if not _meshes.has("ring"):
+		var torus := TorusMesh.new()
+		torus.inner_radius = 0.43
+		torus.outer_radius = 0.50
+		torus.rings = 40
+		torus.ring_segments = 8
+		var st := SurfaceTool.new()
+		st.append_from(torus, 0, Transform3D(Basis(Vector3.RIGHT, PI / 2.0), Vector3.ZERO))
+		_meshes.ring = st.commit()
+	return _meshes.ring
+
+
+static func _star_mesh() -> Mesh: # five points, hollow, 1 m across, facing -z and +z
+	if not _meshes.has("star"):
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st.set_normal(Vector3(0, 0, 1))
+		for i in 10:
+			var a := [TAU * i / 10.0 + PI / 2.0, TAU * (i + 1) / 10.0 + PI / 2.0]
+			var r := [0.5 if i % 2 == 0 else 0.22, 0.5 if i % 2 == 1 else 0.22]
+			var p := []
+			for k in 2:
+				p.append(Vector3(cos(a[k]), sin(a[k]), 0.0) * r[k])
+				p.append(Vector3(cos(a[k]), sin(a[k]), 0.0) * r[k] * 0.55)
+			for k in [0, 1, 3, 0, 3, 2]:
+				st.add_vertex(p[k])
+		_meshes.star = st.commit()
+	return _meshes.star
+
+
+# A finned steel bolt, 0.6 m long, its tip toward -z.
+static func _harpoon() -> Node3D:
+	var steel := StandardMaterial3D.new()
+	steel.albedo_color = Color(0.62, 0.66, 0.72)
+	steel.metallic = 0.8
+	steel.roughness = 0.35
+	var bolt := Node3D.new()
+	var parts := [["shaft", Vector3(0, 0, 0.04), 0.020, 0.020, 0.44], ["tip", Vector3(0, 0, -0.26), 0.0, 0.045, 0.18]]
+	for p in parts:
+		if not _meshes.has(p[0]):
+			var c := CylinderMesh.new()
+			c.top_radius = p[2]
+			c.bottom_radius = p[3]
+			c.height = p[4]
+			c.radial_segments = 10
+			_meshes[p[0]] = c
+		var mi := MeshInstance3D.new()
+		mi.mesh = _meshes[p[0]]
+		mi.material_override = steel
+		mi.position = p[1]
+		mi.rotation.x = -PI / 2.0 # the top of the cylinder forward
+		bolt.add_child(mi)
+	if not _meshes.has("fin"):
+		var b := BoxMesh.new()
+		b.size = Vector3(0.15, 0.008, 0.11)
+		_meshes.fin = b
+	for i in 2:
+		var fin := MeshInstance3D.new()
+		fin.mesh = _meshes.fin
+		fin.material_override = steel
+		fin.position.z = 0.21
+		fin.rotation.z = PI / 2.0 * i
+		bolt.add_child(fin)
+	return bolt

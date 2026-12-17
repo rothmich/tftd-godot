@@ -85,6 +85,8 @@ func _initialize() -> void:
 		for u in us: if u.is_alive(): alive[u.get_faction()] += 1
 		var res: String = "timeout" if not s._battle_over else ("win" if alive[0] > 0 else "loss")
 		totals[res] += 1
+		while map.any_unit_dying(): await process_frame # the panel waits for the last fall
+		for i in 3: await process_frame
 		ck(s._battle_over == s._result_panel.visible, "result panel")
 		print(map.map_name, " ", res, " after ", turn, " turns, soldiers ", alive[0], " aliens ", alive[1], ", start gap ", snappedf(gap, 0.1), ", aliens seen at start ", seen0)
 		if mi == 4: await snap(a[0] + "_result.png")

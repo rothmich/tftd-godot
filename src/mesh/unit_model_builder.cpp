@@ -1281,7 +1281,20 @@ static UnitModel build_sculpted_model(UnitKind kind) {
         if (kind == UnitKind::Triscene) model.back_depth = body.size.x * 0.5f; // it falls on its side
     }
     const bool two_legs = !large && kind != UnitKind::Tentaculat && kind != UnitKind::BioDrone;
-    build_rig(model, two_legs);
+    Tail tail; // measured on the sculptures, Godot axes
+    if (kind == UnitKind::Tasoth) {
+        tail.root = Vector3(0.0f, 1.08f, 0.20f);
+        tail.dir = (Vector3(0.0f, 0.06f, 1.00f) - tail.root).normalized();
+        tail.length = 1.32f;
+        tail.radius = 0.36f;
+    } else if (kind == UnitKind::Triscene) {
+        tail.root = Vector3(0.0f, 1.26f, 0.86f);
+        tail.dir = (Vector3(0.62f, 0.16f, 1.66f) - tail.root).normalized();
+        tail.length = 1.85f;
+        tail.radius = 1.0f;
+    }
+    // The Lobsterman's claws grow from his shell, above anything that looks like a neck.
+    build_rig(model, two_legs, tail, kind != UnitKind::Lobsterman, kind == UnitKind::DeepOne ? 0.36f : 1e9f);
     model.valid = true;
     return model;
 }

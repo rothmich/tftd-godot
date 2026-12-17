@@ -19,6 +19,7 @@ var _right_press := Vector2.ZERO
 
 const AlienAI := preload("res://scripts/alien_ai.gd")
 var _ai: Node
+var _effects: ShotEffects
 var _battle_over := false
 var _result_panel: PanelContainer
 var _result_label: Label
@@ -34,6 +35,8 @@ func _ready() -> void:
 	_cam = get_node_or_null(camera_path) as Camera3D
 	_build_preview_assets()
 	_build_hud()
+	_effects = ShotEffects.new()
+	add_child(_effects)
 
 	if _map:
 		_map.unit_selected.connect(_on_unit_selected)
@@ -269,8 +272,12 @@ func _check_win_loss() -> void:
 		return
 	_battle_over = true
 	_result_label.text = "MISSION COMPLETE\nAll aliens killed." if alive[0] > 0 else "MISSION FAILED\nThe squad is dead."
-	_result_panel.visible = true
 	_end_turn_btn.disabled = true
+	var map_name: String = _map.map_name
+	while is_inside_tree() and _battle_over and _map.any_unit_dying(): # let the last one fall first
+		await get_tree().process_frame
+	if is_inside_tree() and _battle_over and _map.map_name == map_name:
+		_result_panel.visible = true
 
 func _start_battle(map_name: String) -> void:
 	_ai.reset_memory()
@@ -295,10 +302,7 @@ func _on_enemy_spotted(_unit: TftdUnitNode, _count: int) -> void:
 
 func _on_shot_fired(shooter: TftdUnitNode, result: Dictionary) -> void:
 	_play_shot_sounds(shooter, result)
-	if result.arc:
-		_spawn_arc_tracer(result.start_world, result.end_world)
-	elif not result.melee:
-		_spawn_tracer_and_flash(result.start_world, result.end_world)
+	_effects.play(result)
 	_refresh_hud()
 	var hit: TftdUnitNode = result.unit
 	if hit and hit.visible:
@@ -328,13 +332,7 @@ func _play_shot_sounds(shooter: TftdUnitNode, result: Dictionary) -> void:
 	if fire_sfx >= 0:
 		_map.play_sound(fire_sfx, start_world)
 
-	var delay := 0.14
-	if result.get("melee", false):
-		delay = 0.10
-	elif result.get("arc", false):
-		delay = 0.18
-
-	await get_tree().create_timer(delay).timeout
+	await get_tree().create_timer(result.get("flight_time", 0.14)).timeout
 	if not is_inside_tree():
 		return
 
@@ -361,63 +359,3 @@ func _refresh_hud() -> void:
 		_unit_label.text = "No aquanaut selected"
 	_mode_btn_snap.text = "Snap (%d TU)" % _map.get_shot_tu(u, false) if u else "Snap"
 	_mode_btn_aimed.text = "Aimed (%d TU)" % _map.get_shot_tu(u, true) if u else "Aimed"
-
-func _spawn_arc_tracer(start_pos: Vector3, end_pos: Vector3) -> void:
-	const SEGMENTS := 16
-	var apex := clampf(start_pos.distance_to(end_pos) * 0.25, 0.3, 3.5)
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = Color(0.55, 0.95, 1.0)
-	var bead := SphereMesh.new()
-	bead.radius = 0.06
-	bead.height = 0.12
-	bead.radial_segments = 8
-	bead.rings = 4
-	bead.material = mat
-	var beads := MultiMesh.new()
-	beads.transform_format = MultiMesh.TRANSFORM_3D
-	beads.mesh = bead
-	beads.instance_count = SEGMENTS + 1
-	for i in SEGMENTS + 1:
-		var t := float(i) / SEGMENTS
-		var p := start_pos.lerp(end_pos, t) + Vector3.UP * 4.0 * apex * t * (1.0 - t)
-		beads.set_instance_transform(i, Transform3D(Basis(), p))
-	var trail := MultiMeshInstance3D.new()
-	trail.multimesh = beads
-	add_child(trail)
-	await get_tree().create_timer(0.18).timeout
-	trail.queue_free()
-
-func _spawn_tracer_and_flash(start_pos: Vector3, end_pos: Vector3) -> void:
-	var beam := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	var dist := start_pos.distance_to(end_pos)
-	cyl.top_radius = 0.04
-	cyl.bottom_radius = 0.04
-	cyl.height = max(dist, 0.1)
-	beam.mesh = cyl
-
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.4, 1.0, 0.9)
-	mat.emission_enabled = true
-	mat.emission = Color(0.4, 1.0, 0.9)
-	mat.emission_energy_multiplier = 4.0
-	beam.material_override = mat
-
-	add_child(beam)
-	beam.global_position = (start_pos + end_pos) * 0.5
-	if dist > 0.05:
-		var up := Vector3.RIGHT if absf((end_pos - start_pos).normalized().y) > 0.99 else Vector3.UP
-		beam.look_at(end_pos, up)
-		beam.rotate_object_local(Vector3.RIGHT, PI * 0.5)
-
-	var flash := OmniLight3D.new()
-	flash.light_color = Color(0.5, 1.0, 0.95)
-	flash.light_energy = 5.0
-	flash.omni_range = 8.0
-	add_child(flash)
-	flash.global_position = end_pos
-
-	await get_tree().create_timer(0.14).timeout
-	beam.queue_free()
-	flash.queue_free()

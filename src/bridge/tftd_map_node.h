@@ -64,7 +64,10 @@ private:
     bool find_room(const TftdUnitNode *unit, Vector3i &tile) const;
     void place_unit(TftdUnitNode *unit); // adds it to the battle
     void hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *attacker, bool by_hand);
-    int open_directions(const TftdUnitNode *unit) const; // for a falling body: bit k = direction k, 0 = N .. 7 = NW
+    // For a falling body on `from`: bit k = direction k, 0 = N .. 7 = NW. open: room to fall; otherwise: bodies lie there.
+    int directions_around(const Vector3i &from, bool open) const;
+    float ground_above_feet(const Vector3i &tile) const;
+    void prepare_death(TftdUnitNode *victim);
     int unit_index(const TftdUnitNode *unit) const;
     bool find_aim_point(const std::vector<tftd::UnitVoxelBox> &boxes, int shooter, const Vector3i &tile, Vector3i &aim) const;
     Dictionary execute_shot(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed);
@@ -153,6 +156,7 @@ public:
     bool unit_move(TftdUnitNode *unit, const Vector3i &dest);
 
     bool any_unit_moving() const;
+    bool any_unit_dying() const;
     Vector3i pick_unit(const Vector3 &ray_origin, const Vector3 &ray_dir) const;
     int get_unit_count() const { return static_cast<int>(_units.size()); }
 };

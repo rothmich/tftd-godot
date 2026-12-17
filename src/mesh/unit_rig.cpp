@@ -72,8 +72,31 @@ float find_neck(const std::vector<Vector3> &torso, float shoulder, float crown) 
 
 } // namespace
 
-void build_rig(UnitModel &model, bool two_legs) {
+bool Tail::holds(const Vector3 &p) const {
+    if (length <= 0.0f) return false;
+    const Vector3 r = p - root;
+    const float s = r.dot(dir);
+    return s > 0.0f && (r - dir * s).length() < radius;
+}
+
+// The same sum as in unit_sculpt.gdshader.
+Vector3 Tail::bent(const Vector3 &p, const Vector3 &axis, float near, float far) const {
+    auto ease = [](float a, float b, float x) {
+        const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f);
+        return t * t * (3.0f - 2.0f * t);
+    };
+    auto angle = [&](float u) { return near * ease(0.0f, 0.4f, u) + far * ease(0.3f, 1.0f, u); };
+    const Vector3 r = p - root;
+    const float s = r.dot(dir), u = s / length;
+    constexpr int STEPS = 8;
+    Vector3 at;
+    for (int i = 0; i < STEPS; ++i) at += dir.rotated(axis, angle((i + 0.5f) / STEPS * u)) * (s / STEPS);
+    return root + at + (r - dir * s).rotated(axis, angle(u));
+}
+
+void build_rig(UnitModel &model, bool two_legs, const Tail &tail, bool has_neck, float soft_front) {
     UnitRig rig;
+    rig.tail = tail;
     std::vector<Vector3> pts[RIG_PARTS];
     const UnitPartMesh *parts[7] = {&model.torso, &model.left_arm, &model.right_arm, &model.left_forearm,
         &model.right_forearm, &model.left_leg, &model.right_leg}; // the first pieces, in the order of RigPart
@@ -118,7 +141,7 @@ void build_rig(UnitModel &model, bool two_legs) {
         }
         float crown = 0.0f;
         for (const Vector3 &p : pts[RIG_TORSO]) crown = std::max(crown, p.y);
-        const float neck = find_neck(pts[RIG_TORSO], rig.joint[RIG_ARM_R].y, crown);
+        const float neck = has_neck ? find_neck(pts[RIG_TORSO], rig.joint[RIG_ARM_R].y, crown) : 0.0f;
         if (neck > 0.0f) {
             rig.joint[RIG_HEAD] = centre_at(pts[RIG_TORSO], neck, 0.03f);
             std::vector<Vector3> trunk;
@@ -126,6 +149,20 @@ void build_rig(UnitModel &model, bool two_legs) {
             pts[RIG_TORSO].swap(trunk);
             rig.neck = true;
         }
+    }
+    for (int i : {RIG_TORSO, RIG_HEAD}) {
+        auto soft = [&](const Vector3 &p) { return std::abs(p.x) < 0.17f && p.z < -soft_front; };
+        pts[i].erase(std::remove_if(pts[i].begin(), pts[i].end(), soft), pts[i].end());
+    }
+    if (tail.length > 0.0f) {
+        std::vector<Vector3> trunk, bins[Tail::BINS];
+        for (const Vector3 &p : pts[RIG_TORSO]) {
+            const float u = (p - tail.root).dot(tail.dir) / tail.length;
+            if (tail.holds(p) && u > 0.06f) bins[std::min(Tail::BINS - 1, static_cast<int>(u * Tail::BINS))].push_back(p);
+            else trunk.push_back(p);
+        }
+        pts[RIG_TORSO].swap(trunk);
+        for (int i = 0; i < Tail::BINS; ++i) rig.tail.hull[i] = outermost(bins[i]);
     }
     for (int i = 0; i < RIG_PARTS; ++i) rig.hull[i] = outermost(pts[i]);
     model.rig = rig;
