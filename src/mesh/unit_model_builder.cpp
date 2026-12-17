@@ -1251,6 +1251,7 @@ static UnitModel build_sculpted_model(UnitKind kind) {
             model.material->set_shader_parameter("wetness", zombie ? 0.45f : 0.2f); // dry people, a damp corpse
             model.material->set_shader_parameter("rim_strength", 0.10f);
         }
+        if (kind == UnitKind::Aquatoid) model.material->set_shader_parameter("wetness", 0.35f); // damp, not plastic
         if (shell) {
             model.shell_material.instantiate();
             model.shell_material->set_shader(ResourceLoader::get_singleton()->load("res://shaders/unit_shell.gdshader"));
