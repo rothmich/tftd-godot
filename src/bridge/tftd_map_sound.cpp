@@ -5,7 +5,6 @@
 
 #include <godot_cpp/classes/audio_effect_hard_limiter.hpp>
 #include <godot_cpp/classes/audio_effect_low_pass_filter.hpp>
-#include <godot_cpp/classes/audio_effect_reverb.hpp>
 #include <godot_cpp/classes/audio_server.hpp>
 
 using namespace godot;
@@ -21,35 +20,20 @@ void TftdMapNode::ensure_battle_bus() const {
         as->set_bus_name(bus_idx, "Battle");
         as->set_bus_send(bus_idx, "Master");
 
-        Ref<AudioEffectReverb> rev;
-        rev.instantiate();
-        rev->set_room_size(0.55f);
-        rev->set_damping(0.60f);
-        rev->set_wet(0.12f);
-        rev->set_dry(1.0f);
-        as->add_bus_effect(bus_idx, rev, 0);
-
         Ref<AudioEffectLowPassFilter> lp;
         lp.instantiate();
         lp->set_cutoff(9000.0f);
         lp->set_resonance(0.5f);
         lp->set_db(AudioEffectFilter::FILTER_12DB);
-        as->add_bus_effect(bus_idx, lp, 1);
+        as->add_bus_effect(bus_idx, lp, 0);
 
         Ref<AudioEffectHardLimiter> limiter;
         limiter.instantiate();
         limiter->set_ceiling_db(-1.0f);
-        as->add_bus_effect(bus_idx, limiter, 2);
+        as->add_bus_effect(bus_idx, limiter, 1);
     }
 
-    const bool underwater = (_depth > 0);
-    if (as->get_bus_effect_count(bus_idx) >= 2) {
-        Ref<AudioEffectReverb> rev = as->get_bus_effect(bus_idx, 0);
-        if (rev.is_valid()) {
-            rev->set_wet(underwater ? 0.18f : 0.12f);
-        }
-        as->set_bus_effect_enabled(bus_idx, 1, underwater);
-    }
+    as->set_bus_effect_enabled(bus_idx, 0, _depth > 0); // muffled under water
 }
 
 void TftdMapNode::set_sound_enhanced(bool v) {

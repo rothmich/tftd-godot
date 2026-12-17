@@ -36,7 +36,7 @@ The other weapons and items get their models from your own game files at load ti
 
 Sound effects are read from `SOUND/SAMPLE.CAT` in your own game folder when the game runs. Which number belongs to which
 weapon and unit is in `weapon_types.h` and `unit_types.h`; music is not played yet.
-The 8-bit, 11 kHz originals are cleaned up in memory (`tftd_sound_enhance.cpp`: clicks, clipping, hiss, missing highs, a little reverb);
+The 8-bit, 11 kHz originals are cleaned up in memory (`tftd_sound_enhance.cpp`: clicks, clipping, hiss, missing highs);
 **Enhanced sound** in the battle panel switches back to the untouched originals.
 
 ## Controls
