@@ -5,6 +5,7 @@
 on <https://www.blender.org/download/demo-files/>; news: <https://www.cgchannel.com/2023/06/download-blender-studios-free-human-base-meshes>.
 The civilian, the sailor and the zombie are made from it.
 `human_woman_near.bin` and `human_woman_far.bin` are "GEO-body_female_realistic" from the same bundle, for the passenger.
+`human_tourist_near.bin` and `human_tourist_far.bin` are the male body again, fattened, with sun cap and sunglasses.
 
 They were written with `tools/blender/export_body.py`, which scales the body to the game's people (crown at y 2.60),
 lowers the arms from the A-pose, weights it to the seven body parts, dresses it for both men, and starves, bends and tears it for the zombie:
@@ -13,5 +14,7 @@ lowers the arms from the A-pose, weights it to the seven body parts, dresses it 
     blender -b human_base_meshes_bundle.blend --factory-startup --python tools/blender/export_body.py -- human_body_far.bin 0
     blender -b human_base_meshes_bundle.blend --factory-startup --python tools/blender/export_body.py -- human_woman_near.bin 1 woman
     blender -b human_base_meshes_bundle.blend --factory-startup --python tools/blender/export_body.py -- human_woman_far.bin 0 woman
+    blender -b human_base_meshes_bundle.blend --factory-startup --python tools/blender/export_body.py -- human_tourist_near.bin 1 tourist
+    blender -b human_base_meshes_bundle.blend --factory-startup --python tools/blender/export_body.py -- human_tourist_far.bin 0 tourist
 
 `src/mesh/human_body.cpp` reads them. Nothing in this folder comes from the original game.

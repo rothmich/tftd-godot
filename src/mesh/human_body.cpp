@@ -28,7 +28,7 @@ namespace {
 
 // Written by tools/blender/export_body.py: 'THB3', u32 vertices, u32 triangles, u32 styles; per vertex, for each style,
 // 9 f32 position, normal and rest position (sculpt space) and 8 u8 material shares (cloth, hard, rubber, metal, glass,
-// lamp, skin, darkskin; claw the remainder); then u8 part (0 skin, 1 eye, 2 tooth, 3 hair), 4 u8 bones, 4 u8 weights;
+// lamp, skin, darkskin; claw the remainder); then u8 part (0 skin, 1 eye, 2 tooth, 3 hair, 4 cap or glasses), 4 u8 bones, 4 u8 weights;
 // then u32 indices.
 constexpr int MAX_STYLES = 3;
 constexpr int STYLE_BYTES = 36 + 8;
@@ -43,12 +43,14 @@ struct BodyData {
     bool tried = false;
 };
 
-const BodyData &body_data(bool fine, bool woman) {
-    static BodyData bodies[4];
-    BodyData &b = bodies[(fine ? 1 : 0) + (woman ? 2 : 0)];
+// file: 0 the men and the zombie, 1 the woman, 2 the tourist
+const BodyData &body_data(bool fine, int file) {
+    static const char *NAMES[3] = {"human_body_", "human_woman_", "human_tourist_"};
+    static BodyData bodies[6];
+    BodyData &b = bodies[(fine ? 1 : 0) + file * 2];
     if (b.tried) return b;
     b.tried = true;
-    const String path = String("res://meshes/") + (woman ? "human_woman_" : "human_body_") + (fine ? "near.bin" : "far.bin");
+    const String path = String("res://meshes/") + NAMES[file] + (fine ? "near.bin" : "far.bin");
     const PackedByteArray raw = FileAccess::get_file_as_bytes(path);
     const uint8_t *d = raw.ptr();
     const int64_t n = raw.size();
@@ -129,8 +131,9 @@ enum Slot { CLOTH = 0, HARD = 1, RUBBER = 2, METAL = 3, GLASS = 4, LAMP = 5, SKI
 
 Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style) {
     const bool woman = style == HumanStyle::Passenger;
-    const BodyData &b = body_data(fine, woman);
-    const int g = woman ? 0 : static_cast<int>(style);
+    const bool tourist = style == HumanStyle::Tourist;
+    const BodyData &b = body_data(fine, woman ? 1 : tourist ? 2 : 0);
+    const int g = woman || tourist ? 0 : static_cast<int>(style);
     if (b.pos[0].empty() || g >= b.styles) return Ref<ArrayMesh>();
     const bool zombie = style == HumanStyle::Zombie;
     const int64_t nv = static_cast<int64_t>(b.pos[0].size());
@@ -143,7 +146,7 @@ Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style) {
     verts.resize(nv); norms.resize(nv); cols.resize(nv); c0.resize(nv * 4); c1.resize(nv * 4);
     bones.resize(nv * 4); weights.resize(nv * 4); rest.resize(nv * 3);
     uint8_t *w0 = c0.ptrw(), *w1 = c1.ptrw();
-    const float hair = woman ? 0.0f : zombie ? 0.002f : style == HumanStyle::Sailor ? 0.006f : 0.011f;
+    const float hair = woman ? 0.0f : tourist ? 0.003f : zombie ? 0.002f : style == HumanStyle::Sailor ? 0.006f : 0.011f;
 
     for (int64_t i = 0; i < nv; ++i) {
         Vector3 p = b.pos[g][i];

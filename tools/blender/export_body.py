@@ -1,16 +1,17 @@
-# blender -b human_base_meshes_bundle.blend --factory-startup --python export_body.py -- <out.bin> <multires level> [woman]
+# blender -b human_base_meshes_bundle.blend --factory-startup --python export_body.py -- <out.bin> <multires level> [woman|tourist]
 #
 # Writes "GEO-body_male_realistic" from Blender Studio's Human Base Meshes (CC0) with its eyes, for the game's
 # civilian, sailor and zombie: scaled to a crown at y 2.60, arms lowered from the A-pose, weighted to the game's seven
 # body parts and dressed. The zombie is also starved, his jaw drops and his back is bent; his teeth are added here.
 #
-# With 'woman' it writes the female body instead, as a passenger in a swimsuit with long hair (one style in the file).
+# With 'woman' it writes the female body instead, as a passenger in a swimsuit with long hair (one style in the file);
+# with 'tourist' the male body fattened, in shorts, with a sun cap and sunglasses (also one style).
 #
 # File 'THB3': u32 vertex count, u32 triangle count, u32 number of styles, then per vertex:
 #   for each style: 3 f32 position, 3 f32 normal, 3 f32 rest position (standing straight; the shader draws cloth
 #   patterns, tears and the face there), 8 u8 material shares (slots of unit_sculpt.gdshader: cloth, hard, rubber,
 #   metal, glass, lamp, skin, darkskin; claw is what is left to 255),
-#   then u8 part (0 skin, 1 eye, 2 tooth, 3 hair), 4 u8 bones, 4 u8 weights (sum 255);
+#   then u8 part (0 skin, 1 eye, 2 tooth, 3 hair, 4 cap or glasses), 4 u8 bones, 4 u8 weights (sum 255);
 # then u32 indices. Game axes: x right, y up, z forward, the face toward +z.
 # Bones: 0 torso, 1 left arm, 2 right arm, 3 left forearm, 4 right forearm, 5 left leg, 6 right leg.
 import bpy, bmesh, struct, sys, math
@@ -19,7 +20,8 @@ from mathutils import Vector, Matrix
 argv = sys.argv[sys.argv.index("--") + 1:]
 out, level = argv[0], int(argv[1])
 WOMAN = len(argv) > 2 and argv[2] == "woman"
-TALL = 0.965 if WOMAN else 1.0  # everything is measured on a 2.60 m body; she is a little shorter
+TOURIST = len(argv) > 2 and argv[2] == "tourist"
+TALL = 0.965 if WOMAN else 0.94 if TOURIST else 1.0  # everything is measured on a 2.60 m body; these two are shorter
 DZ = 0.071  # as for the head, so that both sit in the same place
 
 _name = "GEO-body_female_realistic" if WOMAN else "GEO-body_male_realistic"
@@ -61,7 +63,7 @@ for bm, part in meshes:
 
 # ---- the zombie's teeth: small tapered pegs behind the lips; the two men keep their mouths shut over them ----
 TOOTH_LOWER = {}
-for lower_row in (() if WOMAN else (False, True)):
+for lower_row in (() if WOMAN or TOURIST else (False, True)):
     for k in range(-5, 6):
         if (k in (-3, 2)) if lower_row else (k in (-1, 4)):
             continue  # some are gone
@@ -135,7 +137,7 @@ def leg_weight(p, a):
 
 # ---- lower the arms: about the shoulder, in the x-y plane, so that they hang 7 degrees out ----
 now = math.atan2(axis.x, -axis.y)
-turn = math.radians(7.0) - now
+turn = math.radians(14.0 if TOURIST else 7.0) - now  # his belly keeps his arms out
 def lower(p, n, share, side):
     if share <= 0.0:
         return p, n
@@ -362,8 +364,9 @@ def folds(i, c, p, man):
     cen = LEG_C.get((1 if p.x >= 0 else -1, int(math.floor(p.y / 0.012))))
     th = math.atan2(p.x - cen[0], p.z - cen[1]) if cen else 0.0
     back = smooth(0.2, -0.6, math.cos(th))
-    h += 0.007 * math.sin(2 * math.pi * (p.y - 0.74 - 0.03 * abs(math.sin(th))) / 0.046) * back * window(p.y, 0.64, 0.86, 0.03)
-    h += 0.004 * smooth(0.3, 0.9, math.cos(th)) * bump(p.y, 0.76, 0.05)  # bagged knees
+    if man != "tour":  # his shorts end above the knee
+        h += 0.007 * math.sin(2 * math.pi * (p.y - 0.74 - 0.03 * abs(math.sin(th))) / 0.046) * back * window(p.y, 0.64, 0.86, 0.03)
+        h += 0.004 * smooth(0.3, 0.9, math.cos(th)) * bump(p.y, 0.76, 0.05)  # bagged knees
     if man == "civ":
         h += 0.004 * math.sin(2 * math.pi * (p.y + 0.014 * math.sin(2 * th + 1) + 0.006 * math.sin(5 * th)) / 0.042) * window(p.y, 0.17, 0.30, 0.03)
         h += 0.004 * window(p.y, 0.135, 0.165, 0.006)  # hem
@@ -376,12 +379,14 @@ def folds(i, c, p, man):
     elif man == "sail":
         h += 0.007 * math.sin(5 * th + 0.8) * smooth(0.62, 0.18, p.y)  # flutes in the bell bottoms
         h += 0.005 * window(p.y, 0.135, 0.17, 0.006)  # hem
+    if man == "tour":
+        h += 0.007 * math.sin(5 * th + 1.9) * smooth(1.12, 0.86, p.y)  # wide legs fall in flutes
     h += 0.002 * math.sin(3 * th + 11 * p.y) * math.sin(2 * th - 7 * p.y)  # a little rumple
     return h * FOLD
 
 def dress(codes, flare, man):
     global LEG_C
-    codes = [1 if c == 0 and PART[i] == 0 and V[i].y > 1.95 and WEIGHTS[i][1] + WEIGHTS[i][2] <= 128 and neck_g(V[i]) < 1.5
+    codes = [1 if man != "tour" and c == 0 and PART[i] == 0 and V[i].y > 1.95 and WEIGHTS[i][1] + WEIGHTS[i][2] <= 128 and neck_g(V[i]) < 1.5
              else c for i, c in enumerate(codes)]
     P = [V[i] + N[i] * (PUFF.get(c, 0.0) + (flare(V[i]) if c == 2 else 0.0)) for i, c in enumerate(codes)]
     arm = lambda i: WEIGHTS[i][1] + WEIGHTS[i][2] > 128
@@ -626,7 +631,7 @@ def mesh_normals(P):
     return [n.normalized() if n.length > 1e-12 else Vector((0, 0, 1)) for n in NN]
 
 LEG_C = {}
-if not WOMAN:
+if not WOMAN and not TOURIST:
     CIV_P, CIV_N = dress(CIV, lambda p: 0.0, "civ")
     SAIL_P, SAIL_N = dress(SAIL, lambda p: 0.022 * smooth(0.60, 0.15, p.y), "sail")  # bell bottoms
 
@@ -644,7 +649,7 @@ if not WOMAN:
             CIV_N[i] = SAIL_N[i] = Vector((0, 0, 1))
 
 # ---- painted details: the civilian's belt and buckle ----
-SLOT = {"cloth": 0, "hard": 1, "rubber": 2, "metal": 3, "skin": 6, "darkskin": 7}
+SLOT = {"cloth": 0, "hard": 1, "rubber": 2, "metal": 3, "glass": 4, "skin": 6, "darkskin": 7}
 
 def shares(i, p, code, man):
     """Material shares of a point for one of the two men; the claw slot (white) is the remainder."""
@@ -798,8 +803,280 @@ def add_hair(P):
             quad(bo + c * w + rows, bo + (c + 1) * w + rows, bi + (c + 1) * w + rows, bi + c * w + rows, not out_ok)
     return nb
 
+# ---- the tourist: fat, shorts, sun cap with a neck flap, sunglasses ----
+def fatten():
+    """Muscles off, a big belly and soft chest on, heavier limbs, neck and cheeks."""
+    P = [v.copy() for v in V]
+    free = [i for i in range(len(V)) if PART[i] == 0 and 0.20 < V[i].y < 2.20 and not (ARM_T[i] > arm_len - 0.06 and WEIGHTS[i][1] + WEIGHTS[i][2] > 128)]
+    def relax(idx, passes):
+        for _ in range(passes):
+            new = {i: P[i].lerp(sum((P[j] for j in NB[i]), Vector()) / len(NB[i]), 0.5 * smooth(2.20, 2.06, V[i].y)) for i in idx}
+            for i, p in new.items():
+                P[i] = p
+    relax(free, 14)
+    ax2 = (lowered(wrist) - shoulder).normalized()
+    cen = {}
+    for i in free:
+        if WEIGHTS[i][3] > 128:
+            cen.setdefault((P[i].x > 0, int(P[i].y / 0.02)), []).append(P[i])
+    cen = {k: sum(v, Vector()) / len(v) for k, v in cen.items()}
+    for i, p in enumerate(P):
+        if PART[i] != 0:
+            continue
+        arm = (WEIGHTS[i][1] + WEIGHTS[i][2]) / 255.0
+        leg = WEIGHTS[i][3] / 255.0
+        s = 1 if p.x >= 0 else -1
+        if arm > 0:
+            t_ = ARM_T[i]
+            k = 1.0 + 0.10 * smooth(arm_len - 0.02, arm_len - 0.25, t_)
+            on_ = Vector((shoulder.x * s, shoulder.y, shoulder.z)) + Vector((ax2.x * s, ax2.y, ax2.z)) * t_
+            p = p.lerp(on_ + (p - on_) * k, arm)
+        c_ = cen.get((P[i].x > 0, int(P[i].y / 0.02)))
+        if leg > 0 and p.y < 1.20 and c_:
+            k = 1.0 + 0.08 * smooth(0.20, 0.60, p.y)
+            p = p.lerp(Vector((c_.x + (p.x - c_.x) * k, p.y, c_.z + (p.z - c_.z) * k)), leg)
+        trunk = max(0.0, 1 - arm)
+        if trunk > 0 and 1.30 < p.y < 1.90:
+            # a ball of a belly, hanging a little: each level moves out to its outline
+            rel = (p.y - 1.54) / (0.265 if p.y > 1.54 else 0.215)
+            if abs(rel) < 1:
+                w_ = math.sqrt(1 - rel * rel)
+                a_, b_, cz = 0.318 * w_, 0.285 * w_, 0.030
+                dx, dz = p.x, p.z + 0.03
+                r = math.hypot(dx, dz)
+                if r > 1e-5 and b_ > 0.07:
+                    ux, uz = dx / r, dz / r
+                    A = (ux / a_) ** 2 + (uz / b_) ** 2
+                    B = 2 * uz * (-0.03 - cz) / (b_ * b_)
+                    C_ = ((-0.03 - cz) / b_) ** 2 - 1
+                    disc = B * B - 4 * A * C_
+                    if disc > 0:
+                        e = (-B + math.sqrt(disc)) / (2 * A)
+                        k_ = 0.030
+                        h_ = min(1.0, max(0.0, 0.5 + 0.5 * (e - r) / k_))
+                        rr = r + (e - r) * h_ + k_ * h_ * (1 - h_)
+                        p = p.lerp(Vector((ux * rr, p.y, uz * rr - 0.03)), trunk)
+        if trunk > 0 and p.z > 0:
+            g = math.exp(-((abs(p.x) - 0.118) / 0.070) ** 2 - ((p.y - 1.865) / (0.085 if p.y > 1.865 else 0.036)) ** 2)
+            p = p + Vector((0, -0.016, 0.080)) * (g * trunk)
+        if p.y > 2.04:
+            ax_ = abs(p.x)
+            neck = window(p.y, 2.10, 2.24, 0.03) * trunk
+            p = p + Vector((N[i].x, 0, N[i].z)) * (0.020 * neck)
+            def swell(x, y, z, r):
+                return math.exp(-((ax_ - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2) / (r * r))
+            p = p + N[i] * (0.024 * swell(0.088, 2.320, 0.075, 0.050) + 0.010 * swell(0.105, 2.270, 0.020, 0.045) + 0.024 * swell(0.0, 2.232, 0.065, 0.055) + 0.006 * swell(0.0, 2.376, 0.172, 0.018))
+        P[i] = p
+    relax([i for i in free if 1.30 < V[i].y < 2.0 and WEIGHTS[i][1] + WEIGHTS[i][2] < 60], 2)
+    return P
+
+def shorts(p):
+    """Metres inside the shorts (below 0: bare skin): hems above the knees, the waistband under the belly. The same
+    shape as shorts_area() in people_detail.gdshaderinc."""
+    front = smooth(-0.10, 0.10, p.z)
+    return min(p.y - 0.80, 1.425 - 0.085 * front - p.y)
+
+EXTRA = {}
+def add_point(P, p, slot, part):
+    P.append(p); V.append(p.copy()); N.append(Vector((0, 1, 0))); PART.append(part)
+    BONES.append([0, 1, 5, 6]); WEIGHTS.append([255, 0, 0, 0]); EXTRA[len(P) - 1] = slot
+    return len(P) - 1
+
+def add_face(P, idx, away):
+    """Two triangles (or one), turned so that they face along away(centre)."""
+    c = sum((P[i] for i in idx), Vector()) / len(idx)
+    n_ = (P[idx[1]] - P[idx[0]]).cross(P[idx[2]] - P[idx[0]])
+    if len(idx) == 4:
+        n_ = n_ + (P[idx[2]] - P[idx[0]]).cross(P[idx[3]] - P[idx[0]])
+    if n_.dot(away(c)) < 0:
+        idx = idx[::-1]
+    I.extend((idx[0], idx[1], idx[2]))
+    if len(idx) == 4:
+        I.extend((idx[0], idx[2], idx[3]))
+
+def add_sheet(P, outer, inner, slot, away, crown=False):
+    """A closed shell from two grids of points of the same size; away(c) points outward from the outer one. crown: the
+    first row is a ring round a pole, closed with a fan instead of a rim."""
+    nc, nr = len(outer), len(outer[0])
+    o = [[add_point(P, q, slot, 4) for q in line] for line in outer]
+    j = [[add_point(P, q, slot, 4) for q in line] for line in inner]
+    for c in range(nc - 1):
+        for r in range(nr - 1):
+            add_face(P, [o[c][r], o[c + 1][r], o[c + 1][r + 1], o[c][r + 1]], away)
+            add_face(P, [j[c][r], j[c + 1][r], j[c + 1][r + 1], j[c][r + 1]], lambda c_: -away(c_))
+    mid = sum((q for line in outer for q in line), Vector()) / (nc * nr)
+    if crown:
+        for ids, pts, sign in ((o, outer, 1), (j, inner, -1)):
+            pole = add_point(P, sum((line[0] for line in pts), Vector()) / nc, slot, 4)
+            for c in range(nc - 1):
+                add_face(P, [pole, ids[c][0], ids[c + 1][0]], lambda c_: Vector((0, sign, 0)))
+    for c in range(nc - 1):
+        for r in ((nr - 1,) if crown else (0, nr - 1)):
+            add_face(P, [o[c][r], o[c + 1][r], j[c + 1][r], j[c][r]], lambda c_: c_ - mid)
+    for r in range(nr - 1):
+        for c in (0, nc - 1):
+            add_face(P, [o[c][r], o[c][r + 1], j[c][r + 1], j[c][r]], lambda c_: c_ - mid)
+
+def add_cap(P):
+    """A sun cap: a dome over the skull, a peak in front and a flap over ears and nape."""
+    from mathutils.bvhtree import BVHTree
+    tree = BVHTree.FromPolygons(P, [tuple(I[k:k + 3]) for k in range(0, len(I), 3)])
+    C = Vector((0, 2.47, -0.02))
+    cols, rows, dome = (64, 26, 14) if level >= 1 else (28, 13, 7)
+    grid = []
+    for c in range(cols + 1):
+        a = 2 * math.pi * c / cols - math.pi  # 0 at the face
+        line = []
+        for r in range(dome + 1):
+            ph = 0.02 + (1.40 - 0.02) * r / dome
+            d = Vector((math.sin(ph) * math.sin(a), math.cos(ph), math.sin(ph) * math.cos(a)))
+            hit = tree.ray_cast(C + d * 0.30, -d, 0.30)[0]
+            line.append([d, (hit - C).length if hit else 0.14])
+        grid.append(line)
+    for _ in range(4):  # taut cloth, no ears in it
+        for c in range(cols + 1):
+            for r in range(1, dome):
+                m, n_ = grid[(c - 1) % cols][r][1], grid[(c + 1) % cols][r][1]
+                grid[c][r][1] = max(grid[c][r][1] if grid[c][r][1] < 0.16 else 0.0, (m + n_ + grid[c][r - 1][1] + grid[c][r + 1][1]) / 4)
+    outer, inner = [], []
+    for c in range(cols + 1):
+        a = 2 * math.pi * c / cols - math.pi
+        seam = 0.0015 * abs(math.cos(3 * a)) ** 12  # six panels
+        lo = [C + d * (rad + 0.016 + 0.004 * smooth(1.0, 0.3, r / dome) - seam) for r, (d, rad) in enumerate(grid[c])]
+        li = [C + d * (rad + 0.006) for d, rad in grid[c]]
+        hang = smooth(1.75, 1.98, abs(a))  # the flap, from behind the ears round the back
+        p0, q0 = lo[-1], li[-1]
+        low = p0.y + (2.235 - p0.y) * hang - 0.012 * (1 - hang)
+        for r in range(1, rows - dome + 1):
+            u = r / (rows - dome)
+            for which, s0, gap, off in ((lo, p0, 0.016, 0.0), (li, q0, 0.005, 0.003)):
+                h = math.hypot(s0.x, s0.z + 0.02)
+                k = 1 + (0.004 * math.sin(7 * a) * u * hang) / h
+                pt = Vector((s0.x * k, s0.y + (low - s0.y) * u, (s0.z + 0.02) * k - 0.02))
+                near, nn, _, _ = tree.find_nearest(pt)
+                if near is not None and (pt - near).dot(nn) < gap and (pt - near).length < 0.10:
+                    pt = near + nn * gap
+                which.append(pt)
+        outer.append(lo); inner.append(li)
+    for grid_ in (outer, inner):  # no dents where the flap was pushed off the skin: only ever outward
+        for _ in range(4):
+            for r in range(dome + 1, rows):
+                reach = [math.hypot(line[r].x, line[r].z + 0.02) for line in grid_]
+                for c in range(cols + 1):
+                    m = (reach[(c - 1) % cols] + reach[(c + 1) % cols]) / 2
+                    if m > reach[c]:
+                        q = grid_[c][r]
+                        grid_[c][r] = Vector((q.x * m / reach[c], q.y, (q.z + 0.02) * m / reach[c] - 0.02))
+    add_sheet(P, outer, inner, "cloth", lambda c_: c_ - Vector((0, min(c_.y, 2.47), -0.02)), crown=True)
+    # The peak: from the front edge of the dome outward, curved down at the sides.
+    n = 18 if level >= 1 else 8
+    top, under = [], []
+    for c in range(n + 1):
+        a = 1.02 * (2 * c / n - 1)
+        edge = outer[min(range(cols + 1), key=lambda k_: abs(2 * math.pi * k_ / cols - math.pi - a))][rows]
+        root = Vector((math.sin(a) * math.hypot(edge.x, edge.z + 0.02) * 0.985, edge.y + 0.008, math.cos(a) * math.hypot(edge.x, edge.z + 0.02) * 0.985 - 0.02))
+        reach = 0.100 * math.sqrt(max(0.0, 1 - (a / 1.02) ** 2)) + 0.0005
+        tl, ul = [], []
+        for r in range(7):
+            u = r / 6
+            q = root + Vector((math.sin(a) * 0.35, 0, 1.0)).normalized() * (reach * u)
+            q.y -= 0.018 * u * u + 0.50 * root.x * root.x * u
+            tl.append(q + Vector((0, 0.005, 0))); ul.append(q - Vector((0, 0.005, 0)))
+        top.append(tl); under.append(ul)
+    add_sheet(P, top, under, "cloth", lambda c_: Vector((0, 1, 0)))
+
+def add_glasses(P):
+    """Sunglasses: two dark-rimmed cyan lenses on a curve in front of the eyes, a bridge and two arms."""
+    def bow(x):
+        return 0.170 - 4.0 * x * x
+    from mathutils.bvhtree import BVHTree
+    tree = BVHTree.FromPolygons(P, [tuple(I[k:k + 3]) for k in range(0, len(I), 3) if PART[I[k]] == 0])
+    def clear(q):  # just off the skin
+        near, nn, _, _ = tree.find_nearest(q)
+        return near + nn * 0.006 if near is not None and (q - near).dot(nn) < 0.006 else q
+    m, n = (20, 5) if level >= 1 else (10, 3)
+    for s in (1, -1):
+        def ring(scale, dz):
+            out_ = []
+            for c in range(m + 1):
+                a = 2 * math.pi * c / m
+                ca, sa = math.cos(a), math.sin(a)
+                x = 0.0535 + 0.0425 * scale * math.copysign(abs(ca) ** 0.65, ca)
+                y = 2.428 + 0.0265 * scale * math.copysign(abs(sa) ** 0.65, sa) - 0.004 * ca
+                out_.append(Vector((x * s, y, bow(x) + dz)))
+            return out_
+        fr = [ring(0.84, 0.002), ring(0.86, 0.007), ring(1.02, 0.007), ring(1.08, 0.0), ring(1.02, -0.007), ring(0.86, -0.006), ring(0.84, 0.002)]
+        centre = Vector((0.0535 * s, 2.428, bow(0.0535)))
+        ids = [[add_point(P, q, "rubber", 4) for q in line] for line in fr[:-1]]
+        ids.append(ids[0])
+        core = ring(0.95, 0.0)
+        for k in range(len(ids) - 1):
+            for c in range(m):
+                add_face(P, [ids[k][c], ids[k][c + 1], ids[k + 1][c + 1], ids[k + 1][c]], lambda c_: c_ - min(core, key=lambda q: (q - c_).length))
+        for dz, sign in ((0.003, 1), (-0.003, -1)):  # the lens, front and back
+            mid = add_point(P, centre + Vector((0, 0, dz + 0.003)), "glass", 4)
+            prev = None
+            for k in range(1, n + 1):
+                line = [add_point(P, Vector((centre.x + (q.x - centre.x), q.y, bow(abs(q.x)) + dz + 0.003 * (1 - (k / n) ** 2))), "glass", 4) for q in ring(0.87 * k / n, 0.0)]
+                for c in range(m):
+                    if prev is None:
+                        add_face(P, [mid, line[c], line[c + 1]], lambda c_: Vector((0, 0, sign)))
+                    else:
+                        add_face(P, [prev[c], line[c], line[c + 1], prev[c + 1]], lambda c_: Vector((0, 0, sign)))
+                prev = line
+        # the arm, back to the ear
+        pts = [Vector((0.094 * s, 2.440, bow(0.094) + 0.001)), Vector((0.117 * s, 2.440, 0.100)), clear(Vector((0.126 * s, 2.446, 0.045))), clear(Vector((0.130 * s, 2.456, 0.000))), clear(Vector((0.137 * s, 2.440, -0.030)))]  # hooked over the ear
+        bar(P, pts, 0.0035, 0.0065)
+    bar(P, [Vector((-0.014, 2.438, bow(0.014) + 0.001)), Vector((0, 2.441, bow(0) + 0.002)), Vector((0.014, 2.438, bow(0.014) + 0.001))], 0.0045, 0.0045)
+
+def bar(P, pts, half_w, half_h):
+    """A square bar along a few points, closed at both ends."""
+    rings = []
+    for k, p in enumerate(pts):
+        d = (pts[min(k + 1, len(pts) - 1)] - pts[max(k - 1, 0)]).normalized()
+        w_ = d.cross(Vector((0, 1, 0))).normalized()
+        rings.append([add_point(P, p + w_ * (half_w * a) + Vector((0, half_h * b, 0)), "rubber", 4) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+    for k in range(len(pts) - 1):
+        c0 = (pts[k] + pts[k + 1]) / 2
+        for e in range(4):
+            add_face(P, [rings[k][e], rings[k][(e + 1) % 4], rings[k + 1][(e + 1) % 4], rings[k + 1][e]], lambda c_: c_ - c0)
+    add_face(P, rings[0], lambda c_: pts[0] - pts[1])
+    add_face(P, rings[-1], lambda c_: pts[-1] - pts[-2])
+
 styles = []
-if WOMAN:
+if TOURIST:
+    STAND, STAND_N = V, N
+    V = fatten()
+    N = mesh_normals(V)
+    # What hangs over the waistband belongs to the trunk, not to the legs.
+    for i, p in enumerate(V):
+        if PART[i] == 0 and WEIGHTS[i][3] and p.y > 1.15:
+            keep = smooth(0.10, 0.17, p.z) * smooth(1.18, 1.30, p.y)
+            give = int(WEIGHTS[i][3] * keep)
+            WEIGHTS[i][3] -= give; WEIGHTS[i][0] += give
+    code = [2 if PART[i] == 0 and WEIGHTS[i][1] + WEIGHTS[i][2] <= 128 and shorts(p) > -0.035 else 0 for i, p in enumerate(V)]
+    Q, _ = dress(code, lambda p: 0.006 * smooth(1.15, 0.82, p.y), "tour")
+    for i, c in enumerate(code):
+        if c == 2:
+            Q[i] = V[i].lerp(Q[i], lin(-0.005, 0.005, shorts(Q[i])))
+    REST = [p.copy() for p in Q]
+    for i, c in enumerate(code):
+        inside = shorts(REST[i])
+        if c == 2 and REST[i].y < 0.80 and inside < 0:
+            Q[i] = Vector((Q[i].x, 0.80 + 0.020 * smooth(-0.034, -0.012, inside) + (REST[i].y - 0.80) * smooth(-0.012, -0.034, inside), Q[i].z))
+    first = len(Q)
+    add_cap(Q)
+    add_glasses(Q)
+    def tourist_shares(i):
+        w = [0.0] * 8
+        if PART[i] != 1:
+            w[SLOT[EXTRA.get(i, "skin")]] = 1.0  # the shorts are painted by the shader
+        return w
+    styles = [(Q, mesh_normals(Q), REST + Q[first:], tourist_shares)]
+    print("TOURIST crown %.3f" % (max(p.y for p in Q) * TALL), "belly z %.3f" % (max(p.z for p, w in zip(Q, WEIGHTS) if 1.35 < p.y < 1.75 and w[1] + w[2] < 100) * TALL),
+          "palm", tuple(round(c * TALL, 3) for c in lowered(shoulder + axis * (arm_len + 0.09))),
+          "shoulder", tuple(round(c * TALL, 3) for c in shoulder), "elbow", tuple(round(c * TALL, 3) for c in lowered(elbow)), "hip", tuple(round(c * TALL, 3) for c in hip))
+elif WOMAN:
     ZOM_REST = dress_woman()
     first = add_hair(ZOM_REST)
     nn_ = mesh_normals(ZOM_REST)

@@ -20,12 +20,12 @@ It reads the original game files from your own installation. No game assets are 
 
 ## Units and weapons
 
-19 unit types: 15 are sculpted in code (`src/mesh/unit_sculpt*.cpp`), the people and the zombie are made from CC0 bodies (`project/meshes`) and listed in `src/game/unit_types.h`.
+20 unit types: 15 are sculpted in code (`src/mesh/unit_sculpt*.cpp`), the people and the zombie are made from CC0 bodies (`project/meshes`) and listed in `src/game/unit_types.h`.
 **Alien Race** and **Xcom Armour** on `TftdMapNode` choose who fights:
 `AQUA`, `GILLMAN`, `LOBSTER`, `TASOTHS`, `CALCIN`, `DEEPONE`, `TENTAC`, `BIODRON`, `ZOMBIE`, `HALLUCIN`, `TRISCEN`,
 `XARQUID` and `TDXCOM_0`, `TDXCOM_1`, `TDXCOM_2`, `TANK01` (Coelacanth with gas cannon).
 Hallucinoid, Triscene, Xarquid and the tank stand on 2 x 2 tiles. A soldier wounded by a Tentaculat rises as a zombie,
-and a killed zombie releases a Tentaculat. Civilians (`CIVIL_1`, `CIVIL_2`, `CIVIL_2F`) exist but are not placed in battles yet.
+and a killed zombie releases a Tentaculat. Civilians (`CIVIL_1`, `CIVIL_1T`, `CIVIL_2`, `CIVIL_2F`) exist but are not placed in battles yet.
 Weapon strength, accuracy and TU costs are in `src/game/weapon_types.h`. The Calcinite only fights hand to hand; the Deep One has a built-in arcing shot (drawn curved, but still tested as a straight line).
 The other weapons and items get their models from your own game files at load time.
 

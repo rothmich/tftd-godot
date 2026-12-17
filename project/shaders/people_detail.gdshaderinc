@@ -250,3 +250,17 @@ float eyebrow(vec3 p, float aa) {
 	float d = half_h - abs(p.y - mid) + 0.0012 * sin(p.x * 900.0 + p.y * 500.0);
 	return smoothstep(-aa, aa, d) * smoothstep(0.0, 0.06, u) * smoothstep(1.0, 0.9, u) * 0.85;
 }
+
+// Metres inside the tourist's shorts, as shorts() in tools/blender/export_body.py. p: standing body, face toward +z.
+float shorts_area(vec3 p) {
+	float front = smoothstep(-0.10, 0.10, p.z);
+	return min(p.y - 0.80, 1.425 - 0.085 * front - p.y);
+}
+
+// Their blue trim: the waistband and a stripe down each side.
+float shorts_trim(vec3 p, float inside, float aa) {
+	float band = p.y > 1.1 ? 1.0 - smoothstep(0.030 - aa, 0.030 + aa, inside) : 0.0;
+	float side = p.z + 0.055 + 0.04 * smoothstep(1.2, 0.8, p.y);
+	float stripe = (1.0 - smoothstep(0.016 - aa, 0.016 + aa, abs(side))) * step(0.17, abs(p.x));
+	return max(band, stripe);
+}

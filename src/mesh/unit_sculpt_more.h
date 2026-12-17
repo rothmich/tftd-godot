@@ -77,6 +77,7 @@ SculptSample sculpt_zombie(UnitPart part, const godot::Vector3 &p);
 
 const UnitShape &shape_civilian();
 const UnitShape &shape_passenger();
+const UnitShape &shape_tourist();
 const UnitShape &shape_sailor();
 const UnitShape &shape_zombie();
 

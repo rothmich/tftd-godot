@@ -51,7 +51,7 @@ func _initialize() -> void:
 		"TDXCOM_0", "TDXCOM_1", "TDXCOM_2",
 		"AQUA", "GILLMAN", "LOBSTER", "TASOTHS", "CALCIN", "DEEPONE",
 		"TENTAC", "BIODRON", "ZOMBIE", "HALLUCIN", "TRISCEN", "XARQUID",
-		"TANK01", "CIVIL_1", "CIVIL_2", "CIVIL_2F"
+		"TANK01", "CIVIL_1", "CIVIL_2", "CIVIL_2F", "CIVIL_1T"
 	]
 	for key in keys:
 		var u: TftdUnitNode = map.create_unit(key, Vector3i.ZERO, 4)

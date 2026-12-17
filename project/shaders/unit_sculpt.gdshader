@@ -151,6 +151,7 @@ float worley_scale3(vec3 p) {
 uniform int people_style = 0; // 1: clean, 2: zombie
 uniform bool skinned_body = false; // CUSTOM2 holds the rest position, VERTEX is already posed
 uniform bool sailor_collar = false;
+uniform bool beach_shorts = false; // likewise, for the tourist
 uniform bool swimwear = false; // painted on the bare trunk, with lipstick
 #include "res://shaders/people_detail.gdshaderinc"
 
@@ -239,6 +240,14 @@ void fragment() {
 			float suit = smoothstep(-aa, aa, swimsuit(sp));
 			w_cloth += w_skin * suit;
 			w_skin *= 1.0 - suit;
+		}
+		if (beach_shorts && v_arm < 0.5) {
+			float s = shorts_area(sp);
+			float on = smoothstep(-aa, aa, s) * w_skin;
+			float blue = on * shorts_trim(sp, s, aa);
+			w_hard += on - blue;
+			w_cloth += blue;
+			w_skin -= on;
 		}
 		float brow = w_skin * eyebrow(sp, aa);
 		w_darkskin += brow;
@@ -338,11 +347,28 @@ void fragment() {
 	float clearcoat = w_glass * 1.0 + (w_skin + w_darkskin) * (0.75 * wetness) + w_hard * 0.45 + w_cloth * (0.20 * wetness);
 
 	if (people_style > 0) {
+		if (beach_shorts) {
+			// Too much sun: shoulders, chest, the top of the belly and the nose
+			vec3 bp = v_body_pos * flip;
+			vec3 np = (bp - vec3(0.0, 2.375, 0.165)) / vec3(0.030, 0.030, 0.035);
+			float burn = max(smoothstep(1.55, 1.95, bp.y) * (1.0 - smoothstep(2.12, 2.22, bp.y)) * 0.6, exp(-dot(np, np)));
+			albedo = mix(albedo, albedo * vec3(1.14, 0.74, 0.72), w_skin * burn);
+			if (bp.z > 0.0 && v_arm < 0.5) {
+				float nipple = 1.0 - smoothstep(0.011, 0.017, length(vec2(abs(bp.x) - 0.125, bp.y - 1.846)));
+				float navel = 1.0 - smoothstep(0.004, 0.015, length(vec2(bp.x, (bp.y - 1.480) * 0.75)));
+				albedo *= mix(vec3(1.0), vec3(0.95, 0.52, 0.56), w_skin * nipple) * (1.0 - 0.6 * w_skin * navel);
+			}
+		}
 		if (swimwear) {
 			vec3 lp = (v_body_pos * flip - vec3(0.0, 2.316, 0.150)) / vec3(0.044, 0.0135, 0.035);
 			albedo = mix(albedo, albedo * vec3(0.88, 0.50, 0.58), w_skin * smoothstep(1.25, 0.75, length(lp)));
 		}
 		people_colour(v_body_pos * flip, v_rest_normal * flip, fp, w_cloth, w_hard, w_rubber, w_darkskin, w_claw, w_skin, people_style, albedo, rough, clearcoat);
+		if (beach_shorts) { // dry cotton
+			rough = mix(rough, 0.80, w_hard);
+			clearcoat *= 1.0 - w_hard;
+			metal *= 1.0 - w_hard;
+		}
 	}
 
 	albedo *= 1.0 - 0.6 * clamp(fray, 0.0, 1.0);

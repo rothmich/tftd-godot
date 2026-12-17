@@ -4,7 +4,8 @@ extends SceneTree
 func _initialize() -> void:
 	var a := OS.get_cmdline_user_args()
 	var types: Array = a.slice(1)
-	if types.is_empty(): types = ["TDXCOM_0", "TDXCOM_1", "TDXCOM_2", "AQUA", "GILLMAN", "LOBSTER", "TASOTHS", "CALCIN", "DEEPONE"]
+	if types.is_empty(): types = ["TDXCOM_0", "TDXCOM_1", "TDXCOM_2", "AQUA", "GILLMAN", "LOBSTER", "TASOTHS", "CALCIN", "DEEPONE",
+		"ZOMBIE", "CIVIL_1", "CIVIL_1T", "CIVIL_2", "CIVIL_2F"]
 	var s: Node = load("res://scenes/main.tscn").instantiate()
 	root.add_child(s)
 	for i in 3: await process_frame
@@ -23,7 +24,8 @@ func _initialize() -> void:
 		if u == null: print("FAIL no unit ", types[i]); continue
 		sv.add_child(u); u.position.x = (i - (types.size() - 1) * 0.5) * step
 		var tris := 0
-		for c in u.get_child(0).get_children(): if c.mesh: tris += c.mesh.surface_get_array_index_len(0) / 3
+		for c in u.find_children("*", "MeshInstance3D", true, false):
+			if c.mesh and c.mesh.get_surface_count() > 0 and not String(c.name).ends_with("Far"): tris += c.mesh.surface_get_array_index_len(0) / 3
 		print(types[i], " ", u.name, " triangles ", tris, " ms ", Time.get_ticks_msec() - t0)
 	for v in [["front", 0.45], ["back", PI + 0.45]]:
 		for u in sv.get_children(): if u is Node3D and u != cam: u.get_child(0).rotation.y = PI + v[1]; u.set_process(false)

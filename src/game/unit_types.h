@@ -9,7 +9,7 @@ namespace tftd {
 enum class Gait : uint8_t { Walk, Hover, AllFours, Tracks };
 
 struct UnitType {
-    const char *key; // sprite file; CIVIL_2F is the second half of CIVIL_2
+    const char *key; // sprite file; CIVIL_1T and CIVIL_2F are the second halves of CIVIL_1 and CIVIL_2
     const char *name;
     int faction; // 0 = X-COM, 1 = alien, 2 = civilian
     int tu;
@@ -50,6 +50,7 @@ inline constexpr UnitType UNIT_TYPES[] = {
     {"CIVIL_1",  "Civilian",   2, 35, 30, 30, 30, 0, 22, 3, "", "unarmed", 0, 20},
     {"CIVIL_2",  "Sailor",     2, 35, 30, 30, 30, 0, 22, 3, "", "unarmed", 0, 20},
     {"CIVIL_2F", "Passenger",  2, 35, 30, 30, 30, 0, 22, 3, "", "unarmed", 0, 20},
+    {"CIVIL_1T", "Tourist",    2, 35, 30, 30, 30, 0, 22, 3, "", "unarmed", 0, 20},
 };
 
 inline const UnitType *find_unit_type(const std::string &key) {
@@ -80,7 +81,7 @@ inline constexpr UnitSounds unit_sounds(std::string_view key) {
     if (key == "TRISCEN")  return {58, 62};
     if (key == "XARQUID")  return {60, 65};
     if (key == "TANK01")   return {57, 12};
-    if (key == "CIVIL_1" || key == "CIVIL_2" || key == "CIVIL_2F") return {48, -1};
+    if (key == "CIVIL_1" || key == "CIVIL_2" || key == "CIVIL_2F" || key == "CIVIL_1T") return {48, -1};
     return {-1, -1};
 }
 
