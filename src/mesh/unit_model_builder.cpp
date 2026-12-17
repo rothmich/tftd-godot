@@ -1257,6 +1257,8 @@ static UnitModel build_sculpted_model(UnitKind kind) {
         if (kind == UnitKind::Civilian || kind == UnitKind::Sailor || kind == UnitKind::Zombie) {
             const bool zombie = kind == UnitKind::Zombie;
             model.material->set_shader_parameter("people_style", zombie ? 2 : 1);
+            model.material->set_shader_parameter("skinned_body", !zombie);
+            model.material->set_shader_parameter("sailor_collar", kind == UnitKind::Sailor);
             model.material->set_shader_parameter("wetness", zombie ? 0.45f : 0.2f); // dry people, a damp corpse
             model.material->set_shader_parameter("rim_strength", 0.10f);
         }

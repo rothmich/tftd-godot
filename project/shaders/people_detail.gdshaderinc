@@ -152,3 +152,33 @@ void people_colour(
 		clearcoat = mix(clearcoat, 0.40, w_shoe);
 	}
 }
+
+// The sailor's collar over his jumper, drawn per pixel: x = navy, y = white stripe. p: body space, face toward +z.
+// A V in front down to the knot of the neckerchief, a square flap on the back.
+vec2 navy_collar(vec3 p) {
+	float ax = abs(p.x);
+	float shoulder = p.z + 0.04;            // in front of or behind the shoulder line
+	float edge;                             // distance inward from the collar's outer edge
+	float inner = 1.0;                      // distance from its inner edge, where the V is open
+	if (shoulder > 0.0) {
+		float t = clamp((p.y - 1.80) / 0.32, 0.0, 1.0);
+		edge = (mix(0.030, 0.200, t) - ax) * 0.88;
+		edge = min(edge, p.y - 1.80);
+		inner = (ax - mix(-0.045, 0.125, t)) * 0.88;
+	} else {
+		edge = min(0.200 - ax, p.y - 1.80);
+	}
+	float aa = max(fwidth(p.x) + fwidth(p.y), 0.0008);
+	float on = smoothstep(-aa, aa, edge) * smoothstep(-aa, aa, inner);
+	float stripe = smoothstep(0.012 - aa, 0.012 + aa, edge) * (1.0 - smoothstep(0.022 - aa, 0.022 + aa, edge));
+	// The knot and the two ends of the neckerchief
+	float knot = 0.0;
+	if (p.z > 0.02) {
+		float d = length(vec2(p.x, (p.y - 1.815) * 0.85)) - 0.026;
+		vec2 q = vec2(ax - 0.012 - (1.80 - p.y) * 0.28, p.y - 1.745);
+		d = min(d, max(abs(q.x) - 0.012, abs(q.y) - 0.060));
+		knot = 1.0 - smoothstep(-aa, aa, d);
+	}
+	float navy = max(on * (1.0 - stripe), knot);
+	return vec2(navy, on * stripe * (1.0 - knot));
+}

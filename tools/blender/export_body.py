@@ -120,6 +120,9 @@ def lower(p, n, share, side):
     return pivot + r @ (p - pivot), r @ n
 
 BONES, WEIGHTS, CIV, SAIL = [], [], [], []
+ARM_T, ARM_ANG = [], []  # place along the arm from the shoulder, and angle round it (0 at the front, the inner elbow)
+_fwd = (Vector((0, 0, 1)) - axis * axis.z).normalized()
+_sid = axis.cross(_fwd)
 for i, (p, part) in enumerate(zip(V, PART)):
     side = 1 if p.x >= 0 else -1
     if part == 1:
@@ -138,6 +141,8 @@ for i, (p, part) in enumerate(zip(V, PART)):
     # Garments, from where the point is on the body before the arms are lowered.
     t = (Vector((abs(p.x), p.y, p.z)) - shoulder).dot(axis)
     arm_point = a + f > 0.5
+    rad = Vector((abs(p.x), p.y, p.z)) - (shoulder + axis * t)
+    ARM_T.append(t); ARM_ANG.append(math.atan2(rad.dot(_sid), rad.dot(_fwd)))
     ankle = 0.13
     if part == 1 or p.y > 2.20:
         civ = sail = 0
@@ -219,14 +224,149 @@ def hull_push(P, members, key, amount, band=0.012):
     for i, p in out.items():
         P[i] = p
 
-def dress(codes, flare):
+def lin(e0, e1, x):
+    return min(1.0, max(0.0, (x - e0) / (e1 - e0)))
+
+def tube_push(P, members, key, amount, ease, taper, band=0.012):
+    """Hangs a sleeve or trouser leg: cloth falls straight from the widest point above instead of following the limb
+    back in. taper is how much the tube may narrow per metre; ease is added all round."""
+    groups = {}
+    for i in members:
+        groups.setdefault(key(i), {}).setdefault(int(math.floor(P[i].y / band)), []).append(i)
+    for rows in groups.values():
+        ks = sorted(rows, reverse=True)  # from the top down
+        cen, rad = {}, {}
+        for k in ks:
+            idx = rows[k]
+            cen[k] = (sum(P[i].x for i in idx) / len(idx), sum(P[i].z for i in idx) / len(idx))
+            rr = sorted(math.hypot(P[i].x - cen[k][0], P[i].z - cen[k][1]) for i in idx)
+            rad[k] = rr[int(0.9 * (len(rr) - 1))]
+        def blur(d, n):
+            for _ in range(n):
+                d = {k: d[k] if k - 1 not in d or k + 1 not in d else
+                     (tuple((d[k - 1][c] + 2 * d[k][c] + d[k + 1][c]) / 4 for c in range(2)) if isinstance(d[k], tuple)
+                      else (d[k - 1] + 2 * d[k] + d[k + 1]) / 4) for k in d}
+            return d
+        cen, rad = blur(cen, 12), blur(rad, 6)
+        run = None
+        for k in ks:
+            run = rad[k] if run is None else max(rad[k], run - taper * band)
+            rad[k] = run
+        rad = blur(rad, 4)
+        for k in ks:
+            cx_, cz_ = cen[k]
+            for i in rows[k]:
+                r = math.hypot(P[i].x - cx_, P[i].z - cz_)
+                if r < 1e-6:
+                    continue
+                e = ease(P[i]) if callable(ease) else ease
+                s = (r + amount * max(0.0, rad[k] - r) + e) / r
+                P[i] = Vector((cx_ + (P[i].x - cx_) * s, P[i].y, cz_ + (P[i].z - cz_) * s))
+
+def bump(x, c, w):
+    return math.exp(-((x - c) / w) ** 2)
+
+def window(x, a, b, soft):
+    return smooth(a - soft, a + soft, x) * smooth(b + soft, b - soft, x)
+
+def seg_d(px, py, ax_, ay, bx, by):
+    dx, dy = bx - ax_, by - ay
+    t_ = max(0.0, min(1.0, ((px - ax_) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(px - ax_ - dx * t_, py - ay - dy * t_), t_
+
+def neck_g(p):
+    """Above 0 on the bare neck, below 0 on the top; a smooth line, so that the neckline is not jagged."""
+    ex, ez = p.x / 0.140, (p.z + 0.040) / 0.115
+    R_ = math.sqrt(ex * ex + ez * ez)
+    return max(min((p.y - 2.05) / 0.02, (1.0 - R_) / 0.06), (p.y - 2.17) / 0.02)
+
+def neck_mask(p):
+    return lin(1.6, -1.6, neck_g(p))
+
+FOLD = 1.0 if level >= 1 else 0.5  # the coarse mesh is too sparse for full folds
+
+def folds(i, c, p, man):
+    """Height of folds, hems and cuffs over the cloth at point i, along its normal (metres)."""
+    if c not in (1, 2):
+        return 0.0
+    ax_ = abs(p.x)
+    on_arm = WEIGHTS[i][1] + WEIGHTS[i][2] > 128
+    h = 0.0
+    if on_arm:
+        t_, ang = ARM_T[i], ARM_ANG[i]
+        front = smooth(-0.2, 0.7, math.cos(ang))
+        if man == "civ":  # rolled short sleeve, widening to its opening
+            h += 0.006 * bump(t_, 0.183, 0.012)
+            h += 0.004 * math.sin(3 * ang + 1.3) * window(t_, 0.02, 0.17, 0.02)
+        else:
+            h += 0.007 * math.sin(2 * math.pi * (t_ - t_elbow) / 0.042) * front * window(t_, t_elbow - 0.07, t_elbow + 0.06, 0.02)
+            h += 0.004 * math.sin(2 * math.pi * t_ / 0.036 + ang) * window(t_, arm_len - 0.13, arm_len - 0.05, 0.02)
+            h += 0.004 * window(t_, arm_len - 0.045, arm_len - 0.012, 0.004)  # the cuff
+            h += 0.003 * math.sin(2 * ang + 4 * t_) * window(t_, 0.05, t_elbow - 0.08, 0.03)
+        return h * FOLD
+    if c == 1:
+        side_z = 1.0 if p.z > -0.04 else -1.0
+        # drape from the armpits toward the middle, in front and behind
+        for (x0, y0, x1, y1, amp) in ((0.235, 1.83, 0.10, 1.56, 0.006), (0.24, 1.77, 0.15, 1.47, 0.005), (0.22, 1.70, 0.19, 1.50, 0.004)):
+            d, s = seg_d(ax_, p.y, x0, y0, x1, y1)
+            h += amp * bump(d, 0.0, 0.014) * math.sin(math.pi * min(1.0, s * 1.15 + 0.08))
+        ang = math.atan2(p.x, p.z + 0.04)
+        if man == "civ":
+            # bunched over the belt
+            h += 0.009 * window(p.y, 1.425, 1.47, 0.012)
+            h += 0.005 * math.sin(14 * ang + 2.0 * math.sin(5 * ang)) * window(p.y, 1.43, 1.56, 0.03)
+            h += 0.003 * bump(neck_g(p), -1.3, 0.6)  # ribbed collar
+        else:
+            # the jumper hangs over the waistband of the trousers
+            h += 0.011 * window(p.y, 1.20, 1.255, 0.012)
+            h += 0.005 * math.sin(12 * ang + 1.7 * math.sin(4 * ang)) * window(p.y, 1.21, 1.40, 0.04)
+        h += 0.003 * math.sin(7 * ang + 9 * p.y) * window(p.y, 1.50, 1.75, 0.08) * (1 if side_z < 0 else 0.5)
+        if man == "civ" and 1.366 < p.y < 1.424:  # the belt, on the cloth
+            h += 0.006 * lin(1.366, 1.374, p.y) * lin(1.424, 1.416, p.y) + 0.004 * lin(0.038, 0.028, ax_) * lin(0.03, 0.045, p.z)
+        return h * FOLD
+    # trousers
+    cen = LEG_C.get((1 if p.x >= 0 else -1, int(math.floor(p.y / 0.012))))
+    th = math.atan2(p.x - cen[0], p.z - cen[1]) if cen else 0.0
+    back = smooth(0.2, -0.6, math.cos(th))
+    h += 0.007 * math.sin(2 * math.pi * (p.y - 0.74 - 0.03 * abs(math.sin(th))) / 0.046) * back * window(p.y, 0.64, 0.86, 0.03)
+    h += 0.004 * smooth(0.3, 0.9, math.cos(th)) * bump(p.y, 0.76, 0.05)  # bagged knees
+    if man == "civ":
+        h += 0.004 * math.sin(2 * math.pi * (p.y + 0.014 * math.sin(2 * th + 1) + 0.006 * math.sin(5 * th)) / 0.042) * window(p.y, 0.17, 0.30, 0.03)
+        h += 0.004 * window(p.y, 0.135, 0.165, 0.006)  # hem
+        if p.z > 0.0 and 1.02 < p.y < 1.32 and ax_ < 0.22:  # creases fanning out from the crotch
+            r = math.hypot(ax_ - 0.02, p.y - 1.17)
+            a_ = math.atan2(p.y - 1.17, ax_ - 0.02)
+            h += 0.004 * math.sin(7 * a_) * window(r, 0.04, 0.17, 0.03) * smooth(-0.3, 0.3, math.cos(th) + 0.3)
+        if 1.366 < p.y < 1.424:
+            h += 0.006 * lin(1.366, 1.374, p.y) * lin(1.424, 1.416, p.y) + 0.004 * lin(0.038, 0.028, ax_) * lin(0.03, 0.045, p.z)
+    else:
+        h += 0.007 * math.sin(5 * th + 0.8) * smooth(0.62, 0.18, p.y)  # flutes in the bell bottoms
+        h += 0.005 * window(p.y, 0.135, 0.17, 0.006)  # hem
+    h += 0.002 * math.sin(3 * th + 11 * p.y) * math.sin(2 * th - 7 * p.y)  # a little rumple
+    return h * FOLD
+
+def dress(codes, flare, man):
+    global LEG_C
+    codes = [1 if c == 0 and PART[i] == 0 and V[i].y > 1.95 and WEIGHTS[i][1] + WEIGHTS[i][2] <= 128 and neck_g(V[i]) < 1.5
+             else c for i, c in enumerate(codes)]
     P = [V[i] + N[i] * (PUFF.get(c, 0.0) + (flare(V[i]) if c == 2 else 0.0)) for i, c in enumerate(codes)]
     arm = lambda i: WEIGHTS[i][1] + WEIGHTS[i][2] > 128
     side = lambda i: 1 if P[i].x >= 0 else -1
     legs = [i for i, c in enumerate(codes) if c == 2 and not arm(i)]
-    hull_push(P, [i for i in legs if P[i].y < 1.20], side, 0.85)       # trouser legs hang as tubes
+    hull_push(P, [i for i in legs if P[i].y < 1.20], side, 0.6)       # trouser legs hang as tubes
+    tube_push(P, [i for i in legs if P[i].y < 1.15], side, 0.85, 0.0 if man == "civ" else 0.002, 0.05 if man == "civ" else 0.02)
     hull_push(P, [i for i in legs if P[i].y >= 1.20], lambda i: 0, 0.6)  # over the hips
-    hull_push(P, [i for i, c in enumerate(codes) if c == 1 and not arm(i)], lambda i: 0, 0.7)  # the top over the trunk
+    hull_push(P, [i for i, c in enumerate(codes) if c == 1 and not arm(i)], lambda i: 0, 0.8)  # the top over the trunk
+    for i, c in enumerate(codes):  # the top a little looser below the chest
+        if c == 1 and not arm(i) and P[i].y < 1.72:
+            P[i] = P[i] + N[i] * (0.007 * smooth(1.72, 1.55, P[i].y))
+    sleeves = [i for i, c in enumerate(codes) if c == 1 and arm(i) and ARM_T[i] > 0.04]
+    if man == "civ":
+        tube_push(P, sleeves, side, 0.5, 0.0, 0.10)
+        for i in sleeves:  # the short sleeve stands off the arm toward its opening
+            P[i] = P[i] + N[i] * (0.004 * smooth(0.06, 0.19, ARM_T[i]))
+    else:
+        tube_push(P, sleeves, side, 0.6, 0.0, 0.10)
     hull_push(P, [i for i, c in enumerate(codes) if c == 3], side, 1.0)  # shoes: no toes
     # The front of the crotch: no bulge under the cloth.
     for i in legs:
@@ -249,24 +389,34 @@ def dress(codes, flare):
     for i, c in enumerate(codes):
         if c == 3 and P[i].y < 0.012:
             P[i] = Vector((P[i].x, 0.0, P[i].z))  # flat soles
-    NN = [Vector() for _ in P]
-    for k in range(0, len(I), 3):
-        a_, b_, c_ = I[k], I[k + 1], I[k + 2]
-        fn = (P[b_] - P[a_]).cross(P[c_] - P[a_])
-        NN[a_] += fn; NN[b_] += fn; NN[c_] += fn
-    return P, [n.normalized() if n.length > 1e-12 else N[i] for i, n in enumerate(NN)]
-CIV_P, CIV_N = dress(CIV, lambda p: 0.0)
-SAIL_P, SAIL_N = dress(SAIL, lambda p: 0.022 * smooth(0.60, 0.15, p.y))  # bell bottoms
 
-# ---- painted details: the civilian's belt and buckle, the sailor's navy collar with a white stripe and his knot ----
-def seg_dist(px, py, ax, ay, bx, by):
-    dx, dy = bx - ax, by - ay
-    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
-    return math.hypot(px - ax - dx * t, py - ay - dy * t)
+    def normals(P):
+        NN = [Vector() for _ in P]
+        for k in range(0, len(I), 3):
+            a_, b_, c_ = I[k], I[k + 1], I[k + 2]
+            fn = (P[b_] - P[a_]).cross(P[c_] - P[a_])
+            NN[a_] += fn; NN[b_] += fn; NN[c_] += fn
+        return [n.normalized() if n.length > 1e-12 else N[i] for i, n in enumerate(NN)]
 
-def lin(e0, e1, x):
-    return min(1.0, max(0.0, (x - e0) / (e1 - e0)))
+    # Folds, hems and cuffs on the finished cloth.
+    LEG_C = {}
+    acc = {}
+    for i in legs:
+        acc.setdefault((side(i), int(math.floor(P[i].y / 0.012))), []).append(P[i])
+    for k, pts in acc.items():
+        LEG_C[k] = (sum(q.x for q in pts) / len(pts), sum(q.z for q in pts) / len(pts))
+    NN = normals(P)
+    P = [P[i] + NN[i] * folds(i, c, P[i], man) for i, c in enumerate(codes)]
+    # A clean, smooth neckline: the edge row of the top eases down onto the neck.
+    for i, c in enumerate(codes):
+        if c == 1 and not arm(i) and V[i].y > 1.95:
+            P[i] = V[i] + (P[i] - V[i]) * lin(0.9, -0.5, neck_g(V[i]))
+    return P, normals(P)
+LEG_C = {}
+CIV_P, CIV_N = dress(CIV, lambda p: 0.0, "civ")
+SAIL_P, SAIL_N = dress(SAIL, lambda p: 0.022 * smooth(0.60, 0.15, p.y), "sail")  # bell bottoms
 
+# ---- painted details: the civilian's belt and buckle ----
 SLOT = {"cloth": 0, "hard": 1, "rubber": 2, "metal": 3, "skin": 6, "darkskin": 7}
 
 def shares(i, p, code, sailor):
@@ -277,28 +427,18 @@ def shares(i, p, code, sailor):
     base = {0: "skin", 1: "cloth", 2: "cloth" if sailor else "hard", 3: "rubber"}[code]
     w[SLOT[base]] = 1.0
     ax = abs(p.x)
+    if code in (0, 1) and p.y > 1.95 and not (WEIGHTS[i][1] + WEIGHTS[i][2] > 128):
+        m = neck_mask(p)  # the neckline as a smooth line, not along the mesh's edges
+        w = [0.0] * 8
+        w[SLOT["cloth"]] = m
+        w[SLOT["skin"]] = 1 - m
     if not sailor and code in (1, 2):
         belt = lin(1.366, 1.378, p.y) * lin(1.424, 1.412, p.y)
         buckle = lin(0.038, 0.026, ax) * lin(0.030, 0.045, p.z)
         w = [x * (1 - belt) for x in w]
         w[SLOT["darkskin"]] += belt * (1 - buckle)
         w[SLOT["metal"]] += belt * buckle
-    if sailor and code == 1 and not (WEIGHTS[i][1] + WEIGHTS[i][2] > 128):  # not on the sleeves
-        d = seg_dist(ax, p.y, 0.13, 2.08, 0.0, 1.85)
-        line_x = 0.13 * (p.y - 1.85) / 0.23                             # the V's edge at this height
-        front = min(0.050 - d, ax - line_x + 0.004, p.z, p.y - 1.84)   # a band outside the V; white shows inside it
-        edge = min(0.245 - ax, p.y - 1.79)
-        back = min(edge, max(-0.05 - p.z, p.y - 1.98))                # the flap on the back and over the shoulders
-        collar = lin(-0.006, 0.006, max(front, back))
-        if front >= back:
-            stripe = lin(0.022, 0.030, d) * lin(0.042, 0.034, d)
-        else:
-            stripe = lin(0.010, 0.018, edge) * lin(0.035, 0.027, edge)
-        knot = lin(0.040, 0.026, math.hypot(p.x, p.y - 1.845)) * lin(0.0, 0.03, p.z)
-        w = [x * (1 - collar) for x in w]
-        w[SLOT["hard"]] += collar * (1 - stripe)  # navy; the white stripe is the remainder
-        w[SLOT["hard"]] = max(w[SLOT["hard"]], knot)
-        w[SLOT["cloth"]] *= 1 - knot
+    # The sailor's collar is drawn by the shader (sailor_collar): its thin stripes are finer than this mesh.
     return w
 
 def bytes8(w):

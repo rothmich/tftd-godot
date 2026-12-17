@@ -148,6 +148,8 @@ float worley_scale3(vec3 p) {
 
 // People (civilians, zombie) get their own surfaces; 0 leaves every other unit as it was.
 uniform int people_style = 0; // 1: clean, 2: zombie
+uniform bool skinned_body = false; // CUSTOM2 holds the rest position, VERTEX is already posed
+uniform bool sailor_collar = false;
 #include "res://shaders/people_detail.gdshaderinc"
 
 // 3D skin micro-relief: smooth organic bumps + optional 0.02 m rounded Worley scales
@@ -179,8 +181,8 @@ float metal_detail3(vec3 p, vec3 n, vec3 blend, float fp) {
 }
 
 void vertex() {
-	v_rest_pos = VERTEX;
-	v_body_pos = VERTEX + part_offset;
+	v_rest_pos = skinned_body ? CUSTOM2.xyz : VERTEX;
+	v_body_pos = v_rest_pos + part_offset;
 	v_rest_normal = normalize(NORMAL);
 	v_c0 = CUSTOM0;
 	v_c1 = CUSTOM1;
@@ -203,6 +205,12 @@ void fragment() {
 	// The weights run softly across a border: cut them back to a clean, antialiased line.
 	#define CRISP(w) w = smoothstep(0.5 - max(fwidth(w), 0.02), 0.5 + max(fwidth(w), 0.02), w)
 	CRISP(w_cloth); CRISP(w_hard); CRISP(w_rubber); CRISP(w_metal); CRISP(w_glass); CRISP(w_lamp); CRISP(w_skin); CRISP(w_darkskin); CRISP(w_claw);
+	if (sailor_collar && w_cloth > 0.01) {
+		vec2 c = navy_collar(v_body_pos * vec3(1.0, 1.0, -1.0));
+		w_hard += w_cloth * c.x;
+		w_claw += w_cloth * c.y;
+		w_cloth *= 1.0 - c.x - c.y;
+	}
 	float w_sum = max(w_cloth + w_hard + w_rubber + w_metal + w_glass + w_lamp + w_skin + w_darkskin + w_claw, 1e-3);
 	w_cloth /= w_sum; w_hard /= w_sum; w_rubber /= w_sum; w_metal /= w_sum; w_glass /= w_sum; w_lamp /= w_sum; w_skin /= w_sum; w_darkskin /= w_sum; w_claw /= w_sum;
 

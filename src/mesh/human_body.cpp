@@ -133,9 +133,9 @@ Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style) {
     PackedColorArray cols;
     PackedByteArray c0, c1;
     PackedInt32Array bones, inds;
-    PackedFloat32Array weights;
+    PackedFloat32Array weights, rest;
     verts.resize(nv); norms.resize(nv); cols.resize(nv); c0.resize(nv * 4); c1.resize(nv * 4);
-    bones.resize(nv * 4); weights.resize(nv * 4);
+    bones.resize(nv * 4); weights.resize(nv * 4); rest.resize(nv * 3);
     uint8_t *w0 = c0.ptrw(), *w1 = c1.ptrw();
     const float hair = style == HumanStyle::Sailor ? 0.006f : 0.011f;
 
@@ -157,6 +157,9 @@ Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style) {
         }
         // Sculpt space looks along +z, Godot along -z.
         verts.set(i, Vector3(p.x, p.y, -p.z));
+        rest.set(i * 3, p.x); // Godot hands the shader posed vertices; patterns must stay on the cloth
+        rest.set(i * 3 + 1, p.y);
+        rest.set(i * 3 + 2, -p.z);
         norms.set(i, Vector3(n.x, n.y, -n.z));
         cols.set(i, Color(1.0f, 1.0f, 1.0f, 1.0f));
         for (int k = 0; k < 4; ++k) {
@@ -177,12 +180,14 @@ Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style) {
     arrays[Mesh::ARRAY_COLOR] = cols;
     arrays[Mesh::ARRAY_CUSTOM0] = c0;
     arrays[Mesh::ARRAY_CUSTOM1] = c1;
+    arrays[Mesh::ARRAY_CUSTOM2] = rest;
     arrays[Mesh::ARRAY_BONES] = bones;
     arrays[Mesh::ARRAY_WEIGHTS] = weights;
     arrays[Mesh::ARRAY_INDEX] = inds;
     const uint64_t flags = // the material weights are bytes, as the sculpt mesher writes them
         (static_cast<uint64_t>(Mesh::ARRAY_CUSTOM_RGBA8_UNORM) << Mesh::ARRAY_FORMAT_CUSTOM0_SHIFT) |
-        (static_cast<uint64_t>(Mesh::ARRAY_CUSTOM_RGBA8_UNORM) << Mesh::ARRAY_FORMAT_CUSTOM1_SHIFT);
+        (static_cast<uint64_t>(Mesh::ARRAY_CUSTOM_RGBA8_UNORM) << Mesh::ARRAY_FORMAT_CUSTOM1_SHIFT) |
+        (static_cast<uint64_t>(Mesh::ARRAY_CUSTOM_RGB_FLOAT) << Mesh::ARRAY_FORMAT_CUSTOM2_SHIFT);
     Ref<ArrayMesh> mesh;
     mesh.instantiate();
     mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays, TypedArray<Array>(), Dictionary(), flags);
