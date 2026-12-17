@@ -22,7 +22,8 @@ func _initialize() -> void:
 		var body: Node3D = u.get_child(0).duplicate()
 		sv.add_child(body)
 		var faces := 0
-		for c in body.get_children():
+		for c in body.find_children("*", "MeshInstance3D", true, false):
+			if c.mesh == null or c.name.ends_with("Far"): continue # a skinned body has empty parts
 			if c.mesh.get_surface_count(): faces += c.mesh.surface_get_array_index_len(0) / 3
 			print("  ", c.name, " pivot ", c.position.snapped(Vector3.ONE * 0.01), " box ", c.mesh.get_aabb().size.snapped(Vector3.ONE * 0.01))
 		print(pair[0], " triangles ", faces)

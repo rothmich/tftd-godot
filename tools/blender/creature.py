@@ -16,4 +16,6 @@ for w in what:
     t = time.time()
     pieces, meta = mod["build"]({"near": cell, "far": cell * mod.get("FAR", 3.0), "draft": cell * 1.5}[w])
     L.save(os.path.join(out, "%s_%s.bin" % (name, "far" if w == "far" else "near")), pieces, meta)
+    if w == "draft" and os.path.exists(os.path.join(out, name + "_far.bin")):
+        os.remove(os.path.join(out, name + "_far.bin"))  # it belongs to an older shape
     print("DONE %s %s in %.0f s" % (name, w, time.time() - t))

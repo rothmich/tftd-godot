@@ -158,7 +158,7 @@ void TftdUnitNode::begin_death() {
     d.side = d.rnd[5] < 0.5f ? -1.0f : 1.0f;
     float end = d.lies == Lies::OnBack ? prone + PI_F : prone;
     if (d.lies == Lies::OnSide) {
-        const float roll = (_skeleton ? 78.0f : 38.0f) * DEG; // broad shoulders do not stay on edge: they slump onto the chest
+        const float roll = (_rig->slim ? 78.0f : 38.0f) * DEG; // broad shoulders do not stay on edge: they slump onto the chest
         const float left = prone - roll, right = prone + roll; // the shorter turn
         d.side = std::abs(wrap(left - _current_yaw)) < std::abs(wrap(right - _current_yaw)) ? -1.0f : 1.0f;
         end = d.side < 0.0f ? left : right;
@@ -324,7 +324,7 @@ void TftdUnitNode::die_walking(float t) {
         q[i] = q[i].slerp(at(FLAIL, i == 8 || d.rnd[9] < 0.5f ? i : i ^ 1, 1.0f), to_flail);
         Quaternion end = at(last, i == 8 || !swap ? i : i ^ 1, swap ? -1.0f : 1.0f);
         end = end * Quaternion(Vector3(1, 0, 0), (d.rnd[(i + 3) % 12] - 0.5f) * 14.0f * DEG);
-        if (d.lies == Lies::FaceDown && i >= 4 && i < 8) end = end * Quaternion(up(), -s * (_skeleton ? 45.0f : 62.0f) * DEG); // toes outward, or he would stand on them
+        if (d.lies == Lies::FaceDown && i >= 4 && i < 8) end = end * Quaternion(up(), -s * (_rig->slim ? 45.0f : 62.0f) * DEG); // toes outward, or he would stand on them
         q[i] = q[i].slerp(end, i >= 4 && i < 8 ? legs_last : to_last).normalized();
     }
 
@@ -602,7 +602,11 @@ void TftdUnitNode::die_as_wreck(float t) {
     const Basis turn = Basis(up(), d.yaw_from) * Basis(Vector3(0, 0, 1), d.side * (4.5f * sunk + 2.5f * kick) * DEG) *
         Basis(Vector3(1, 0, 0), (2.2f * sunk + 2.0f * kick) * DEG);
     Transform3D body(turn, d.start);
-    body.origin.y = -lowest(RIG_TORSO, Transform3D(turn, turn.xform(_rig->joint[RIG_TORSO]))) - 0.03f * sunk;
+    float low = lowest(RIG_TORSO, Transform3D(turn, turn.xform(_rig->joint[RIG_TORSO])));
+    for (int wheels : {RIG_THIGH_L, RIG_THIGH_R}) { // rollers are parts of their own
+        if (!_rig->hull[wheels].empty()) low = std::min(low, lowest(wheels, Transform3D(turn, turn.xform(_rig->joint[wheels]))));
+    }
+    body.origin.y = -low - 0.03f * sunk;
     _body_pivot->set_transform(body);
     const Vector3 ring = _rig->joint[RIG_ARM_R];
     const float height = 0.95f * 4.0f * u * (1.0f - u) + 0.08f * std::sin(v * PI_F);

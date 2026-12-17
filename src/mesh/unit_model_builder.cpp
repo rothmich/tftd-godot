@@ -1296,6 +1296,7 @@ static UnitModel build_sculpted_model(UnitKind kind) {
     }
     // The Lobsterman's claws grow from his shell, above anything that looks like a neck.
     build_rig(model, two_legs, tail, kind != UnitKind::Lobsterman, kind == UnitKind::DeepOne ? 0.36f : 1e9f);
+    model.rig.slim = model.skinned.is_valid();
     model.valid = true;
     return model;
 }

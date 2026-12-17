@@ -210,6 +210,10 @@ UnitModel load_creature(const char *name) {
         Variant v = uniforms[keys[i]];
         if (v.get_type() == Variant::ARRAY) {
             const Array a = v;
+            if (a.size() != 3) {
+                UtilityFunctions::push_warning("Creature ", name, ": uniform ", keys[i], " needs three numbers");
+                continue;
+            }
             v = Vector3(a[0], a[1], a[2]);
         }
         model.material->set_shader_parameter(keys[i], v);
@@ -225,7 +229,9 @@ UnitModel load_creature(const char *name) {
     if (trunk.is_null()) return model;
     model.back_depth = meta.has("back_depth") ? static_cast<float>(meta["back_depth"]) : static_cast<float>(trunk->get_aabb().get_end().z) - 0.05f;
     Tail tail;
-    if (meta.has("tail")) {
+    if (meta.has("tail") && model.torso.mesh.is_null()) {
+        UtilityFunctions::push_warning("Creature ", name, ": a limp tail must be a torso piece of its own");
+    } else if (meta.has("tail")) {
         const Dictionary t = meta["tail"];
         tail.root = vec(t["root"]);
         tail.dir = vec(t["dir"]).normalized();

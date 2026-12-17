@@ -17,4 +17,13 @@ lowers the arms from the A-pose, weights it to the seven body parts, dresses it 
     blender -b human_base_meshes_bundle.blend --factory-startup --python tools/blender/export_body.py -- human_tourist_near.bin 1 tourist
     blender -b human_base_meshes_bundle.blend --factory-startup --python tools/blender/export_body.py -- human_tourist_far.bin 0 tourist
 
-`src/mesh/human_body.cpp` reads them. Nothing in this folder comes from the original game.
+`src/mesh/human_body.cpp` reads them.
+
+`creatures/` holds the eleven aliens and the Coelacanth, sculpted with our own scripts in `tools/blender/creatures` (one
+per unit; the tools are in `creature_lib.py`). Aquatoid, Gillman, Tasoth, Calcinite and Deep One grow on the same CC0
+body, reshaped; the others are sculpted from nothing. `src/mesh/creature_model.cpp` reads them, joints and material
+included. To build one again, near and far:
+
+    blender -b human_base_meshes_bundle.blend --factory-startup --python tools/blender/creature.py -- gillman <full path of project/meshes/creatures>
+
+Nothing in this folder comes from the original game.

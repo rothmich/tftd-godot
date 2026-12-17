@@ -127,11 +127,13 @@ float relief(vec3 p, vec4 w, float fp) {
 }
 
 void fragment() {
-	float w_cloth = v_c0.r, w_hard = v_c0.g, w_rubber = v_c0.b, w_metal = v_c0.a;
-	float w_glass = v_c1.r, w_lamp = v_c1.g, w_skin = v_c1.b, w_wet = v_c1.a;
+	// At an outline the values are carried on beyond the triangle, below 0 or above 1: that glitters.
+	vec4 c0 = clamp(v_c0, 0.0, 1.0), c1 = clamp(v_c1, 0.0, 1.0), paint = clamp(v_paint, 0.0, 1.0);
+	float w_cloth = c0.r, w_hard = c0.g, w_rubber = c0.b, w_metal = c0.a;
+	float w_glass = c1.r, w_lamp = c1.g, w_skin = c1.b, w_wet = c1.a;
 	float w_claw = max(0.0, 1.0 - (w_cloth + w_hard + w_rubber + w_metal + w_glass + w_lamp + w_skin + w_wet));
 
-	vec3 n0 = normalize(v_normal);
+	vec3 n0 = v_normal / max(length(v_normal), 1e-4);
 	float fp = max(length(fwidth(v_pos)), 1e-4);
 	vec4 w = vec4(w_skin + w_wet * 0.4, w_hard, w_metal, w_cloth + w_rubber * 0.5);
 	float h0 = relief(v_pos, w, fp);
@@ -146,8 +148,8 @@ void fragment() {
 		if (away < 0.08) NORMAL = normalize(NORMAL + VIEW * (0.08 - away));
 	}
 
-	vec3 albedo = v_paint.rgb * v_paint.rgb; // stored as square roots
-	float ao = v_paint.a;
+	vec3 albedo = paint.rgb * paint.rgb; // stored as square roots
+	float ao = paint.a;
 	float tone = noise3(v_pos * 21.0) * 0.6 + noise3(v_pos * 55.0 + 7.0) * 0.4;
 	albedo *= mix(1.0, mix(0.86, 1.14, tone), w_skin + w_hard * 0.6 + w_cloth * 0.5);
 	if (scale_size > 0.0) albedo *= mix(1.0, mix(0.80, 1.06, cells3(v_pos / scale_size)), w_skin * scale_depth * seen(scale_size, fp));

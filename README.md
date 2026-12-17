@@ -20,7 +20,7 @@ It reads the original game files from your own installation. No game assets are 
 
 ## Units and weapons
 
-20 unit types: 15 are sculpted in code (`src/mesh/unit_sculpt*.cpp`), the people and the zombie are made from CC0 bodies (`project/meshes`) and listed in `src/game/unit_types.h`.
+20 unit types: the aquanauts are sculpted in code (`src/mesh/unit_sculpt*.cpp`), the aliens and the Coelacanth in Blender scripts (`tools/blender/creatures`, see `project/meshes/README.md`; the older sculptures in code only step in if a mesh file is missing), the people and the zombie are made from CC0 bodies. They are listed in `src/game/unit_types.h`.
 **Alien Race** and **Xcom Armour** on `TftdMapNode` choose who fights:
 `AQUA`, `GILLMAN`, `LOBSTER`, `TASOTHS`, `CALCIN`, `DEEPONE`, `TENTAC`, `BIODRON`, `ZOMBIE`, `HALLUCIN`, `TRISCEN`,
 `XARQUID` and `TDXCOM_0`, `TDXCOM_1`, `TDXCOM_2`, `TANK01` (Coelacanth with gas cannon).

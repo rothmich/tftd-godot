@@ -33,7 +33,8 @@ func _initialize() -> void:
 			if src == null or src.mesh == null: continue
 			var mat := src.get_surface_override_material(0) as ShaderMaterial
 			# Only our own sculptures: anything else could hold pixels of the original game.
-			if mat == null or not mat.shader.resource_path.get_file().begins_with("unit_s"):
+			var shader := mat.shader.resource_path.get_file() if mat else ""
+			if not (shader.begins_with("unit_s") or shader == "creature.gdshader"):
 				print("SKIPPED ", TYPES[i][1], "/", part)
 				continue
 			var copy := copy_mesh(src, out, out)

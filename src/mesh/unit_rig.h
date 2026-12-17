@@ -31,6 +31,7 @@ struct UnitRig {
     std::vector<godot::Vector3> hull[RIG_PARTS];
     bool knees = false;
     bool neck = false;
+    bool slim = false; // a person, who stays on the shoulder when lying on the side
     float knee_band = 0.07f; // half the height over which the bend is spread
     float neck_band = 0.04f;
     Tail tail;

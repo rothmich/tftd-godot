@@ -357,14 +357,14 @@ class Field:
         soft: how widely its colour runs into its neighbour's; 0.0015 for eyes and lips. tag: a name; Piece.tag(name) is
         then the share of each point that came from shapes of that name, for masks when painting."""
         for p, b in ((prim, bone),) + (((prim.mirrored(), MIRROR.get(bone, bone)),) if both else ()):
-            self._apply(p, lambda o, n: smin(o, n, k), k + 0.03)
+            self._apply(p, lambda o, n: smin(o, n, k), 0.1)  # distances reach 0.1: a later, wider blend needs them all
             self.ops.append((p, color, mat, b, False, soft, tag))
         return self
 
     def cut(self, prim, k=0.0, color=None, mat=None, both=False, tag=None):
         """Takes a shape away; with color or mat the cut surface gets them."""
         for p in (prim,) + ((prim.mirrored(),) if both else ()):
-            self._apply(p, lambda o, n: smax(o, -n, k), k + 0.03)
+            self._apply(p, lambda o, n: smax(o, -n, k), 0.1)
             self.ops.append((p, color, mat, None, True, 0.003, tag))
         return self
 
@@ -556,7 +556,7 @@ class Piece:
         lost = self.W.sum(1) < 0.5
         self.W[lost] = np.eye(10)[TORSO]
 
-    def shade(self, others=(), rays=32, reach=0.45, floor=False):
+    def shade(self, others=(), rays=32, reach=0.45):
         """Bakes how open each point is to the light, 0 hollow .. 1 free. others: pieces that also cast shade."""
         Vs, Ts, base = [], [], 0
         for p in (self,) + tuple(others):
@@ -736,24 +736,23 @@ class Human:
             return P
         self._all(f)
 
-    def hunch(self, y0, degrees, head_up=0.0):
-        """Bends the back forward above the plain height y0, spread over 0.6 m; arms keep hanging from the shoulders."""
+    def hunch(self, y0, degrees):
+        """Call it before heights(). Bends the back forward above the plain height y0, spread over 0.6 m; arms keep hanging from the shoulders."""
         sh0 = self.J["shoulder"].copy()
 
         def bend(P, y):
             a = np.radians(degrees) * step(y0, y0 + 0.6, y)
-            b = np.radians(head_up) * step(2.12, 2.35, y)
             c = V3(0, y0 + 0.1, -0.05)
             r = P - c
             q = r.copy()
             q[:, 1] = r[:, 1] * np.cos(a) - r[:, 2] * np.sin(a)
             q[:, 2] = r[:, 1] * np.sin(a) + r[:, 2] * np.cos(a)
-            return q + c, b
+            return q + c
 
         def f(P, p0, arm, leg, at):
-            q, b = bend(P, p0[:, 1])
+            q = bend(P, p0[:, 1])
             s0 = np.tile(sh0, (len(P), 1))
-            moved = bend(s0, np.full(len(P), 2.0))[0] - s0
+            moved = bend(s0, np.full(len(P), 2.0)) - s0
             moved[:, 0] = 0
             return q * (1 - arm[:, None]) + (P + moved) * arm[:, None]
         self._all(f)
@@ -803,6 +802,8 @@ class Human:
 
     def meta(self, **more):
         """The joints for save(): shoulder, elbow, palm, hip, knee, neck."""
+        leg = (self.leg > 0.5) & (np.abs(self.V0[:, 1] - 0.74) < 0.04) & (self.V0[:, 0] > 0)
+        self.J["knee"] = self.V[leg].mean(0)  # wherever the reshaping has put it
         m = {k: [float(x) for x in self.J[k]] for k in ("shoulder", "elbow", "palm", "hip", "knee", "neck")}
         m.update(more)
         return m
