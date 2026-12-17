@@ -192,6 +192,7 @@ void TftdUnitNode::begin_death() {
         case Gait::Hover: d.time = _type->size == 2 ? 2.4f : 1.8f; break;
         case Gait::AllFours: d.time = 1.7f; break;
         case Gait::Tracks: d.time = 1.3f; break;
+        case Gait::HoverTank: d.time = 1.6f; break;
     }
     d.time += std::sqrt(_fall_height) * 0.5f;
     d.clock = -_death_delay;
@@ -282,7 +283,8 @@ void TftdUnitNode::animate_death(float dt) {
         case Gait::Walk: die_walking(d.clock); break;
         case Gait::Hover: die_hovering(d.clock); break;
         case Gait::AllFours: die_on_fours(d.clock); break;
-        case Gait::Tracks: die_as_wreck(d.clock); break;
+        case Gait::Tracks:
+        case Gait::HoverTank: die_as_wreck(d.clock); break;
     }
     if (_weapon) drop_weapon(d.clock);
     const float flicker = d.clock < 0.8f && std::sin(d.clock * 47.0f) > 0.3f ? 0.35f : 1.0f;
@@ -594,12 +596,16 @@ void TftdUnitNode::die_on_fours(float t) {
 }
 
 // The magazine goes up: the turret jumps and comes down askew, the hull sinks on one track and burns out.
+// A hovering one drops to the bottom and heels over.
 void TftdUnitNode::die_as_wreck(float t) {
     const Death &d = _death;
     const float jump = 0.62f, u = std::clamp(t / jump, 0.0f, 1.0f), v = std::clamp((t - jump) / 0.35f, 0.0f, 1.0f);
     const float kick = std::exp(-t * 6.0f) * std::sin(t * 38.0f);
     const float sunk = ramp(0.0f, 0.35f, t);
-    const Basis turn = Basis(up(), d.yaw_from) * Basis(Vector3(0, 0, 1), d.side * (4.5f * sunk + 2.5f * kick) * DEG) *
+    const bool hovered = _type->gait == Gait::HoverTank;
+    const float down = hovered ? 0.75f + std::sqrt(_fall_height) * 0.5f : 0.35f; // touches the floor
+    const float heel = hovered ? 11.0f * ramp(down * 0.4f, down + 0.2f, t) : 4.5f * sunk;
+    const Basis turn = Basis(up(), d.yaw_from) * Basis(Vector3(0, 0, 1), d.side * (heel + 2.5f * kick) * DEG) *
         Basis(Vector3(1, 0, 0), (2.2f * sunk + 2.0f * kick) * DEG);
     Transform3D body(turn, d.start);
     float low = lowest(RIG_TORSO, Transform3D(turn, turn.xform(_rig->joint[RIG_TORSO])));
@@ -607,6 +613,10 @@ void TftdUnitNode::die_as_wreck(float t) {
         if (!_rig->hull[wheels].empty()) low = std::min(low, lowest(wheels, Transform3D(turn, turn.xform(_rig->joint[wheels]))));
     }
     body.origin.y = -low - 0.03f * sunk;
+    if (hovered) {
+        const float fall = std::clamp((t - 0.12f) / (down - 0.12f), 0.0f, 1.0f), after = std::clamp((t - down) / 0.3f, 0.0f, 1.0f);
+        body.origin.y += (static_cast<float>(d.start.y) + low) * (1.0f - fall * fall) + 0.05f * std::sin(after * PI_F);
+    }
     _body_pivot->set_transform(body);
     const Vector3 ring = _rig->joint[RIG_ARM_R];
     const float height = 0.95f * 4.0f * u * (1.0f - u) + 0.08f * std::sin(v * PI_F);

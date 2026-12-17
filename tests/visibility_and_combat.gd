@@ -156,7 +156,7 @@ func _initialize() -> void:
 				for k in 4:
 					s.get_node("Camera3D").set("_yaw", k * 1.5); s.get_node("Camera3D").call("_update_camera_transform")
 				ck(body.transform == pose, "corpse lies still")
-				if body.visible and u.get_type_key() != "TANK01":
+				if body.visible and not u.get_type_key().begins_with("TANK01"):
 					var e: Vector2 = u.get_body_extent()
 					ck(absf(e.x) < 0.10 and e.y < 1.15, "%s lies on the floor: %.2f to %.2f" % [u.name, e.x, e.y])
 		var cam = s.get_node("Camera3D")

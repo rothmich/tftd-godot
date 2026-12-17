@@ -71,6 +71,10 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("unit_at", "tile"), &TftdMapNode::unit_at);
     ClassDB::bind_method(D_METHOD("can_see", "viewer", "target"), &TftdMapNode::can_see);
     ClassDB::bind_method(D_METHOD("has_clear_shot", "shooter", "tile"), &TftdMapNode::has_clear_shot);
+    ClassDB::bind_method(D_METHOD("can_shoot", "shooter", "aimed"), &TftdMapNode::can_shoot);
+    ClassDB::bind_method(D_METHOD("get_max_waypoints", "shooter"), &TftdMapNode::get_max_waypoints);
+    ClassDB::bind_method(D_METHOD("launch", "waypoints"), &TftdMapNode::launch);
+    ClassDB::bind_method(D_METHOD("unit_launch", "shooter", "waypoints"), &TftdMapNode::unit_launch);
     ClassDB::bind_method(D_METHOD("get_shot_tu", "shooter", "aimed"), &TftdMapNode::get_shot_tu);
     ClassDB::bind_method(D_METHOD("get_hit_chance", "shooter", "aimed"), &TftdMapNode::get_hit_chance);
     ClassDB::bind_method(D_METHOD("fire_shot", "target_tile", "aimed"), &TftdMapNode::fire_shot);

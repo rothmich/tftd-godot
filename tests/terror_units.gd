@@ -109,7 +109,7 @@ func _initialize() -> void:
 	z.queue_free(); await process_frame
 	# Battles: idle soldiers or tanks, real alien turns.
 	for race in RACES:
-		for side in ["TDXCOM_0", "TANK01"]:
+		for side in ["TDXCOM_0", "TANK01", "TANK01S"]:
 			current = race + " against " + side
 			var s := scene(race, side, "CORAL07"); var map = s.get_node("TftdMapNode")
 			map.shot_fired.connect(on_shot.bind(map))

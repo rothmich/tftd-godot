@@ -6,7 +6,7 @@ const TYPES := [["TDXCOM_0", "Aquanaut"], ["TDXCOM_1", "Plastic Aqua-Armour"], [
 	["AQUA", "Aquatoid"], ["GILLMAN", "Gillman"], ["LOBSTER", "Lobsterman"], ["TASOTHS", "Tasoth"],
 	["CALCIN", "Calcinite"], ["DEEPONE", "Deep One"],
 	["TENTAC", "Tentaculat"], ["BIODRON", "Bio-Drone"], ["ZOMBIE", "Zombie"], ["HALLUCIN", "Hallucinoid"],
-	["TRISCEN", "Triscene"], ["XARQUID", "Xarquid"], ["TANK01", "Coelacanth"], ["CIVIL_1", "Civilian"], ["CIVIL_2", "Sailor"],
+	["TRISCEN", "Triscene"], ["XARQUID", "Xarquid"], ["TANK01", "Coelacanth"], ["TANK01S", "Displacer Sonic"], ["TANK01P", "Displacer PWT"], ["CIVIL_1", "Civilian"], ["CIVIL_2", "Sailor"],
 	["CIVIL_2F", "Passenger"], ["CIVIL_1T", "Tourist"]]
 var map
 var world: Node3D

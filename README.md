@@ -20,13 +20,17 @@ It reads the original game files from your own installation. No game assets are 
 
 ## Units and weapons
 
-20 unit types: the aquanauts are sculpted in code (`src/mesh/unit_sculpt*.cpp`), the aliens and the Coelacanth in Blender scripts (`tools/blender/creatures`, see `project/meshes/README.md`; the older sculptures in code only step in if a mesh file is missing), the people and the zombie are made from CC0 bodies. They are listed in `src/game/unit_types.h`.
+22 unit types: the aquanauts are sculpted in code (`src/mesh/unit_sculpt*.cpp`), the aliens and the two SWS tanks in Blender scripts (`tools/blender/creatures`, see `project/meshes/README.md`; the older sculptures in code only step in if a mesh file is missing), the people and the zombie are made from CC0 bodies. They are listed in `src/game/unit_types.h`.
 **Alien Race** and **Xcom Armour** on `TftdMapNode` choose who fights:
 `AQUA`, `GILLMAN`, `LOBSTER`, `TASOTHS`, `CALCIN`, `DEEPONE`, `TENTAC`, `BIODRON`, `ZOMBIE`, `HALLUCIN`, `TRISCEN`,
-`XARQUID` and `TDXCOM_0`, `TDXCOM_1`, `TDXCOM_2`, `TANK01` (Coelacanth with gas cannon).
-Hallucinoid, Triscene, Xarquid and the tank stand on 2 x 2 tiles. A soldier wounded by a Tentaculat rises as a zombie,
+`XARQUID` and `TDXCOM_0`, `TDXCOM_1`, `TDXCOM_2`, `TANK01` (Coelacanth with gas cannon),
+`TANK01S` and `TANK01P` (Displacer with sonic oscillator or pulse wave torpedoes; it swims).
+Hallucinoid, Triscene, Xarquid and the tanks stand on 2 x 2 tiles. A soldier wounded by a Tentaculat rises as a zombie,
 and a killed zombie releases a Tentaculat. Civilians (`CIVIL_1`, `CIVIL_1T`, `CIVIL_2`, `CIVIL_2F`) exist but are not placed in battles yet.
 Weapon strength, accuracy and TU costs are in `src/game/weapon_types.h`. The Calcinite only fights hand to hand; the Deep One has a built-in arcing shot (drawn curved, but still tested as a straight line).
+The Displacer's torpedo is steered over up to nine waypoints and explodes (`src/game/blast.h`): the blast gets weaker with
+every tile and in every wall, hurts friend and foe, and breaks terrain. Ammunition is not counted, and weapons that only
+work underwater also work on land so far.
 The other weapons and items get their models from your own game files at load time.
 
 Sound effects are read from `SOUND/SAMPLE.CAT` in your own game folder when the game runs. Which number belongs to which
@@ -39,7 +43,8 @@ The 8-bit, 11 kHz originals are cleaned up in memory (`tftd_sound_enhance.cpp`: 
 | Control | Action |
 |---|---|
 | Left-click | Select a soldier, walk to a tile, or shoot in Snap/Aimed mode |
-| Right-click | Turn the selected soldier |
+| Left-click in Launch mode (Displacer with torpedoes) | Set the next waypoint, with Shift one level higher; click the last one again, or the button, to launch |
+| Right-click | Turn the selected soldier; in Launch mode take back the last waypoint |
 | Right-drag, mouse wheel | Orbit, zoom |
 | W A S D (Shift: faster) | Pan |
 | Q / E or Page Down / Page Up | Hide / show upper levels |
@@ -61,6 +66,7 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 | `unit_models.gd -- <screenshot-prefix>` | The aquanaut and aquatoid models from the original viewing angle |
 | `weapons_and_melee.gd` | Weapon values per race, melee reach and walls, strikes in battle |
 | `terror_units.gd` | Large and swimming units, zombies, battles of every terror unit |
+| `displacer.gd` | Both Displacers: values, swimming, steered torpedoes, explosions on every map, waypoint controls |
 | `export_models.gd` | Not a test: saves all unit models to `project/models/` (not in git) for the Godot editor |
 | `sounds.gd` | Sound archive and numbering, sounds of every unit, footsteps, loudness of a shot |
 | `sounds_enhanced.gd` | Format, length and ends of the cleaned-up sounds |

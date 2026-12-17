@@ -1,30 +1,25 @@
 // Visibility, shooting and terrain destruction for TftdMapNode.
 // Rules follow OpenXcom (GPL-3.0); weapon numbers are placeholders until rulesets are loaded.
 #include "bridge/tftd_map_node.h"
+#include "game/blast.h"
+#include "game/dice.h"
 #include "game/line_of_sight.h"
 #include "game/pathfinder.h"
 #include "mesh/voxel_mesh_builder.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <godot_cpp/classes/scene_tree.hpp>
 #include <godot_cpp/classes/scene_tree_timer.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
-#include <random>
 
 using namespace godot;
 
 static constexpr uint8_t FOG_UNSEEN = 0, FOG_EXPLORED = 128, FOG_VISIBLE = 255;
 
-static std::mt19937 &rng() {
-    static std::mt19937 gen{std::random_device{}()};
-    return gen;
-}
-
-static int roll(int lo, int hi) {
-    return hi <= lo ? lo : std::uniform_int_distribution<int>(lo, hi)(rng());
-}
+using tftd::roll;
 
 // From the middle of one unit to the middle of another.
 static int direction_to(const Vector3i &from, const Vector3i &to, int from_size = 1, int to_size = 1) {
@@ -108,7 +103,8 @@ int TftdMapNode::update_visibility() {
         TftdUnitNode *u = _units[i];
         if (u->get_faction() != 1) continue;
         if (!u->is_alive()) { // corpses stay on show once they or their tile have been seen
-            if (!u->is_visible()) u->set_visible(_fog[fog_idx(u->get_grid_pos())] != FOG_UNSEEN);
+            // Not before it lies there: one hidden alien must not show up while the torpedo is still on its way.
+            if (!u->is_visible() && !u->is_dying()) u->set_visible(_fog[fog_idx(u->get_grid_pos())] != FOG_UNSEEN);
             continue;
         }
         bool seen = false;
@@ -144,6 +140,17 @@ Vector3i TftdMapNode::get_tile_parts_xyz(const Vector3i &t) const {
     return Vector3i(tile.floor, tile.object, tile.west_wall * 256 + tile.north_wall);
 }
 
+// Some weapons know only the aimed shot.
+bool TftdMapNode::can_shoot(TftdUnitNode *shooter, bool aimed) const {
+    if (!shooter || !shooter->is_alive()) return false;
+    const auto &w = shooter->get_weapon_type();
+    return (aimed ? w.aimed_tu_pct : w.snap_tu_pct) > 0;
+}
+
+int TftdMapNode::get_max_waypoints(TftdUnitNode *shooter) const {
+    return shooter ? shooter->get_weapon_type().waypoints : 0;
+}
+
 int TftdMapNode::get_shot_tu(TftdUnitNode *shooter, bool aimed) const {
     if (!shooter) return 0;
     const auto &w = shooter->get_weapon_type();
@@ -153,6 +160,7 @@ int TftdMapNode::get_shot_tu(TftdUnitNode *shooter, bool aimed) const {
 int TftdMapNode::get_hit_chance(TftdUnitNode *shooter, bool aimed) const {
     if (!shooter) return 0;
     const auto &w = shooter->get_weapon_type();
+    if (w.waypoints) return tftd::GUIDED_ACCURACY;
     const int skill = w.melee ? shooter->get_melee_skill() : shooter->get_firing_accuracy();
     return std::clamp(skill * (aimed ? w.aimed_accuracy : w.snap_accuracy) / 100, 5, 100);
 }
@@ -219,9 +227,39 @@ Dictionary TftdMapNode::unit_fire(TftdUnitNode *shooter, const Vector3i &target_
         target_tile.y < 0 || target_tile.y >= _map_data.rows || target_tile.z < 0 || target_tile.z >= _map_data.levels) {
         return res;
     }
-    if (shooter->get_tu() < get_shot_tu(shooter, aimed)) return res;
+    if (!can_shoot(shooter, aimed) || shooter->get_tu() < get_shot_tu(shooter, aimed)) return res;
+    if (shooter->get_weapon_type().waypoints) return execute_launch(shooter, {target_tile});
     if (shooter->is_melee() && !has_clear_shot(shooter, target_tile)) return res;
     return execute_shot(shooter, target_tile, aimed);
+}
+
+// Misses the aim point by some voxels, as OpenXcom's Projectile::applyAccuracy does.
+static Vector3i scattered(const Vector3i &eye, Vector3i aim, int hit_chance) {
+    const int dx = std::abs(eye.x - aim.x), dy = std::abs(eye.y - aim.y), dz = std::abs(eye.z - aim.z);
+    const int dxy = (dx / 2 <= dy) ? dx / 4 + dy : (dx + dy) / 2;
+    const int dist = (dxy <= dz) ? dxy / 2 + dz : dxy + dz / 2;
+    int dev = roll(0, 100) - hit_chance;
+    dev += (dev >= 0) ? 50 : 10;
+    dev = std::max(1, dist * dev / 200);
+    aim.x += roll(0, dev) - dev / 2;
+    aim.y += roll(0, dev) - dev / 2;
+    aim.z += roll(0, dev / 2) / 2 - dev / 8;
+    if (aim == eye) aim.x += 1;
+    return aim;
+}
+
+// The rules know only rough heights: where the hit is on what is drawn.
+Vector3 TftdMapNode::drawn_hit(const tftd::VoxelHit &hit, const std::vector<tftd::UnitVoxelBox> &boxes, const Vector3i &from) const {
+    Vector3 struck = tftd::voxel_to_world(hit.voxel);
+    if (hit.type == tftd::VoxelHitType::UNIT) {
+        const TftdUnitNode *victim = _units[hit.unit_index];
+        const auto &box = boxes[hit.unit_index];
+        struck.y += world_pos_of(victim, victim->get_grid_pos()).y - (box.tile.z * 24 + box.base_z_offset) * tftd::TILE_Z / 24.0f;
+    } else if (hit.type == tftd::VoxelHitType::TERRAIN) {
+        const Vector3 back = (tftd::voxel_to_world(from) - struck).normalized() * 0.05f;
+        for (int i = 0; i < 40 && drawn_solid(struck); ++i) struck += back;
+    }
+    return struck;
 }
 
 // The shot itself, shared by orders and reaction fire. The caller has checked that it is allowed.
@@ -240,18 +278,7 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
     find_aim_point(boxes, si, target_tile, aim);
     const Vector3i eye = tftd::unit_eye_voxel(boxes[si]);
 
-    // Scatter the aim point, as OpenXcom's Projectile::applyAccuracy does.
-    const int dx = std::abs(eye.x - aim.x), dy = std::abs(eye.y - aim.y), dz = std::abs(eye.z - aim.z);
-    const int dxy = (dx / 2 <= dy) ? dx / 4 + dy : (dx + dy) / 2;
-    const int dist = (dxy <= dz) ? dxy / 2 + dz : dxy + dz / 2;
-    int dev = roll(0, 100) - get_hit_chance(shooter, aimed);
-    dev += (dev >= 0) ? 50 : 10;
-    dev = std::max(1, dist * dev / 200);
-    aim.x += roll(0, dev) - dev / 2;
-    aim.y += roll(0, dev) - dev / 2;
-    aim.z += roll(0, dev / 2) / 2 - dev / 8;
-    if (aim == eye) aim.x += 1;
-
+    aim = scattered(eye, aim, get_hit_chance(shooter, aimed));
     const auto hit = tftd::trace_voxel_ray(
         _map_data, _mcd_table, _loftemps, boxes, eye, Vector3(aim - eye), 1000, si, boxes[si].tile, boxes[si].size);
     const int damage = roll(0, shooter->get_weapon_type().power * 2);
@@ -259,16 +286,7 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
     res["fired"] = true;
     res["melee"] = false;
     res["arc"] = shooter->get_weapon_type().arcing; // only the tracer curves, the hit test is straight
-    // The rules know only rough heights: show the hit on what is drawn.
-    Vector3 struck = tftd::voxel_to_world(hit.voxel);
-    if (hit.type == tftd::VoxelHitType::UNIT) {
-        const TftdUnitNode *victim = _units[hit.unit_index];
-        const auto &box = boxes[hit.unit_index];
-        struck.y += world_pos_of(victim, victim->get_grid_pos()).y - (box.tile.z * 24 + box.base_z_offset) * tftd::TILE_Z / 24.0f;
-    } else if (hit.type == tftd::VoxelHitType::TERRAIN) {
-        const Vector3 back = (tftd::voxel_to_world(eye) - struck).normalized() * 0.05f;
-        for (int i = 0; i < 40 && drawn_solid(struck); ++i) struck += back;
-    }
+    const Vector3 struck = drawn_hit(hit, boxes, eye);
     const Vector3 muzzle = shooter->aim_at(struck);
     res["start_world"] = muzzle;
     res["end_world"] = struck;
@@ -293,6 +311,159 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
     update_visibility();
     emit_signal("shot_fired", shooter, res);
     return res;
+}
+
+Dictionary TftdMapNode::launch(const Array &waypoints) {
+    return unit_launch(_selected_unit, waypoints);
+}
+
+// Sends a steered shot from tile to tile; it blows up on whatever it meets.
+Dictionary TftdMapNode::unit_launch(TftdUnitNode *shooter, const Array &waypoints) {
+    Dictionary res;
+    res["fired"] = false;
+    if (unit_index(shooter) < 0 || any_unit_moving() || shooter->get_faction() != _active_faction || !can_shoot(shooter, true) ||
+        shooter->get_tu() < get_shot_tu(shooter, true) || waypoints.is_empty() || waypoints.size() > get_max_waypoints(shooter)) {
+        return res;
+    }
+    std::vector<Vector3i> way;
+    for (int i = 0; i < waypoints.size(); ++i) {
+        const Vector3i t = waypoints[i];
+        if (t.x < 0 || t.y < 0 || t.z < 0 || t.x >= _map_data.cols || t.y >= _map_data.rows || t.z >= _map_data.levels) return res;
+        if (i == 0 ? shooter->covers(t) : t == way.back()) return res;
+        way.push_back(t);
+    }
+    return execute_launch(shooter, way);
+}
+
+Dictionary TftdMapNode::execute_launch(TftdUnitNode *shooter, const std::vector<Vector3i> &way) {
+    Dictionary res;
+    const int si = unit_index(shooter);
+    const auto &weapon = shooter->get_weapon_type();
+    shooter->spend_tu(get_shot_tu(shooter, true));
+    shooter->set_facing(direction_to(shooter->get_grid_pos(), way[0], shooter->get_size()));
+
+    const auto boxes = unit_boxes();
+    Vector3i from = tftd::unit_eye_voxel(boxes[si]);
+    tftd::VoxelHit hit;
+    PackedVector3Array path;
+    path.push_back(Vector3()); // the muzzle, once the turret has turned
+    for (size_t i = 0; i < way.size(); ++i) {
+        const bool last = i + 1 == way.size();
+        Vector3i aim(way[i].x * 16 + 8, way[i].y * 16 + 8, way[i].z * 24 + 16);
+        const TftdUnitNode *target = last ? unit_at(way[i]) : nullptr;
+        if (target) aim = tftd::unit_middle_voxel(boxes[unit_index(target)], 10);
+        aim = scattered(from, aim, tftd::GUIDED_ACCURACY);
+        aim.z = std::clamp(static_cast<int>(aim.z), 0, _map_data.levels * 24 - 1);
+        const Vector3i d = aim - from;
+        // Only the last leg goes on past its waypoint.
+        const int steps = last ? 1000 : std::abs(d.x) + std::abs(d.y) + std::abs(d.z);
+        // What the shooter stands on and in does not stop it, unless it aims down through its own floor.
+        const bool own = i == 0 && way[0].z >= boxes[si].tile.z;
+        hit = tftd::trace_voxel_ray(_map_data, _mcd_table, _loftemps, boxes, from, Vector3(d), steps, i == 0 ? si : -1,
+            own ? boxes[si].tile : Vector3i(-1, -1, -1), boxes[si].size);
+        if (hit.type != tftd::VoxelHitType::NONE || last) break;
+        path.push_back(tftd::voxel_to_world(hit.voxel));
+        from = hit.voxel;
+    }
+    const Vector3 struck = drawn_hit(hit, boxes, from);
+    path.push_back(struck);
+    path.set(0, shooter->aim_at(path[1]));
+    float length = 0.0f;
+    for (int i = 1; i < path.size(); ++i) length += static_cast<float>(path[i - 1].distance_to(path[i]));
+    const float flight = std::clamp(length / 15.0f, 0.3f, 4.0f);
+
+    res["fired"] = true;
+    res["melee"] = false;
+    res["arc"] = false;
+    res["start_world"] = path[0];
+    res["end_world"] = struck;
+    res["path"] = path;
+    res["flight_time"] = flight;
+    res["shot"] = static_cast<int>(weapon.shot);
+    res["underwater"] = _depth > 0;
+    res["hit_type"] = static_cast<int>(hit.type);
+    res["hit_tile"] = hit.tile;
+    res["damage"] = weapon.power;
+    res["destroyed"] = false;
+    res["unit"] = Variant();
+    res["victims"] = Array();
+    if (hit.type != tftd::VoxelHitType::NONE) { // otherwise it has left the map
+        // It goes off just in front of what it strikes.
+        const Vector3 back = Vector3(from - hit.voxel).normalized() * 2.0f;
+        Vector3i center(hit.voxel.x / 16, hit.voxel.y / 16, hit.tile.z); // of a large unit the tile that was struck
+        if (hit.type == tftd::VoxelHitType::TERRAIN) {
+            const Vector3i v(Vector3(hit.voxel) + back + Vector3(0.5f, 0.5f, 0.5f));
+            center = Vector3i(std::clamp(v.x / 16, 0, _map_data.cols - 1), std::clamp(v.y / 16, 0, _map_data.rows - 1),
+                std::clamp(v.z / 24, 0, _map_data.levels - 1));
+        }
+        explode(center, weapon, shooter, flight, res);
+        if (hit.type == tftd::VoxelHitType::UNIT) res["unit"] = _units[hit.unit_index];
+    }
+    update_visibility();
+    emit_signal("shot_fired", shooter, res);
+    return res;
+}
+
+// Terrain and everybody around; `delay` is the time until it is seen. Adds "destroyed" and "victims" to the result.
+void TftdMapNode::explode(const Vector3i &center, const tftd::WeaponType &weapon, const TftdUnitNode *attacker, float delay, Dictionary &res) {
+    const auto blast = tftd::spread_blast(_map_data, _mcd_table, center, weapon.power, weapon.blast_radius);
+    const std::vector<TftdUnitNode *> units = _units; // what a body sets free is not hurt any more
+    std::vector<int> power(units.size(), 0); // a large unit takes the worst of its tiles, once
+    for (const tftd::BlastTile &b : blast) {
+        for (size_t i = 0; i < units.size(); ++i) {
+            if (units[i]->is_alive() && units[i]->covers(b.tile)) power[i] = std::max(power[i], b.power);
+        }
+    }
+
+    // The power of a tile works on everything around it: also on the ceiling and the walls that belong to its neighbours.
+    std::vector<std::array<int, 4>> force(_map_data.tiles.size(), {0, 0, 0, 0}); // floor, west wall, north wall, object
+    auto index = [&](const Vector3i &t) { return (static_cast<size_t>(t.z) * _map_data.rows + t.y) * _map_data.cols + t.x; };
+    auto push = [&](const Vector3i &t, int part, int power) {
+        if (t.x < 0 || t.y < 0 || t.x >= _map_data.cols || t.y >= _map_data.rows || t.z >= _map_data.levels) return;
+        int &f = force[index(t)][part];
+        f = std::max(f, power);
+    };
+    auto big_wall = [&](const Vector3i &t) -> int {
+        if (t.x < 0 || t.y < 0) return 0;
+        const uint8_t object = _map_data.at(t.x, t.y, t.z).object;
+        return object && object < _mcd_table.size() ? _mcd_table[object].rec.big_wall : 0;
+    };
+    for (const tftd::BlastTile &b : blast) {
+        for (int part = 0; part < 4; ++part) push(b.tile, part, b.power);
+        push(b.tile + Vector3i(0, 0, 1), 0, b.power);
+        push(b.tile + Vector3i(1, 0, 0), 1, b.power);
+        push(b.tile + Vector3i(0, 1, 0), 2, b.power);
+        const Vector3i north = b.tile + Vector3i(0, -1, 0), west = b.tile + Vector3i(-1, 0, 0);
+        const int n = big_wall(north), w = big_wall(west); // 1: a whole block, 6, 7, 8: its east, south, or both sides
+        if (n == 1 || n == 7 || n == 8) push(north, 3, b.power);
+        if (w == 1 || w == 6 || w == 8) push(west, 3, b.power);
+    }
+    std::vector<Vector3i> broken;
+    for (int z = 0; z < _map_data.levels; ++z) {
+        for (int y = 0; y < _map_data.rows; ++y) {
+            for (int x = 0; x < _map_data.cols; ++x) {
+                const Vector3i t(x, y, z);
+                bool any = false;
+                for (int part = 0; part < 4; ++part) any |= blast_part(t, part, force[index(t)][part]);
+                if (any) broken.push_back(t);
+            }
+        }
+    }
+    if (!broken.empty()) {
+        show_broken(broken, delay);
+        settle_units(delay);
+    }
+    const Vector3 middle = tile_to_world(center);
+    Array victims;
+    for (size_t i = 0; i < units.size(); ++i) {
+        if (power[i] <= 0) continue;
+        const float away = static_cast<float>(Vector3(units[i]->get_grid_pos() - center).length());
+        units[i]->set_death_delay(delay + 0.03f * away);
+        hurt(units[i], roll(power[i] / 2, power[i] * 3 / 2), attacker, false, &middle);
+        victims.push_back(units[i]);
+    }
+    res["destroyed"] = !broken.empty();
+    res["victims"] = victims;
 }
 
 // Directions with an open tile on the same level, no wall between and nobody standing there; or, if not `open`, with
@@ -337,10 +508,15 @@ void TftdMapNode::prepare_death(TftdUnitNode *victim) {
 }
 
 // Damage to a unit, and what may come of its death. by_hand: a blow of claws or tentacles.
-void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *attacker, bool by_hand) {
+// blast: where it came from, if not from the attacker himself.
+void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *attacker, bool by_hand, const Vector3 *blast) {
     const int before = victim->get_health();
     const TftdUnitNode *striker = by_hand ? attacker : nullptr;
-    if (attacker) victim->set_death_blow(victim->get_position() - attacker->get_position(), damage);
+    if (blast || attacker) {
+        Vector3 travel = victim->get_position() - (blast ? *blast : attacker->get_position());
+        travel.y = 0.0f;
+        victim->set_death_blow(travel, damage);
+    }
     prepare_death(victim);
     victim->take_damage(damage);
     const char *rises = victim->get_type().leaves;
@@ -350,7 +526,7 @@ void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *att
         rises = striker->get_type().victim_becomes;
     }
     if (victim->is_alive()) return;
-    if (victim->is_flying()) settle_units(); // the body belongs to the ground now; it is seen sinking there
+    if (victim->is_flying()) settle(victim, 0.0f); // the body belongs to the ground now; it is seen sinking there
     if (victim == _selected_unit) _selected_unit = nullptr;
     if (!*rises) return;
     TftdUnitNode *risen = create_unit(rises, victim->get_grid_pos(), victim->get_facing());
@@ -405,6 +581,28 @@ bool TftdMapNode::apply_terrain_damage(const Vector3i &tile, int part, int damag
 }
 
 bool TftdMapNode::damage_terrain(const Vector3i &tile, int part, int damage, float delay) {
+    if (!break_part(tile, part, damage)) return false;
+    show_broken({tile}, delay);
+    settle_units();
+    return true;
+}
+
+// An explosion goes on through what a part turns into, as long as its power lasts.
+bool TftdMapNode::blast_part(const Vector3i &tile, int part, int power) {
+    bool any = false;
+    for (int stage = 0; stage < 4 && power > 0; ++stage) {
+        const auto &t = _map_data.at(tile.x, tile.y, tile.z);
+        const uint8_t slot = part == 0 ? t.floor : part == 1 ? t.west_wall : part == 2 ? t.north_wall : t.object;
+        const int armor = slot && slot < _mcd_table.size() ? _mcd_table[slot].rec.armor : 255;
+        if (!break_part(tile, part, power / 2)) break;
+        any = true;
+        power -= 2 * armor;
+    }
+    return any;
+}
+
+// The rule alone: turns one part of a tile into what is left of it.
+bool TftdMapNode::break_part(const Vector3i &tile, int part, int damage) {
     if (tile.x < 0 || tile.x >= _map_data.cols || tile.y < 0 || tile.y >= _map_data.rows ||
         tile.z < 0 || tile.z >= _map_data.levels) {
         return false;
@@ -423,28 +621,62 @@ bool TftdMapNode::damage_terrain(const Vector3i &tile, int part, int damage, flo
     slot = next < _mcd_table.size() ? static_cast<uint8_t>(next) : 0;
     if (part == 0 && tile.z == 0 && slot == 0) slot = 1; // ground level always keeps a floor (BLANKS 1, scorched earth)
 
-    const bool top_layer_changed = true; // the old or the new part may reach the next level
-    if (delay > 0.0f && is_inside_tree()) { // the rules at once, the picture when the shot arrives
-        get_tree()->create_timer(delay)->connect("timeout", callable_mp(this, &TftdMapNode::rebuild_chunks_for_tile).bind(tile, top_layer_changed));
-    } else {
-        rebuild_chunks_for_tile(tile, top_layer_changed);
-    }
-    settle_units();
     return true;
 }
 
-// Drop units whose support was shot away, and fit the rest to the new ground height.
-void TftdMapNode::settle_units() {
-    for (TftdUnitNode *u : _units) {
-        if (u->is_moving()) continue;
-        const tftd::Pathfinder pf(_map_data, _mcd_table, u->get_size(), u->is_flying() && u->is_alive());
-        Vector3i p = u->get_grid_pos();
-        while (p.z > 0 && !pf.has_support(p)) --p.z;
-        if (p != u->get_grid_pos()) {
-            u->set_grid_pos(p);
-            if (u->get_parent() != _level_roots[p.z]) u->reparent(_level_roots[p.z]);
+// The rules change at once, the picture when the shot arrives.
+void TftdMapNode::show_broken(const std::vector<Vector3i> &tiles, float delay) {
+    std::vector<int32_t> chunks;
+    for (const Vector3i &t : tiles) chunks_around(t, chunks);
+    std::sort(chunks.begin(), chunks.end());
+    chunks.erase(std::unique(chunks.begin(), chunks.end()), chunks.end());
+    PackedInt32Array list;
+    for (const int32_t c : chunks) list.push_back(c);
+    if (delay > 0.0f && is_inside_tree()) {
+        get_tree()->create_timer(delay)->connect("timeout", callable_mp(this, &TftdMapNode::rebuild_chunks).bind(list));
+    } else {
+        rebuild_chunks(list);
+    }
+}
+
+void TftdMapNode::rebuild_chunks(const PackedInt32Array &chunks) {
+    for (const int32_t i : chunks) rebuild_chunk(i % _chunks_x, i / _chunks_x % _chunks_y, i / (_chunks_x * _chunks_y));
+}
+
+// Drop units whose support was shot away, and fit the rest to the new ground height. The rules know it at once; after
+// `delay` it is seen.
+void TftdMapNode::settle_units(float delay) {
+    for (TftdUnitNode *u : _units) settle(u, delay);
+    if (delay > 0.0f && is_inside_tree()) get_tree()->create_timer(delay)->connect("timeout", callable_mp(this, &TftdMapNode::show_settled));
+}
+
+void TftdMapNode::settle(TftdUnitNode *u, float delay) {
+    if (u->is_moving()) return;
+    const tftd::Pathfinder pf(_map_data, _mcd_table, u->get_size(), u->is_flying() && u->is_alive());
+    Vector3i p = u->get_grid_pos();
+    while (p.z > 0 && !pf.has_support(p)) --p.z;
+    if (p != u->get_grid_pos()) {
+        const int size = u->get_size();
+        for (int i = 0; i < size * size && u->is_alive(); ++i) { // not on top of somebody else: beside him
+            const TftdUnitNode *below = unit_at(p + Vector3i(i % size, i / size, 0));
+            if (!below || below == u) continue;
+            find_room(u, p);
+            break;
         }
-        u->set_position(world_pos_of(u, p));
+        u->set_grid_pos(p);
+    }
+    if (delay <= 0.0f || !is_inside_tree()) show_place(u);
+}
+
+void TftdMapNode::show_place(TftdUnitNode *u) {
+    const Vector3i p = u->get_grid_pos();
+    if (u->get_parent() != _level_roots[p.z]) u->reparent(_level_roots[p.z]);
+    u->set_position(world_pos_of(u, p));
+}
+
+void TftdMapNode::show_settled() {
+    for (TftdUnitNode *u : _units) {
+        if (!u->is_moving()) show_place(u);
     }
 }
 
@@ -464,24 +696,21 @@ void TftdMapNode::rebuild_chunk(int cx, int cy, int level) {
     }
 }
 
-void TftdMapNode::rebuild_chunks_for_tile(const Vector3i &tile, bool top_layer_changed) {
-    const int cx = tile.x / tftd::CHUNK_TILES;
-    const int cy = tile.y / tftd::CHUNK_TILES;
-    const int lx = tile.x % tftd::CHUNK_TILES;
-    const int ly = tile.y % tftd::CHUNK_TILES;
-
-    rebuild_chunk(cx, cy, tile.z);
-
-    if (lx == 0 && cx > 0) rebuild_chunk(cx - 1, cy, tile.z);
-    if (lx == tftd::CHUNK_TILES - 1 && cx + 1 < _chunks_x) rebuild_chunk(cx + 1, cy, tile.z);
-    if (ly == 0 && cy > 0) rebuild_chunk(cx, cy - 1, tile.z);
-    if (ly == tftd::CHUNK_TILES - 1 && cy + 1 < _chunks_y) rebuild_chunk(cx, cy + 1, tile.z);
-
-    // Top faces at level boundaries are always emitted, so level - 1 never changes.
-    // Level + 1 only changes if the old or the new part reaches voxel layer 11 (affecting -Y culling above).
-    if (top_layer_changed && tile.z + 1 < _map_data.levels) {
-        rebuild_chunk(cx, cy, tile.z + 1);
-    }
+// The chunks whose picture a change on this tile may alter, as indices into _chunk_meshes.
+void TftdMapNode::chunks_around(const Vector3i &tile, std::vector<int32_t> &out) const {
+    const int cx = tile.x / tftd::CHUNK_TILES, cy = tile.y / tftd::CHUNK_TILES;
+    const int lx = tile.x % tftd::CHUNK_TILES, ly = tile.y % tftd::CHUNK_TILES;
+    auto add = [&](int x, int y, int z) {
+        if (x >= 0 && x < _chunks_x && y >= 0 && y < _chunks_y && z < _map_data.levels) out.push_back((z * _chunks_y + y) * _chunks_x + x);
+    };
+    add(cx, cy, tile.z);
+    if (lx == 0) add(cx - 1, cy, tile.z);
+    if (lx == tftd::CHUNK_TILES - 1) add(cx + 1, cy, tile.z);
+    if (ly == 0) add(cx, cy - 1, tile.z);
+    if (ly == tftd::CHUNK_TILES - 1) add(cx, cy + 1, tile.z);
+    // Top faces at level boundaries are always emitted, so the level below never changes; the one above may, if the old
+    // or the new part reaches up to it.
+    add(cx, cy, tile.z + 1);
 }
 
 bool TftdMapNode::order_turn(const Vector3i &toward) {
@@ -513,7 +742,7 @@ bool TftdMapNode::check_reaction_fire(TftdUnitNode *mover) {
     float best_score = mover->reaction_score();
     for (TftdUnitNode *e : _units) {
         if (!e->is_alive() || e->get_faction() == mover->get_faction() || e->get_faction() == 2 || mover->get_faction() == 2) continue;
-        if (e->get_tu() < get_shot_tu(e, false) || e->reaction_score() <= best_score) continue;
+        if (!can_shoot(e, false) || e->get_tu() < get_shot_tu(e, false) || e->reaction_score() <= best_score) continue;
         if (!can_see(e, mover) || !has_clear_shot(e, mover->get_grid_pos())) continue;
         best = e;
         best_score = e->reaction_score();

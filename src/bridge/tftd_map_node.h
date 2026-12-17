@@ -16,7 +16,9 @@
 #include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_string_array.hpp>
+#include <godot_cpp/variant/packed_vector3_array.hpp>
 #include <godot_cpp/variant/string.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 #include <godot_cpp/variant/vector3i.hpp>
@@ -67,23 +69,33 @@ private:
     Vector3 world_pos_of(const TftdUnitNode *unit, const Vector3i &tile) const; // the middle of all its tiles
     bool find_room(const TftdUnitNode *unit, Vector3i &tile) const;
     void place_unit(TftdUnitNode *unit); // adds it to the battle
-    void hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *attacker, bool by_hand);
+    void hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *attacker, bool by_hand, const Vector3 *blast = nullptr);
     // For a falling body on `from`: bit k = direction k, 0 = N .. 7 = NW. open: room to fall; otherwise: bodies lie there.
     int directions_around(const Vector3i &from, bool open) const;
     void prepare_death(TftdUnitNode *victim);
     float bush_height(const Vector3i &tile) const;
     bool drawn_solid(const Vector3 &at) const;
     bool damage_terrain(const Vector3i &tile, int part, int damage, float delay); // delay: until it is seen
+    bool blast_part(const Vector3i &tile, int part, int power);
+    bool break_part(const Vector3i &tile, int part, int damage);
+    void explode(const Vector3i &center, const tftd::WeaponType &weapon, const TftdUnitNode *attacker, float delay, Dictionary &res);
+    Vector3 drawn_hit(const tftd::VoxelHit &hit, const std::vector<tftd::UnitVoxelBox> &boxes, const Vector3i &from) const;
     void _on_unit_fallen();
     int unit_index(const TftdUnitNode *unit) const;
     bool find_aim_point(const std::vector<tftd::UnitVoxelBox> &boxes, int shooter, const Vector3i &tile, Vector3i &aim) const;
     Dictionary execute_shot(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed);
+    Dictionary execute_launch(TftdUnitNode *shooter, const std::vector<Vector3i> &way);
     Dictionary execute_strike(TftdUnitNode *attacker, const Vector3i &target_tile);
     bool check_reaction_fire(TftdUnitNode *mover);
     bool sees_any_enemy(TftdUnitNode *unit) const;
     bool _mover_saw_enemy = false; // did the walking unit see an enemy before it set off?
-    void rebuild_chunks_for_tile(const Vector3i &tile, bool top_layer_changed);
-    void settle_units();
+    void chunks_around(const Vector3i &tile, std::vector<int32_t> &out) const;
+    void rebuild_chunks(const PackedInt32Array &chunks);
+    void show_broken(const std::vector<Vector3i> &tiles, float delay);
+    void settle_units(float delay = 0.0f);
+    void settle(TftdUnitNode *u, float delay);
+    void show_place(TftdUnitNode *u);
+    void show_settled();
     void _on_unit_step(const Vector3i &tile, TftdUnitNode *unit);
     void _on_unit_footfall(int phase, TftdUnitNode *unit);
     int tile_footstep(const Vector3i &tile) const;
@@ -149,9 +161,13 @@ public:
     TftdUnitNode *unit_at(const Vector3i &tile) const;
     bool can_see(TftdUnitNode *viewer, TftdUnitNode *target) const;
     bool has_clear_shot(TftdUnitNode *shooter, const Vector3i &tile) const;
+    bool can_shoot(TftdUnitNode *shooter, bool aimed) const;
+    int get_max_waypoints(TftdUnitNode *shooter) const; // 0: its shots are not steered
     int get_shot_tu(TftdUnitNode *shooter, bool aimed) const;
     int get_hit_chance(TftdUnitNode *shooter, bool aimed) const;
     Dictionary fire_shot(const Vector3i &target_tile, bool aimed);
+    Dictionary launch(const Array &waypoints); // tiles; the selected unit
+    Dictionary unit_launch(TftdUnitNode *shooter, const Array &waypoints);
     Dictionary unit_fire(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed);
     bool apply_terrain_damage(const Vector3i &tile, int part, int damage);
     bool order_turn(const Vector3i &toward);

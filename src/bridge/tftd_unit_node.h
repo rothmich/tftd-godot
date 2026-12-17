@@ -35,7 +35,7 @@ private:
     const tftd::UnitType *_type = &tftd::UNIT_TYPES[0];
     Skeleton3D *_skeleton = nullptr; // people: bones that follow the parts and bend one body mesh
     MeshInstance3D *_shell = nullptr; // glass dome or jelly bell
-    float _hover_time = 0.0f;
+    float _hover_time = 0.0f, _nose_down = 0.0f;
     float _turret_yaw = 0.0f;
     Vector3 _elbow_l, _elbow_r, _palm_r, _hold; // resting places in the body
     Vector3 _support, _muzzle;                  // on the weapon
@@ -193,7 +193,7 @@ public:
     const tftd::UnitType &get_type() const { return *_type; }
     String get_type_key() const { return _type->key; }
     int get_size() const { return _type->size; }
-    bool is_flying() const { return _type->gait == tftd::Gait::Hover; }
+    bool is_flying() const { return tftd::gait_flies(_type->gait); }
     bool covers(const Vector3i &tile) const {
         const Vector3i d = tile - _grid_pos;
         return d.z == 0 && d.x >= 0 && d.y >= 0 && d.x < _type->size && d.y < _type->size;

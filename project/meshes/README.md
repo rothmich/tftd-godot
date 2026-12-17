@@ -19,7 +19,7 @@ lowers the arms from the A-pose, weights it to the seven body parts, dresses it 
 
 `src/mesh/human_body.cpp` reads them.
 
-`creatures/` holds the eleven aliens and the Coelacanth, sculpted with our own scripts in `tools/blender/creatures` (one
+`creatures/` holds the eleven aliens, the Coelacanth and the Displacer (`tank01s`, `tank01p`; both are made by `displacer.py`), sculpted with our own scripts in `tools/blender/creatures` (one
 per unit; the tools are in `creature_lib.py`). Aquatoid, Gillman, Tasoth, Calcinite and Deep One grow on the same CC0
 body, reshaped; the others are sculpted from nothing. `src/mesh/creature_model.cpp` reads them, joints and material
 included. To build one again, near and far:

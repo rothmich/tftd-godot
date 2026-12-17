@@ -16,6 +16,7 @@ var _mode_btn_move: Button
 var _mode_btn_snap: Button
 var _mode_btn_aimed: Button
 var _right_press := Vector2.ZERO
+var _waypoints: Array[Vector3i] = [] # of a steered shot that is being planned
 
 const AlienAI := preload("res://scripts/alien_ai.gd")
 var _ai: Node
@@ -96,7 +97,7 @@ func _build_hud() -> void:
 	_mode_btn_aimed = Button.new(); _mode_btn_aimed.text = "Aimed"
 	_mode_btn_move.pressed.connect(func(): _set_fire_mode(0))
 	_mode_btn_snap.pressed.connect(func(): _set_fire_mode(1))
-	_mode_btn_aimed.pressed.connect(func(): _set_fire_mode(2))
+	_mode_btn_aimed.pressed.connect(_on_aimed_pressed)
 	hbox.add_child(_mode_btn_move); hbox.add_child(_mode_btn_snap); hbox.add_child(_mode_btn_aimed)
 	vbox.add_child(hbox)
 	for b in [_mode_btn_move, _mode_btn_snap, _mode_btn_aimed]:
@@ -133,6 +134,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		# A right-click without dragging turns the soldier; dragging orbits the camera.
 		if event.pressed:
 			_right_press = event.position
+		elif event.position.distance_to(_right_press) < 6.0 and not _waypoints.is_empty():
+			_waypoints.pop_back() # takes the last waypoint back
+			_show_waypoints()
 		elif event.position.distance_to(_right_press) < 6.0:
 			var toward := _pick_under_mouse(event.position)
 			if toward.x >= 0 and _map.order_turn(toward):
@@ -140,6 +144,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		var tile := _pick_under_mouse(event.position)
 		if tile.x < 0:
+			return
+		if _steering():
+			_add_waypoint(tile + Vector3i(0, 0, 1) if event.shift_pressed else tile)
 			return
 		if _fire_mode > 0 and _map.get_selected_unit() != null:
 			var shot: Dictionary = _map.fire_shot(tile, _fire_mode == 2)
@@ -161,12 +168,76 @@ func _process(_delta: float) -> void:
 
 func _set_fire_mode(mode: int) -> void:
 	_fire_mode = mode
+	_waypoints.clear()
 	_clear_preview()
 	_refresh_hud()
+
+# Is the player planning the way of a steered shot?
+func _steering() -> bool:
+	return _fire_mode == 2 and _map.get_selected_unit() != null and _map.get_max_waypoints(_map.get_selected_unit()) > 0
+
+# The button starts the planning, and sends the shot off once there is a way.
+func _on_aimed_pressed() -> void:
+	if _steering() and not _waypoints.is_empty() and _map.get_active_faction() == 0:
+		_launch()
+	else:
+		_set_fire_mode(2)
+
+# A click sets the next waypoint (with Shift one level higher); a second click on the last one launches.
+func _add_waypoint(tile: Vector3i) -> void:
+	var unit: TftdUnitNode = _map.get_selected_unit()
+	if not _waypoints.is_empty() and tile == _waypoints[-1]:
+		_launch()
+		return
+	if tile.z >= _map.get_level_count() or _waypoints.size() >= _map.get_max_waypoints(unit) or (_waypoints.is_empty() and _map.unit_at(tile) == unit):
+		return
+	_waypoints.append(tile)
+	_show_waypoints()
+
+func _launch() -> void:
+	if _map.any_unit_moving():
+		_cost_label.text = "Wait until everybody has stopped"
+		return
+	var way := _waypoints.duplicate()
+	_waypoints.clear()
+	_clear_preview()
+	if not _map.launch(way).fired: # the plan stays
+		_waypoints = way
+		_show_waypoints()
+		_refresh_hud()
+		_cost_label.text = "Cannot launch: too few TUs"
+
+func _waypoint_pos(tile: Vector3i) -> Vector3:
+	var at := _map.unit_world_pos(tile)
+	return Vector3(at.x, maxf(at.y, tile.z * 2.4) + 1.6, at.z)
+
+func _show_waypoints() -> void:
+	_clear_preview()
+	var unit: TftdUnitNode = _map.get_selected_unit()
+	if unit == null: # shot while he was planning
+		_waypoints.clear()
+		return
+	var from := unit.global_position + Vector3.UP * 1.4
+	var mat := _preview_mat_ok if _map.get_shot_tu(unit, true) <= unit.get_tu() else _preview_mat_bad
+	for tile in _waypoints:
+		var to := _waypoint_pos(tile)
+		var n := maxi(1, int(from.distance_to(to) / 0.8))
+		for i in range(1, n + 1):
+			var dot := MeshInstance3D.new()
+			dot.mesh = _preview_dot_mesh
+			dot.material_override = mat
+			dot.position = from.lerp(to, float(i) / n)
+			dot.scale = Vector3.ONE * (1.5 if i == n else 0.35)
+			_preview_root.add_child(dot)
+		from = to
+	_cost_label.text = "Waypoint %d of %d: click it again to launch" % [_waypoints.size(), _map.get_max_waypoints(unit)] if _waypoints else "Click to set waypoints"
 
 func _update_hover(tile: Vector3i) -> void:
 	if _fire_mode == 0:
 		_update_path_preview(tile)
+		return
+	if _steering():
+		_show_waypoints()
 		return
 	_clear_preview()
 	var shooter: TftdUnitNode = _map.get_selected_unit()
@@ -174,7 +245,9 @@ func _update_hover(tile: Vector3i) -> void:
 		return
 	var aimed := _fire_mode == 2
 	var target: TftdUnitNode = _map.unit_at(tile)
-	if target and target.visible and target.get_faction() == 1:
+	if not _map.can_shoot(shooter, aimed):
+		_cost_label.text = "This weapon has no such shot"
+	elif target and target.visible and target.get_faction() == 1:
 		if _map.has_clear_shot(shooter, tile):
 			_cost_label.text = "Accuracy: %d%%  (%d TU)" % [_map.get_hit_chance(shooter, aimed), _map.get_shot_tu(shooter, aimed)]
 		else:
@@ -219,6 +292,7 @@ func _on_end_turn_pressed() -> void:
 		_map.end_turn()
 
 func _on_unit_selected(_unit: TftdUnitNode) -> void:
+	_waypoints.clear()
 	_refresh_hud()
 
 func _on_unit_moved(_unit: TftdUnitNode, _new_tile: Vector3i) -> void:
@@ -227,7 +301,11 @@ func _on_unit_moved(_unit: TftdUnitNode, _new_tile: Vector3i) -> void:
 func _on_turn_changed(_turn: int, active_faction: int) -> void:
 	_refresh_hud()
 	_end_turn_btn.disabled = active_faction == 1 or _battle_over
-	if active_faction == 1 and not _battle_over:
+	_waypoints.clear()
+	var map_name: String = _map.map_name
+	while is_inside_tree() and _effects.is_flying(): # nobody acts before the last shot has struck
+		await get_tree().process_frame
+	if active_faction == 1 and is_inside_tree() and not _battle_over and _map.get_active_faction() == 1 and _map.map_name == map_name:
 		_ai.run_alien_turn()
 
 func _on_alien_turn_finished() -> void:
@@ -274,7 +352,7 @@ func _check_win_loss() -> void:
 	_result_label.text = "MISSION COMPLETE\nAll aliens killed." if alive[0] > 0 else "MISSION FAILED\nThe squad is dead."
 	_end_turn_btn.disabled = true
 	var map_name: String = _map.map_name
-	while is_inside_tree() and _battle_over and _map.any_unit_dying(): # let the last one fall first
+	while is_inside_tree() and _battle_over and (_map.any_unit_dying() or _effects.is_flying()): # let the last one fall first
 		await get_tree().process_frame
 	if is_inside_tree() and _battle_over and _map.map_name == map_name:
 		_result_panel.visible = true
@@ -304,14 +382,26 @@ func _on_shot_fired(shooter: TftdUnitNode, result: Dictionary) -> void:
 	_play_shot_sounds(shooter, result)
 	_effects.play(result)
 	_refresh_hud()
-	var hit: TftdUnitNode = result.unit
-	if hit and hit.visible:
+	if result.has("victims"): # it is under way for a while: tell nothing yet
+		_cost_label.text = "Torpedo away"
+		_check_win_loss()
+		await get_tree().create_timer(result.flight_time).timeout
+		if not is_inside_tree():
+			return
+	var hit: TftdUnitNode = result.unit if is_instance_valid(result.unit) else null
+	var victims: Array = result.get("victims", [])
+	var seen := victims.filter(func(u: Variant) -> bool: return is_instance_valid(u) and u.visible)
+	if result.has("victims") and result.hit_type != 0:
+		var killed := seen.filter(func(u: TftdUnitNode) -> bool: return not u.is_alive()).size()
+		_cost_label.text = "Explosion: %d caught, %d killed" % [seen.size(), killed]
+	elif hit and hit.visible:
 		_cost_label.text = "%s %s" % [hit.name, "hit" if hit.is_alive() else "killed"]
 	elif result.get("destroyed", false):
 		_cost_label.text = "Terrain destroyed"
 	else:
 		_cost_label.text = "Missed"
-	_check_win_loss()
+	if not result.has("victims"):
+		_check_win_loss()
 
 # The shot at once, hit and death when it arrives.
 func _play_shot_sounds(shooter: TftdUnitNode, result: Dictionary) -> void:
@@ -321,13 +411,10 @@ func _play_shot_sounds(shooter: TftdUnitNode, result: Dictionary) -> void:
 	var start_world: Vector3 = result.get("start_world", Vector3.ZERO)
 	var end_world: Vector3 = result.get("end_world", Vector3.ZERO)
 
-	var victim: Variant = result.get("unit", null)
-	var victim_died := false
-	var death_sfx := -1
-	if victim is TftdUnitNode and is_instance_valid(victim):
-		if not victim.is_alive():
-			victim_died = true
-			death_sfx = victim.get_death_sound()
+	var cries := [] # of those it killed: sound and place
+	for victim in result.get("victims", [result.get("unit", null)]):
+		if victim is TftdUnitNode and is_instance_valid(victim) and not victim.is_alive():
+			cries.append([victim.get_death_sound(), victim.global_position if result.has("victims") else end_world])
 
 	if fire_sfx >= 0:
 		_map.play_sound(fire_sfx, start_world)
@@ -338,8 +425,9 @@ func _play_shot_sounds(shooter: TftdUnitNode, result: Dictionary) -> void:
 
 	if hit_type != 0 and hit_sfx >= 0:
 		_map.play_sound(hit_sfx, end_world)
-	if victim_died and death_sfx >= 0:
-		_map.play_sound(death_sfx, end_world)
+	for c in cries.slice(0, 5): # more at once is only noise
+		if c[0] >= 0:
+			_map.play_sound(c[0], c[1])
 
 func _refresh_hud() -> void:
 	if not _map:
@@ -357,5 +445,7 @@ func _refresh_hud() -> void:
 		]
 	else:
 		_unit_label.text = "No aquanaut selected"
-	_mode_btn_snap.text = "Snap (%d TU)" % _map.get_shot_tu(u, false) if u else "Snap"
-	_mode_btn_aimed.text = "Aimed (%d TU)" % _map.get_shot_tu(u, true) if u else "Aimed"
+	_mode_btn_snap.disabled = u != null and not _map.can_shoot(u, false)
+	_mode_btn_snap.text = "Snap (%d TU)" % _map.get_shot_tu(u, false) if u and not _mode_btn_snap.disabled else "Snap"
+	var aimed_text := "Launch" if u and _map.get_max_waypoints(u) > 0 else "Aimed"
+	_mode_btn_aimed.text = "%s (%d TU)" % [aimed_text, _map.get_shot_tu(u, true)] if u else aimed_text

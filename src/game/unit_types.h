@@ -6,7 +6,10 @@
 
 namespace tftd {
 
-enum class Gait : uint8_t { Walk, Hover, AllFours, Tracks };
+enum class Gait : uint8_t { Walk, Hover, AllFours, Tracks, HoverTank };
+
+inline constexpr bool gait_flies(Gait g) { return g == Gait::Hover || g == Gait::HoverTank; }
+inline constexpr bool gait_has_turret(Gait g) { return g == Gait::Tracks || g == Gait::HoverTank; }
 
 struct UnitType {
     const char *key; // sprite file; CIVIL_1T and CIVIL_2F are the second halves of CIVIL_1 and CIVIL_2
@@ -47,6 +50,9 @@ inline constexpr UnitType UNIT_TYPES[] = {
     {"TRISCEN",  "Triscene",   1, 72, 158, 69, 80, 120, 23, 92, "", "built-in sonic", 80, 120, 2, Gait::AllFours},
     {"XARQUID",  "Xarquid",    1, 40, 114, 50, 65, 50, 23, 92, "", "xarquid", 50, 70, 2, Gait::Hover},
     {"TANK01",   "Coelacanth", 0, 70, 90, 20, 60, 90, 16, 92, "", "gas cannon", 0, 60, 2, Gait::Tracks},
+    // TANK01.PCK holds the Displacer as well: hull, sonic turret (S) and torpedo turret (P).
+    {"TANK01S",  "Displacer Sonic", 0, 100, 90, 30, 60, 130, 16, 92, "", "displacer sonic", 0, 60, 2, Gait::HoverTank},
+    {"TANK01P",  "Displacer PWT", 0, 100, 90, 30, 60, 130, 16, 92, "", "displacer torpedo", 0, 60, 2, Gait::HoverTank},
     {"CIVIL_1",  "Civilian",   2, 35, 30, 30, 30, 0, 22, 3, "", "unarmed", 0, 20},
     {"CIVIL_2",  "Sailor",     2, 35, 30, 30, 30, 0, 22, 3, "", "unarmed", 0, 20},
     {"CIVIL_2F", "Passenger",  2, 35, 30, 30, 30, 0, 22, 3, "", "unarmed", 0, 20},
@@ -81,6 +87,7 @@ inline constexpr UnitSounds unit_sounds(std::string_view key) {
     if (key == "TRISCEN")  return {58, 62};
     if (key == "XARQUID")  return {60, 65};
     if (key == "TANK01")   return {57, 12};
+    if (key == "TANK01S" || key == "TANK01P") return {57, 66};
     if (key == "CIVIL_1" || key == "CIVIL_2" || key == "CIVIL_2F" || key == "CIVIL_1T") return {48, -1};
     return {-1, -1};
 }

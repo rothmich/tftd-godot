@@ -205,7 +205,7 @@ Vector3 TftdUnitNode::aim_at(const Vector3 &world_target) {
         _aim_yaw = std::atan2(-to.x, -to.z);
         _aim_timer = AIM_TIME;
         const Transform3D body = get_global_transform() * _body_pivot->get_transform();
-        if (_type->gait == tftd::Gait::Tracks) {
+        if (tftd::gait_has_turret(_type->gait)) {
             _turret_yaw = wrap_angle(_aim_yaw - _current_yaw);
             _right_arm->set_rotation(Vector3(0.0f, _turret_yaw, 0.0f));
             return body.xform(_right_arm->get_transform().xform(_hold - _right_arm->get_position()));
@@ -304,7 +304,13 @@ void TftdUnitNode::pose_special(float dt) {
         const float trail = _moving ? -0.18f : 0.0f;
         _left_leg->set_rotation(Vector3(trail + std::sin(_hover_time * speed - 1.0f) * reach, 0.0f, std::sin(_hover_time * speed * 0.8f) * reach * 0.7f));
         _right_leg->set_rotation(Vector3(trail + std::sin(_hover_time * speed + 0.9f) * reach, 0.0f, std::sin(_hover_time * speed * 0.8f + 2.0f) * reach * 0.7f));
-    } else if (_type->gait == tftd::Gait::Tracks) {
+    }
+    if (_type->gait == tftd::Gait::HoverTank) { // heavier than anything alive: it hardly rocks
+        lift = 0.16f + std::sin(_hover_time * 1.2f) * 0.035f;
+        _nose_down += ((_moving ? -0.09f : 0.0f) - _nose_down) * std::min(1.0f, dt * 4.0f);
+        lean = _nose_down + std::sin(_hover_time * 0.9f) * 0.008f;
+    }
+    if (tftd::gait_has_turret(_type->gait)) {
         const float want = _aim_timer > 0.0f ? wrap_angle(_aim_yaw - _current_yaw) : 0.0f;
         _turret_yaw = wrap_angle(_turret_yaw + wrap_angle(want - _turret_yaw) * std::min(1.0f, dt * 5.0f));
         _right_arm->set_rotation(Vector3(0.0f, _turret_yaw, 0.0f));
@@ -341,8 +347,8 @@ void TftdUnitNode::animate(float dt) {
     if (!_body_pivot) return;
     _aim_timer = std::max(0.0f, _aim_timer - dt);
     _lunge_timer = std::max(0.0f, _lunge_timer - dt);
-    const bool tracks = _type->gait == tftd::Gait::Tracks; // only its turret turns to aim
-    const float target_yaw = _aim_timer > 0.0f && !tracks ? _aim_yaw - (_two_handed ? AIM_TWIST : 0.0f) : -static_cast<float>(_facing) * (PI_F / 4.0f);
+    const bool turret = tftd::gait_has_turret(_type->gait); // only its turret turns to aim
+    const float target_yaw = _aim_timer > 0.0f && !turret ? _aim_yaw - (_two_handed ? AIM_TWIST : 0.0f) : -static_cast<float>(_facing) * (PI_F / 4.0f);
     _current_yaw = wrap_angle(_current_yaw + wrap_angle(target_yaw - _current_yaw) * std::min(1.0f, dt * 14.0f));
     if (_type->gait == tftd::Gait::Walk) {
         _body_pivot->set_rotation(Vector3(0.0f, _current_yaw, 0.0f));

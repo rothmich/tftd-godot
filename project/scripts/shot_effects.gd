@@ -2,11 +2,11 @@ class_name ShotEffects
 extends Node3D
 ## Draws shots in flight, their trails and what happens where they strike, one look per kind of shot.
 ## The looks follow the original's sprites: red gauss bolts, lime-green sonic pulses with a teal trail, harpoon bolts
-## with fire and gas, the Deep One's green gob; cyan rings where energy strikes, yellow sparks for bolts, a star for claws.
+## with fire and gas, the Deep One's green gob, torpedoes that swim along their waypoints and blow up; cyan rings where energy strikes, yellow sparks for bolts, a star for claws.
 ##
 ## play() takes the dictionary of TftdMapNode's shot_fired signal. Everything removes itself.
 
-enum Shot { NONE, GAUSS, SONIC, HARPOON, ACID, CLAW } # as tftd::Shot in weapon_types.h
+enum Shot { NONE, GAUSS, SONIC, HARPOON, ACID, CLAW, TORPEDO } # as tftd::Shot in weapon_types.h
 
 const GLOW := preload("res://shaders/fx_glow.gdshader")
 const BUBBLE := preload("res://shaders/fx_bubble.gdshader")
@@ -24,12 +24,22 @@ const LOOKS := {
 	Shot.ACID: {
 		"core": Color(0.80, 1.0, 0.35), "hull": Color(0.25, 0.85, 0.05), "trail": Color(0.16, 0.52, 0.05),
 		"light": Color(0.40, 1.0, 0.15), "length": 0.0, "radius": 0.13, "halo": 0.55, "tail": 1.4, "width": 0.13, "bubbles": 0.0},
+	Shot.TORPEDO: {
+		"core": Color(1.0, 0.90, 0.55), "hull": Color(1.0, 0.42, 0.08), "trail": Color(0.42, 0.56, 0.62),
+		"light": Color(1.0, 0.60, 0.25), "length": 0.0, "radius": 0.0, "halo": 0.42, "tail": 2.6, "width": 0.13, "bubbles": 9.0},
 }
 
 static var _meshes := {}
 
 var _flights: Array[Dictionary] = []
 var _bursts: Array[Dictionary] = []
+
+
+func _ready() -> void: # what takes long is made before the first shot
+	_harpoon().free()
+	_torpedo().free()
+	_solid("dirt", Color(0.20, 0.17, 0.14), 0.0, 1.0)
+	_glow_material(Color.WHITE, Color.WHITE, 0)
 
 
 func play(result: Dictionary) -> void:
@@ -43,14 +53,24 @@ func play(result: Dictionary) -> void:
 		return
 	if not LOOKS.has(kind) or from.distance_to(to) < 0.05:
 		return
-	_launch(kind, from, to, result.get("flight_time", 0.2), struck, result.get("underwater", true))
+	_launch(kind, result.get("path", PackedVector3Array([from, to])), result.get("flight_time", 0.2), struck, result.get("underwater", true))
 
 
 func is_busy() -> bool:
 	return not _flights.is_empty() or not _bursts.is_empty()
 
 
-func _launch(kind: int, from: Vector3, to: Vector3, time: float, struck: bool, wet: bool) -> void:
+func is_flying() -> bool:
+	return not _flights.is_empty()
+
+
+# path: from the muzzle over the waypoints, if there are any, to where it strikes.
+func _launch(kind: int, path: PackedVector3Array, time: float, struck: bool, wet: bool) -> void:
+	var from := path[0]
+	var to := path[-1]
+	var marks := PackedFloat32Array([0.0]) # how far along it the points of the path are
+	for i in range(1, path.size()):
+		marks.append(marks[-1] + maxf(path[i].distance_to(path[i - 1]), 0.001))
 	var look: Dictionary = LOOKS[kind]
 	var head := Node3D.new()
 	add_child(head)
@@ -76,6 +96,11 @@ func _launch(kind: int, from: Vector3, to: Vector3, time: float, struck: bool, w
 				var gob := _glow_mesh(_ball(), look.core, look.hull, Vector3.ONE * look.radius * (2.0 - 0.55 * i))
 				gob.position = Vector3(0.05 * sin(i * 2.1), 0.05 * cos(i * 2.1), 0.15 * i)
 				head.add_child(gob)
+		Shot.TORPEDO:
+			head.add_child(_torpedo())
+			var jet := _glow_mesh(_ball(), look.core, look.hull, Vector3(0.10, 0.10, 0.40))
+			jet.position.z = 0.52
+			head.add_child(jet)
 	var halo := _halo(look.light, look.halo)
 	head.add_child(halo)
 	var lamp := OmniLight3D.new()
@@ -94,9 +119,9 @@ func _launch(kind: int, from: Vector3, to: Vector3, time: float, struck: bool, w
 	ribbon.global_transform = Transform3D.IDENTITY
 
 	var apex := clampf(from.distance_to(to) * 0.25, 0.3, 3.5) if kind == Shot.ACID else 0.0
-	_flights.append({"kind": kind, "look": look, "from": from, "to": to, "apex": apex, "time": maxf(time, 0.03), "clock": 0.0,
+	_flights.append({"kind": kind, "look": look, "from": from, "to": to, "path": path, "marks": marks, "apex": apex, "time": maxf(time, 0.03), "clock": 0.0,
 		"head": head, "ribbon": ribbon, "struck": struck, "wet": wet, "landed": false, "bubbled": 0.0})
-	_muzzle(kind, look, from, (to - from).normalized(), wet)
+	_muzzle(kind, look, from, (path[1] - from).normalized(), wet)
 
 
 func _process(delta: float) -> void:
@@ -110,7 +135,13 @@ func _process(delta: float) -> void:
 
 
 static func _at(f: Dictionary, t: float) -> Vector3:
-	return f.from.lerp(f.to, t) + Vector3.UP * 4.0 * f.apex * t * (1.0 - t)
+	var marks: PackedFloat32Array = f.marks
+	var s := t * marks[-1]
+	var i := 1
+	while i < marks.size() - 1 and s > marks[i]:
+		i += 1
+	var p: Vector3 = f.path[i - 1].lerp(f.path[i], (s - marks[i - 1]) / (marks[i] - marks[i - 1]))
+	return p + Vector3.UP * 4.0 * f.apex * t * (1.0 - t)
 
 
 func _fly(f: Dictionary, delta: float) -> bool:
@@ -118,7 +149,7 @@ func _fly(f: Dictionary, delta: float) -> bool:
 	var look: Dictionary = f.look
 	var t: float = minf(f.clock / f.time, 1.0)
 	var here := _at(f, t)
-	var length: float = maxf(f.from.distance_to(f.to), 0.1)
+	var length: float = maxf(f.marks[-1], 0.1)
 	if not f.landed:
 		var ahead := _at(f, minf(t + 0.02, 1.0)) - _at(f, maxf(t - 0.02, 0.0))
 		f.head.global_position = here
@@ -131,12 +162,12 @@ func _fly(f: Dictionary, delta: float) -> bool:
 			f.head.scale = Vector3(1.0 + 0.14 * sin(f.clock * 31.0), 1.0 - 0.14 * sin(f.clock * 31.0), 1.0 + 0.1 * cos(f.clock * 23.0))
 		while f.wet and look.bubbles > 0.0 and f.bubbled < t * length:
 			f.bubbled += 1.0 / look.bubbles
-			_bubble(_at(f, minf(f.bubbled / length, t)), f.kind == Shot.HARPOON)
+			_bubble(_at(f, minf(f.bubbled / length, t)), f.kind == Shot.HARPOON or f.kind == Shot.TORPEDO)
 		if t >= 1.0:
 			f.landed = true
 			f.head.queue_free()
 			if f.struck:
-				_strike(f.kind, f.to, f.to - f.from, f.wet)
+				_strike(f.kind, f.to, f.to - f.path[-2], f.wet)
 	# The tail runs on into the point of impact.
 	var tail_t: float = t - look.tail / length
 	if f.landed:
@@ -179,7 +210,7 @@ func _draw_ribbon(f: Dictionary, a: float, b: float) -> void:
 func _muzzle(kind: int, look: Dictionary, at: Vector3, dir: Vector3, wet: bool) -> void:
 	_flash(at, look.light, 4.0, 5.0, 0.12)
 	_puff(at + dir * 0.1, look.core, look.hull, 0.06, 0.22, 0.10)
-	if kind == Shot.HARPOON:
+	if kind == Shot.HARPOON or kind == Shot.TORPEDO:
 		if wet:
 			for i in 14:
 				_bubble(at + dir * randf_range(0.0, 0.6) + _jitter(0.12), true)
@@ -204,6 +235,9 @@ func _strike(kind: int, at: Vector3, dir: Vector3, wet: bool) -> void:
 			_flash(p, Color(0.45, 1.0, 0.15), 4.0, 6.0, 0.30)
 			_puff(p, Color(0.55, 0.95, 0.15), Color(0.14, 0.55, 0.03), 0.10, 0.40, 0.26)
 			_burst(p, 30, 3.6, 0.80, 0.055, Color(0.35, 0.95, 0.08), back * 1.6 + Vector3.UP * 1.5, 9.0)
+		Shot.TORPEDO:
+			_explode(p, wet)
+			return
 		Shot.CLAW:
 			_flash(p, Color(1.0, 0.9, 0.3), 3.0, 4.0, 0.14)
 			_star(p)
@@ -211,6 +245,34 @@ func _strike(kind: int, at: Vector3, dir: Vector3, wet: bool) -> void:
 	if wet and kind != Shot.CLAW:
 		for i in 9:
 			_bubble(p + _jitter(0.22), kind == Shot.HARPOON)
+
+
+# A ball of fire that the water swallows: a white flash, fire, two waves running out, dirt and a cloud of bubbles.
+func _explode(at: Vector3, wet: bool) -> void:
+	_flash(at + Vector3.UP * 0.6, Color(1.0, 0.72, 0.38), 16.0, 22.0, 0.75)
+	_puff(at, Color(1.0, 1.0, 0.92), Color(1.0, 0.85, 0.45), 0.5, 2.3, 0.20)
+	for i in 14: # the fire is a heap of billows, not one ball
+		var out := _jitter(1.0).normalized() * randf_range(0.5, 1.9)
+		out.y = absf(out.y) * 0.8
+		_grow(_glow_mesh(_ball(), Color(1.0, 0.78, 0.30), Color(1.0, 0.26, 0.03), Vector3.ONE), at + out, 0.35, randf_range(1.0, 2.2), randf_range(0.35, 0.85))
+	if not _meshes.has("wave"):
+		var m := SphereMesh.new() # seen large, so finer than the others
+		m.radial_segments = 64
+		m.rings = 32
+		_meshes.wave = m
+	var wave := _glow_mesh(_meshes.wave, Color(0.40, 0.66, 0.75), Color(0.07, 0.26, 0.36), Vector3.ONE)
+	wave.material_override.set_shader_parameter("shape", 3)
+	_grow(wave, at, 1.0, 10.0, 0.42)
+	_burst(at, 90, 13.0, 1.0, 0.055, Color(1.0, 0.60, 0.18), Vector3.UP * 3.0, 6.0)
+	var dirt := _solid("dirt", Color(0.20, 0.17, 0.14), 0.0, 1.0)
+	var lumps := []
+	for i in 45:
+		lumps.append({"p": at + _jitter(0.4), "v": _jitter(1.0).normalized() * randf_range(3.0, 9.0) + Vector3.UP * randf_range(2.0, 6.0),
+			"life": randf_range(0.9, 1.7), "size": randf_range(0.04, 0.13)})
+	_add_cloud(lumps, _lump(), dirt, 9.0, 1.5, false)
+	if wet:
+		for i in 110:
+			_bubble(at + _jitter(1.3), true)
 
 
 # --- building blocks ---
@@ -348,6 +410,17 @@ static func _glow_material(core: Color, hull: Color, shape: int) -> ShaderMateri
 	return mat
 
 
+# Kept for good: Godot drops a standard material's shader with its last user and compiles it anew for the next shot.
+static func _solid(name: String, color: Color, metallic: float, roughness: float) -> StandardMaterial3D:
+	if not _meshes.has(name):
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = color
+		mat.metallic = metallic
+		mat.roughness = roughness
+		_meshes[name] = mat
+	return _meshes[name]
+
+
 static func _glow_mesh(mesh: Mesh, core: Color, hull: Color, size: Vector3) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
@@ -400,6 +473,17 @@ static func _capsule() -> Mesh: # 1 m across and long, pointed, along z
 	return _meshes.capsule
 
 
+static func _lump() -> Mesh:
+	if not _meshes.has("lump"):
+		var m := SphereMesh.new()
+		m.radius = 0.5
+		m.height = 0.8
+		m.radial_segments = 5
+		m.rings = 2
+		_meshes.lump = m
+	return _meshes.lump
+
+
 static func _ring() -> Mesh: # 1 m across, its axis along z
 	if not _meshes.has("ring"):
 		var torus := TorusMesh.new()
@@ -433,10 +517,7 @@ static func _star_mesh() -> Mesh: # five points, hollow, 1 m across, facing -z a
 
 # A finned steel bolt, 0.6 m long, its tip toward -z.
 static func _harpoon() -> Node3D:
-	var steel := StandardMaterial3D.new()
-	steel.albedo_color = Color(0.62, 0.66, 0.72)
-	steel.metallic = 0.8
-	steel.roughness = 0.35
+	var steel := _solid("steel", Color(0.62, 0.66, 0.72), 0.8, 0.35)
 	var bolt := Node3D.new()
 	var parts := [["shaft", Vector3(0, 0, 0.04), 0.020, 0.020, 0.44], ["tip", Vector3(0, 0, -0.26), 0.0, 0.045, 0.18]]
 	for p in parts:
@@ -465,3 +546,36 @@ static func _harpoon() -> Node3D:
 		fin.rotation.z = PI / 2.0 * i
 		bolt.add_child(fin)
 	return bolt
+
+
+# 0.9 m long with an orange nose, as it looks out of the launcher; toward -z.
+static func _torpedo() -> Node3D:
+	var steel := _solid("casing", Color(0.50, 0.60, 0.63), 0.7, 0.4)
+	var paint := _solid("nose paint", Color(0.88, 0.30, 0.06), 0.0, 0.45)
+	if not _meshes.has("torpedo"):
+		var c := CylinderMesh.new()
+		c.top_radius = 0.065
+		c.bottom_radius = 0.065
+		c.height = 0.62
+		var tail := CylinderMesh.new()
+		tail.top_radius = 0.065
+		tail.bottom_radius = 0.035
+		tail.height = 0.14
+		var nose := SphereMesh.new()
+		nose.radius = 0.065
+		nose.height = 0.26
+		var fin := BoxMesh.new()
+		fin.size = Vector3(0.28, 0.010, 0.12)
+		_meshes.torpedo = [c, tail, nose, fin]
+	var body := Node3D.new()
+	var parts := [[0, 0.0, steel, 0.0], [1, 0.38, steel, 0.0], [2, -0.31, paint, 0.0], [3, 0.36, steel, 0.0], [3, 0.36, steel, PI / 2.0]]
+	for p in parts:
+		var mi := MeshInstance3D.new()
+		mi.mesh = _meshes.torpedo[p[0]]
+		mi.material_override = p[2]
+		mi.position.z = p[1]
+		if p[0] < 3:
+			mi.rotation.x = -PI / 2.0
+		mi.rotation.z = p[3]
+		body.add_child(mi)
+	return body
