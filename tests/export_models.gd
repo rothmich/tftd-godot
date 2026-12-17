@@ -7,7 +7,8 @@ const TYPES := [["TDXCOM_0", "Aquanaut"], ["TDXCOM_1", "PlasticAquaArmour"], ["T
 	["AQUA", "Aquatoid"], ["GILLMAN", "Gillman"], ["LOBSTER", "Lobsterman"], ["TASOTHS", "Tasoth"],
 	["CALCIN", "Calcinite"], ["DEEPONE", "DeepOne"],
 	["TENTAC", "Tentaculat"], ["BIODRON", "BioDrone"], ["ZOMBIE", "Zombie"], ["HALLUCIN", "Hallucinoid"],
-	["TRISCEN", "Triscene"], ["XARQUID", "Xarquid"], ["TANK01", "Coelacanth"], ["CIVIL_1", "Civilian"], ["CIVIL_2", "Sailor"]]
+	["TRISCEN", "Triscene"], ["XARQUID", "Xarquid"], ["TANK01", "Coelacanth"], ["CIVIL_1", "Civilian"], ["CIVIL_2", "Sailor"],
+	["CIVIL_2F", "Passenger"]]
 const PARTS := ["Torso", "LeftArm", "RightArm", "LeftForearm", "RightForearm", "LeftLeg", "RightLeg", "Shell", "Body"] # Body: the people's skinned body, in its rest pose
 const DIR := "res://models/"
 

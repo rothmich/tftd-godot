@@ -227,3 +227,26 @@ vec2 rag_tears(vec3 p, int c) {
 	}
 	return vec2(gone, under);
 }
+
+// Metres inside the swimsuit, as in tools/blender/export_body.py. p: standing body, face toward +z.
+float swimsuit(vec3 p) {
+	float ax = abs(p.x);
+	float front = smoothstep(-0.06, 0.04, p.z);
+	float up = mix(1.865, 1.975 - 3.0 * (ax - 0.095) * (ax - 0.095), front);
+	float top = min(p.y - 1.790, up - p.y);
+	float strap = min(min(0.013 - abs(ax - 0.110), p.y - 1.83), 2.245 - p.y);
+	float leg = mix(1.195 + 0.30 * max(0.0, ax - 0.04), 1.215 + 0.55 * max(0.0, ax - 0.045), front);
+	return max(max(top, strap), min(1.405 - p.y, p.y - leg));
+}
+
+// Eyebrows of the people, drawn as fine hairs over the eyes (centre x 0.051, y 2.429).
+float eyebrow(vec3 p, float aa) {
+	if (p.z < 0.06 || p.y < 2.43 || p.y > 2.49) {
+		return 0.0;
+	}
+	float u = (abs(p.x) - 0.020) / 0.066; // from the nose outward
+	float mid = 2.456 + 0.010 * sin(clamp(u, 0.0, 1.0) * 2.3);
+	float half_h = 0.0048 * (1.0 - 0.65 * clamp(u, 0.0, 1.0));
+	float d = half_h - abs(p.y - mid) + 0.0012 * sin(p.x * 900.0 + p.y * 500.0);
+	return smoothstep(-aa, aa, d) * smoothstep(0.0, 0.06, u) * smoothstep(1.0, 0.9, u) * 0.85;
+}

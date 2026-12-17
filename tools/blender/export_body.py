@@ -1,14 +1,16 @@
-# blender -b human_base_meshes_bundle.blend --factory-startup --python export_body.py -- <out.bin> <multires level>
+# blender -b human_base_meshes_bundle.blend --factory-startup --python export_body.py -- <out.bin> <multires level> [woman]
 #
 # Writes "GEO-body_male_realistic" from Blender Studio's Human Base Meshes (CC0) with its eyes, for the game's
 # civilian, sailor and zombie: scaled to a crown at y 2.60, arms lowered from the A-pose, weighted to the game's seven
 # body parts and dressed. The zombie is also starved, his jaw drops and his back is bent; his teeth are added here.
 #
-# File 'THB2': u32 vertex count, u32 triangle count, then per vertex:
-#   for each of the three: 3 f32 position, 3 f32 normal, 3 f32 rest position (standing straight; the shader draws cloth
+# With 'woman' it writes the female body instead, as a passenger in a swimsuit with long hair (one style in the file).
+#
+# File 'THB3': u32 vertex count, u32 triangle count, u32 number of styles, then per vertex:
+#   for each style: 3 f32 position, 3 f32 normal, 3 f32 rest position (standing straight; the shader draws cloth
 #   patterns, tears and the face there), 8 u8 material shares (slots of unit_sculpt.gdshader: cloth, hard, rubber,
 #   metal, glass, lamp, skin, darkskin; claw is what is left to 255),
-#   then u8 part (0 skin, 1 eye, 2 tooth), 4 u8 bones, 4 u8 weights (sum 255);
+#   then u8 part (0 skin, 1 eye, 2 tooth, 3 hair), 4 u8 bones, 4 u8 weights (sum 255);
 # then u32 indices. Game axes: x right, y up, z forward, the face toward +z.
 # Bones: 0 torso, 1 left arm, 2 right arm, 3 left forearm, 4 right forearm, 5 left leg, 6 right leg.
 import bpy, bmesh, struct, sys, math
@@ -16,10 +18,13 @@ from mathutils import Vector, Matrix
 
 argv = sys.argv[sys.argv.index("--") + 1:]
 out, level = argv[0], int(argv[1])
+WOMAN = len(argv) > 2 and argv[2] == "woman"
+TALL = 0.965 if WOMAN else 1.0  # everything is measured on a 2.60 m body; she is a little shorter
 DZ = 0.071  # as for the head, so that both sit in the same place
 
-body = bpy.data.objects["GEO-body_male_realistic"]
-eyes = [bpy.data.objects["GEO-body_male_realistic.eye.L"], bpy.data.objects["GEO-body_male_realistic.eye.R"]]
+_name = "GEO-body_female_realistic" if WOMAN else "GEO-body_male_realistic"
+body = bpy.data.objects[_name]
+eyes = [bpy.data.objects[_name + ".eye.L"], bpy.data.objects[_name + ".eye.R"]]
 for m in body.modifiers:
     if m.type == 'MULTIRES':
         m.levels = level
@@ -56,7 +61,7 @@ for bm, part in meshes:
 
 # ---- the zombie's teeth: small tapered pegs behind the lips; the two men keep their mouths shut over them ----
 TOOTH_LOWER = {}
-for lower_row in (False, True):
+for lower_row in (() if WOMAN else (False, True)):
     for k in range(-5, 6):
         if (k in (-3, 2)) if lower_row else (k in (-1, 4)):
             continue  # some are gone
@@ -82,10 +87,12 @@ def slice_centre(y, xmin, xmax, band=0.012):
     pts = [p for p, part in zip(V, PART) if part == 0 and abs(p.y - y) < band and xmin < p.x < xmax]
     return sum(pts, Vector()) / len(pts) if pts else None
 
+SHOULDER_X = 0.285 if WOMAN else 0.335
+ARM_X = 0.235 if WOMAN else 0.30  # no point of the arm below the armpit is nearer the middle
 wrist_c = slice_centre(1.37, 0.45, 0.75)
-elbow_c = slice_centre(1.65, 0.36, 0.60)
-upper_c = slice_centre(1.78, 0.30, 0.55)
-shoulder = Vector((0.335, 2.00, upper_c.z + 0.012))
+elbow_c = slice_centre(1.65, 0.31 if WOMAN else 0.36, 0.60)
+upper_c = slice_centre(1.78, 0.26 if WOMAN else 0.30, 0.55)
+shoulder = Vector((SHOULDER_X, 2.00, upper_c.z + 0.012))
 wrist = Vector((wrist_c.x, 1.37, wrist_c.z))
 elbow = Vector((elbow_c.x, 1.65, elbow_c.z))
 hip = Vector((0.125, 1.33, slice_centre(1.30, 0.02, 0.30).z))
@@ -110,13 +117,13 @@ for side in (1, -1):
     while todo:
         i = todo.pop()
         for j in NB[i]:
-            if not on_arm[j] and PART[j] == 0 and V[j].x * side > 0.30:
+            if not on_arm[j] and PART[j] == 0 and V[j].x * side > ARM_X:
                 on_arm[j] = True; todo.append(j)
 
 def arm_weights(i, p):
     """(arm, forearm) shares of a point, from the flood fill and its place over the shoulder."""
     q = Vector((abs(p.x), p.y, p.z))
-    over_shoulder = smooth(0.27, 0.37, q.x) * smooth(1.86, 1.94, q.y)
+    over_shoulder = smooth(SHOULDER_X - 0.065, SHOULDER_X + 0.035, q.x) * smooth(1.86, 1.94, q.y)
     blend = smooth(1.80, 1.95, q.y)
     member = (1.0 if on_arm[i] else 0.0) * (1 - blend) + over_shoulder * blend
     t = (q - shoulder).dot(axis)
@@ -619,21 +626,22 @@ def mesh_normals(P):
     return [n.normalized() if n.length > 1e-12 else Vector((0, 0, 1)) for n in NN]
 
 LEG_C = {}
-CIV_P, CIV_N = dress(CIV, lambda p: 0.0, "civ")
-SAIL_P, SAIL_N = dress(SAIL, lambda p: 0.022 * smooth(0.60, 0.15, p.y), "sail")  # bell bottoms
+if not WOMAN:
+    CIV_P, CIV_N = dress(CIV, lambda p: 0.0, "civ")
+    SAIL_P, SAIL_N = dress(SAIL, lambda p: 0.022 * smooth(0.60, 0.15, p.y), "sail")  # bell bottoms
 
-MOUTH = [in_mouth(i, p) for i, p in enumerate(V)]
-STAND, STAND_N = V, N
-V = starve()
-N = mesh_normals(V)
-ZOM_REST, _ = dress(ZOM, lambda p: 0.0, "zom")
-V, N = STAND, STAND_N
-ZOM_P = zombie_pose(ZOM_REST, V)
-ZOM_N = mesh_normals(ZOM_P)
-for i, part in enumerate(PART):  # no teeth in the men's closed mouths
-    if part == 2:
-        CIV_P[i] = SAIL_P[i] = Vector((0, 2.30, 0.09))
-        CIV_N[i] = SAIL_N[i] = Vector((0, 0, 1))
+    MOUTH = [in_mouth(i, p) for i, p in enumerate(V)]
+    STAND, STAND_N = V, N
+    V = starve()
+    N = mesh_normals(V)
+    ZOM_REST, _ = dress(ZOM, lambda p: 0.0, "zom")
+    V, N = STAND, STAND_N
+    ZOM_P = zombie_pose(ZOM_REST, V)
+    ZOM_N = mesh_normals(ZOM_P)
+    for i, part in enumerate(PART):  # no teeth in the men's closed mouths
+        if part == 2:
+            CIV_P[i] = SAIL_P[i] = Vector((0, 2.30, 0.09))
+            CIV_N[i] = SAIL_N[i] = Vector((0, 0, 1))
 
 # ---- painted details: the civilian's belt and buckle ----
 SLOT = {"cloth": 0, "hard": 1, "rubber": 2, "metal": 3, "skin": 6, "darkskin": 7}
@@ -681,16 +689,142 @@ print("JOINTS shoulder", tuple(round(c, 3) for c in shoulder), "elbow", tuple(ro
 def zj(pt, fore):
     q = z_arm(lower(pt, Vector((0, 1, 0)), 1.0, 1)[0], 1, fore)
     return tuple(round(c, 3) for c in q)
-print("ZOMBIE JOINTS shoulder", zj(shoulder, False), "elbow", zj(elbow, True), "palm", zj(shoulder + axis * (arm_len + 0.09), True),
-      "crown %.3f" % max(p.y for p in ZOM_P), "lowest %.3f" % min(p.y for p in ZOM_P))
+
+# ---- the woman: swimsuit and hair ----
+def swimsuit(p):
+    """Metres inside the swimsuit (below 0: bare skin). The same shape as swimsuit() in people_detail.gdshaderinc, which
+    paints it; here the cloth only lifts off the skin and spans the hollows."""
+    ax_ = abs(p.x)
+    front = smooth(-0.06, 0.04, p.z)
+    up = 1.865 + (1.975 - 3.0 * (ax_ - 0.095) ** 2 - 1.865) * front
+    top = min(p.y - 1.790, up - p.y)
+    strap = min(0.013 - abs(ax_ - 0.110), p.y - 1.83, 2.245 - p.y)
+    leg = (1.195 + 0.30 * max(0.0, ax_ - 0.04)) * (1 - front) + (1.215 + 0.55 * max(0.0, ax_ - 0.045)) * front
+    return max(top, strap, min(1.405 - p.y, p.y - leg))
+
+def dress_woman():
+    P = [v.copy() for v in V]
+    on = [0.0 if PART[i] != 0 or WEIGHTS[i][1] + WEIGHTS[i][2] > 128 else lin(-0.004, 0.010, swimsuit(p)) for i, p in enumerate(V)]
+    for _ in range(16):
+        new = {}
+        for i, m in enumerate(on):
+            if m > 0.3:
+                d = sum((P[j] for j in NB[i]), Vector()) / len(NB[i]) - P[i]
+                new[i] = P[i] + d * ((0.5 if d.dot(N[i]) > 0 else 0.2) * m)
+        for i, p in new.items():
+            P[i] = p
+    return [p + N[i] * (0.0045 * on[i]) for i, p in enumerate(P)]
+
+def add_hair(P):
+    """Long hair with a middle parting, as a closed shell: each side sweeps off the face, over the ear and down."""
+    from mathutils.bvhtree import BVHTree
+    nb = len(P)
+    tris = [tuple(I[k:k + 3]) for k in range(0, len(I), 3) if PART[I[k]] == 0]
+    tree = BVHTree.FromPolygons(P, tris)
+    C = Vector((0, 2.43, -0.02))
+    cols, rows, scalp = (44, 46, 20) if level >= 1 else (20, 24, 11)
+    PHI = 1.80
+    for side in (1, -1):
+        grid = []
+        for c in range(cols + 1):
+            a0 = math.pi * c / cols
+            line = []
+            for r in range(scalp + 1):
+                ph = 0.04 + (PHI - 0.04) * r / scalp
+                g = 1.12 * smooth(0.72, 1.40, ph)
+                a = g + a0 * (math.pi - g) / math.pi
+                d = Vector((side * math.sin(ph) * math.sin(a), math.cos(ph), math.sin(ph) * math.cos(a)))
+                hit = None
+                o = C + d * 0.30  # from outside, so that the ray does not stop in the eye or the mouth
+                hit = tree.ray_cast(o, -d, 0.30)[0]
+                line.append([d, (hit - C).length if hit else 0.15, a])
+            grid.append(line)
+        for _ in range(3):  # hair bridges the ears
+            for c in range(1, cols):
+                for r in range(1, scalp):
+                    q = (grid[c - 1][r][1] + grid[c + 1][r][1] + grid[c][r - 1][1] + grid[c][r + 1][1]) / 4
+                    grid[c][r][1] = max(grid[c][r][1], q) if grid[c][r][1] < 0.17 else q
+        outer, inner = [], []
+        for c in range(cols + 1):
+            a0 = math.pi * c / cols
+            edge = smooth(0.0, 0.40, a0)
+            lo, li = [], []
+            for r in range(scalp + 1):
+                d, rad, a = grid[c][r]
+                t_ = (0.004 + 0.022 * edge) * smooth(-0.1, 0.5, r / scalp) + 0.003 * math.sin(23 * a0 + 1.5 * math.sin(5 * a0)) * edge
+                lo.append(C + d * (rad + t_)); li.append(C + d * (rad - 0.003))
+            tip = 2.185 + (1.96 - 2.185) * smooth(1.95, 2.6, a) + 0.010 * math.sin(9 * a0)  # at the sides just clear of the shoulders
+            p0, q0 = lo[-1], li[-1]
+            for r in range(1, rows - scalp + 1):
+                u = r / (rows - scalp)
+                y = p0.y + (tip - p0.y) * u
+                def drop(s0, off):
+                    k = 1.0 + 0.10 * u + off
+                    wave = 0.006 * math.sin(11 * u + 3 * a0) * u
+                    x, z = s0.x * k, (s0.z + 0.03) * k - 0.03
+                    h = math.hypot(x, z + 0.03)
+                    return Vector((x * (1 + wave / h), y, (z + 0.03) * (1 + wave / h) - 0.03))
+                po = drop(p0, 0.0); pi_ = drop(q0, 0.04 * u)
+                pi_ = pi_.lerp(po, smooth(0.7, 1.0, u))  # the ends taper
+                for which, pt, gap in ((lo, po, 0.016), (li, pi_, 0.004)):
+                    near, nn, _, _ = tree.find_nearest(pt)
+                    if near is not None and (pt - near).dot(nn) < gap and (pt - near).length < 0.12:
+                        pt = near + nn * gap
+                    which.append(pt)
+            outer.append(lo); inner.append(li)
+        def put(pts):
+            base = len(P)
+            for line in pts:
+                for q in line:
+                    P.append(q); V.append(q.copy()); N.append(Vector((0, 1, 0))); PART.append(3)
+                    BONES.append([0, 1, 5, 6]); WEIGHTS.append([255, 0, 0, 0])
+            return base
+        bo, bi = put(outer), put(inner)
+        w = rows + 1
+        def quad(a_, b_, c_, d_, flip):
+            q = (a_, b_, c_, d_) if not flip else (d_, c_, b_, a_)
+            I.extend((q[0], q[1], q[2], q[0], q[2], q[3]))
+        j = bo + w * (cols // 2) + 5
+        fn = (P[j + w] - P[j]).cross(P[j + w + 1] - P[j])
+        out_ok = fn.dot(P[j] - C) > 0
+        for c in range(cols):
+            for r in range(rows):
+                a_, b_, c_, d_ = c * w + r, (c + 1) * w + r, (c + 1) * w + r + 1, c * w + r + 1
+                quad(bo + a_, bo + b_, bo + c_, bo + d_, not out_ok)
+                quad(bi + a_, bi + b_, bi + c_, bi + d_, out_ok)
+        for r in range(rows):  # close the edge beside the face
+            quad(bi + r, bo + r, bo + r + 1, bi + r + 1, not out_ok)
+        for c in range(cols):  # and the ends
+            quad(bo + c * w + rows, bo + (c + 1) * w + rows, bi + (c + 1) * w + rows, bi + c * w + rows, not out_ok)
+    return nb
+
+styles = []
+if WOMAN:
+    ZOM_REST = dress_woman()
+    first = add_hair(ZOM_REST)
+    nn_ = mesh_normals(ZOM_REST)
+    rest_ = [p if i < first else Vector((p.x, 2.17 + (p.y - 1.9) * 0.70, p.z)) for i, p in enumerate(ZOM_REST)]  # hair: y above 2.15 for the shader
+    def woman_shares(i):
+        w = [0.0] * 8
+        if PART[i] in (0, 3):
+            w[SLOT["skin" if PART[i] == 0 else "darkskin"]] = 1.0
+        return w
+    styles = [(ZOM_REST, nn_, rest_, woman_shares)]
+    print("WOMAN crown %.3f" % (max(p.y for p in ZOM_REST) * TALL), "palm", tuple(round(c * TALL, 3) for c in lowered(shoulder + axis * (arm_len + 0.09))),
+          "shoulder", tuple(round(c * TALL, 3) for c in shoulder), "elbow", tuple(round(c * TALL, 3) for c in lowered(elbow)), "hip", tuple(round(c * TALL, 3) for c in hip))
+else:
+    styles = [(CIV_P, CIV_N, CIV_P, lambda i: shares(i, V[i], CIV[i], "civ")), (SAIL_P, SAIL_N, SAIL_P, lambda i: shares(i, V[i], SAIL[i], "sail")),
+              (ZOM_P, ZOM_N, ZOM_REST, lambda i: shares(i, V[i], ZOM[i], "zom"))]
+    print("ZOMBIE JOINTS shoulder", zj(shoulder, False), "elbow", zj(elbow, True), "palm", zj(shoulder + axis * (arm_len + 0.09), True),
+          "crown %.3f" % max(p.y for p in ZOM_P), "lowest %.3f" % min(p.y for p in ZOM_P))
 
 with open(out, "wb") as fo:
-    fo.write(b"THB2"); fo.write(struct.pack("<II", len(V), len(I) // 3))
-    for i, p in enumerate(V):
-        for man, q, m, r, c in (("civ", CIV_P[i], CIV_N[i], CIV_P[i], CIV[i]), ("sail", SAIL_P[i], SAIL_N[i], SAIL_P[i], SAIL[i]),
-                                ("zom", ZOM_P[i], ZOM_N[i], ZOM_REST[i], ZOM[i])):
+    fo.write(b"THB3"); fo.write(struct.pack("<III", len(V), len(I) // 3, len(styles)))
+    for i in range(len(V)):
+        for pos, nrm, rest, sh in styles:
+            q, m, r = pos[i] * TALL, nrm[i], rest[i]
             fo.write(struct.pack("<9f", q.x, q.y, q.z, m.x, m.y, m.z, r.x, r.y, r.z))
-            fo.write(struct.pack("<8B", *bytes8(shares(i, p, c, man))))
+            fo.write(struct.pack("<8B", *bytes8(sh(i))))
         fo.write(struct.pack("<B4B4B", PART[i], *BONES[i], *WEIGHTS[i]))
     fo.write(struct.pack("<%dI" % len(I), *I))
 print("WROTE %s: %d vertices, %d triangles" % (out, len(V), len(I) // 3))

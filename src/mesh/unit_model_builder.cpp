@@ -1228,10 +1228,12 @@ static UnitModel build_sculpted_model(UnitKind kind) {
         const Vector3 p = sculpt_pivot(kind, static_cast<UnitPart>(i));
         *parts[i] = {near[i], far[i], Vector3(p.x, p.y, -p.z)};
     }
-    if (kind == UnitKind::Civilian || kind == UnitKind::Sailor || kind == UnitKind::Zombie) {
-        // A sculpted human never looked right: these three are a ready-made body, skinned to the parts.
+    const bool person = kind == UnitKind::Civilian || kind == UnitKind::Sailor || kind == UnitKind::Zombie || kind == UnitKind::Passenger;
+    if (person) {
+        // A sculpted human never looked right: these are a ready-made body, skinned to the parts.
         const HumanStyle style = kind == UnitKind::Sailor ? HumanStyle::Sailor
-            : kind == UnitKind::Zombie ? HumanStyle::Zombie : HumanStyle::Civilian;
+            : kind == UnitKind::Zombie ? HumanStyle::Zombie
+            : kind == UnitKind::Passenger ? HumanStyle::Passenger : HumanStyle::Civilian;
         model.skinned = build_human_body(true, style);
         model.skinned_far = build_human_body(false, style);
         model.skin = human_body_skin({model.torso.pivot, model.left_arm.pivot, model.right_arm.pivot,
@@ -1256,11 +1258,12 @@ static UnitModel build_sculpted_model(UnitKind kind) {
         for (const auto &[name, colour] : colours) model.material->set_shader_parameter(name, colour);
         model.material->set_shader_parameter("skin_scales", sh->skin_scales);
         model.material->set_shader_parameter("metal_wear", 0.0f);
-        if (kind == UnitKind::Civilian || kind == UnitKind::Sailor || kind == UnitKind::Zombie) {
+        if (person) {
             const bool zombie = kind == UnitKind::Zombie;
             model.material->set_shader_parameter("people_style", zombie ? 2 : 1);
             model.material->set_shader_parameter("skinned_body", true);
             model.material->set_shader_parameter("sailor_collar", kind == UnitKind::Sailor);
+            model.material->set_shader_parameter("swimwear", kind == UnitKind::Passenger);
             model.material->set_shader_parameter("wetness", zombie ? 0.28f : 0.2f); // dry people, a damp corpse
             model.material->set_shader_parameter("rim_strength", 0.10f);
         }
@@ -1282,7 +1285,7 @@ static const std::unordered_map<std::string, UnitKind> SCULPTED = {
     {"TASOTHS", UnitKind::Tasoth}, {"CALCIN", UnitKind::Calcinite}, {"DEEPONE", UnitKind::DeepOne},
     {"TENTAC", UnitKind::Tentaculat}, {"BIODRON", UnitKind::BioDrone}, {"HALLUCIN", UnitKind::Hallucinoid},
     {"TRISCEN", UnitKind::Triscene}, {"XARQUID", UnitKind::Xarquid}, {"TANK01", UnitKind::Coelacanth},
-    {"CIVIL_1", UnitKind::Civilian}, {"CIVIL_2", UnitKind::Sailor}, {"ZOMBIE", UnitKind::Zombie},
+    {"CIVIL_1", UnitKind::Civilian}, {"CIVIL_2", UnitKind::Sailor}, {"CIVIL_2F", UnitKind::Passenger}, {"ZOMBIE", UnitKind::Zombie},
 };
 
 static std::unordered_map<std::string, UnitModel> &model_cache() {

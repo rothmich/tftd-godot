@@ -27,6 +27,7 @@ varying vec3 v_rest_normal;
 varying vec4 v_c0; // CLOTH, HARD, RUBBER, METAL
 varying vec4 v_c1; // GLASS, LAMP, SKIN, DARKSKIN
 varying float v_ao;
+varying float v_arm; // people: 1 on the arms
 varying float v_cam_dist;
 
 float hash21(vec2 p) {
@@ -150,6 +151,7 @@ float worley_scale3(vec3 p) {
 uniform int people_style = 0; // 1: clean, 2: zombie
 uniform bool skinned_body = false; // CUSTOM2 holds the rest position, VERTEX is already posed
 uniform bool sailor_collar = false;
+uniform bool swimwear = false; // painted on the bare trunk, with lipstick
 #include "res://shaders/people_detail.gdshaderinc"
 
 // 3D skin micro-relief: smooth organic bumps + optional 0.02 m rounded Worley scales
@@ -187,6 +189,7 @@ void vertex() {
 	v_c0 = CUSTOM0;
 	v_c1 = CUSTOM1;
 	v_ao = COLOR.a;
+	v_arm = COLOR.r;
 	vec3 world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_cam_dist = distance(CAMERA_POSITION_WORLD, world_pos);
 }
@@ -228,6 +231,18 @@ void fragment() {
 		w_skin += w_cloth * bare1 + w_hard * bare2;
 		w_hard = w_hard * (1.0 - bare2) + w_cloth * (1.0 - bare1) * under;
 		w_cloth *= (1.0 - bare1) * (1.0 - under);
+	}
+	if (people_style == 1 && skinned_body && w_skin > 0.01) {
+		vec3 sp = v_body_pos * vec3(1.0, 1.0, -1.0);
+		float aa = max(length(fwidth(sp)), 0.0008);
+		if (swimwear && v_arm < 0.5) {
+			float suit = smoothstep(-aa, aa, swimsuit(sp));
+			w_cloth += w_skin * suit;
+			w_skin *= 1.0 - suit;
+		}
+		float brow = w_skin * eyebrow(sp, aa);
+		w_darkskin += brow;
+		w_skin -= brow;
 	}
 	if (sailor_collar && w_cloth > 0.01) {
 		vec2 c = navy_collar(v_body_pos * vec3(1.0, 1.0, -1.0));
@@ -323,6 +338,10 @@ void fragment() {
 	float clearcoat = w_glass * 1.0 + (w_skin + w_darkskin) * (0.75 * wetness) + w_hard * 0.45 + w_cloth * (0.20 * wetness);
 
 	if (people_style > 0) {
+		if (swimwear) {
+			vec3 lp = (v_body_pos * flip - vec3(0.0, 2.316, 0.150)) / vec3(0.044, 0.0135, 0.035);
+			albedo = mix(albedo, albedo * vec3(0.88, 0.50, 0.58), w_skin * smoothstep(1.25, 0.75, length(lp)));
+		}
 		people_colour(v_body_pos * flip, v_rest_normal * flip, fp, w_cloth, w_hard, w_rubber, w_darkskin, w_claw, w_skin, people_style, albedo, rough, clearcoat);
 	}
 

@@ -8,7 +8,7 @@
 
 namespace tftd {
 
-enum class HumanStyle { Civilian, Sailor, Zombie }; // in the order of the mesh file
+enum class HumanStyle { Civilian, Sailor, Zombie, Passenger }; // the first three in the order of the mesh file
 
 // The whole body of the civilian, the sailor and the zombie (their joints are in shape_civilian() and so on): Blender Studio's Human Base Meshes male (CC0, see
 // project/meshes/README.md), dressed by colouring and puffing out the skin where a garment covers it.

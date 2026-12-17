@@ -26,44 +26,47 @@ namespace tftd {
 
 namespace {
 
-// Written by tools/blender/export_body.py: 'THB2', u32 vertices, u32 triangles; per vertex, for each of the three
-// styles, 9 f32 position, normal and rest position (sculpt space) and 8 u8 material shares (cloth, hard, rubber, metal,
-// glass, lamp, skin, darkskin; claw the remainder); then u8 part (0 skin, 1 eye, 2 tooth), 4 u8 bones, 4 u8 weights;
+// Written by tools/blender/export_body.py: 'THB3', u32 vertices, u32 triangles, u32 styles; per vertex, for each style,
+// 9 f32 position, normal and rest position (sculpt space) and 8 u8 material shares (cloth, hard, rubber, metal, glass,
+// lamp, skin, darkskin; claw the remainder); then u8 part (0 skin, 1 eye, 2 tooth, 3 hair), 4 u8 bones, 4 u8 weights;
 // then u32 indices.
-constexpr int STYLES = 3;
+constexpr int MAX_STYLES = 3;
 constexpr int STYLE_BYTES = 36 + 8;
-constexpr int VERTEX_BYTES = STYLES * STYLE_BYTES + 9;
 
 struct BodyData {
-    std::vector<Vector3> pos[STYLES], nrm[STYLES], rest[STYLES];
+    std::vector<Vector3> pos[MAX_STYLES], nrm[MAX_STYLES], rest[MAX_STYLES];
     std::vector<uint8_t> part;
-    std::vector<std::array<uint8_t, 8>> shares[STYLES];
+    std::vector<std::array<uint8_t, 8>> shares[MAX_STYLES];
     std::vector<std::array<uint8_t, 4>> bones, weights;
     std::vector<int32_t> idx;
+    int styles = 0;
     bool tried = false;
 };
 
-const BodyData &body_data(bool fine) {
-    static BodyData bodies[2];
-    BodyData &b = bodies[fine ? 1 : 0];
+const BodyData &body_data(bool fine, bool woman) {
+    static BodyData bodies[4];
+    BodyData &b = bodies[(fine ? 1 : 0) + (woman ? 2 : 0)];
     if (b.tried) return b;
     b.tried = true;
-    const String path = fine ? "res://meshes/human_body_near.bin" : "res://meshes/human_body_far.bin";
+    const String path = String("res://meshes/") + (woman ? "human_woman_" : "human_body_") + (fine ? "near.bin" : "far.bin");
     const PackedByteArray raw = FileAccess::get_file_as_bytes(path);
     const uint8_t *d = raw.ptr();
     const int64_t n = raw.size();
-    uint32_t nv = 0, nt = 0;
-    if (n >= 12 && std::memcmp(d, "THB2", 4) == 0) {
+    uint32_t nv = 0, nt = 0, ns = 0;
+    if (n >= 16 && std::memcmp(d, "THB3", 4) == 0) {
         std::memcpy(&nv, d + 4, 4);
         std::memcpy(&nt, d + 8, 4);
+        std::memcpy(&ns, d + 12, 4);
     }
-    if (nv == 0 || n < 12 + int64_t(nv) * VERTEX_BYTES + int64_t(nt) * 12) {
+    const int64_t vertex_bytes = int64_t(ns) * STYLE_BYTES + 9;
+    if (nv == 0 || ns == 0 || ns > MAX_STYLES || n < 16 + int64_t(nv) * vertex_bytes + int64_t(nt) * 12) {
         UtilityFunctions::push_warning("Human body mesh missing or damaged: ", path);
         return b;
     }
-    const uint8_t *q = d + 12;
-    for (uint32_t i = 0; i < nv; ++i, q += VERTEX_BYTES) {
-        for (int s = 0; s < STYLES; ++s) {
+    b.styles = static_cast<int>(ns);
+    const uint8_t *q = d + 16;
+    for (uint32_t i = 0; i < nv; ++i, q += vertex_bytes) {
+        for (int s = 0; s < b.styles; ++s) {
             float f[9];
             std::memcpy(f, q + s * STYLE_BYTES, sizeof(f));
             b.pos[s].emplace_back(f[0], f[1], f[2]);
@@ -73,7 +76,7 @@ const BodyData &body_data(bool fine) {
             std::memcpy(m.data(), q + s * STYLE_BYTES + sizeof(f), 8);
             b.shares[s].push_back(m);
         }
-        const uint8_t *r = q + STYLES * STYLE_BYTES;
+        const uint8_t *r = q + b.styles * STYLE_BYTES;
         b.part.push_back(r[0]);
         b.bones.push_back({r[1], r[2], r[3], r[4]});
         b.weights.push_back({r[5], r[6], r[7], r[8]});
@@ -125,9 +128,10 @@ enum Slot { CLOTH = 0, HARD = 1, RUBBER = 2, METAL = 3, GLASS = 4, LAMP = 5, SKI
 } // namespace
 
 Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style) {
-    const BodyData &b = body_data(fine);
-    if (b.pos[0].empty()) return Ref<ArrayMesh>();
-    const int g = static_cast<int>(style);
+    const bool woman = style == HumanStyle::Passenger;
+    const BodyData &b = body_data(fine, woman);
+    const int g = woman ? 0 : static_cast<int>(style);
+    if (b.pos[0].empty() || g >= b.styles) return Ref<ArrayMesh>();
     const bool zombie = style == HumanStyle::Zombie;
     const int64_t nv = static_cast<int64_t>(b.pos[0].size());
 
@@ -139,7 +143,7 @@ Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style) {
     verts.resize(nv); norms.resize(nv); cols.resize(nv); c0.resize(nv * 4); c1.resize(nv * 4);
     bones.resize(nv * 4); weights.resize(nv * 4); rest.resize(nv * 3);
     uint8_t *w0 = c0.ptrw(), *w1 = c1.ptrw();
-    const float hair = zombie ? 0.002f : style == HumanStyle::Sailor ? 0.006f : 0.011f;
+    const float hair = woman ? 0.0f : zombie ? 0.002f : style == HumanStyle::Sailor ? 0.006f : 0.011f;
 
     for (int64_t i = 0; i < nv; ++i) {
         Vector3 p = b.pos[g][i];
@@ -148,10 +152,10 @@ Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style) {
         uint8_t w[8] = {};
         if (b.part[i] == 1) {
             if (zombie) w[LAMP] = 255; // clouded over, with a dull glow
-            else if (n.z > 0.93f) w[GLASS] = 255; // iris; the rest of the eye is white (CLAW)
-        } else if (b.part[i] == 0) { // teeth stay CLAW
+            else if (n.z > 0.87f) w[GLASS] = 255; // iris; the rest of the eye is white (CLAW)
+        } else {
             std::memcpy(w, b.shares[g][i].data(), 8); // garments and painted details, from the exporter
-            if (w[SKIN] > 0) {
+            if (b.part[i] == 0 && w[SKIN] > 0) {
                 const float m = hair_mask(r, style);
                 p += n * (hair * m);
                 const uint8_t to_hair = static_cast<uint8_t>(std::lround(w[SKIN] * m));
@@ -165,7 +169,8 @@ Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style) {
         rest.set(i * 3 + 1, r.y);
         rest.set(i * 3 + 2, -r.z);
         norms.set(i, Vector3(n.x, n.y, -n.z));
-        cols.set(i, Color(1.0f, 1.0f, 1.0f, 1.0f));
+        const float arm = (b.weights[i][1] + b.weights[i][2]) / 255.0f; // the shader paints swimwear on the trunk only
+        cols.set(i, Color(arm, 1.0f, 1.0f, 1.0f));
         for (int k = 0; k < 4; ++k) {
             w0[i * 4 + k] = w[k];
             w1[i * 4 + k] = w[k + 4];
