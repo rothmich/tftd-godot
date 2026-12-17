@@ -2,7 +2,8 @@ extends SceneTree
 # Look at every unit model by hand: drag to turn, wheel to zoom, left/right for the next one,
 # up/down to move the view, space to aim.
 # godot --path project --script ../tests/model_viewer.gd [-- <type> [screenshot.png]]
-const TYPES := [["TDXCOM_0", "Aquanaut"], ["TDXCOM_1", "Plastic Aqua-Armour"], ["TDXCOM_2", "Ion Armour"],
+const TYPES := [["TDXCOM_0", "Aquanaut"], ["TDXCOM_0F", "Aquanaut, female"], ["TDXCOM_1", "Plastic Aqua-Armour"],
+	["TDXCOM_1F", "Plastic Aqua-Armour, female"], ["TDXCOM_2", "Ion Armour"], ["TDXCOM_2F", "Ion Armour, female"],
 	["AQUA", "Aquatoid"], ["GILLMAN", "Gillman"], ["LOBSTER", "Lobsterman"], ["TASOTHS", "Tasoth"],
 	["CALCIN", "Calcinite"], ["DEEPONE", "Deep One"],
 	["TENTAC", "Tentaculat"], ["BIODRON", "Bio-Drone"], ["ZOMBIE", "Zombie"], ["HALLUCIN", "Hallucinoid"],

@@ -446,6 +446,16 @@ class Field:
 MIRROR = {ARM_L: ARM_R, ARM_R: ARM_L, FORE_L: FORE_R, FORE_R: FORE_L, THIGH_L: THIGH_R, THIGH_R: THIGH_L, SHIN_L: SHIN_R, SHIN_R: SHIN_L}
 
 
+def join(slot, pieces):
+    """Several pieces as one, for the skinned body: the file holds one mesh for each slot."""
+    out = Piece(slot, np.vstack([p.P for p in pieces]),
+                np.vstack([p.T + k for p, k in zip(pieces, np.cumsum([0] + [len(p.P) for p in pieces]))]), pieces[0].h)
+    for name in ("rgb", "mats", "W", "N"):
+        setattr(out, name, np.vstack([getattr(p, name) for p in pieces]))
+    out.ao = np.concatenate([p.ao for p in pieces])
+    return out
+
+
 def drop_loose(P, T, share):
     root = np.arange(len(P))
     while True:
@@ -619,16 +629,22 @@ class Piece:
 class Human:
     """The CC0 male, 2.60 m to the crown, arms hanging 7 degrees out. Reshape it, then field.add_mesh(*h.mesh()).
     Coordinates of the plain body: crown 2.60, chin 2.28, shoulders y 2.00 x 0.335, elbows y 1.65, wrists y 1.36,
-    navel 1.55, hips y 1.33 x 0.125, knees y 0.74, ankles y 0.15, chest front z 0.17, back z -0.22."""
+    navel 1.55, hips y 1.33 x 0.125, knees y 0.74, ankles y 0.15, chest front z 0.17, back z -0.22.
+    woman: the CC0 female at the same 2.60 m, shoulders x 0.285; `tall` is what to scale her by in the end.
+    level: how often the mesh is refined (1: 5 mm in the face, 14 mm on the body; each level halves it).
+    head_mesh() gives the head with its eyes as it is, for faces finer than a field."""
 
-    def __init__(self):
+    def __init__(self, woman=False, level=1):
         import sys
         old = sys.argv
-        sys.argv = [old[0], "--", "x", "1"]
+        sys.argv = [old[0], "--", "x", str(level)] + (["woman"] if woman else [])
         g = {"__file__": os.path.join(HERE, "human_base.py")}
         exec(compile(open(os.path.join(HERE, "human_base.py"), encoding="utf8").read(), "human_base.py", "exec"), g)
         sys.argv = old
         part = np.array(g["PART"])
+        self.woman, self.tall, self.shoulder_x = woman, g["TALL"], g["SHOULDER_X"]
+        all_v, all_t = np.array([tuple(v) for v in g["V"]]), np.array(g["I"]).reshape(-1, 3)
+        self._whole = all_v, all_t[(part[all_t] < 2).all(1)], part
         keep = part == 0
         back = np.cumsum(keep) - 1
         tri = np.array(g["I"]).reshape(-1, 3)
@@ -759,6 +775,22 @@ class Human:
 
     def mesh(self):
         return self.V, self.T
+
+    def normals(self):
+        f = np.cross(self.V[self.T[:, 1]] - self.V[self.T[:, 0]], self.V[self.T[:, 2]] - self.V[self.T[:, 0]])
+        N = np.zeros_like(self.V)
+        for k in range(3):
+            np.add.at(N, self.T[:, k], f)
+        return N / np.maximum(np.linalg.norm(N, axis=1), 1e-12)[:, None]
+
+    def head_mesh(self, above):
+        """(P, T, eye) of the plain body's head with its eyes, cut off at the height `above`; eye: 1 on the eyeballs."""
+        V, T, part = self._whole
+        T = T[(V[T][:, :, 1] > above).all(1)]
+        used = np.unique(T)
+        back = np.full(len(V), -1)
+        back[used] = np.arange(len(used))
+        return V[used], back[T], (part[used] == 1).astype(float)
 
     def soften(self, passes, where=None):
         """Melts the muscles away: passes of smoothing, weighted by where (n,)."""

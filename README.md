@@ -20,11 +20,12 @@ It reads the original game files from your own installation. No game assets are 
 
 ## Units and weapons
 
-22 unit types: the aquanauts are sculpted in code (`src/mesh/unit_sculpt*.cpp`), the aliens and the two SWS tanks in Blender scripts (`tools/blender/creatures`, see `project/meshes/README.md`; the older sculptures in code only step in if a mesh file is missing), the people and the zombie are made from CC0 bodies. They are listed in `src/game/unit_types.h`.
+25 unit types: the aquanauts (men and women on CC0 bodies), the aliens and the two SWS tanks are made by Blender scripts (`tools/blender/creatures`, see `project/meshes/README.md`; the older sculptures in code, `src/mesh/unit_sculpt*.cpp`, only step in if a mesh file is missing), the people and the zombie are made from CC0 bodies. They are listed in `src/game/unit_types.h`.
 **Alien Race** and **Xcom Armour** on `TftdMapNode` choose who fights:
 `AQUA`, `GILLMAN`, `LOBSTER`, `TASOTHS`, `CALCIN`, `DEEPONE`, `TENTAC`, `BIODRON`, `ZOMBIE`, `HALLUCIN`, `TRISCEN`,
 `XARQUID` and `TDXCOM_0`, `TDXCOM_1`, `TDXCOM_2`, `TANK01` (Coelacanth with gas cannon),
 `TANK01S` and `TANK01P` (Displacer with sonic oscillator or pulse wave torpedoes; it swims).
+A squad alternates men and women (`TDXCOM_0F`, `_1F`, `_2F`) with four skin and hair colours each (`LOOKS` in `unit_types.h`).
 Hallucinoid, Triscene, Xarquid and the tanks stand on 2 x 2 tiles. A soldier wounded by a Tentaculat rises as a zombie,
 and a killed zombie releases a Tentaculat. Civilians (`CIVIL_1`, `CIVIL_1T`, `CIVIL_2`, `CIVIL_2F`) exist but are not placed in battles yet.
 Weapon strength, accuracy and TU costs are in `src/game/weapon_types.h`. The Calcinite only fights hand to hand; the Deep One has a built-in arcing shot (drawn curved, but still tested as a straight line).

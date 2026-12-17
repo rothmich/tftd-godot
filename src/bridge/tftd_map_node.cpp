@@ -241,6 +241,7 @@ TftdUnitNode *TftdMapNode::create_unit(const String &key, const Vector3i &tile, 
     auto *unit = memnew(TftdUnitNode);
     unit->set_name(type->name);
     unit->setup_from_model(tftd::get_cached_unit_model(type->key, no_sprites, false), tile, facing, *type);
+    if (type->faction == 0) unit->set_look(0);
     if (*type->item) {
         if (const auto *item = item_model(type->item)) unit->set_held_item(*item);
     }
@@ -313,14 +314,19 @@ void TftdMapNode::spawn_demo_units(const String &map_name) {
         });
         if (valid_tiles.size() > 8) valid_tiles.erase(valid_tiles.begin() + 4, valid_tiles.end() - 4);
 
+        ++_squads;
         int spawned_xcom = 0;
         int spawned_aliens = 0;
 
         for (size_t i = 0; i < valid_tiles.size() && (spawned_xcom < 4 || spawned_aliens < 4); ++i) {
             const Vector3i tile = valid_tiles[i];
             const bool is_xcom = (spawned_xcom < 4);
-            TftdUnitNode *unit = create_unit(is_xcom ? _xcom_armour : _alien_race, tile, is_xcom ? 3 : 7);
+            String key = is_xcom ? _xcom_armour : _alien_race;
+            const bool aquanaut = key.begins_with("TDXCOM_");
+            if (aquanaut && is_xcom) key = key.substr(0, 8) + (spawned_xcom % 2 ? "F" : ""); // men and women by turns
+            TftdUnitNode *unit = create_unit(key, tile, is_xcom ? 3 : 7);
             if (!unit) break;
+            if (aquanaut) unit->set_look(spawned_xcom / 2 + _squads * 2); // the next battle brings the other four faces
             Vector3i spot = tile;
             if (unit->get_size() > 1 && !find_room(unit, spot)) {
                 memdelete(unit);

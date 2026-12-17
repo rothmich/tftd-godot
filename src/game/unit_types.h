@@ -37,6 +37,10 @@ inline constexpr UnitType UNIT_TYPES[] = {
     {"TDXCOM_0", "Aquanaut",   0, 60, 40, 45, 65, 12, 22, 3, "gauss rifle", "gauss rifle"},
     {"TDXCOM_1", "Aquanaut",   0, 60, 40, 45, 65, 60, 22, 3, "gauss rifle", "gauss rifle"},  // Plastic Aqua-Armour
     {"TDXCOM_2", "Aquanaut",   0, 60, 40, 45, 65, 132, 22, 3, "gauss rifle", "gauss rifle"}, // Ion Armour
+    // The women of the squad: the same values, other models.
+    {"TDXCOM_0F", "Aquanaut", 0, 60, 40, 45, 65, 12, 22, 3, "gauss rifle", "gauss rifle"},
+    {"TDXCOM_1F", "Aquanaut", 0, 60, 40, 45, 65, 60, 22, 3, "gauss rifle", "gauss rifle"},
+    {"TDXCOM_2F", "Aquanaut", 0, 60, 40, 45, 65, 132, 22, 3, "gauss rifle", "gauss rifle"},
     {"AQUA",     "Aquatoid",   1, 54, 30, 63, 52, 4, 16, 2, "sonic-blasta rifle", "sonic-blasta rifle"},
     {"GILLMAN",  "Gillman",    1, 40, 45, 45, 45, 15, 20, 3, "sonic-blasta rifle", "sonic-blasta rifle"},
     {"LOBSTER",  "Lobsterman", 1, 56, 90, 60, 54, 20, 22, 4, "sonic-blasta rifle", "sonic-blasta rifle"},
@@ -59,6 +63,18 @@ inline constexpr UnitType UNIT_TYPES[] = {
     {"CIVIL_1T", "Tourist",    2, 35, 30, 30, 30, 0, 22, 3, "", "unarmed", 0, 20},
 };
 
+// The four men and four women of the original's portraits: skin and hair, as factors (linear) of the pale ones in the mesh.
+struct Look {
+    float skin[3];
+    float hair[3];
+};
+inline constexpr Look LOOKS[2][4] = {
+    {{{1.00f, 0.95f, 0.92f}, {0.62f, 0.33f, 0.12f}}, {{0.27f, 0.19f, 0.15f}, {0.035f, 0.03f, 0.03f}},
+     {{0.92f, 0.82f, 0.74f}, {0.16f, 0.09f, 0.05f}}, {{0.98f, 0.90f, 0.86f}, {0.45f, 0.43f, 0.40f}}},
+    {{{1.02f, 0.97f, 0.94f}, {0.65f, 0.26f, 0.09f}}, {{1.00f, 0.95f, 0.90f}, {0.90f, 0.62f, 0.26f}},
+     {{0.30f, 0.21f, 0.16f}, {0.035f, 0.03f, 0.03f}}, {{0.90f, 0.78f, 0.68f}, {0.14f, 0.08f, 0.05f}}},
+};
+
 inline const UnitType *find_unit_type(const std::string &key) {
     for (const UnitType &t : UNIT_TYPES) {
         if (key == t.key) return &t;
@@ -73,7 +89,7 @@ struct UnitSounds {
 };
 
 inline constexpr UnitSounds unit_sounds(std::string_view key) {
-    if (key == "TDXCOM_0" || key == "TDXCOM_1" || key == "TDXCOM_2") return {48, -1};
+    if (key.substr(0, 7) == "TDXCOM_") return {48, -1};
     if (key == "AQUA")     return {50, -1};
     if (key == "GILLMAN")  return {51, -1};
     if (key == "LOBSTER")  return {53, 63};

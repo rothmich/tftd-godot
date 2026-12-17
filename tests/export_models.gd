@@ -3,7 +3,8 @@ extends SceneTree
 # res://models/<name>.scn for each unit and res://models/all_units.tscn with all of them side by side.
 # The game does not use these files, it builds its models itself. Run again after a model has changed.
 # godot --path project --script ../tests/export_models.gd
-const TYPES := [["TDXCOM_0", "Aquanaut"], ["TDXCOM_1", "PlasticAquaArmour"], ["TDXCOM_2", "IonArmour"],
+const TYPES := [["TDXCOM_0", "Aquanaut"], ["TDXCOM_0F", "AquanautFemale"], ["TDXCOM_1", "PlasticAquaArmour"],
+	["TDXCOM_1F", "PlasticAquaArmourFemale"], ["TDXCOM_2", "IonArmour"], ["TDXCOM_2F", "IonArmourFemale"],
 	["AQUA", "Aquatoid"], ["GILLMAN", "Gillman"], ["LOBSTER", "Lobsterman"], ["TASOTHS", "Tasoth"],
 	["CALCIN", "Calcinite"], ["DEEPONE", "DeepOne"],
 	["TENTAC", "Tentaculat"], ["BIODRON", "BioDrone"], ["ZOMBIE", "Zombie"], ["HALLUCIN", "Hallucinoid"],

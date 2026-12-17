@@ -20,6 +20,7 @@ static float wrap_angle(float a) {
 
 void TftdUnitNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_facing", "dir"), &TftdUnitNode::set_facing);
+    ClassDB::bind_method(D_METHOD("set_look", "number"), &TftdUnitNode::set_look);
     ClassDB::bind_method(D_METHOD("get_facing"), &TftdUnitNode::get_facing);
     ClassDB::bind_method(D_METHOD("get_grid_pos"), &TftdUnitNode::get_grid_pos);
     ClassDB::bind_method(D_METHOD("get_faction"), &TftdUnitNode::get_faction);
@@ -161,6 +162,19 @@ void TftdUnitNode::update_skeleton() {
         const int owner = i == tftd::RIG_HEAD ? tftd::RIG_TORSO : i - 2;
         const Transform3D joint(Basis(_bend[i - tftd::RIG_SHIN_L]), _rig->joint[i] - _rig->joint[owner]);
         _skeleton->set_bone_pose(i, bones[owner]->get_transform() * joint);
+        if (i == tftd::RIG_HEAD && _shell) _shell->set_transform(bones[owner]->get_transform() * joint * Transform3D(Basis(), -_rig->joint[i])); // the glass of a helmet
+    }
+}
+
+void TftdUnitNode::set_look(int number) {
+    if (!_skeleton) return;
+    const std::string_view key = _type->key;
+    const tftd::Look &look = tftd::LOOKS[key.back() == 'F' ? 1 : 0][((number % 4) + 4) % 4];
+    for (const char *name : {"Body", "BodyFar"}) {
+        auto *body = Object::cast_to<MeshInstance3D>(_skeleton->get_node_or_null(NodePath(name)));
+        if (!body) continue;
+        body->set_instance_shader_parameter("skin_tint", Vector3(look.skin[0], look.skin[1], look.skin[2]));
+        body->set_instance_shader_parameter("hair_tint", Vector3(look.hair[0], look.hair[1], look.hair[2]));
     }
 }
 

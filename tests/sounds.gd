@@ -48,7 +48,7 @@ func _initialize() -> void:
 
 	# 3. All unit types: create_unit & verify fire/hit/death sounds are -1 or playable
 	var keys := [
-		"TDXCOM_0", "TDXCOM_1", "TDXCOM_2",
+		"TDXCOM_0", "TDXCOM_1", "TDXCOM_2", "TDXCOM_0F", "TDXCOM_1F", "TDXCOM_2F",
 		"AQUA", "GILLMAN", "LOBSTER", "TASOTHS", "CALCIN", "DEEPONE",
 		"TENTAC", "BIODRON", "ZOMBIE", "HALLUCIN", "TRISCEN", "XARQUID",
 		"TANK01", "TANK01S", "TANK01P", "CIVIL_1", "CIVIL_2", "CIVIL_2F", "CIVIL_1T"

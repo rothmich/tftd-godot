@@ -21,6 +21,8 @@ uniform bool skinned_body = false;   // CUSTOM2 holds the rest position
 
 instance uniform float lamp_glow = 1.0;
 instance uniform float burnt = 0.0;
+instance uniform vec3 skin_tint = vec3(1.0); // aquanauts: one mesh, several people; hair is in the share of claws
+instance uniform vec3 hair_tint = vec3(1.0);
 // Joints and the tail that go limp: the same as in unit_sculpt.gdshader.
 instance uniform vec4 joint_at = vec4(0.0);
 instance uniform vec4 joint_turn = vec4(0.0, 0.0, 0.0, 1.0);
@@ -149,6 +151,7 @@ void fragment() {
 	}
 
 	vec3 albedo = paint.rgb * paint.rgb; // stored as square roots
+	albedo *= mix(vec3(1.0), skin_tint, w_skin) * mix(vec3(1.0), hair_tint, w_claw);
 	float ao = paint.a;
 	float tone = noise3(v_pos * 21.0) * 0.6 + noise3(v_pos * 55.0 + 7.0) * 0.4;
 	albedo *= mix(1.0, mix(0.86, 1.14, tone), w_skin + w_hard * 0.6 + w_cloth * 0.5);
@@ -159,7 +162,7 @@ void fragment() {
 
 	float patchy = mix(0.75, 1.25, noise3(v_pos * 9.0 + 3.0)); // some places are wetter than others
 	float rough = w_cloth * 0.85 + w_hard * mix(0.62, 0.26, shell_gloss) * patchy + w_rubber * 0.72 + w_metal * (0.36 + 0.2 * tone)
-		+ w_glass * 0.06 + w_lamp * 0.2 + w_skin * mix(0.72, 0.34, gloss) * patchy + w_wet * 0.18 + w_claw * 0.38;
+		+ w_glass * 0.06 + w_lamp * 0.2 + w_skin * mix(0.72, 0.34, gloss) * patchy + w_wet * 0.18 + w_claw * (hair_tint == vec3(1.0) ? 0.38 : 0.62);
 	float metal = w_metal * 0.65;
 	float coat = w_glass + w_skin * gloss * 0.45 + w_wet * 0.7 + w_hard * shell_gloss * 0.35;
 	if (burnt > 0.0) {

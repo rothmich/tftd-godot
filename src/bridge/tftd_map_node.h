@@ -44,6 +44,7 @@ private:
     std::vector<Node3D *> _level_roots;
     String _alien_race = "AQUA";
     String _xcom_armour = "TDXCOM_0";
+    int _squads = -1; // sent out so far, less one
     std::vector<TftdUnitNode *> _units;
     int _visible_level = 0;
     TftdUnitNode *_selected_unit = nullptr;

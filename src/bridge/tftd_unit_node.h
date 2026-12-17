@@ -166,6 +166,7 @@ public:
     int get_death_sound() const { return _type ? tftd::unit_sounds(_type->key).death : -1; }
     int get_melee_skill() const { return _melee_skill; }
     int get_strength() const { return _strength; }
+    void set_look(int number); // skin and hair of an aquanaut: 0 to 3
     void play_lunge();
     uint8_t get_loft_id() const { return _loft_id; }
     int get_stand_height() const { return _stand_height; }

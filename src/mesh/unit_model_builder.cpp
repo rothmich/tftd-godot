@@ -1303,6 +1303,7 @@ static UnitModel build_sculpted_model(UnitKind kind) {
 
 static const std::unordered_map<std::string, UnitKind> SCULPTED = {
     {"TDXCOM_0", UnitKind::Aquanaut}, {"TDXCOM_1", UnitKind::AquaPlastic}, {"TDXCOM_2", UnitKind::IonArmour},
+    {"TDXCOM_0F", UnitKind::Aquanaut}, {"TDXCOM_1F", UnitKind::AquaPlastic}, {"TDXCOM_2F", UnitKind::IonArmour},
     {"AQUA", UnitKind::Aquatoid}, {"GILLMAN", UnitKind::Gillman}, {"LOBSTER", UnitKind::Lobsterman},
     {"TASOTHS", UnitKind::Tasoth}, {"CALCIN", UnitKind::Calcinite}, {"DEEPONE", UnitKind::DeepOne},
     {"TENTAC", UnitKind::Tentaculat}, {"BIODRON", UnitKind::BioDrone}, {"HALLUCIN", UnitKind::Hallucinoid},
