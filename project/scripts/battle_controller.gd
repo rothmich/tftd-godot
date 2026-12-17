@@ -107,6 +107,12 @@ func _build_hud() -> void:
 	sound_btn.button_pressed = not AudioServer.is_bus_mute(0)
 	sound_btn.toggled.connect(func(on: bool): AudioServer.set_bus_mute(0, not on))
 	vbox.add_child(sound_btn)
+	var enhanced_btn := CheckButton.new()
+	enhanced_btn.text = "Enhanced sound"
+	enhanced_btn.focus_mode = Control.FOCUS_NONE
+	enhanced_btn.button_pressed = true
+	enhanced_btn.toggled.connect(func(on: bool): _map.set_sound_enhanced(on))
+	vbox.add_child(enhanced_btn)
 	_build_result_panel(canvas)
 
 func _unhandled_input(event: InputEvent) -> void:

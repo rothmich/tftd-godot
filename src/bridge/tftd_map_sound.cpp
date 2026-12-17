@@ -1,14 +1,67 @@
 // Sounds of the battle, from the player's own SAMPLE.CAT.
 #include "bridge/tftd_map_node.h"
-
 #include "bridge/tftd_sound_bank.h"
 #include "loaders/tftd_sound.h"
 
+#include <godot_cpp/classes/audio_effect_low_pass_filter.hpp>
+#include <godot_cpp/classes/audio_effect_reverb.hpp>
+#include <godot_cpp/classes/audio_server.hpp>
+
 using namespace godot;
+
+void TftdMapNode::ensure_battle_bus() const {
+    AudioServer *as = AudioServer::get_singleton();
+    if (!as) return;
+
+    int bus_idx = as->get_bus_index("Battle");
+    if (bus_idx < 0) {
+        bus_idx = as->get_bus_count();
+        as->add_bus(bus_idx);
+        as->set_bus_name(bus_idx, "Battle");
+        as->set_bus_send(bus_idx, "Master");
+
+        Ref<AudioEffectReverb> rev;
+        rev.instantiate();
+        rev->set_room_size(0.55f);
+        rev->set_damping(0.60f);
+        rev->set_wet(0.12f);
+        rev->set_dry(1.0f);
+        as->add_bus_effect(bus_idx, rev, 0);
+
+        Ref<AudioEffectLowPassFilter> lp;
+        lp.instantiate();
+        lp->set_cutoff(9000.0f);
+        lp->set_resonance(0.5f);
+        lp->set_db(AudioEffectFilter::FILTER_12DB);
+        as->add_bus_effect(bus_idx, lp, 1);
+    }
+
+    const bool underwater = (_depth > 0);
+    if (as->get_bus_effect_count(bus_idx) >= 2) {
+        Ref<AudioEffectReverb> rev = as->get_bus_effect(bus_idx, 0);
+        if (rev.is_valid()) {
+            rev->set_wet(underwater ? 0.18f : 0.12f);
+        }
+        as->set_bus_effect_enabled(bus_idx, 1, underwater);
+    }
+}
+
+void TftdMapNode::set_sound_enhanced(bool v) {
+    _sound_enhanced = v;
+}
+
+bool TftdMapNode::get_sound_enhanced() const {
+    return _sound_enhanced;
+}
 
 int TftdMapNode::get_sound_count() const {
     if (_tftd_root.empty()) return 0;
-    return static_cast<int>(tftd::get_cached_battle_sounds(_tftd_root).size());
+    return tftd::battle_sound_count(_tftd_root);
+}
+
+Ref<AudioStreamWAV> TftdMapNode::get_sound_stream(int entry, bool enhanced) const {
+    if (_tftd_root.empty()) return Ref<AudioStreamWAV>();
+    return tftd::get_battle_sound(_tftd_root, entry, enhanced);
 }
 
 int TftdMapNode::play_sound(int sound, const Vector3 &world_pos) {
@@ -16,10 +69,10 @@ int TftdMapNode::play_sound(int sound, const Vector3 &world_pos) {
     const int entry = tftd::sample_entry(sound, _depth);
     if (entry < 0) return -1;
 
-    const auto &bank = tftd::get_cached_battle_sounds(_tftd_root);
-    if (entry >= static_cast<int>(bank.size()) || !bank[entry].is_valid()) {
-        return -1;
-    }
+    Ref<AudioStreamWAV> stream = tftd::get_battle_sound(_tftd_root, entry, _sound_enhanced);
+    if (!stream.is_valid()) return -1;
+
+    ensure_battle_bus();
 
     if (_sfx_pool.empty()) {
         constexpr int POOL_SIZE = 12;
@@ -47,7 +100,8 @@ int TftdMapNode::play_sound(int sound, const Vector3 &world_pos) {
     }
 
     chosen->set_global_position(world_pos);
-    chosen->set_stream(bank[entry]);
+    chosen->set_bus(_sound_enhanced ? "Battle" : "Master"); // the originals stay untouched
+    chosen->set_stream(stream);
     chosen->play();
     return entry;
 }

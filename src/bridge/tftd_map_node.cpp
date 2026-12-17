@@ -57,6 +57,9 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_units"), &TftdMapNode::get_units);
     ClassDB::bind_method(D_METHOD("play_sound", "sound", "world_pos"), &TftdMapNode::play_sound);
     ClassDB::bind_method(D_METHOD("get_sound_count"), &TftdMapNode::get_sound_count);
+    ClassDB::bind_method(D_METHOD("set_sound_enhanced", "enhanced"), &TftdMapNode::set_sound_enhanced);
+    ClassDB::bind_method(D_METHOD("get_sound_enhanced"), &TftdMapNode::get_sound_enhanced);
+    ClassDB::bind_method(D_METHOD("get_sound_stream", "entry", "enhanced"), &TftdMapNode::get_sound_stream);
     ClassDB::bind_method(D_METHOD("reachable_tiles_for", "unit", "max_tu"), &TftdMapNode::reachable_tiles_for);
     ClassDB::bind_method(D_METHOD("path_cost_for", "unit", "dest"), &TftdMapNode::path_cost_for);
     ClassDB::bind_method(D_METHOD("update_visibility"), &TftdMapNode::update_visibility);
@@ -103,6 +106,7 @@ void TftdMapNode::load_map_block(
     _active_faction = 0;
 
     _tftd_root = tftd_root.utf8().get_data();
+    get_sound_count(); // starts cleaning up the sounds
     const std::string map_file = map_name.utf8().get_data();
     const int clamped_depth = std::clamp(depth, 0, 3);
     _depth = clamped_depth;

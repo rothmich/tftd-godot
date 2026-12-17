@@ -7,6 +7,7 @@
 #include "mesh/item_model_builder.h"
 
 #include <godot_cpp/classes/audio_stream_player3d.hpp>
+#include <godot_cpp/classes/audio_stream_wav.hpp>
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/mesh_instance3d.hpp>
@@ -31,6 +32,8 @@ private:
     int _depth = 1; // 0: on land
     std::vector<AudioStreamPlayer3D *> _sfx_pool;
     size_t _sfx_cursor = 0;
+    bool _sound_enhanced = true;
+    void ensure_battle_bus() const;
     tftd::Palette _palette{};
     std::vector<tftd::BigPicture> _bigobs;
     tftd::MapData _map_data;
@@ -81,6 +84,9 @@ protected:
 public:
     int play_sound(int sound, const Vector3 &world_pos); // returns the entry of SAMPLE.CAT, or -1
     int get_sound_count() const;
+    void set_sound_enhanced(bool v);
+    bool get_sound_enhanced() const;
+    Ref<AudioStreamWAV> get_sound_stream(int entry, bool enhanced) const;
     TftdMapNode() = default;
     ~TftdMapNode() override = default;
 
