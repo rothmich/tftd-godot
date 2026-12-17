@@ -9,6 +9,7 @@
 
 #include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/classes/node3d.hpp>
+#include <godot_cpp/classes/skeleton3d.hpp>
 #include <godot_cpp/variant/quaternion.hpp>
 #include <godot_cpp/variant/transform3d.hpp>
 #include <godot_cpp/variant/vector3.hpp>
@@ -31,6 +32,7 @@ private:
     MeshInstance3D *_right_forearm = nullptr;
     MeshInstance3D *_weapon = nullptr;
     const tftd::UnitType *_type = &tftd::UNIT_TYPES[0];
+    Skeleton3D *_skeleton = nullptr; // people: bones that follow the parts and bend one body mesh
     MeshInstance3D *_shell = nullptr; // glass dome or jelly bell
     float _hover_time = 0.0f;
     float _turret_yaw = 0.0f;
@@ -97,6 +99,7 @@ public:
     Vector3 aim_at(const Vector3 &world_target);
 
     void _process(double delta) override;
+    void update_skeleton(); // copies the parts' transforms to the bones of a skinned body
 
     int get_faction() const { return _faction; }
     int get_tu() const { return _tu; }

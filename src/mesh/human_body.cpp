@@ -1,0 +1,199 @@
+#include "mesh/human_body.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+#include <godot_cpp/classes/file_access.hpp>
+#include <godot_cpp/classes/mesh.hpp>
+#include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/variant/color.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
+#include <godot_cpp/variant/packed_color_array.hpp>
+#include <godot_cpp/variant/packed_float32_array.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/packed_vector3_array.hpp>
+#include <godot_cpp/variant/transform3d.hpp>
+#include <godot_cpp/variant/typed_array.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
+
+using namespace godot;
+
+namespace tftd {
+
+namespace {
+
+// Written by tools/blender/export_body.py: 'THB1', u32 vertices, u32 triangles; per vertex position and normal
+// (6 f32, sculpt space) bare, dressed as the civilian and dressed as the sailor; u8 part (0 skin, 1 eye), 4 u8 bones,
+// 4 u8 weights, 8 u8 material shares for the civilian and 8 for the sailor (cloth, hard, rubber, metal, glass, lamp,
+// skin, darkskin; claw the remainder); then u32 indices.
+constexpr int VERTEX_BYTES = 72 + 1 + 4 + 4 + 16;
+
+struct BodyData {
+    std::vector<Vector3> pos[2], nrm[2]; // dressed as the civilian, as the sailor
+    std::vector<uint8_t> part;
+    std::vector<std::array<uint8_t, 8>> shares[2];
+    std::vector<std::array<uint8_t, 4>> bones, weights;
+    std::vector<int32_t> idx;
+    bool tried = false;
+};
+
+const BodyData &body_data(bool fine) {
+    static BodyData bodies[2];
+    BodyData &b = bodies[fine ? 1 : 0];
+    if (b.tried) return b;
+    b.tried = true;
+    const String path = fine ? "res://meshes/human_body_near.bin" : "res://meshes/human_body_far.bin";
+    const PackedByteArray raw = FileAccess::get_file_as_bytes(path);
+    const uint8_t *d = raw.ptr();
+    const int64_t n = raw.size();
+    uint32_t nv = 0, nt = 0;
+    if (n >= 12 && std::memcmp(d, "THB1", 4) == 0) {
+        std::memcpy(&nv, d + 4, 4);
+        std::memcpy(&nt, d + 8, 4);
+    }
+    if (nv == 0 || n < 12 + int64_t(nv) * VERTEX_BYTES + int64_t(nt) * 12) {
+        UtilityFunctions::push_warning("Human body mesh missing or damaged: ", path);
+        return b;
+    }
+    const uint8_t *q = d + 12;
+    for (uint32_t i = 0; i < nv; ++i, q += VERTEX_BYTES) {
+        float f[18];
+        std::memcpy(f, q, sizeof(f));
+        for (int s = 0; s < 2; ++s) {
+            b.pos[s].emplace_back(f[6 + s * 6], f[7 + s * 6], f[8 + s * 6]);
+            b.nrm[s].emplace_back(f[9 + s * 6], f[10 + s * 6], f[11 + s * 6]);
+        }
+        const uint8_t *r = q + 72;
+        b.part.push_back(r[0]);
+        b.bones.push_back({r[1], r[2], r[3], r[4]});
+        b.weights.push_back({r[5], r[6], r[7], r[8]});
+        for (int s = 0; s < 2; ++s) {
+            std::array<uint8_t, 8> m;
+            std::memcpy(m.data(), r + 9 + s * 8, 8);
+            b.shares[s].push_back(m);
+        }
+    }
+    b.idx.resize(size_t(nt) * 3);
+    std::memcpy(b.idx.data(), q, b.idx.size() * 4);
+    for (int32_t i : b.idx) {
+        if (i < 0 || uint32_t(i) >= nv) {
+            UtilityFunctions::push_warning("Human body mesh has a bad index: ", path);
+            b.pos[0].clear();
+            return b;
+        }
+    }
+    return b;
+}
+
+float smooth(float e0, float e1, float x) {
+    const float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+// How much of a scalp point is hair: 0 skin, 1 hair. Measured on this head: forehead top at y 2.52,
+// ears at |x| 0.10..0.14, y 2.34..2.46, z -0.06..0.00.
+float hair_mask(const Vector3 &p, HumanStyle style) {
+    if (p.y < 2.25f) return 0.0f;
+    const float a = std::abs(std::atan2(p.x, p.z + 0.01f)); // 0 at the face, pi at the back
+    // Hairline height around the head: forehead, temples, sideburns in front of the ears, behind them, nape.
+    static constexpr float A[] = {0.0f, 0.9f, 1.25f, 1.55f, 2.1f, 3.1416f};
+    static constexpr float H[] = {2.525f, 2.505f, 2.44f, 2.40f, 2.38f, 2.34f};
+    float hl = H[5];
+    for (int i = 0; i < 5; ++i) {
+        if (a <= A[i + 1]) {
+            hl = H[i] + (H[i + 1] - H[i]) * (a - A[i]) / (A[i + 1] - A[i]);
+            break;
+        }
+    }
+    if (style == HumanStyle::Sailor) hl += 0.01f; // a shorter navy cut
+    float m = smooth(hl - 0.004f, hl + 0.014f, p.y);
+    const Vector3 ear(std::abs(p.x) - 0.122f, p.y - 2.40f, p.z + 0.028f);
+    const float e = (ear.x / 0.040f) * (ear.x / 0.040f) + (ear.y / 0.065f) * (ear.y / 0.065f) + (ear.z / 0.045f) * (ear.z / 0.045f);
+    if (e < 1.6f) m *= smooth(1.0f, 1.6f, e);
+    return m;
+}
+
+// Material slots of the sculpt shader: CLOTH, HARD, RUBBER, METAL in CUSTOM0, GLASS, LAMP, SKIN, DARKSKIN in
+// CUSTOM1, CLAW is what is left.
+enum Slot { CLOTH = 0, HARD = 1, RUBBER = 2, METAL = 3, GLASS = 4, SKIN = 6, DARKSKIN = 7 };
+
+} // namespace
+
+Ref<ArrayMesh> build_human_body(bool fine, HumanStyle style) {
+    const BodyData &b = body_data(fine);
+    if (b.pos[0].empty()) return Ref<ArrayMesh>();
+    const int g = style == HumanStyle::Sailor ? 1 : 0;
+    const int64_t nv = static_cast<int64_t>(b.pos[0].size());
+
+    PackedVector3Array verts, norms;
+    PackedColorArray cols;
+    PackedByteArray c0, c1;
+    PackedInt32Array bones, inds;
+    PackedFloat32Array weights;
+    verts.resize(nv); norms.resize(nv); cols.resize(nv); c0.resize(nv * 4); c1.resize(nv * 4);
+    bones.resize(nv * 4); weights.resize(nv * 4);
+    uint8_t *w0 = c0.ptrw(), *w1 = c1.ptrw();
+    const float hair = style == HumanStyle::Sailor ? 0.006f : 0.011f;
+
+    for (int64_t i = 0; i < nv; ++i) {
+        Vector3 p = b.pos[g][i];
+        const Vector3 n = b.nrm[g][i];
+        uint8_t w[8] = {};
+        if (b.part[i] == 1) {
+            if (n.z > 0.93f) w[GLASS] = 255; // iris; the rest of the eye is white (CLAW)
+        } else {
+            std::memcpy(w, b.shares[g][i].data(), 8); // garments and painted details, from the exporter
+            if (w[SKIN] > 0) {
+                const float m = hair_mask(p, style);
+                p += n * (hair * m);
+                const uint8_t to_hair = static_cast<uint8_t>(std::lround(w[SKIN] * m));
+                w[SKIN] -= to_hair;
+                w[DARKSKIN] += to_hair;
+            }
+        }
+        // Sculpt space looks along +z, Godot along -z.
+        verts.set(i, Vector3(p.x, p.y, -p.z));
+        norms.set(i, Vector3(n.x, n.y, -n.z));
+        cols.set(i, Color(1.0f, 1.0f, 1.0f, 1.0f));
+        for (int k = 0; k < 4; ++k) {
+            w0[i * 4 + k] = w[k];
+            w1[i * 4 + k] = w[k + 4];
+            bones.set(i * 4 + k, b.bones[i][k]);
+            weights.set(i * 4 + k, b.weights[i][k] / 255.0f);
+        }
+    }
+    // Blender winds its faces the other way round; with the mirror in z they come out as Godot wants them.
+    inds.resize(static_cast<int64_t>(b.idx.size()));
+    for (size_t t = 0; t < b.idx.size(); ++t) inds.set(static_cast<int64_t>(t), b.idx[t]);
+
+    Array arrays;
+    arrays.resize(Mesh::ARRAY_MAX);
+    arrays[Mesh::ARRAY_VERTEX] = verts;
+    arrays[Mesh::ARRAY_NORMAL] = norms;
+    arrays[Mesh::ARRAY_COLOR] = cols;
+    arrays[Mesh::ARRAY_CUSTOM0] = c0;
+    arrays[Mesh::ARRAY_CUSTOM1] = c1;
+    arrays[Mesh::ARRAY_BONES] = bones;
+    arrays[Mesh::ARRAY_WEIGHTS] = weights;
+    arrays[Mesh::ARRAY_INDEX] = inds;
+    const uint64_t flags = // the material weights are bytes, as the sculpt mesher writes them
+        (static_cast<uint64_t>(Mesh::ARRAY_CUSTOM_RGBA8_UNORM) << Mesh::ARRAY_FORMAT_CUSTOM0_SHIFT) |
+        (static_cast<uint64_t>(Mesh::ARRAY_CUSTOM_RGBA8_UNORM) << Mesh::ARRAY_FORMAT_CUSTOM1_SHIFT);
+    Ref<ArrayMesh> mesh;
+    mesh.instantiate();
+    mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays, TypedArray<Array>(), Dictionary(), flags);
+    return mesh;
+}
+
+Ref<Skin> human_body_skin(const std::array<Vector3, 7> &pivots) {
+    Ref<Skin> skin;
+    skin.instantiate();
+    for (int i = 0; i < 7; ++i) skin->add_bind(i, Transform3D(Basis(), -pivots[i]));
+    return skin;
+}
+
+} // namespace tftd

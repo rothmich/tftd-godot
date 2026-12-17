@@ -155,16 +155,14 @@ SculptSample sculpt_sailor(UnitPart part, const Vector3 &p) {
 const UnitShape &shape_sailor() {
     static const UnitShape s = {
         2.60f,
-        {0.36f, 1.98f,  0.00f}, {0.44f, 1.52f, -0.02f}, {0.46f, 1.10f,  0.06f},
-        {0.15f, 1.32f,  0.00f}, {0.28f, 1.45f,  0.36f},
+        // Joints of the ready-made body (human_body.h); the body itself is a skinned mesh, not a sculpture.
+        {0.335f, 2.00f, -0.069f}, {0.376f, 1.629f, -0.065f}, {0.43f, 1.25f, 0.03f},
+        {0.125f, 1.33f, -0.028f}, {0.28f, 1.45f, 0.36f},
         {
-            make_box({-0.46f, 1.14f, -0.26f}, { 0.46f, 2.68f, 0.26f}),
-            make_box({-0.58f, 1.40f, -0.14f}, {-0.24f, 2.12f, 0.14f}),
-            make_box({ 0.24f, 1.40f, -0.14f}, { 0.58f, 2.12f, 0.14f}),
-            make_box({-0.58f, 0.96f, -0.14f}, {-0.32f, 1.62f, 0.20f}),
-            make_box({ 0.32f, 0.96f, -0.14f}, { 0.58f, 1.62f, 0.20f}),
-            make_box({-0.36f, -0.04f, -0.18f}, {-0.01f, 1.48f, 0.30f}),
-            make_box({ 0.01f, -0.04f, -0.18f}, { 0.36f, 1.48f, 0.30f})
+            make_box({-0.20f, 2.42f, -0.20f}, { 0.22f, 2.70f, 0.20f}), // the cap
+            make_box({0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f}), make_box({0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f}),
+            make_box({0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f}), make_box({0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f}),
+            make_box({0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f}), make_box({0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f})
         },
         /* cloth */       {0.70f, 0.70f, 0.67f},
         /* hard */        {0.012f, 0.018f, 0.045f},

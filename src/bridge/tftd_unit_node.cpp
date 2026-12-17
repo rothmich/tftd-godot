@@ -34,6 +34,7 @@ void TftdUnitNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_size"), &TftdUnitNode::get_size);
     ClassDB::bind_method(D_METHOD("is_flying"), &TftdUnitNode::is_flying);
     ClassDB::bind_method(D_METHOD("get_type_key"), &TftdUnitNode::get_type_key);
+    ClassDB::bind_method(D_METHOD("update_skeleton"), &TftdUnitNode::update_skeleton); // for tests that pose the parts by hand
     ClassDB::bind_method(D_METHOD("is_melee"), &TftdUnitNode::is_melee);
     ClassDB::bind_method(D_METHOD("get_fire_sound"), &TftdUnitNode::get_fire_sound);
     ClassDB::bind_method(D_METHOD("get_hit_sound"), &TftdUnitNode::get_hit_sound);
@@ -106,13 +107,49 @@ void TftdUnitNode::setup_from_model(
             static_cast<MeshInstance3D *>(far)->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
         }
     }
-    if (model.right_forearm.mesh.is_valid()) {
+    if (model.right_forearm.mesh.is_valid() || model.skinned.is_valid()) {
         _left_forearm = add_part("LeftForearm", model.left_forearm);
         _right_forearm = add_part("RightForearm", model.right_forearm);
         _elbow_l = model.left_forearm.pivot;
         _elbow_r = model.right_forearm.pivot;
         _palm_r = model.right_palm;
     }
+    _skeleton = nullptr;
+    if (model.skinned.is_valid() && _left_forearm) {
+        // One body mesh, bent by bones that copy the parts' transforms (update_skeleton), so the animation of
+        // the parts drives it unchanged.
+        _skeleton = memnew(Skeleton3D);
+        _skeleton->set_name("Skeleton");
+        _body_pivot->add_child(_skeleton);
+        const MeshInstance3D *bones[7] = {_torso, _left_arm, _right_arm, _left_forearm, _right_forearm, _left_leg, _right_leg};
+        static const char *NAMES[7] = {"Torso", "LeftArm", "RightArm", "LeftForearm", "RightForearm", "LeftLeg", "RightLeg"};
+        for (int i = 0; i < 7; ++i) {
+            _skeleton->add_bone(NAMES[i]);
+            _skeleton->set_bone_rest(i, Transform3D(Basis(), bones[i]->get_position()));
+        }
+        for (int lod = 0; lod < 2; ++lod) {
+            const Ref<ArrayMesh> &mesh = lod == 0 ? model.skinned : model.skinned_far;
+            if (mesh.is_null() || mesh->get_surface_count() == 0) continue;
+            auto *body = memnew(MeshInstance3D);
+            body->set_name(lod == 0 ? "Body" : "BodyFar");
+            body->set_mesh(mesh);
+            body->set_skin(model.skin);
+            body->set_surface_override_material(0, model.material);
+            if (model.skinned_far.is_valid()) {
+                if (lod == 0) body->set_visibility_range_end(FINE_MESH_RANGE);
+                else body->set_visibility_range_begin(FINE_MESH_RANGE);
+            }
+            _skeleton->add_child(body);
+            body->set_skeleton_path(NodePath(".."));
+        }
+        update_skeleton();
+    }
+}
+
+void TftdUnitNode::update_skeleton() {
+    if (!_skeleton) return;
+    const MeshInstance3D *bones[7] = {_torso, _left_arm, _right_arm, _left_forearm, _right_forearm, _left_leg, _right_leg};
+    for (int i = 0; i < 7; ++i) _skeleton->set_bone_pose(i, bones[i]->get_transform());
 }
 
 MeshInstance3D *TftdUnitNode::add_mesh(Node3D *parent, const char *name, const Ref<ArrayMesh> &mesh,
@@ -396,6 +433,7 @@ void TftdUnitNode::_process(double delta) {
             const Transform3D lying(turn * Basis(Vector3(0, 0, 1), PI_F * 0.5f), Basis(Vector3(0, 1, 0), _current_yaw).xform(Vector3(0.98f, 0.06f, 0.10f)));
             _weapon->set_transform(_weapon_fall_from.interpolate_with(lying, t * t));
         }
+        update_skeleton();
         if (t >= 1.0f) {
             _dying = false;
             _dead = true;
@@ -404,6 +442,7 @@ void TftdUnitNode::_process(double delta) {
     }
     if (_dead) return;
     animate(static_cast<float>(delta));
+    update_skeleton();
     if (!_moving || _path_idx + 1 >= _path_world.size()) return;
 
     const Vector3i &a_tile = _path_tiles[_path_idx];

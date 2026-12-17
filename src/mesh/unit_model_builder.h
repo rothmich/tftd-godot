@@ -4,6 +4,7 @@
 
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
+#include <godot_cpp/classes/skin.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 #include <string>
 #include <vector>
@@ -30,6 +31,10 @@ struct UnitModel {
     godot::Vector3 right_palm; // resting place of the right palm, the left one mirrors it
     godot::Vector3 hold;       // where the right hand holds a two-handed weapon, or the muzzle of a built-in one
     godot::Ref<godot::ShaderMaterial> material; // shared by all units of this type
+    // People: one body mesh skinned to the parts above (in the order torso, arms, forearms, legs); the parts
+    // then carry only what is sculpted on top, like the sailor's cap.
+    godot::Ref<godot::ArrayMesh> skinned, skinned_far;
+    godot::Ref<godot::Skin> skin;
     float back_depth = 0.0f; // how far the body reaches behind its centre, for lying on the floor
     float height = 0.0f;
     bool valid = false;

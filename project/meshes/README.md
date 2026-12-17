@@ -1,13 +1,14 @@
 # Meshes
 
-`human_head_near.bin` and `human_head_far.bin` are the head and neck of "GEO-body_male_realistic" from
-Blender Studio's **Human Base Meshes** bundle (v1.2.0), released under **CC0 1.0** (public domain dedication),
-with its eyes. Source: <https://www.blender.org/download/demo-files/> (asset bundles), news:
-<https://www.cgchannel.com/2023/06/download-blender-studios-free-human-base-meshes>.
+`human_body_near.bin` and `human_body_far.bin` are "GEO-body_male_realistic" with its eyes, from Blender Studio's
+**Human Base Meshes** bundle (v1.2.0), released under **CC0 1.0** (public domain dedication). Source: the asset bundles
+on <https://www.blender.org/download/demo-files/>; news: <https://www.cgchannel.com/2023/06/download-blender-studios-free-human-base-meshes>.
+The civilian and the sailor are made from it.
 
-They were cut out, scaled to the game's people (crown at y 2.60) and written with `tools/blender/export_head.py`:
+They were written with `tools/blender/export_body.py`, which scales the body to the game's people (crown at y 2.60),
+lowers the arms from the A-pose, weights it to the seven body parts and dresses it for both men:
 
-    blender -b human_base_meshes_bundle.blend --factory-startup --python tools/blender/export_head.py -- human_head_near.bin 2 2.215 0.071
-    blender -b human_base_meshes_bundle.blend --factory-startup --python tools/blender/export_head.py -- human_head_far.bin 0 2.215 0.071
+    blender -b human_base_meshes_bundle.blend --factory-startup --python tools/blender/export_body.py -- human_body_near.bin 1
+    blender -b human_base_meshes_bundle.blend --factory-startup --python tools/blender/export_body.py -- human_body_far.bin 0
 
-`src/mesh/mesh_head.cpp` reads them. Nothing in this folder comes from the original game.
+`src/mesh/human_body.cpp` reads them. Nothing in this folder comes from the original game.
