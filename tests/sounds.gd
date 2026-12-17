@@ -95,10 +95,11 @@ func _initialize() -> void:
 			t_wait += root.get_process_delta_time()
 		_check(phases == [0, 1, 0, 1], "2-tile walk footfall phases == [0, 1, 0, 1] (got %s)" % [str(phases)])
 
-	# 5. A shot is really heard from where the game's camera stands, and not distorted
+	# 5. A shot is really heard right beside the camera, and not distorted
 	await create_timer(3.0).timeout
 	_check(_playing(map) == 0, "all earlier sounds have ended")
 	var shooter: TftdUnitNode = map.get_units()[0]
+	main.get_node("Camera3D").global_position = shooter.global_position + Vector3(0.0, 4.0, 4.0)
 	map.unit_fire(shooter, shooter.get_grid_pos() + Vector3i(0, 4, 0), false)
 	var peak := -200.0
 	var most := 0

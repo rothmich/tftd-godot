@@ -3,6 +3,7 @@
 #include "bridge/tftd_sound_bank.h"
 #include "loaders/tftd_sound.h"
 
+#include <godot_cpp/classes/audio_effect_hard_limiter.hpp>
 #include <godot_cpp/classes/audio_effect_low_pass_filter.hpp>
 #include <godot_cpp/classes/audio_effect_reverb.hpp>
 #include <godot_cpp/classes/audio_server.hpp>
@@ -34,6 +35,11 @@ void TftdMapNode::ensure_battle_bus() const {
         lp->set_resonance(0.5f);
         lp->set_db(AudioEffectFilter::FILTER_12DB);
         as->add_bus_effect(bus_idx, lp, 1);
+
+        Ref<AudioEffectHardLimiter> limiter;
+        limiter.instantiate();
+        limiter->set_ceiling_db(-1.0f);
+        as->add_bus_effect(bus_idx, limiter, 2);
     }
 
     const bool underwater = (_depth > 0);
@@ -81,6 +87,7 @@ int TftdMapNode::play_sound(int sound, const Vector3 &world_pos) {
             auto *p = memnew(AudioStreamPlayer3D);
             p->set_unit_size(25.0f);
             p->set_max_distance(0.0f);
+            p->set_max_db(-4.0f); // no boost close to the camera, and room for several at once
             p->set_panning_strength(0.6f);
             p->set_attenuation_filter_cutoff_hz(20500.0f);
             add_child(p);
