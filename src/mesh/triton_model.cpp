@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
-#include <limits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -18,6 +17,10 @@ constexpr float PI = 3.14159265358979323846f;
 constexpr float CX = 9.0f;
 constexpr float DECK_Y = 0.20f;
 constexpr float WALL_TOP_Y = 2.40f;
+constexpr float KEEL_BAND_Y = 0.35f;
+constexpr float ROOF_BOT_Y = 2.66f;
+constexpr float ROOF_TOP_Y = 2.84f;
+constexpr float ROOF_SHIFT_Y = 0.24f;
 constexpr float IN_X_MIN = 5.95f;
 constexpr float IN_X_MAX = 12.05f;
 constexpr float SLIM_HW = 3.25f;      // x = 5.75 .. 12.25
@@ -30,7 +33,6 @@ constexpr float Z_BOW_IN = 18.00f;
 constexpr float Z_BOW_SLOPE_START = 18.50f;
 constexpr float Z_BOW_TIP = 23.40f;
 
-// Materials (documented in specification)
 enum Mat : uint8_t {
     M_HULL = 0,
     M_HULL_DARK = 1,
@@ -89,15 +91,13 @@ using AoFn = std::function<float(const Vec3 &p, const Vec3 &n)>;
 
 static float exterior_ao(const Vec3 &p, const Vec3 &n) {
     float ao = 1.0f;
-    // Ground contact darkening along the seabed (y = 0)
     if (p.y < 0.35f) {
         const float h = clampf(p.y / 0.35f, 0.0f, 1.0f);
         const float down = clampf(0.5f - 0.5f * n.y, 0.0f, 1.0f);
         ao *= lerpf(0.45f, 1.0f, smoothstep(0.0f, 1.0f, h)) * (1.0f - 0.25f * down);
     }
-    // Wing-root fillet crevice
     const float ax = std::abs(p.x - CX);
-    if (p.z > 3.0f && p.z < 11.2f && ax > 4.0f && ax < 5.3f && p.y > 0.65f && p.y < 1.55f) {
+    if (p.z > 3.0f && p.z < 11.0f && ax > 4.0f && ax < 5.3f && p.y > 0.65f && p.y < 1.55f) {
         const float d = std::abs(ax - 4.65f) + std::abs(p.y - 1.12f) * 1.4f;
         if (d < 0.45f) ao *= lerpf(0.62f, 1.0f, d / 0.45f);
     }
@@ -106,7 +106,6 @@ static float exterior_ao(const Vec3 &p, const Vec3 &n) {
 
 static float interior_ao(const Vec3 &p, const Vec3 &n) {
     float ao = 1.0f;
-    // Wall-floor foot crevice
     if (p.y < 0.55f) {
         const float dw = std::min({
             std::abs(p.x - IN_X_MIN),
@@ -119,13 +118,11 @@ static float interior_ao(const Vec3 &p, const Vec3 &n) {
         const float w = clampf(dw / 0.35f, 0.0f, 1.0f);
         ao *= lerpf(0.52f, 1.0f, std::max(h, w));
     }
-    // Vertical cabin corners
     const float dx_w = std::min(std::abs(p.x - IN_X_MIN), std::abs(p.x - IN_X_MAX));
     const float dz_w = std::min({std::abs(p.z - Z_STERN_IN), std::abs(p.z - Z_BOW_IN), std::abs(p.z - Z_DOOR_B)});
     const float c_dist = std::sqrt(dx_w * dx_w + dz_w * dz_w);
     if (c_dist < 0.45f) ao *= lerpf(0.58f, 1.0f, c_dist / 0.45f);
 
-    // Under cabinet / consoles / seats
     if (p.y < 0.52f && n.y > 0.2f) {
         if (p.x < 8.05f && p.z > 5.8f && p.z < 10.2f) {
             const float d = std::max(0.0f, p.x - 7.85f);
@@ -150,12 +147,12 @@ static float combined_ao(const Vec3 &p, const Vec3 &n) {
 
 struct RawTri {
     Vec3 p[3];
-    Vec3 fn;          // Face normal pointing outward (CW winding: cross(c - a, b - a))
+    Vec3 fn;
     float area;
     uint8_t mat;
     uint8_t ao[3];
     uint32_t group;
-    float crease_cos; // cos(crease_angle); > 0.9999 means always flat
+    float crease_cos;
 };
 
 struct VertKey {
@@ -208,7 +205,7 @@ class MeshBuilder {
 public:
     uint32_t next_group() { return ++_group_seq; }
 
-    // Adds a triangle with vertices wound CLOCKWISE when viewed from the side of `expected_out`.
+    // Adds a triangle with vertices wound CLOCKWISE when viewed from `expected_out`.
     void add_tri(Vec3 a, Vec3 b, Vec3 c, uint8_t mat, float ao_a, float ao_b, float ao_c,
                  uint32_t group, float crease_cos, const Vec3 *expected_out = nullptr) {
         if (!std::isfinite(a.x) || !std::isfinite(a.y) || !std::isfinite(a.z) ||
@@ -350,7 +347,6 @@ private:
 
 // -------------------- Geometric Primitive Helpers --------------------
 
-// Watertight oriented box with chamfered edges: 6 faces + 12 bevel strips + 8 corner tris.
 void add_beveled_box_oriented(
     MeshBuilder &mb,
     const Vec3 &center,
@@ -360,7 +356,7 @@ void add_beveled_box_oriented(
     uint8_t mat,
     const AoFn &ao_fn = combined_ao,
     float crease_deg = 42.0f,
-    const std::array<uint8_t, 6> *face_mats = nullptr // +x, -x, +y, -y, +z, -z
+    const std::array<uint8_t, 6> *face_mats = nullptr
 ) {
     const float b = clampf(bevel, 0.0f, std::min({hx, hy, hz}) * 0.45f);
     const uint32_t g = mb.next_group();
@@ -468,7 +464,6 @@ void make_basis(const Vec3 &axis_in, Vec3 &u, Vec3 &v, Vec3 &w) {
     v = cross(w, u);
 }
 
-// Lofts through cross-section rings, auto-orienting outward CW winding from signed volume.
 void add_loft(
     MeshBuilder &mb,
     const std::vector<std::vector<Vec3>> &rings,
@@ -584,7 +579,7 @@ void add_lathe(
     MeshBuilder &mb,
     const Vec3 &origin,
     const Vec3 &axis,
-    const std::vector<Vec2> &profile, // x = radius, y = axial offset along +axis
+    const std::vector<Vec2> &profile,
     int segs,
     const std::function<uint8_t(size_t)> &seg_mat_fn,
     bool cap_start = true,
@@ -673,7 +668,6 @@ void add_poly_extrude(
              [mat](size_t, size_t) { return mat; }, mat, mat, crease_deg, ao_fn);
 }
 
-// Raised mitered frame wrapping an inner plate sitting just proud of the parent surface so it is never buried.
 void add_framed_panel(
     MeshBuilder &mb,
     const Vec3 &center,
@@ -709,7 +703,6 @@ void add_framed_panel(
                              right, up, normal, frame_w * 0.5f, ih, bar_hz, bevel, frame_mat, ao_fn);
 }
 
-// Stadium (rounded-end) viewport with glass placed proud of the uncut hull skin inside a deeper bezel ring.
 void add_stadium_viewport(
     MeshBuilder &mb,
     const Vec3 &center,
@@ -767,62 +760,146 @@ void add_stadium_viewport(
                      [&](const Vec3 &p, const Vec3 &n) { return (ao_fn ? ao_fn(p, n) : 1.0f) * 0.76f; }, 30.0f);
 }
 
-// -------------------- Hull Outer Cross-Section Profile --------------------
+// -------------------- Unified Hull & Bow Cross-Section --------------------
 
-// Smooth swell factor: 1.0 on z <= 9.6, tapers smoothly to 0.0 at z = 12.0.
+// Swell fades completely to 0 at z = 11.8 so the door zone (z = 11.9..16.1) stays strictly at x <= 12.25.
 float hull_swell(float z) {
-    if (z <= 9.6f) return 1.0f;
-    if (z >= 12.0f) return 0.0f;
-    return 1.0f - smoothstep(9.6f, 12.0f, z);
+    if (z <= 8.80f) return 1.0f;
+    if (z >= 11.80f) return 0.0f;
+    return 1.0f - smoothstep(8.80f, 11.80f, z);
 }
 
+float bow_top_y(float z) {
+    if (z <= Z_BOW_SLOPE_START) return WALL_TOP_Y;
+    const float t = clampf((z - Z_BOW_SLOPE_START) / (Z_BOW_TIP - Z_BOW_SLOPE_START), 0.0f, 1.0f);
+    return lerpf(WALL_TOP_Y, 0.95f, t);
+}
+
+float bow_half_w(float z) {
+    if (z <= Z_BOW_SLOPE_START) return SLIM_HW;
+    const float t = clampf((z - Z_BOW_SLOPE_START) / (Z_BOW_TIP - Z_BOW_SLOPE_START), 0.0f, 1.0f);
+    return lerpf(SLIM_HW, 1.80f, std::pow(t, 1.08f));
+}
+
+float bow_keel_y(float z) {
+    // Keep the keel flat until z = 19.5 and gently tuck only to 0.16 at the tip so the y=0.35 keel band runs cleanly to the chin.
+    if (z <= 19.50f) return 0.00f;
+    const float t = clampf((z - 19.50f) / (Z_BOW_TIP - 19.50f), 0.0f, 1.0f);
+    return 0.16f * t * t;
+}
+
+// Single shared 14-point starboard half-profile for stern, swollen body, slim body, AND bow.
+// Index 4 is exact y = 0.185 (sub-deck seam), index 5 is exact KEEL_BAND_Y = 0.35 along the entire craft.
 constexpr int PROFILE_PTS = 14;
 std::array<Vec2, PROFILE_PTS> half_profile(float z) {
     static constexpr std::array<Vec2, PROFILE_PTS> SLIM = {{
-        {0.00f, 0.00f}, // 0 keel center
-        {1.25f, 0.00f}, // 1 flat skid
-        {2.25f, 0.02f}, // 2
-        {2.82f, 0.08f}, // 3
-        {3.10f, 0.185f},// 4 sub-deck seam line (keeps lower hull strictly convex)
-        {3.22f, 0.36f}, // 5
-        {3.25f, 0.62f}, // 6
-        {3.25f, 0.96f}, // 7
-        {3.25f, 1.32f}, // 8
-        {3.25f, 1.66f}, // 9
-        {3.25f, 1.98f}, // 10
-        {3.25f, 2.24f}, // 11
-        {3.25f, 2.35f}, // 12 chamfer start
-        {3.22f, 2.40f}, // 13 top rim outer edge
+        {0.00f, 0.000f}, // 0 keel center
+        {1.25f, 0.000f}, // 1 flat skid
+        {2.25f, 0.020f}, // 2
+        {2.82f, 0.080f}, // 3
+        {3.10f, 0.185f}, // 4 sub-deck seam line
+        {3.22f, 0.350f}, // 5 exact top of dark keel band
+        {3.25f, 0.640f}, // 6
+        {3.25f, 0.960f}, // 7
+        {3.25f, 1.320f}, // 8
+        {3.25f, 1.660f}, // 9
+        {3.25f, 1.980f}, // 10
+        {3.25f, 2.240f}, // 11
+        {3.25f, 2.350f}, // 12 chamfer start
+        {3.22f, 2.400f}, // 13 top rim outer edge
     }};
     static constexpr std::array<Vec2, PROFILE_PTS> SWOL = {{
-        {0.00f, 0.00f}, // 0 keel center
-        {1.80f, 0.00f}, // 1 flat skid
-        {3.15f, 0.03f}, // 2
-        {3.95f, 0.10f}, // 3
-        {4.39f, 0.185f},// 4 sub-deck seam line
-        {4.72f, 0.42f}, // 5
-        {4.80f, 0.72f}, // 6 widest foot x = 4.2 / 13.8
-        {4.70f, 1.04f}, // 7 wing root blend
-        {4.46f, 1.38f}, // 8
-        {4.12f, 1.72f}, // 9 sloped viewport cheek
-        {3.76f, 2.04f}, // 10
-        {3.46f, 2.26f}, // 11
-        {3.32f, 2.35f}, // 12 chamfer start
-        {3.22f, 2.40f}, // 13 top rim outer edge
+        {0.00f, 0.000f}, // 0 keel center
+        {1.80f, 0.000f}, // 1 flat skid
+        {3.15f, 0.030f}, // 2
+        {3.95f, 0.100f}, // 3
+        {4.39f, 0.185f}, // 4 sub-deck seam line
+        {4.67f, 0.350f}, // 5 exact top of dark keel band
+        {4.80f, 0.680f}, // 6 widest foot x = 4.2 / 13.8
+        {4.70f, 1.040f}, // 7 wing root blend
+        {4.46f, 1.380f}, // 8
+        {4.12f, 1.720f}, // 9 sloped viewport cheek
+        {3.76f, 2.040f}, // 10
+        {3.46f, 2.260f}, // 11
+        {3.32f, 2.350f}, // 12 chamfer start
+        {3.22f, 2.400f}, // 13 top rim outer edge
     }};
 
-    const float s = hull_swell(z);
+    if (z <= Z_BOW_SLOPE_START) {
+        const float s = hull_swell(z);
+        std::array<Vec2, PROFILE_PTS> out;
+        for (int i = 0; i < PROFILE_PTS; ++i) {
+            out[i] = {lerpf(SLIM[i].x, SWOL[i].x, s), lerpf(SLIM[i].y, SWOL[i].y, s)};
+        }
+        return out;
+    }
+
+    const bool nose_cap = (z > Z_BOW_TIP);
+    const float nt = nose_cap ? clampf((z - Z_BOW_TIP) / 0.50f, 0.0f, 1.0f) : 0.0f;
+    const float t_slope = clampf((z - Z_BOW_SLOPE_START) / (Z_BOW_TIP - Z_BOW_SLOPE_START), 0.0f, 1.0f);
+    // Smoothly blend from exact SLIM (at z = 18.5) into faceted bow (by z ~ 19.65).
+    const float blend = smoothstep(0.0f, 0.24f, t_slope);
+    const float hw = nose_cap ? lerpf(1.80f, 1.05f, nt) : bow_half_w(z);
+    const float y0 = nose_cap ? lerpf(0.16f, 0.34f, nt) : bow_keel_y(z);
+    const float y1 = nose_cap ? lerpf(0.95f, 0.72f, nt) : bow_top_y(z);
+    const float h = y1 - y0;
+    const float yk = std::min(std::max(KEEL_BAND_Y, y0 + 0.04f), y1 - 0.18f);
+
+    const float b_top_hw = hw * 0.58f;
+    const float b_sh_y = y1 - 0.22f * h;
+    const float b_up_hw = hw * 0.94f;
+    const float b_up_y = lerpf(yk, b_sh_y, 0.52f);
+    const float b_mid_y = lerpf(yk, b_up_y, 0.52f);
+
+    const std::array<Vec2, PROFILE_PTS> bow_shape = {{
+        {0.00f, y0},
+        {hw * 0.38f, y0},
+        {hw * 0.68f, y0 + 0.025f * (1.0f - nt)},
+        {hw * 0.85f, lerpf(y0, yk, 0.30f)},
+        {hw * 0.93f, lerpf(y0, yk, 0.60f)},
+        {hw * 0.985f, yk},
+        {hw, lerpf(yk, b_mid_y, 0.55f)},
+        {hw * 0.99f, b_mid_y},
+        {hw * 0.97f, lerpf(b_mid_y, b_up_y, 0.55f)},
+        {b_up_hw, b_up_y},
+        {lerpf(b_up_hw, hw * 0.78f, 0.50f), lerpf(b_up_y, b_sh_y, 0.50f)},
+        {hw * 0.76f, lerpf(b_up_y, b_sh_y, 0.90f)},
+        {b_top_hw, b_sh_y},
+        {b_top_hw * 0.64f, y1 - 0.01f},
+    }};
+
+    const float hw_scale = hw / SLIM_HW;
     std::array<Vec2, PROFILE_PTS> out;
     for (int i = 0; i < PROFILE_PTS; ++i) {
-        out[i] = {lerpf(SLIM[i].x, SWOL[i].x, s), lerpf(SLIM[i].y, SWOL[i].y, s)};
+        const float su = SLIM[i].x * hw_scale;
+        float sy = yk;
+        if (i <= 4) {
+            sy = y0 + (SLIM[i].y / KEEL_BAND_Y) * (yk - y0);
+        } else if (i > 5) {
+            sy = yk + ((SLIM[i].y - KEEL_BAND_Y) / (WALL_TOP_Y - KEEL_BAND_Y)) * (y1 - yk);
+        }
+        out[i] = {lerpf(su, bow_shape[i].x, blend), lerpf(sy, bow_shape[i].y, blend)};
     }
     return out;
+}
+
+std::array<Vec3, 27> closed_hull_ring(float z) {
+    const auto hp = half_profile(z);
+    std::array<Vec3, 27> r;
+    r[0] = {CX, hp[0].y, z};
+    for (int i = 1; i < PROFILE_PTS; ++i) {
+        r[i] = {CX + hp[i].x, hp[i].y, z};
+    }
+    for (int i = PROFILE_PTS - 1; i >= 1; --i) {
+        r[PROFILE_PTS + (PROFILE_PTS - 1 - i)] = {CX - hp[i].x, hp[i].y, z};
+    }
+    return r;
 }
 
 void sample_hull_side(float z, float y, float &out_u, Vec3 &out_n) {
     const auto p = half_profile(z);
     const auto p_dz = half_profile(z + 0.05f);
-    for (int i = 4; i + 1 < PROFILE_PTS; ++i) {
+    for (int i = 0; i + 1 < PROFILE_PTS; ++i) {
         if (y >= p[i].y && y <= p[i + 1].y) {
             const float t = (y - p[i].y) / std::max(1e-4f, p[i + 1].y - p[i].y);
             out_u = lerpf(p[i].x, p[i + 1].x, t);
@@ -842,8 +919,9 @@ void sample_hull_side(float z, float y, float &out_u, Vec3 &out_n) {
 
 void build_lower_hull_and_deck(MeshBuilder &mb) {
     const std::vector<float> zs = {
-        3.70f, 4.00f, 5.50f, 7.00f, 8.50f, 9.60f, 10.10f, 10.60f, 11.10f, 11.60f, 12.00f,
-        14.00f, 16.00f, 18.00f
+        3.70f, 4.00f, 5.50f, 7.00f, 8.50f, 8.80f, 9.20f, 9.60f, 10.00f,
+        10.35f, 10.70f, 11.00f, 11.25f, 11.45f, 11.65f, 11.80f,
+        12.00f, 14.00f, 16.00f, 18.00f
     };
 
     std::vector<std::vector<Vec3>> rings;
@@ -863,19 +941,14 @@ void build_lower_hull_and_deck(MeshBuilder &mb) {
              },
              M_KEEL, M_KEEL, 42.0f, exterior_ao);
 
-    // 1.0 x 1.0 grating deck plates inside x = 5.95..12.05, z = 4.00..18.00, top at y = 0.20.
+    // 1.0 x 1.0 m deck plates separated by thin 0.015 m dark (material 13) seams, no light strips.
     for (int iz = 4; iz < 18; ++iz) {
         for (int ix = 6; ix < 12; ++ix) {
-            const float x0 = (ix == 6) ? (IN_X_MIN + 0.01f) : (static_cast<float>(ix) + 0.015f);
-            const float x1 = (ix == 11) ? (IN_X_MAX - 0.01f) : (static_cast<float>(ix + 1) - 0.015f);
-            const float z0 = (iz == 4) ? (Z_STERN_IN + 0.01f) : (static_cast<float>(iz) + 0.015f);
-            const float z1 = (iz == 17) ? (Z_BOW_IN - 0.01f) : (static_cast<float>(iz + 1) - 0.015f);
-            add_beveled_box(mb, x0, x1, 0.16f, DECK_Y, z0, z1, 0.008f, M_DECK, interior_ao, 32.0f);
-            for (int k = 0; k < 2; ++k) {
-                const float sz = lerpf(z0 + 0.24f, z1 - 0.24f, static_cast<float>(k));
-                add_beveled_box(mb, x0 + 0.05f, x1 - 0.05f, DECK_Y - 0.003f, DECK_Y + 0.004f,
-                                sz - 0.025f, sz + 0.025f, 0.002f, M_HULL_DARK, interior_ao, 25.0f);
-            }
+            const float x0 = (ix == 6) ? (IN_X_MIN + 0.0075f) : (static_cast<float>(ix) + 0.0075f);
+            const float x1 = (ix == 11) ? (IN_X_MAX - 0.0075f) : (static_cast<float>(ix + 1) - 0.0075f);
+            const float z0 = (iz == 4) ? (Z_STERN_IN + 0.0075f) : (static_cast<float>(iz) + 0.0075f);
+            const float z1 = (iz == 17) ? (Z_BOW_IN - 0.0075f) : (static_cast<float>(iz + 1) - 0.0075f);
+            add_beveled_box(mb, x0, x1, 0.16f, DECK_Y, z0, z1, 0.004f, M_DECK, interior_ao, 32.0f);
         }
     }
 }
@@ -883,9 +956,9 @@ void build_lower_hull_and_deck(MeshBuilder &mb) {
 void build_side_wall(MeshBuilder &mb, bool starboard, float z_start, float z_end) {
     std::vector<float> zs;
     const float step_candidates[] = {
-        3.70f, 4.00f, 5.20f, 6.40f, 7.60f, 8.80f, 9.80f, 10.20f,
-        10.45f, 10.70f, 10.95f, 11.20f, 11.45f, 11.70f, 11.90f, 12.00f,
-        12.20f, 12.60f, 13.40f, 14.80f, 16.00f, 17.00f, 18.00f
+        3.70f, 4.00f, 5.20f, 6.40f, 7.60f, 8.80f, 9.20f, 9.60f, 10.00f,
+        10.30f, 10.55f, 10.80f, 11.00f, 11.20f, 11.35f, 11.50f, 11.65f, 11.75f, 11.80f,
+        12.00f, 12.60f, 13.60f, 14.80f, 16.00f, 17.00f, 18.00f
     };
     zs.push_back(z_start);
     for (float z : step_candidates) {
@@ -910,11 +983,12 @@ void build_side_wall(MeshBuilder &mb, bool starboard, float z_start, float z_end
         rings.push_back(std::move(r));
     }
 
+    // s=0 is underside, s=1 is y=0.185..0.35 (exact M_KEEL band), s=2..9 is outer hull skin,
+    // s=10 is cream rim at y=2.40, s=11 is inner teal wall, s=12 is inner kick strip.
     add_loft(mb, rings, true, true, true,
              [](size_t, size_t s) -> uint8_t {
-                 if (s == 0) return M_KEEL;
-                 if (s >= 1 && s <= 8) return (s == 1) ? M_HULL_DARK : M_HULL;
-                 if (s == 9) return M_HULL;
+                 if (s == 0 || s == 1) return M_KEEL;
+                 if (s >= 2 && s <= 9) return M_HULL;
                  if (s == 10) return M_CREAM;
                  if (s == 11) return M_WALL_TEAL;
                  return M_RUBBER;
@@ -934,13 +1008,30 @@ void build_stern_and_thrusters(MeshBuilder &mb) {
     add_loft(mb, rings, true, true, true,
              [](size_t, size_t s) -> uint8_t {
                  if (s == 12) return M_CREAM;
-                 return (s >= 1 && s <= 2) || (s >= 22 && s <= 23) ? M_KEEL : M_HULL;
+                 if (s <= 3 || s >= 21) return M_KEEL;
+                 return M_HULL;
              },
              M_HULL_DARK, M_WALL_TEAL, 36.0f, combined_ao);
 
+    // Stern lower keel band panel matching the exact bilge curve up to y = KEEL_BAND_Y (0.35)
+    const std::vector<Vec2> stern_keel_poly = {
+        {-hp[1].x, 0.00f},
+        { hp[1].x, 0.00f},
+        { hp[2].x, hp[2].y},
+        { hp[3].x, hp[3].y},
+        { hp[4].x, hp[4].y},
+        { hp[5].x, hp[5].y},
+        {-hp[5].x, hp[5].y},
+        {-hp[4].x, hp[4].y},
+        {-hp[3].x, hp[3].y},
+        {-hp[2].x, hp[2].y},
+    };
+    add_poly_extrude(mb, {CX, 0.0f, Z_STERN_OUT - 0.014f}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1},
+                     stern_keel_poly, 0.022f, 0.004f, M_KEEL, exterior_ao, 36.0f);
+
     add_beveled_box(mb, IN_X_MIN + 0.01f, IN_X_MAX - 0.01f, 0.20f, 0.32f, 4.00f, 4.04f, 0.008f, M_RUBBER, interior_ao);
 
-    // Two deep ringed thruster nozzles extending aft (-z) outside the stern
+    // Two deep ringed thruster nozzles extending aft (-z)
     for (float tx : {7.45f, 10.55f}) {
         const Vec3 origin{tx, 1.18f, 3.72f};
         const std::vector<Vec2> nozzle_prof = {
@@ -982,7 +1073,6 @@ void build_stern_and_thrusters(MeshBuilder &mb) {
         }
     }
 
-    // Stern recessed vents & mooring lugs
     add_framed_panel(mb, {CX, 1.72f, 3.68f}, {-1, 0, 0}, {0, 1, 0}, {0, 0, -1},
                      1.75f, 0.44f, 0.07f, 0.04f, 0.05f, M_HULL_DARK, M_RUBBER, 0.015f, exterior_ao);
     for (int i = 0; i < 6; ++i) {
@@ -999,10 +1089,18 @@ void build_stern_and_thrusters(MeshBuilder &mb) {
 
 void build_wing(MeshBuilder &mb, bool starboard) {
     const float sign = starboard ? 1.0f : -1.0f;
-    // Exact stripe split at |x - 9| = 6.86..7.14 (x = 1.86..2.14 / 15.86..16.14)
-    const std::vector<float> us = {4.35f, 5.00f, 6.00f, 6.86f, 7.14f, 8.00f, 8.80f};
+    // Extend root cleanly inside the hull (u = 3.20) so the leading edge enters the swollen side as one swept line.
+    const std::vector<float> us = {3.20f, 3.90f, 4.45f, 5.00f, 6.00f, 6.86f, 7.14f, 8.00f, 8.80f};
 
     auto wing_station = [&](float u) {
+        if (u <= 5.00f) {
+            const float rt = clampf((5.00f - u) / 1.80f, 0.0f, 1.0f);
+            const float z_te = lerpf(3.00f, 3.80f, rt);
+            const float z_le = lerpf(11.00f, 10.65f, rt);
+            const float y_top = lerpf(1.10f, 1.15f, rt);
+            const float thick = lerpf(0.45f, 0.52f, rt);
+            return std::array<float, 4>{z_te, z_le, y_top, y_top - thick};
+        }
         const float span_t = clampf((u - 5.0f) / (8.80f - 5.0f), 0.0f, 1.0f);
         const float z_te = lerpf(3.00f, 2.20f, span_t);
         const float z_le = lerpf(11.00f, 6.00f, span_t);
@@ -1042,31 +1140,33 @@ void build_wing(MeshBuilder &mb, bool starboard) {
     add_loft(mb, rings, true, true, true,
              [](size_t r, size_t s) -> uint8_t {
                  const bool is_top = (s <= 6);
-                 if (r == 3 && is_top) return M_YELLOW;
-                 if (r == 3 && !is_top) return M_KEEL;
+                 if (r == 5 && is_top) return M_YELLOW; // Stripe at x = 2.0 / 16.0 (u = 6.86..7.14)
+                 if (r == 5 && !is_top) return M_KEEL;
                  return is_top ? M_HULL : M_KEEL;
              },
              M_HULL, M_HULL_DARK, 44.0f, exterior_ao);
 
-    // Smooth concave wing-root fillet
+    // Smoothly tapered wing-root fairing fading flush into the hull by z = 10.80 (no blunt wedge).
     std::vector<std::vector<Vec3>> fillet_rings;
-    for (float z : {3.90f, 4.80f, 6.00f, 7.20f, 8.40f, 9.50f, 10.40f}) {
+    for (float z : {3.90f, 4.80f, 6.00f, 7.20f, 8.40f, 9.20f, 9.75f, 10.20f, 10.55f, 10.80f}) {
+        const float fade = (z <= 9.20f) ? 1.0f : (1.0f - smoothstep(9.20f, 10.80f, z));
         float hu = 0.0f, hu_hi = 0.0f;
         Vec3 hn, hn_hi;
-        sample_hull_side(z, 1.15f, hu, hn);
-        sample_hull_side(z, 1.48f, hu_hi, hn_hi);
-        const float yw = 1.09f;
-        const float uw = hu + 0.45f;
+        sample_hull_side(z, 1.08f, hu, hn);
+        sample_hull_side(z, 1.46f, hu_hi, hn_hi);
+        const float yw = lerpf(1.06f, 1.12f, 1.0f - fade);
+        const float uw = hu + 0.42f * fade;
+        const float top_y = lerpf(1.46f, 1.16f, 1.0f - fade);
         std::vector<Vec3> r;
-        r.push_back({CX + sign * (hu - 0.25f), yw - 0.12f, z});
-        r.push_back({CX + sign * (uw), yw - 0.02f, z});
+        r.push_back({CX + sign * (hu - 0.25f), yw - 0.14f * fade - 0.02f, z});
+        r.push_back({CX + sign * uw, yw - 0.02f * fade, z});
         for (int k = 1; k <= 4; ++k) {
             const float a = static_cast<float>(k) * (PI * 0.5f / 4.0f);
             const float fu = lerpf(uw, hu_hi, 1.0f - std::cos(a));
-            const float fy = lerpf(yw, 1.48f, 1.0f - std::sin(PI * 0.5f - a));
+            const float fy = lerpf(yw, top_y, 1.0f - std::sin(PI * 0.5f - a));
             r.push_back({CX + sign * fu, fy, z});
         }
-        r.push_back({CX + sign * (hu_hi - 0.25f), 1.48f, z});
+        r.push_back({CX + sign * (hu_hi - 0.25f), top_y, z});
         fillet_rings.push_back(std::move(r));
     }
     add_loft(mb, fillet_rings, true, true, true,
@@ -1084,7 +1184,6 @@ void build_wing(MeshBuilder &mb, bool starboard) {
         return {CX + sign * u, y, z};
     };
 
-    // Recessed dark slot (0.9 x 0.25)
     {
         Vec3 wn;
         const Vec3 sc = wing_top_pt(5.85f, 6.60f, wn);
@@ -1095,7 +1194,6 @@ void build_wing(MeshBuilder &mb, bool starboard) {
                          M_HULL_DARK, M_RUBBER, 0.008f, exterior_ao);
     }
 
-    // Raised darker hull panels
     for (float pz : {4.70f, 8.20f}) {
         const float pu = (pz < 6.0f) ? 5.65f : 5.55f;
         Vec3 wn;
@@ -1107,7 +1205,6 @@ void build_wing(MeshBuilder &mb, bool starboard) {
                                  0.62f, (pz < 6.0f) ? 0.58f : 0.45f, 0.018f, 0.012f, M_HULL_DARK, exterior_ao);
     }
 
-    // Wingtip bumper pod + nav light
     const float x_tip = CX + sign * 8.80f;
     add_beveled_box(mb, x_tip - 0.14f, x_tip + 0.14f, 0.44f, 0.68f, 2.35f, 5.85f,
                     0.06f, M_RUBBER, exterior_ao, 50.0f);
@@ -1115,72 +1212,17 @@ void build_wing(MeshBuilder &mb, bool starboard) {
                     0.50f, 0.62f, 5.45f, 5.75f, 0.02f, M_LAMP, exterior_ao, 45.0f);
 }
 
-// Bow cross-section parameters for z in [18.0 .. 23.4].
-float bow_top_y(float z) {
-    if (z <= Z_BOW_SLOPE_START) return WALL_TOP_Y;
-    const float t = clampf((z - Z_BOW_SLOPE_START) / (Z_BOW_TIP - Z_BOW_SLOPE_START), 0.0f, 1.0f);
-    return lerpf(WALL_TOP_Y, 0.95f, t);
-}
-
-float bow_half_w(float z) {
-    // Hold full slim width across z = 18.0..18.5 so bow mates seamlessly with roof and side walls.
-    if (z <= Z_BOW_SLOPE_START) return SLIM_HW;
-    const float t = clampf((z - Z_BOW_SLOPE_START) / (Z_BOW_TIP - Z_BOW_SLOPE_START), 0.0f, 1.0f);
-    return lerpf(SLIM_HW, 1.80f, std::pow(t, 1.05f));
-}
-
-float bow_keel_y(float z) {
-    if (z <= Z_BOW_SLOPE_START) return 0.00f;
-    const float t = clampf((z - Z_BOW_SLOPE_START) / (Z_BOW_TIP - Z_BOW_SLOPE_START), 0.0f, 1.0f);
-    return lerpf(0.00f, 0.34f, t * t);
-}
-
-std::array<Vec3, 14> bow_ring(float z) {
-    const float yt = bow_top_y(z);
-    const float yb = bow_keel_y(z);
-    const bool nose_cap = (z > Z_BOW_TIP);
-    const float nt = nose_cap ? clampf((z - Z_BOW_TIP) / 0.50f, 0.0f, 1.0f) : 0.0f;
-    const float hw = nose_cap ? lerpf(1.80f, 1.02f, nt) : bow_half_w(z);
-    const float y0 = nose_cap ? lerpf(yb, yt, 0.28f * nt) : yb;
-    const float y1 = nose_cap ? lerpf(yt, 0.72f, nt) : yt;
-    const float h = y1 - y0;
-    const float t_slope = clampf((z - Z_BOW_SLOPE_START) / (Z_BOW_TIP - Z_BOW_SLOPE_START), 0.0f, 1.0f);
-
-    const float top_deck_hw = lerpf(hw * 0.99f, hw * 0.58f, smoothstep(0.0f, 0.30f, t_slope));
-    const float sh_drop = lerpf(0.00f, 0.22f * h, smoothstep(0.0f, 0.30f, t_slope));
-    const float upper_hw = lerpf(hw, hw * 0.94f, smoothstep(0.0f, 0.35f, t_slope));
-    const float upper_y = lerpf(y1 - 0.10f, y0 + 0.62f * h, smoothstep(0.0f, 0.28f, t_slope));
-
-    return {{
-        {CX, y1, z},
-        {CX + top_deck_hw * 0.62f, y1 - 0.01f * t_slope, z},
-        {CX + top_deck_hw, y1 - sh_drop, z},
-        {CX + upper_hw, upper_y, z},
-        {CX + hw, y0 + 0.36f * h, z},
-        {CX + hw * 0.90f, y0 + 0.12f * h, z},
-        {CX + hw * 0.52f, y0, z},
-        {CX, y0, z},
-        {CX - hw * 0.52f, y0, z},
-        {CX - hw * 0.90f, y0 + 0.12f * h, z},
-        {CX - hw, y0 + 0.36f * h, z},
-        {CX - upper_hw, upper_y, z},
-        {CX - top_deck_hw, y1 - sh_drop, z},
-        {CX - top_deck_hw * 0.62f, y1 - 0.01f * t_slope, z},
-    }};
-}
-
-// Places a flush beveled polygon window (glass strictly outside hull surface, framed by deeper perimeter bars).
 void add_surface_pane(
     MeshBuilder &mb,
     const Vec3 &a, const Vec3 &b, const Vec3 &c, const Vec3 &d,
     bool is_tri, float frame_w, float frame_h, uint8_t frame_mat, uint8_t glass_mat, const Vec3 &expected_out
 ) {
-    Vec3 ctr = is_tri ? (a + b + c) * (1.0f / 3.0f) : (a + b + c + d) * 0.25f;
+    const Vec3 ctr = is_tri ? (a + b + c) * (1.0f / 3.0f) : (a + b + c + d) * 0.25f;
     Vec3 n = normalize(cross(c - a, b - a), expected_out);
     if (dot(n, expected_out) < 0.0f) n = -n;
 
-    Vec3 ex = normalize(b - a);
-    Vec3 ey = normalize(cross(n, ex));
+    const Vec3 ex = normalize(b - a);
+    const Vec3 ey = normalize(cross(n, ex));
     auto to2 = [&](const Vec3 &p) -> Vec2 {
         const Vec3 q = p - ctr;
         return {dot(q, ex), dot(q, ey)};
@@ -1204,7 +1246,7 @@ void add_surface_pane(
         inner[i] = {outer[i].x * s, outer[i].y * s};
     }
 
-    add_poly_extrude(mb, ctr - n * 0.025f, ex, ey, n, inner, 0.048f, 0.003f, glass_mat, exterior_ao, 30.0f);
+    add_poly_extrude(mb, ctr - n * 0.020f, ex, ey, n, inner, 0.036f, 0.003f, glass_mat, exterior_ao, 30.0f);
 
     const size_t N = outer.size();
     for (size_t i = 0; i < N; ++i) {
@@ -1217,112 +1259,138 @@ void add_surface_pane(
         const Vec2 in_n{-ed.y, ed.x};
         const Vec2 mid2{(p0.x + p1.x) * 0.5f + in_n.x * (frame_w * 0.5f),
                         (p0.y + p1.y) * 0.5f + in_n.y * (frame_w * 0.5f)};
-        const Vec3 bc = ctr + ex * mid2.x + ey * mid2.y + n * ((frame_h - 0.04f) * 0.5f);
+        const Vec3 bc = ctr + ex * mid2.x + ey * mid2.y + n * ((frame_h - 0.03f) * 0.5f);
         const Vec3 bx = ex * ed.x + ey * ed.y;
         const Vec3 by = ex * in_n.x + ey * in_n.y;
         add_beveled_box_oriented(mb, bc, bx, by, n,
-                                 el * 0.5f + frame_w * 0.25f, frame_w * 0.5f, (frame_h + 0.04f) * 0.5f,
-                                 0.009f, frame_mat, exterior_ao);
+                                 el * 0.5f + frame_w * 0.20f, frame_w * 0.5f, (frame_h + 0.03f) * 0.5f,
+                                 0.007f, frame_mat, exterior_ao);
     }
 }
 
 void build_bow(MeshBuilder &mb) {
+    // Exact shared half_profile(18.00) connects seamlessly to build_side_wall and build_lower_hull_and_deck.
     const std::vector<float> zs = {
-        18.00f, 18.50f, 19.05f, 19.60f, 20.50f, 21.40f, 21.95f, 22.55f, 23.05f, 23.40f, 23.72f, 23.90f
+        18.00f, 18.50f, 18.90f, 19.30f, 19.60f, 20.50f, 21.40f, 21.95f, 22.55f, 23.05f, 23.40f, 23.72f, 23.90f
     };
 
     std::vector<std::vector<Vec3>> rings;
     rings.reserve(zs.size());
     for (float z : zs) {
-        const auto ar = bow_ring(z);
+        const auto ar = closed_hull_ring(z);
         rings.emplace_back(ar.begin(), ar.end());
     }
 
+    // s=0..4 and s=22..26 are strictly y <= KEEL_BAND_Y (0.35).
     add_loft(mb, rings, true, true, true,
              [](size_t r, size_t s) -> uint8_t {
-                 if (r >= 9 && (s >= 1 && s <= 12)) return M_HULL_DARK;
-                 if (s >= 4 && s <= 9) return M_KEEL;
+                 if (r >= 10 && (s >= 5 && s <= 21)) return M_HULL_DARK;
+                 if (s <= 4 || s >= 22) return M_KEEL;
                  return M_HULL;
              },
              M_WALL_TEAL, M_RUBBER, 44.0f, combined_ao);
 
-    // Interior forward cabin wall finish strictly inside z <= 18.00 (no overlap sparkle with bow top)
     add_beveled_box(mb, IN_X_MIN + 0.01f, IN_X_MAX - 0.01f, 0.20f, 0.32f, 17.96f, 18.00f, 0.008f, M_RUBBER, interior_ao);
     add_beveled_box(mb, IN_X_MIN, IN_X_MAX, 2.33f, WALL_TOP_Y + 0.002f, 17.94f, 18.00f, 0.012f, M_CREAM, combined_ao);
-
-    const auto r196 = bow_ring(19.60f);
-    const auto r214 = bow_ring(21.40f);
-    const auto r186 = bow_ring(18.85f);
-    const auto r195 = bow_ring(19.65f);
 
     const float slope_ang = std::atan2(WALL_TOP_Y - 0.95f, Z_BOW_TIP - Z_BOW_SLOPE_START);
     const Vec3 slope_n{0.0f, std::cos(slope_ang), std::sin(slope_ang)};
     const Vec3 slope_fwd{0.0f, -std::sin(slope_ang), std::cos(slope_ang)};
 
-    // Broad front trapezoidal cockpit window
-    add_surface_pane(mb,
-        {r196[13].x + 0.14f, r196[13].y, r196[13].z},
-        {r196[1].x  - 0.14f, r196[1].y,  r196[1].z},
-        {r214[1].x  - 0.08f, r214[1].y,  r214[1].z},
-        {r214[13].x + 0.08f, r214[13].y, r214[13].z},
-        false, 0.065f, 0.062f, M_METAL, M_GLASS, slope_n);
+    const auto r196 = closed_hull_ring(19.60f);
+    const auto r214 = closed_hull_ring(21.40f);
 
-    for (float sx : {-0.48f, 0.48f}) {
-        const Vec3 a{CX + sx * 1.00f, bow_top_y(19.65f) + 0.028f, 19.65f};
-        const Vec3 b{CX + sx * 0.78f, bow_top_y(21.35f) + 0.028f, 21.35f};
+    // Broad front trapezoidal cockpit window on flat crown facet (14..13)
+    add_surface_pane(mb,
+        {r196[14].x + 0.08f, r196[14].y, r196[14].z + 0.02f},
+        {r196[13].x - 0.08f, r196[13].y, r196[13].z + 0.02f},
+        {r214[13].x - 0.06f, r214[13].y, r214[13].z - 0.02f},
+        {r214[14].x + 0.06f, r214[14].y, r214[14].z - 0.02f},
+        false, 0.062f, 0.056f, M_METAL, M_GLASS, slope_n);
+
+    // Vertical mullions seated directly into the recessed glass (crown sits at bow_top_y - 0.010).
+    for (float sx : {-0.45f, 0.45f}) {
+        const Vec3 a{CX + sx * 0.96f, bow_top_y(19.65f) + 0.012f, 19.65f};
+        const Vec3 b{CX + sx * 0.78f, bow_top_y(21.35f) + 0.012f, 21.35f};
         const Vec3 d = normalize(b - a);
         const Vec3 s = normalize(cross(d, slope_n));
         add_beveled_box_oriented(mb, (a + b) * 0.5f, d, s, slope_n,
-                                 length(b - a) * 0.5f, 0.026f, 0.032f, 0.006f, M_METAL, exterior_ao);
+                                 length(b - a) * 0.5f, 0.024f, 0.028f, 0.005f, M_METAL, exterior_ao);
     }
 
-    // Flanking triangular cockpit panes
+    // Side triangular cockpit panes seated cleanly inside the single flat facet (13->12 / 14->15).
+    // (Sliver shoulder sensor panes near z = 18.85 removed to eliminate protruding bars.)
     add_surface_pane(mb,
-        lerp_v(r196[1], r196[2], 0.12f),
-        lerp_v(r196[2], r196[3], 0.65f),
-        lerp_v(r214[1], r214[2], 0.25f),
-        r214[1],
-        true, 0.058f, 0.058f, M_METAL, M_GLASS, {0.58f, 0.76f, 0.28f});
-    add_surface_pane(mb,
-        lerp_v(r196[13], r196[12], 0.12f),
-        lerp_v(r214[13], r214[12], 0.25f),
-        lerp_v(r196[12], r196[11], 0.65f),
+        lerp_v(r196[13], r196[12], 0.08f),
+        lerp_v(r196[13], r196[12], 0.88f),
+        lerp_v(r214[13], r214[12], 0.20f),
         r214[13],
-        true, 0.058f, 0.058f, M_METAL, M_GLASS, {-0.58f, 0.76f, 0.28f});
-
-    // Two dark triangular sensor panes on the bow shoulders near z = 19.2
+        true, 0.050f, 0.046f, M_METAL, M_GLASS, {0.58f, 0.76f, 0.28f});
     add_surface_pane(mb,
-        lerp_v(r186[2], r186[3], 0.08f),
-        lerp_v(r186[2], r186[3], 0.90f),
-        lerp_v(r195[2], r195[3], 0.48f),
-        r195[2],
-        true, 0.048f, 0.056f, M_METAL, M_GLASS, {0.72f, 0.62f, 0.30f});
-    add_surface_pane(mb,
-        lerp_v(r186[12], r186[11], 0.08f),
-        lerp_v(r195[12], r195[11], 0.48f),
-        lerp_v(r186[12], r186[11], 0.90f),
-        r195[12],
-        true, 0.048f, 0.056f, M_METAL, M_GLASS, {-0.72f, 0.62f, 0.30f});
+        lerp_v(r196[14], r196[15], 0.08f),
+        lerp_v(r214[14], r214[15], 0.20f),
+        lerp_v(r196[14], r196[15], 0.88f),
+        r214[14],
+        true, 0.050f, 0.046f, M_METAL, M_GLASS, {-0.58f, 0.76f, 0.28f});
 
-    // Oval escape hatch ahead of cockpit window
+    // Raised dorsal spine along the top of the bow from cockpit window (z=21.38) to chin (z=23.64)
     {
-        const Vec3 hc{CX, bow_top_y(22.35f) + 0.005f, 22.35f};
+        std::vector<std::vector<Vec3>> spine_rings;
+        const std::vector<float> szs = {21.38f, 21.80f, 22.35f, 22.90f, 23.38f, 23.64f};
+        for (size_t i = 0; i < szs.size(); ++i) {
+            const float z = szs[i];
+            const float yt = bow_top_y(z) - 0.010f; // actual crown height in closed_hull_ring
+            const float t = clampf((z - 21.38f) / (23.64f - 21.38f), 0.0f, 1.0f);
+            const float hw = lerpf(0.24f, 0.14f, t);
+            const float sh = (i == 5) ? 0.015f : 0.055f;
+            const float y_base = (z > Z_BOW_TIP) ? lerpf(0.94f, 0.71f, (z - Z_BOW_TIP) / 0.50f) : yt;
+            spine_rings.push_back({
+                {CX - hw, y_base - 0.015f, z},
+                {CX + hw, y_base - 0.015f, z},
+                {CX + hw * 0.68f, y_base + sh, z},
+                {CX - hw * 0.68f, y_base + sh, z},
+            });
+        }
+        add_loft(mb, spine_rings, true, true, true,
+                 [](size_t, size_t s) { return (s == 2) ? M_METAL : M_HULL_DARK; },
+                 M_HULL_DARK, M_HULL_DARK, 40.0f, exterior_ao);
+
+        // Dark panel seams anchored inside the flat crown (y = bow_top_y - 0.010)
+        auto add_bow_seam = [&](float x0, float z0, float x1, float z1, float width) {
+            const Vec3 pa{x0, bow_top_y(z0) - 0.008f, z0};
+            const Vec3 pb{x1, bow_top_y(z1) - 0.008f, z1};
+            const Vec3 dir = normalize(pb - pa);
+            const Vec3 side = normalize(cross(dir, slope_n));
+            add_beveled_box_oriented(mb, (pa + pb) * 0.5f, dir, side, slope_n,
+                                     length(pb - pa) * 0.5f, width * 0.5f, 0.009f, 0.002f, M_RUBBER, exterior_ao, 30.0f);
+        };
+        for (float s : {-1.0f, 1.0f}) {
+            add_bow_seam(CX + s * 0.42f, 21.44f, CX + s * 0.36f, 23.34f, 0.022f);
+            add_bow_seam(CX + s * 0.84f, 21.44f, CX + s * 0.62f, 23.30f, 0.020f);
+        }
+        add_bow_seam(CX - 0.84f, 21.75f, CX + 0.84f, 21.75f, 0.020f);
+        add_bow_seam(CX - 0.68f, 22.98f, CX + 0.68f, 22.98f, 0.020f);
+    }
+
+    // Oval escape hatch seated cleanly on top of the bow spine (z = 22.35)
+    {
+        const Vec3 hc{CX, bow_top_y(22.35f) + 0.018f, 22.35f};
         std::vector<Vec2> oval, oval_in;
         for (int i = 0; i < 20; ++i) {
             const float a = static_cast<float>(i) * (2.0f * PI / 20.0f);
-            oval.push_back({0.58f * std::cos(a), 0.42f * std::sin(a)});
-            oval_in.push_back({0.46f * std::cos(a), 0.32f * std::sin(a)});
+            oval.push_back({0.56f * std::cos(a), 0.40f * std::sin(a)});
+            oval_in.push_back({0.44f * std::cos(a), 0.30f * std::sin(a)});
         }
-        add_poly_extrude(mb, hc - slope_n * 0.03f, {1, 0, 0}, slope_fwd, slope_n, oval, 0.085f, 0.02f, M_HULL_DARK, exterior_ao, 45.0f);
+        add_poly_extrude(mb, hc - slope_n * 0.04f, {1, 0, 0}, slope_fwd, slope_n, oval, 0.090f, 0.02f, M_HULL_DARK, exterior_ao, 45.0f);
         add_poly_extrude(mb, hc + slope_n * 0.045f, {1, 0, 0}, slope_fwd, slope_n, oval_in, 0.045f, 0.015f, M_METAL, exterior_ao, 45.0f);
     }
 
     // Cheek lamps
-    const auto r220 = bow_ring(22.05f);
-    for (int idx_p : {4, 10}) {
-        const float sign = (idx_p == 4) ? 1.0f : -1.0f;
-        const Vec3 lc = lerp_v(r220[idx_p], r220[idx_p == 4 ? 3 : 11], 0.55f);
-        const Vec3 ln = normalize({sign * 0.78f, 0.16f, 0.60f});
+    const auto r220 = closed_hull_ring(22.05f);
+    for (int idx_p : {6, 20}) {
+        const float sign = (idx_p == 6) ? 1.0f : -1.0f;
+        const Vec3 lc = lerp_v(r220[idx_p], r220[idx_p == 6 ? 7 : 19], 0.50f);
+        const Vec3 ln = normalize({sign * 0.80f, 0.16f, 0.58f});
         add_lathe(mb, lc - ln * 0.04f, ln,
                   {{0.15f, 0.0f}, {0.15f, 0.075f}, {0.10f, 0.095f}, {0.095f, 0.055f}}, 16,
                   [](size_t s) { return (s >= 2) ? M_METAL : M_HULL_DARK; }, true, true, 48.0f, exterior_ao);
@@ -1330,20 +1398,58 @@ void build_bow(MeshBuilder &mb) {
                   [](size_t) { return M_LAMP; }, true, true, 55.0f, exterior_ao);
     }
 
-    // Blunt chin framed intake slot
-    add_framed_panel(mb, {CX, 0.60f, 23.86f}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1},
-                     1.68f, 0.26f, 0.055f, 0.04f, 0.05f, M_METAL, M_RUBBER, 0.012f, exterior_ao);
+    // Blunt chin framed intake slot at nose tip
+    add_framed_panel(mb, {CX, 0.58f, 23.86f}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1},
+                     1.68f, 0.24f, 0.052f, 0.04f, 0.045f, M_METAL, M_RUBBER, 0.012f, exterior_ao);
     for (int i = 0; i < 3; ++i) {
-        const float ly = 0.52f + static_cast<float>(i) * 0.08f;
+        const float ly = 0.50f + static_cast<float>(i) * 0.08f;
         add_beveled_box(mb, CX - 0.76f, CX + 0.76f, ly - 0.012f, ly + 0.012f, 23.87f, 23.92f,
                         0.004f, M_HULL_DARK, exterior_ao);
+    }
+}
+
+// Circular naval docking / inspection plate with bolted ring and four corner bracket lugs.
+void add_docking_plate(MeshBuilder &mb, float x_surface, float y_ctr, float z_ctr, float sign) {
+    const Vec3 origin{x_surface, y_ctr, z_ctr};
+    const Vec3 ax{sign, 0.0f, 0.0f};
+    const Vec3 ref_y{0.0f, 1.0f, 0.0f};
+    const Vec3 ref_z{0.0f, 0.0f, 1.0f};
+
+    add_lathe(mb, origin - ax * 0.015f, ax,
+              {{0.39f, 0.00f}, {0.38f, 0.028f}}, 28,
+              [](size_t) { return M_RUBBER; }, true, true, 45.0f, exterior_ao);
+    add_lathe(mb, origin, ax,
+              {{0.35f, 0.00f}, {0.35f, 0.036f}, {0.32f, 0.048f}, {0.25f, 0.048f}, {0.24f, 0.028f}}, 28,
+              [](size_t) { return M_METAL; }, true, true, 48.0f, exterior_ao);
+    add_lathe(mb, origin + ax * 0.012f, ax,
+              {{0.245f, 0.00f}, {0.245f, 0.026f}}, 24,
+              [](size_t) { return M_HULL_DARK; }, true, true, 45.0f, exterior_ao);
+    add_beveled_box_oriented(mb, origin + ax * 0.042f, ref_z, ref_y, ax,
+                             0.18f, 0.030f, 0.016f, 0.005f, M_METAL, exterior_ao);
+    add_lathe(mb, origin + ax * 0.025f, ax, {{0.065f, 0.0f}, {0.060f, 0.030f}}, 16,
+              [](size_t) { return M_YELLOW; }, true, true, 45.0f, exterior_ao);
+
+    for (int i = 0; i < 8; ++i) {
+        const float a = static_cast<float>(i) * (2.0f * PI / 8.0f) + PI / 8.0f;
+        const Vec3 bp = origin + ax * 0.046f + ref_y * (0.295f * std::sin(a)) + ref_z * (0.295f * std::cos(a));
+        add_lathe(mb, bp - ax * 0.006f, ax, {{0.018f, 0.0f}, {0.018f, 0.014f}}, 8,
+                  [](size_t) { return M_HULL_DARK; }, true, true, 45.0f, exterior_ao);
+    }
+
+    for (int i = 0; i < 4; ++i) {
+        const float a = static_cast<float>(i) * (PI * 0.5f) + PI * 0.25f;
+        const Vec3 rad = ref_y * std::sin(a) + ref_z * std::cos(a);
+        const Vec3 tan = ref_y * std::cos(a) - ref_z * std::sin(a);
+        add_beveled_box_oriented(mb, origin + ax * 0.026f + rad * 0.41f, rad, tan, ax,
+                                 0.075f, 0.045f, 0.030f, 0.008f, M_METAL, exterior_ao);
+        add_beveled_box_oriented(mb, origin + ax * 0.038f + rad * 0.44f, rad, tan, ax,
+                                 0.022f, 0.026f, 0.022f, 0.004f, M_YELLOW, exterior_ao);
     }
 }
 
 void build_exterior_side_details(MeshBuilder &mb) {
     for (bool starboard : {false, true}) {
         const float sign = starboard ? 1.0f : -1.0f;
-        // 3 slanted rounded-end viewports high up on each swollen side
         for (float vz : {5.40f, 7.60f, 9.60f}) {
             float hu = 0.0f;
             Vec3 hn;
@@ -1356,8 +1462,7 @@ void build_exterior_side_details(MeshBuilder &mb) {
                                  M_METAL, M_GLASS, 8, exterior_ao);
         }
 
-        // Shallow hull seams
-        for (float sz : {4.40f, 6.50f, 8.60f, 10.20f}) {
+        for (float sz : {4.40f, 6.50f, 8.60f}) {
             const auto hp = half_profile(sz);
             for (int i = 5; i < PROFILE_PTS - 2; ++i) {
                 const Vec3 a{CX + sign * (hp[i].x + 0.006f), hp[i].y, sz};
@@ -1366,57 +1471,76 @@ void build_exterior_side_details(MeshBuilder &mb) {
             }
         }
 
-        // Shoulder grab rail
-        auto build_rail = [&](float z0, float z1) {
+        auto build_rail = [&](float z0, float z1, float ry, float standoff) {
             const int segs = std::max(2, static_cast<int>((z1 - z0) / 1.2f));
             for (int i = 0; i < segs; ++i) {
                 const float za = lerpf(z0, z1, static_cast<float>(i) / segs);
                 const float zb = lerpf(z0, z1, static_cast<float>(i + 1) / segs);
                 float ua = 0.0f, ub = 0.0f;
                 Vec3 na, nb;
-                sample_hull_side(za, 2.26f, ua, na);
-                sample_hull_side(zb, 2.26f, ub, nb);
-                const Vec3 pa{CX + sign * (ua + 0.11f), 2.30f, za};
-                const Vec3 pb{CX + sign * (ub + 0.11f), 2.30f, zb};
-                add_tube(mb, pa, pb, 0.024f, 0.024f, 8, M_METAL, true, true, exterior_ao);
-                add_tube(mb, {CX + sign * (ua - 0.02f), 2.26f, za}, pa, 0.018f, 0.018f, 6, M_METAL, true, true, exterior_ao);
+                sample_hull_side(za, ry, ua, na);
+                sample_hull_side(zb, ry, ub, nb);
+                const Vec3 pa{CX + sign * (ua + standoff), ry + 0.02f, za};
+                const Vec3 pb{CX + sign * (ub + standoff), ry + 0.02f, zb};
+                add_tube(mb, pa, pb, 0.022f, 0.022f, 8, M_METAL, true, true, exterior_ao);
+                add_tube(mb, {CX + sign * (ua - 0.02f), ry, za}, pa, 0.017f, 0.017f, 6, M_METAL, true, true, exterior_ao);
                 if (i + 1 == segs) {
-                    add_tube(mb, {CX + sign * (ub - 0.02f), 2.26f, zb}, pb, 0.018f, 0.018f, 6, M_METAL, true, true, exterior_ao);
+                    add_tube(mb, {CX + sign * (ub - 0.02f), ry, zb}, pb, 0.017f, 0.017f, 6, M_METAL, true, true, exterior_ao);
                 }
             }
         };
+
         if (!starboard) {
-            build_rail(4.20f, 17.80f);
+            build_rail(4.20f, 17.80f, 2.24f, 0.10f);
+            build_rail(12.25f, 17.65f, 0.52f, 0.07f);
+            build_rail(12.25f, 17.65f, 2.02f, 0.07f);
         } else {
-            build_rail(4.20f, 11.75f);
-            build_rail(16.25f, 17.80f);
+            build_rail(4.20f, 11.75f, 2.24f, 0.10f);
+            build_rail(16.25f, 17.80f, 2.24f, 0.10f);
+            build_rail(16.30f, 17.75f, 0.52f, 0.07f);
+            build_rail(16.30f, 17.75f, 2.02f, 0.07f);
+        }
+
+        // Row of small rivets along the dark keel band (y = 0.285) from stern to bow tip
+        for (float rz = 4.05f; rz <= 23.15f; rz += 0.48f) {
+            if (starboard && rz > 11.85f && rz < 16.15f) continue;
+            float hu = 0.0f;
+            Vec3 hn;
+            sample_hull_side(rz, 0.285f, hu, hn);
+            const Vec3 rn{sign * hn.x, hn.y, hn.z};
+            const Vec3 rp{CX + sign * hu, 0.285f, rz};
+            add_lathe(mb, rp - rn * 0.008f, rn, {{0.021f, 0.0f}, {0.018f, 0.020f}}, 8,
+                      [](size_t) { return M_METAL; }, true, true, 48.0f, exterior_ao);
         }
     }
 
-    // Two framed service panels on the slim PORT side
-    for (float pz : {13.65f, 16.05f}) {
+    // Port side: two framed service panels flanking the centered naval docking plate
+    for (float pz : {13.15f, 16.55f}) {
         add_framed_panel(mb, {5.74f, 1.26f, pz}, {0, 0, 1}, {0, 1, 0}, {-1, 0, 0},
-                         1.55f, 1.18f, 0.06f, 0.03f, 0.03f, M_METAL, M_HULL_DARK, 0.012f, exterior_ao);
-        add_beveled_box(mb, 5.70f, 5.75f, 1.12f, 1.40f, pz + 0.56f, pz + 0.62f, 0.008f, M_METAL, exterior_ao);
+                         1.22f, 1.12f, 0.055f, 0.03f, 0.03f, M_METAL, M_HULL_DARK, 0.012f, exterior_ao);
+        add_beveled_box(mb, 5.70f, 5.75f, 1.12f, 1.40f, pz + 0.44f, pz + 0.50f, 0.008f, M_METAL, exterior_ao);
     }
+    add_docking_plate(mb, 5.74f, 1.26f, 14.85f, -1.0f);
+
+    // Starboard side: naval docking plate forward of the doorway
+    add_docking_plate(mb, 12.26f, 1.26f, 17.05f, 1.0f);
 }
 
 void build_starboard_doorway_and_ramp(MeshBuilder &mb) {
-    // Heavy rounded doorway frame at z = 12..16, y = 0.2..2.2
     add_beveled_box(mb, 11.98f, 12.34f, 0.20f, 2.24f, 11.86f, 12.04f, 0.045f, M_METAL, exterior_ao);
     add_beveled_box(mb, 11.98f, 12.34f, 0.20f, 2.24f, 15.96f, 16.14f, 0.045f, M_METAL, exterior_ao);
     add_beveled_box(mb, 11.98f, 12.36f, 2.18f, 2.38f, 11.86f, 16.14f, 0.045f, M_METAL, exterior_ao);
 
-    // Black-and-yellow striped sill
+    // Continuous dark keel band base beneath the sill (y = 0.00..0.185) + striped threshold above
+    add_beveled_box(mb, 12.08f, 12.32f, 0.00f, 0.185f, 11.96f, 16.04f, 0.012f, M_KEEL, exterior_ao, 35.0f);
     const int stripes = 12;
     for (int i = 0; i < stripes; ++i) {
         const float z0 = lerpf(12.00f, 16.00f, static_cast<float>(i) / stripes);
         const float z1 = lerpf(12.00f, 16.00f, static_cast<float>(i + 1) / stripes);
         const uint8_t sm = (i % 2 == 0) ? M_YELLOW : M_RUBBER;
-        add_beveled_box(mb, 12.06f, 12.40f, 0.14f, 0.21f, z0, z1, 0.008f, sm, exterior_ao, 30.0f);
+        add_beveled_box(mb, 12.06f, 12.40f, 0.175f, 0.215f, z0, z1, 0.006f, sm, exterior_ao, 30.0f);
     }
 
-    // Short ramp down to sea bed (max x = 13.55 <= 13.6)
     const std::vector<Vec2> ramp_poly = {
         {12.36f, 0.00f}, {13.55f, 0.00f}, {13.55f, 0.03f}, {12.36f, 0.19f}
     };
@@ -1435,7 +1559,6 @@ void build_starboard_doorway_and_ramp(MeshBuilder &mb) {
 // -------------------- CABIN Interior & Furniture --------------------
 
 void build_cabin_walls_detail(MeshBuilder &mb) {
-    // Vertical cream ribs every 1.0 m (staying outside the x = 6..12 keep-clear box)
     for (int z = 5; z <= 17; ++z) {
         const float fz = static_cast<float>(z);
         add_beveled_box(mb, 5.93f, 5.995f, 0.32f, 2.34f, fz - 0.055f, fz + 0.055f, 0.010f, M_CREAM, interior_ao);
@@ -1449,7 +1572,6 @@ void build_cabin_walls_detail(MeshBuilder &mb) {
         add_beveled_box(mb, fx - 0.055f, fx + 0.055f, 0.32f, 2.34f, 17.955f, 18.02f, 0.010f, M_CREAM, interior_ao);
     }
 
-    // Horizontal cream pipes at y = 0.70 and y = 1.50
     for (float py : {0.70f, 1.50f}) {
         add_tube(mb, {5.98f, py, 4.06f}, {5.98f, py, 17.94f}, 0.025f, 0.025f, 8, M_CREAM, true, true, interior_ao);
         add_tube(mb, {12.02f, py, 4.06f}, {12.02f, py, 11.90f}, 0.025f, 0.025f, 8, M_CREAM, true, true, interior_ao);
@@ -1457,12 +1579,10 @@ void build_cabin_walls_detail(MeshBuilder &mb) {
         add_tube(mb, {6.02f, py, 4.03f}, {11.98f, py, 4.03f}, 0.025f, 0.025f, 8, M_CREAM, true, true, interior_ao);
     }
 
-    // Cold-white lamp strips beneath the top rim
     add_beveled_box(mb, 5.95f, 5.998f, 2.25f, 2.33f, 4.20f, 17.80f, 0.008f, M_LAMP, interior_ao);
     add_beveled_box(mb, 12.002f, 12.05f, 2.25f, 2.33f, 4.20f, 11.80f, 0.008f, M_LAMP, interior_ao);
     add_beveled_box(mb, 12.002f, 12.05f, 2.25f, 2.33f, 16.20f, 17.80f, 0.008f, M_LAMP, interior_ao);
 
-    // Junction boxes
     for (float pz : {5.5f, 8.5f, 10.5f, 13.5f, 15.0f, 17.0f}) {
         add_beveled_box(mb, 5.94f, 5.99f, 1.00f, 1.24f, pz - 0.14f, pz + 0.14f, 0.008f, M_HULL_DARK, interior_ao);
     }
@@ -1472,7 +1592,6 @@ void build_cabin_walls_detail(MeshBuilder &mb) {
 }
 
 void build_partition(MeshBuilder &mb) {
-    // Solid bulkhead at z = 16.0 (0.08 thick, y = 0.2..2.2, x = 5.95..12.05) with closed hatch and wheel
     add_beveled_box(mb, IN_X_MIN, IN_X_MAX, DECK_Y, 2.20f, 15.96f, 16.04f, 0.012f, M_WALL_TEAL, interior_ao);
     add_beveled_box(mb, IN_X_MIN, IN_X_MAX, 2.13f, 2.22f, 15.94f, 16.06f, 0.015f, M_CREAM, interior_ao);
     add_beveled_box(mb, IN_X_MIN, IN_X_MAX, DECK_Y, 0.30f, 15.94f, 16.06f, 0.008f, M_RUBBER, interior_ao);
@@ -1561,7 +1680,6 @@ void build_swivel_seat(MeshBuilder &mb, float cx, float cz, float facing_z) {
 }
 
 void build_cabin_furniture(MeshBuilder &mb) {
-    // Flight console block in x = 8..10, z = 16..18 (height 1.9, screens toward -z, yoke toward +z)
     add_beveled_box(mb, 8.22f, 9.78f, DECK_Y, 1.88f, 16.34f, 17.64f, 0.055f, M_CONSOLE, interior_ao);
     add_beveled_box(mb, 8.18f, 9.82f, DECK_Y, 0.32f, 16.30f, 17.68f, 0.015f, M_RUBBER, interior_ao);
     add_beveled_box(mb, 8.28f, 9.72f, 1.86f, 1.91f, 16.40f, 17.58f, 0.018f, M_HULL_DARK, interior_ao);
@@ -1589,7 +1707,6 @@ void build_cabin_furniture(MeshBuilder &mb) {
     build_swivel_seat(mb, 7.00f, 17.00f, 1.0f);
     build_swivel_seat(mb, 11.00f, 17.00f, 1.0f);
 
-    // Port cabinet spanning z = 6..10 (1.7 wide per square, 2.1 high above deck)
     add_beveled_box(mb, 6.15f, 7.85f, DECK_Y, 2.26f, 6.30f, 9.70f, 0.045f, M_CONSOLE, interior_ao);
     add_beveled_box(mb, 6.12f, 7.88f, DECK_Y, 0.30f, 6.27f, 9.73f, 0.012f, M_RUBBER, interior_ao);
     add_beveled_box(mb, 6.15f, 7.85f, 2.24f, 2.30f, 6.30f, 9.70f, 0.020f, M_CONSOLE, interior_ao);
@@ -1606,7 +1723,6 @@ void build_cabin_furniture(MeshBuilder &mb) {
         }
     }
 
-    // +z end (z = 9.70): large sloping desk with keys, dials, and amber screen
     {
         add_beveled_box(mb, 6.20f, 7.80f, 0.90f, 1.06f, 9.65f, 10.02f, 0.020f, M_CONSOLE, interior_ao);
         const Vec3 dc{7.00f, 1.08f, 9.86f};
@@ -1625,7 +1741,6 @@ void build_cabin_furniture(MeshBuilder &mb) {
                          1.16f, 0.66f, 0.055f, 0.035f, 0.035f, M_RUBBER, M_SCREEN, 0.012f, interior_ao);
     }
 
-    // -z end (z = 6.30): smaller sloping desk facing seat at z = 5.0
     {
         add_beveled_box(mb, 6.40f, 7.60f, 0.90f, 1.05f, 6.00f, 6.34f, 0.020f, M_CONSOLE, interior_ao);
         for (int col = 0; col < 5; ++col) {
@@ -1654,7 +1769,6 @@ void build_sliding_door(MeshBuilder &mb, float z0, float z1, bool is_a) {
                     is_a ? (z1 - 0.035f) : z1,
                     0.015f, M_HULL, exterior_ao, 40.0f);
 
-    // Black rubber meeting seal at z = 14.0
     add_beveled_box(mb, x0 - 0.008f, x1 + 0.008f, 0.21f, 2.19f,
                     is_a ? (meet_z - 0.04f) : meet_z,
                     is_a ? meet_z : (meet_z + 0.04f),
@@ -1688,46 +1802,110 @@ void build_sliding_door(MeshBuilder &mb, float z0, float z1, bool is_a) {
 // -------------------- ROOF & CONNING TOWER --------------------
 
 void build_deck_hatch(MeshBuilder &mb, float cx, float cz) {
-    add_beveled_box(mb, cx - 0.88f, cx + 0.88f, 2.58f, 2.64f, cz - 0.88f, cz + 0.88f,
+    const float y0 = ROOF_SHIFT_Y;
+    add_beveled_box(mb, cx - 0.88f, cx + 0.88f, 2.58f + y0, 2.64f + y0, cz - 0.88f, cz + 0.88f,
                     0.025f, M_HULL_DARK, exterior_ao);
     for (float off : {-0.74f, 0.74f}) {
-        add_beveled_box(mb, cx - 0.84f, cx + 0.84f, 2.63f, 2.67f, cz + off - 0.04f, cz + off + 0.04f,
+        add_beveled_box(mb, cx - 0.84f, cx + 0.84f, 2.63f + y0, 2.67f + y0, cz + off - 0.04f, cz + off + 0.04f,
                         0.008f, M_METAL, exterior_ao);
     }
 
-    add_lathe(mb, {cx, 2.62f, cz}, {0, 1, 0},
+    add_lathe(mb, {cx, 2.62f + y0, cz}, {0, 1, 0},
               {{0.73f, 0.00f}, {0.72f, 0.08f}, {0.66f, 0.14f}, {0.58f, 0.14f}, {0.55f, 0.08f}},
               28, [](size_t s) { return (s == 1 || s == 2) ? M_METAL : M_HULL_DARK; },
               true, true, 50.0f, exterior_ao);
-    add_lathe(mb, {cx, 2.68f, cz}, {0, 1, 0},
+    add_lathe(mb, {cx, 2.68f + y0, cz}, {0, 1, 0},
               {{0.56f, 0.00f}, {0.52f, 0.06f}, {0.20f, 0.09f}}, 24,
               [](size_t) { return M_HULL; }, true, true, 50.0f, exterior_ao);
 
-    add_beveled_box(mb, cx - 0.56f, cx + 0.56f, 2.72f, 2.78f, cz - 0.035f, cz + 0.035f, 0.008f, M_METAL, exterior_ao);
-    add_beveled_box(mb, cx - 0.035f, cx + 0.035f, 2.72f, 2.78f, cz - 0.56f, cz + 0.56f, 0.008f, M_METAL, exterior_ao);
-    add_lathe(mb, {cx, 2.76f, cz}, {0, 1, 0},
+    add_beveled_box(mb, cx - 0.56f, cx + 0.56f, 2.72f + y0, 2.78f + y0, cz - 0.035f, cz + 0.035f, 0.008f, M_METAL, exterior_ao);
+    add_beveled_box(mb, cx - 0.035f, cx + 0.035f, 2.72f + y0, 2.78f + y0, cz - 0.56f, cz + 0.56f, 0.008f, M_METAL, exterior_ao);
+    add_lathe(mb, {cx, 2.76f + y0, cz}, {0, 1, 0},
               {{0.04f, 0.0f}, {0.04f, 0.06f}, {0.14f, 0.06f}, {0.14f, 0.085f}}, 14,
               [](size_t) { return M_YELLOW; }, true, true, 48.0f, exterior_ao);
 }
 
 void build_roof(MeshBuilder &mb) {
-    add_beveled_box(mb, 5.75f, 12.25f, 2.40f, 2.60f, 3.70f, 18.55f, 0.055f, M_HULL, exterior_ao, 40.0f);
+    const float y0 = ROOF_SHIFT_Y;
+    // Raised roof plate clearing 2.62 m helmets: y = 2.66 .. 2.84
+    add_beveled_box(mb, 5.75f, 12.25f, ROOF_BOT_Y, ROOF_TOP_Y, 3.70f, 18.55f, 0.045f, M_HULL, exterior_ao, 40.0f);
 
-    // Forward fairing closing roof top seamlessly onto the bow slope
-    const std::vector<Vec2> lip_poly = {
-        {18.35f, 2.38f}, {18.82f, 2.29f}, {18.52f, 2.58f}, {18.35f, 2.60f}
+    // Slightly sloped overlapping skirt on all four sides (y = 2.36 .. 2.70) staying outside cabin x=5.95..12.05.
+    // Built with a flush horizontal dark seam band at y = 2.45..2.49 (never buried on the swollen aft end).
+    auto add_skirt_side = [&](bool starboard) {
+        const float sign = starboard ? 1.0f : -1.0f;
+        const std::vector<float> szs = {
+            3.62f, 4.00f, 6.50f, 8.80f, 9.60f, 10.40f, 11.10f, 11.80f, 12.50f, 15.50f, 18.55f
+        };
+        std::vector<std::vector<Vec3>> rings;
+        rings.reserve(szs.size());
+        for (float z : szs) {
+            const float s = hull_swell(std::min(z, 18.0f));
+            const float u_bot = lerpf(3.31f, 3.36f, s);
+            const float u_top = 3.24f;
+            const float u_in = 3.10f; // x = 5.90 / 12.10 -> clear of cabin interior x=5.95..12.05
+            const float u_mid1 = lerpf(u_bot, u_top, (2.45f - 2.36f) / 0.34f);
+            const float u_mid2 = lerpf(u_bot, u_top, (2.49f - 2.36f) / 0.34f);
+            rings.push_back({
+                {CX + sign * u_in, 2.36f, z},
+                {CX + sign * u_bot, 2.36f, z},
+                {CX + sign * u_mid1, 2.45f, z},
+                {CX + sign * u_mid2, 2.49f, z},
+                {CX + sign * u_top, 2.70f, z},
+                {CX + sign * u_in, 2.70f, z},
+            });
+        }
+        add_loft(mb, rings, true, true, true,
+                 [](size_t, size_t s) -> uint8_t {
+                     if (s == 2) return M_RUBBER;
+                     if (s == 1) return M_HULL_DARK;
+                     return M_HULL;
+                 },
+                 M_HULL_DARK, M_HULL_DARK, 38.0f, exterior_ao);
     };
-    add_poly_extrude(mb, {5.82f, 0.0f, 0.0f}, {0, 0, 1}, {0, 1, 0}, {1, 0, 0},
-                     lip_poly, 6.36f, 0.025f, M_HULL_DARK, exterior_ao, 42.0f);
+    add_skirt_side(false);
+    add_skirt_side(true);
+
+    // Stern skirt (z = 3.62 .. 3.85, y = 2.36 .. 2.70) with built-in seam
+    {
+        const std::vector<Vec2> stern_poly = {
+            {3.62f, 2.36f}, {3.85f, 2.36f}, {3.85f, 2.70f}, {3.70f, 2.70f}, {3.62f, 2.48f}
+        };
+        add_poly_extrude(mb, {5.64f, 0.0f, 0.0f}, {0, 0, 1}, {0, 1, 0}, {1, 0, 0},
+                         stern_poly, 6.72f, 0.018f, M_HULL, exterior_ao, 40.0f);
+        add_beveled_box(mb, 5.70f, 12.30f, 2.45f, 2.49f, 3.605f, 3.635f, 0.004f, M_RUBBER, exterior_ao);
+    }
+
+    // Forward bow closure skirt tapering to match the actual bow shoulder (half_profile(z)[12].x)
+    {
+        std::vector<std::vector<Vec3>> fwd_rings;
+        for (float z : {18.28f, 18.50f, 18.78f, 19.02f}) {
+            const float bow_sh_hw = half_profile(z)[12].x + 0.04f;
+            const float hw = (z <= 18.50f) ? 3.30f : bow_sh_hw;
+            const float yt = (z <= 18.35f) ? ROOF_TOP_Y
+                                           : lerpf(ROOF_TOP_Y, bow_top_y(19.02f) + 0.03f, (z - 18.28f) / (19.02f - 18.28f));
+            const float yb = (z <= 18.50f) ? 2.36f : (bow_top_y(z) - 0.04f);
+            fwd_rings.push_back({
+                {CX - hw, yb, z},
+                {CX + hw, yb, z},
+                {CX + hw * 0.96f, yt, z},
+                {CX - hw * 0.96f, yt, z},
+            });
+        }
+        add_loft(mb, fwd_rings, true, true, true,
+                 [](size_t r, size_t) { return (r == 2) ? M_HULL_DARK : M_HULL; },
+                 M_HULL_DARK, M_HULL_DARK, 40.0f, exterior_ao);
+        add_beveled_box(mb, 5.72f, 12.28f, 2.45f, 2.49f, 18.50f, 18.54f, 0.004f, M_RUBBER, exterior_ao);
+    }
 
     for (float pz : {14.6f, 16.0f, 17.4f}) {
-        add_beveled_box(mb, 6.00f, 12.00f, 2.58f, 2.615f, pz - 0.02f, pz + 0.02f, 0.004f, M_HULL_DARK, exterior_ao);
+        add_beveled_box(mb, 6.00f, 12.00f, 2.58f + y0, 2.615f + y0, pz - 0.02f, pz + 0.02f, 0.004f, M_HULL_DARK, exterior_ao);
     }
     for (float px : {6.45f, 11.55f}) {
-        add_beveled_box(mb, px - 0.42f, px + 0.42f, 2.58f, 2.63f, 8.20f, 17.80f, 0.015f, M_HULL_DARK, exterior_ao);
-        add_tube(mb, {px, 2.70f, 8.40f}, {px, 2.70f, 17.60f}, 0.022f, 0.022f, 8, M_METAL, true, true, exterior_ao);
+        add_beveled_box(mb, px - 0.42f, px + 0.42f, 2.58f + y0, 2.63f + y0, 8.20f, 17.80f, 0.015f, M_HULL_DARK, exterior_ao);
+        add_tube(mb, {px, 2.70f + y0, 8.40f}, {px, 2.70f + y0, 17.60f}, 0.022f, 0.022f, 8, M_METAL, true, true, exterior_ao);
         for (float rz : {8.40f, 11.40f, 14.50f, 17.60f}) {
-            add_tube(mb, {px, 2.62f, rz}, {px, 2.70f, rz}, 0.018f, 0.018f, 6, M_METAL, true, true, exterior_ao);
+            add_tube(mb, {px, 2.62f + y0, rz}, {px, 2.70f + y0, rz}, 0.018f, 0.018f, 6, M_METAL, true, true, exterior_ao);
         }
     }
 
@@ -1735,13 +1913,13 @@ void build_roof(MeshBuilder &mb) {
     build_deck_hatch(mb, CX, 11.0f);
     build_deck_hatch(mb, CX, 13.0f);
 
-    // Conning tower (sail) over x = 8..10, z = 4..8, height 1.75
+    // Conning tower (sail) raised by +0.24 (y = 2.82 .. 4.59)
     std::vector<std::vector<Vec3>> sail_rings;
     const std::array<std::array<float, 5>, 4> st = {{
-        {2.58f, 1.00f, 4.00f, 8.00f, 0.24f},
-        {2.70f, 0.96f, 4.06f, 7.92f, 0.22f},
-        {4.26f, 0.78f, 4.28f, 7.36f, 0.20f},
-        {4.35f, 0.72f, 4.34f, 7.28f, 0.18f},
+        {2.58f + y0, 1.00f, 4.00f, 8.00f, 0.24f},
+        {2.70f + y0, 0.96f, 4.06f, 7.92f, 0.22f},
+        {4.26f + y0, 0.78f, 4.28f, 7.36f, 0.20f},
+        {4.35f + y0, 0.72f, 4.34f, 7.28f, 0.18f},
     }};
     for (const auto &s : st) {
         const float y = s[0], hw = s[1], zb = s[2], zf = s[3], cr = s[4];
@@ -1764,59 +1942,55 @@ void build_roof(MeshBuilder &mb) {
     add_loft(mb, sail_rings, true, true, true,
              [](size_t, size_t) { return M_HULL; }, M_HULL_DARK, M_HULL_DARK, 45.0f, exterior_ao);
 
-    // Sloped front window
     {
         const Vec3 fn = normalize({0.0f, 0.34f, 0.94f});
         const Vec3 fu = normalize(cross({1, 0, 0}, fn));
-        add_stadium_viewport(mb, {CX, 3.68f, 7.59f}, {1, 0, 0}, fu, fn,
+        add_stadium_viewport(mb, {CX, 3.68f + y0, 7.59f}, {1, 0, 0}, fu, fn,
                              0.78f, 0.24f, 0.048f, 0.042f, 0.040f, M_METAL, M_GLASS, 10, exterior_ao);
     }
 
-    // Two yellow vertical marks per side
     for (float sign : {-1.0f, 1.0f}) {
         const float slope_x = -sign * 0.115f;
         const Vec3 sn = normalize({sign, -slope_x * sign, 0.0f});
         for (float mz : {5.15f, 5.75f}) {
-            const Vec3 mc{CX + sign * 0.875f, 3.48f, mz};
+            const Vec3 mc{CX + sign * 0.875f, 3.48f + y0, mz};
             add_beveled_box_oriented(mb, mc, {0, 0, 1}, {0, 1, 0}, sn,
                                      0.11f, 0.58f, 0.025f, 0.008f, M_YELLOW, exterior_ao);
         }
     }
 
-    // Round top hatch at front of sail
-    add_lathe(mb, {CX, 4.34f, 6.55f}, {0, 1, 0},
+    add_lathe(mb, {CX, 4.34f + y0, 6.55f}, {0, 1, 0},
               {{0.44f, 0.0f}, {0.42f, 0.07f}, {0.34f, 0.10f}}, 20,
               [](size_t s) { return (s == 0) ? M_METAL : M_HULL_DARK; },
               true, true, 50.0f, exterior_ao);
 
-    // Ladder rungs up the back face
     for (int i = 0; i < 6; ++i) {
-        const float ly = 2.86f + static_cast<float>(i) * 0.24f;
-        const float t = clampf((ly - 2.70f) / 1.56f, 0.0f, 1.0f);
+        const float ly_base = 2.86f + static_cast<float>(i) * 0.24f;
+        const float t = clampf((ly_base - 2.70f) / 1.56f, 0.0f, 1.0f);
         const float lz = lerpf(4.06f, 4.28f, t) - 0.08f;
+        const float ly = ly_base + y0;
         add_tube(mb, {CX - 0.22f, ly, lz}, {CX + 0.22f, ly, lz}, 0.018f, 0.018f, 6, M_METAL, true, true, exterior_ao);
         for (float lx : {CX - 0.22f, CX + 0.22f}) {
             add_tube(mb, {lx, ly, lz}, {lx, ly, lz + 0.12f}, 0.016f, 0.016f, 6, M_METAL, true, true, exterior_ao);
         }
     }
 
-    // Periscope and three antennas reaching up to y = 5.38
-    add_lathe(mb, {CX, 4.33f, 5.10f}, {0, 1, 0},
+    add_lathe(mb, {CX, 4.33f + y0, 5.10f}, {0, 1, 0},
               {{0.12f, 0.0f}, {0.09f, 0.18f}, {0.065f, 0.24f}, {0.060f, 0.88f}, {0.08f, 0.96f}},
               14, [](size_t) { return M_METAL; }, true, true, 52.0f, exterior_ao);
-    add_beveled_box(mb, CX - 0.08f, CX + 0.08f, 5.20f, 5.38f, 5.02f, 5.24f, 0.018f, M_HULL_DARK, exterior_ao);
-    add_beveled_box(mb, CX - 0.055f, CX + 0.055f, 5.24f, 5.34f, 5.22f, 5.27f, 0.006f, M_GLASS, exterior_ao);
+    add_beveled_box(mb, CX - 0.08f, CX + 0.08f, 5.20f + y0, 5.38f + y0, 5.02f, 5.24f, 0.018f, M_HULL_DARK, exterior_ao);
+    add_beveled_box(mb, CX - 0.055f, CX + 0.055f, 5.24f + y0, 5.34f + y0, 5.22f, 5.27f, 0.006f, M_GLASS, exterior_ao);
 
     const std::array<Vec3, 3> ant_base = {{
-        {CX - 0.34f, 4.33f, 4.72f},
-        {CX + 0.34f, 4.33f, 4.72f},
-        {CX - 0.26f, 4.33f, 5.55f},
+        {CX - 0.34f, 4.33f + y0, 4.72f},
+        {CX + 0.34f, 4.33f + y0, 4.72f},
+        {CX - 0.26f, 4.33f + y0, 5.55f},
     }};
-    const float ant_top_y[3] = {5.38f, 5.12f, 5.26f};
+    const float ant_top_y[3] = {5.38f + y0, 5.12f + y0, 5.26f + y0};
     for (int i = 0; i < 3; ++i) {
-        add_tube(mb, ant_base[i], {ant_base[i].x, 4.50f, ant_base[i].z},
+        add_tube(mb, ant_base[i], {ant_base[i].x, 4.50f + y0, ant_base[i].z},
                  0.042f, 0.032f, 10, M_RUBBER, true, true, exterior_ao);
-        add_tube(mb, {ant_base[i].x, 4.50f, ant_base[i].z}, {ant_base[i].x, ant_top_y[i], ant_base[i].z},
+        add_tube(mb, {ant_base[i].x, 4.50f + y0, ant_base[i].z}, {ant_base[i].x, ant_top_y[i], ant_base[i].z},
                  0.022f, 0.008f, 8, M_METAL, true, true, exterior_ao);
     }
 }
