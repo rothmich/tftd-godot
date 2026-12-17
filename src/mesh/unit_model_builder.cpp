@@ -1,4 +1,5 @@
 #include "mesh/unit_model_builder.h"
+#include "mesh/mesh_head.h"
 #include "mesh/unit_sculpt_mesher.h"
 #include "mesh/unit_sculpt_more.h"
 
@@ -1219,8 +1220,15 @@ static UnitModel build_sculpted_model(UnitKind kind) {
     // Units on 2 x 2 tiles are seen from further away.
     const bool large = kind == UnitKind::Hallucinoid || kind == UnitKind::Triscene || kind == UnitKind::Xarquid || kind == UnitKind::Coelacanth;
     const bool shell = kind == UnitKind::BioDrone || kind == UnitKind::Hallucinoid;
-    const auto near = build_all_sculpt_meshes(kind, large ? 0.018f : 0.010f);
-    const auto far = build_all_sculpt_meshes(kind, large ? 0.050f : 0.030f);
+    auto near = build_all_sculpt_meshes(kind, large ? 0.018f : 0.010f);
+    auto far = build_all_sculpt_meshes(kind, large ? 0.050f : 0.030f);
+    if (kind == UnitKind::Civilian || kind == UnitKind::Sailor) {
+        // A sculpted human face never looked right: these two wear a ready-made head.
+        const HeadStyle style = kind == UnitKind::Sailor ? HeadStyle::Sailor : HeadStyle::Civilian;
+        const Vector3 torso_pivot = sculpt_pivot(kind, UnitPart::Torso);
+        near[0] = add_human_head(near[0], torso_pivot, true, style);
+        far[0] = add_human_head(far[0], torso_pivot, false, style);
+    }
     UnitPartMesh *parts[7] = {&model.torso, &model.left_arm, &model.right_arm, &model.left_leg, &model.right_leg,
         shell ? &model.shell : &model.left_forearm, &model.right_forearm};
     for (int i = 0; i < 7; ++i) {
