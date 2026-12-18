@@ -1,27 +1,118 @@
-"""The alien sub's hull in a west wall: the thick gold hull (sloping foot, rounded top) with a recess sunk in its
-face holding a glowing cyan lamp in a green-cyan rim over a slotted bronze housing; at its south end the dark cut
-section."""
-import math, bmesh
+"""The alien sub's hull in a west wall: the thick gold hull, hammered and plated, riveted rails along its foot and
+shoulder, with a recess sunk in its face holding a glowing cyan lamp in a green-cyan rim over a slotted bronze
+housing."""
+import math, random, bmesh
 
-T = 0.375 # the hull's thickness out from the tile's edge, as the plain stretches (UEXT3_00, _02) have it
-# The hull's section (d out from the tile's edge, u up): a foot sloping in to the ground, a straight face, a rounded top.
+T = 0.375 # the hull's thickness, out from the wall's line
+# The hull's section (d out from the wall's line, u up): a foot sloping in to the ground, a straight face, a rounded top.
 HULL = [(0.0, 0.0), (0.15, 0.06), (0.27, 0.11), (0.34, 0.16), (0.375, 0.24), (0.375, 0.80), (0.36, 0.85),
         (0.32, 0.895), (0.24, 0.93), (0.12, 0.955), (0.0, 0.96)]
+# On a diagonal the section is drawn in across by this, so that a diagonal stretch's faces meet an edge stretch's
+# square across the tile's corner; there the coupler post (UEXT3_03, _04) closes the joint.
+DIAG = math.sqrt(0.5)
+SEAM = 0.006 # the dark joint at each end of a stretch, as a fraction of it
 
 
 class Face:
-    """A flat face of the hull from plan point a to b (e, s), its outside towards out; lean tips its top inward."""
+    """A stretch of the hull in plan from a to b (e, s), its outside towards out, the section standing on the line a-b
+    drawn in across by sc. p(f, u, n): f along it (0..1), u up, n out from its flat outer face, in tiles."""
 
-    def __init__(self, a, b, out, lean=0.0, off=0.0):
-        self.a, self.b, self.lean, self.off = a, b, lean, off
+    def __init__(self, a, b, out, sc=1.0):
+        self.a, self.b, self.sc = a, b, sc
         self.len = math.dist(a, b)
-        n = math.hypot(*out)
-        self.out = (out[0] / n, out[1] / n)
+        m = math.hypot(*out)
+        self.out = (out[0] / m, out[1] / m)
 
     def p(self, f, u, n):
-        n = n + self.off - self.lean * u
+        n = n + T * self.sc
         return (self.a[0] + (self.b[0] - self.a[0]) * f + self.out[0] * n,
                 self.a[1] + (self.b[1] - self.a[1]) * f + self.out[1] * n, u)
+
+    def n(self, d):
+        """The n of a point of the section d out from the wall's line."""
+        return (d - T) * self.sc
+
+
+def north_face():
+    """A stretch on the tile's north edge, f from its east end to its west."""
+    return Face((1.0, 0.0), (0.0, 0.0), (0.0, 1.0))
+
+
+def west_face():
+    """A stretch on the tile's west edge, f from its south end to its north."""
+    return Face((0.0, 1.0), (0.0, 0.0), (1.0, 0.0))
+
+
+def diagonal_face():
+    """A stretch on the tile's diagonal from its south-west corner to its north-east, facing south-east."""
+    return Face((0.0, 1.0), (1.0, 0.0), (1.0, 1.0), DIAG)
+
+
+def shrink(prof, dd, du):
+    """The section drawn in by dd from its outer face and du from its top (a seam's floor)."""
+    return [(min(d, T - dd) if d > 0 else d, min(u, 0.96 - du)) for d, u in prof]
+
+
+def dense(prof, step=0.035):
+    """The section with points added up its straight outer face, so that the face can be worked."""
+    out = []
+    for (d0, u0), (d1, u1) in zip(prof, prof[1:]):
+        out.append((d0, u0))
+        if d0 == d1 == T and u1 > u0:
+            n = int((u1 - u0) / step)
+            out += [(T, u0 + (u1 - u0) * i / n) for i in range(1, n)]
+    out.append(prof[-1])
+    return out
+
+
+def skin(k, F, prof, f0, f1, mat="hull_gold", dent=None, bevel=0.012, name="hull"):
+    """The section prof [(d, u), ...] swept along the face from f0 to f1; dent(f, u) sinks its outer face a little."""
+    if dent:
+        prof = dense(prof)
+    steps = max(1, int(round((f1 - f0) * F.len * 26))) if dent else 1
+    bm = bmesh.new()
+    rings = []
+    for i in range(steps + 1):
+        f = f0 + (f1 - f0) * i / steps
+        ring = []
+        for d, u in prof:
+            n = F.n(d)
+            if dent and d == T and 0 < i < steps:
+                n -= dent(f, u)
+            ring.append(bm.verts.new(k.to3(*F.p(f, u, n))))
+        rings.append(ring)
+    bm.faces.new(rings[0])
+    bm.faces.new(rings[-1])
+    m = len(prof)
+    for a, b in zip(rings, rings[1:]):
+        for j in range(m):
+            jj = (j + 1) % m
+            bm.faces.new((a[j], a[jj], b[jj], b[j]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return k._obj(name, bm, mat, True, bevel, 3)
+
+
+def worked(F, seed, holes=(), u0=0.27, u1=0.77):
+    """A worked face: shallow dimples hammered into it here and there, none at its ends or round an opening."""
+    rnd = random.Random(seed)
+    pits = [(rnd.uniform(0.03, 0.97), rnd.uniform(u0, u1), rnd.uniform(0.05, 0.12), rnd.uniform(0.004, 0.008))
+            for _ in range(int(14 * F.len))]
+
+    def dent(f, u):
+        if u <= u0 or u >= u1:
+            return 0.0
+        for a0, a1, b0, b1 in holes:
+            if a0 - 0.04 < f < a1 + 0.04 and b0 - 0.04 < u < b1 + 0.04:
+                return 0.0
+        s = 0.0
+        for pf, pu, r, depth in pits:
+            dx, du = (f - pf) * F.len, (u - pu) * 1.2
+            q = (dx * dx + du * du) / (r * r)
+            if q < 1.0:
+                s += depth * (1.0 - q) ** 2
+        edge = min(1.0, f * F.len / 0.05, (1.0 - f) * F.len / 0.05, (u - u0) / 0.03, (u1 - u) / 0.03)
+        return min(s, 0.011) * max(0.0, edge)
+    return dent
 
 
 def fbox(k, F, f0, f1, u0, u1, n0, n1, mat, bevel=0.02, name="fbox"):
@@ -35,6 +126,24 @@ def fbox(k, F, f0, f1, u0, u1, n0, n1, mat, bevel=0.02, name="fbox"):
     size = min(abs(f1 - f0) * F.len * 2.0, abs(u1 - u0) * 2.4, abs(n1 - n0) * 2.0)
     bevel = min(bevel, 0.45 * size)
     return k._obj(name, bm, mat, bevel >= 0.01, bevel, 3)
+
+
+def fstrip(k, F, a, b, w, n0, n1, mat, bevel=0.008, name="strip"):
+    """A straight flat bar on the face from (f, u) a to b, w wide (tiles), n0..n1 out."""
+    ax, ay, bx, by = a[0] * F.len, a[1] * 1.2, b[0] * F.len, b[1] * 1.2
+    ln = math.hypot(bx - ax, by - ay)
+    px, py = -(by - ay) / ln * w / 2, (bx - ax) / ln * w / 2
+    corners = [(ax + px, ay + py), (bx + px, by + py), (bx - px, by - py), (ax - px, ay - py)]
+    bm = bmesh.new()
+    lo = [bm.verts.new(k.to3(*F.p(x / F.len, y / 1.2, n0))) for x, y in corners]
+    hi = [bm.verts.new(k.to3(*F.p(x / F.len, y / 1.2, n1))) for x, y in corners]
+    bm.faces.new(lo)
+    bm.faces.new(hi)
+    for i in range(4):
+        j = (i + 1) % 4
+        bm.faces.new((lo[i], lo[j], hi[j], hi[i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return k._obj(name, bm, mat, True, bevel, 2)
 
 
 def fcyl(k, F, fc, uc, r, n0, n1, mat, verts=32, bevel=0.0, name="fcyl", r1=None, squash=1.0):
@@ -72,105 +181,106 @@ def fring(k, F, fc, uc, R, rt, nc, mat, verts=48, tube=12, name="fring", squash=
     return k._obj(name, bm, mat, True, 0.0)
 
 
-def fstud(k, F, f, u, n, r=0.022, mat="rivet", name="rivet"):
+def fstud(k, F, f, u, n, r=0.016, mat="rivet", name="rivet"):
     """A domed rivet head on the face."""
-    return fcyl(k, F, f, u, r * 2.0, n, n + 0.012, mat, 12, 0.0, name, r1=r * 0.9)
+    return fcyl(k, F, f, u, r * 2.0, n, n + 0.01, mat, 10, 0.0, name, r1=r * 0.9)
 
 
-def band_materials(k):
+def hull_materials(k):
     k.material("hull_gold", (248, 166, 12), 0.5, 0.36)
     k.material("gold_dark", (120, 78, 36), 0.45, 0.5)
     k.material("gold_light", (255, 196, 40), 0.45, 0.3)
+    k.material("seam", (70, 46, 26), 0.4, 0.55)
     k.material("rivet", (255, 214, 50), 0.7, 0.25)
     k.material("shadow_blue", (22, 34, 96), 0.4, 0.5)
 
 
-def rounded(f0, f1, u0, u1, rf, ru, corners=(1, 1, 1, 1), steps=6):
-    """A rectangle's outline on the face with rounded corners (bottom-left, bottom-right, top-right, top-left)."""
-    pts = []
-    for (cf, cu, a0), on in zip(((f0 + rf, u0 + ru, 180), (f1 - rf, u0 + ru, 270), (f1 - rf, u1 - ru, 0),
-                                 (f0 + rf, u1 - ru, 90)), corners):
-        if not on:
-            pts.append((cf - rf if a0 in (180, 90) else cf + rf, cu - ru if a0 in (180, 270) else cu + ru))
-            continue
-        for i in range(steps + 1):
-            t = math.radians(a0 + 90 * i / steps)
-            pts.append((cf + rf * math.cos(t), cu + ru * math.sin(t)))
-    return pts
-
-
-def side_face(west):
-    """The face of a straight stretch of the hull on the tile's west (or north) edge, f from the end where it meets
-    the diagonal stretch (south, or east) to its other end; n out from its face, so n = d - T."""
-    if west:
-        return Face((T, 1.0), (T, 0.0), (1.0, 0.0))
-    return Face((1.0, T), (0.0, T), (0.0, 1.0))
-
-
-def sweep(k, F, prof, f0, f1, mat, bevel=0.01, name="sweep"):
-    """The section prof [(d, u), ...] swept along the face from f0 to f1."""
-    bm = bmesh.new()
-    A = [bm.verts.new(k.to3(*F.p(f0, u, d - T))) for d, u in prof]
-    B = [bm.verts.new(k.to3(*F.p(f1, u, d - T))) for d, u in prof]
-    bm.faces.new(A)
-    bm.faces.new(B)
-    for i in range(len(prof)):
-        j = (i + 1) % len(prof)
-        bm.faces.new((A[i], A[j], B[j], B[i]))
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    return k._obj(name, bm, mat, True, bevel, 3)
-
-
-def hull_body(k, F, w=None, depth=0.08):
-    """The hull along the face, gold; where it meets the diagonal stretch its cut section, dark, with spars and a
-    blue rib; and if w = (f0, f1, u0, u1) is given, an opening sunk depth into its face there."""
-    k.material("hull_core", (34, 40, 84), 0.45, 0.5)
-    k.material("hull_spar", (176, 116, 40), 0.55, 0.42)
-    k.material("hull_rib", (20, 50, 150), 0.45, 0.4)
-    core = [(min(d, T - 0.03), min(u, 0.93)) for d, u in HULL]
-    sweep(k, F, core, 0.0, 0.03, "hull_core", 0.004, "core")
-    for u, d1 in ((0.3, T - 0.02), (0.52, T - 0.1), (0.72, T - 0.03)): # spars standing out of the section
-        fbox(k, F, -0.012, 0.03, u, u + 0.06, 0.04 - T, d1 - T, "hull_spar", 0.006, "spar")
-    fbox(k, F, -0.008, 0.03, 0.14, 0.86, 0.16 - T, 0.25 - T, "hull_rib", 0.006, "rib")
+def hull_body(k, F, w=None, depth=0.08, seed=1, holes=()):
+    """The hull along the face, its outer face worked, a dark seam at each end where it meets the next stretch; and if
+    w = (f0, f1, u0, u1) is given, an opening sunk depth into its face there, lined in bronze."""
+    sf = SEAM / F.len
+    core = shrink(HULL, 0.014, 0.012)
+    for a0, a1 in ((0.0, sf), (1.0 - sf, 1.0)):
+        skin(k, F, core, a0, a1, "seam", None, 0.0, "seam")
     if w is None:
-        sweep(k, F, HULL, 0.03, 1.0, "hull_gold", 0.012, "hull")
+        skin(k, F, HULL, sf, 1.0 - sf, "hull_gold", worked(F, seed, holes), 0.012, "hull")
         return
     f0, f1, u0, u1 = w
+    dent = worked(F, seed, tuple(holes) + (w,))
     notched = HULL[:4] + [(T, 0.24), (T, u0), (T - depth, u0), (T - depth, u1), (T, u1)] + HULL[5:]
-    sweep(k, F, HULL, 0.03, f0, "hull_gold", 0.012, "hull")
-    sweep(k, F, notched, f0, f1, "hull_gold", 0.012, "hull")
-    sweep(k, F, HULL, f1, 1.0, "hull_gold", 0.012, "hull")
-    # the opening's walls: bronze, a thin gold bead round its mouth
-    for a0, a1 in ((f0 - 0.004, f0 + 0.02), (f1 - 0.02, f1 + 0.004)):
-        fbox(k, F, a0, a1, u0, u1, -depth, 0.0, "gold_dark", 0.006, "lining")
+    skin(k, F, HULL, sf, f0, "hull_gold", dent, 0.012, "hull")
+    skin(k, F, notched, f0, f1, "hull_gold", dent, 0.012, "hull")
+    skin(k, F, HULL, f1, 1.0 - sf, "hull_gold", dent, 0.012, "hull")
+    nd = depth * F.sc
+    lf = 0.02 / F.len
+    for a0, a1 in ((f0 - 0.004 / F.len, f0 + lf), (f1 - lf, f1 + 0.004 / F.len)):
+        fbox(k, F, a0, a1, u0, u1, -nd, 0.0, "gold_dark", 0.006, "lining")
     for b0, b1 in ((u0 - 0.004, u0 + 0.03), (u1 - 0.03, u1 + 0.004)):
-        fbox(k, F, f0, f1, b0, b1, -depth, 0.0, "gold_dark", 0.006, "lining")
+        fbox(k, F, f0, f1, b0, b1, -nd, 0.0, "gold_dark", 0.006, "lining")
 
 
-def side_rivets(k, F, pts):
-    for f, u in pts:
-        fstud(k, F, f, u, 0.0)
+def strakes(k, F, gaps=(), every=0.085):
+    """The riveted rails along the hull where its foot meets its face and where its face rounds over to its top, a
+    row of rivets over its shoulder, and rivets down the ends of the stretch: the plates' fastenings."""
+    sf = SEAM / F.len
+    spans = [(sf, 1.0 - sf)]
+    for g0, g1 in gaps: # an opening the rails stop short of
+        spans = [s for a, b in spans for s in ((a, min(b, g0)), (max(a, g1), b)) if s[1] - s[0] > 0.02]
+    for u0, u1, n0 in ((0.232, 0.262, -0.03), (0.802, 0.83, -0.035)):
+        for a, b in spans:
+            fbox(k, F, a, b, u0, u1, n0, 0.008, "hull_gold", 0.008, "rail")
+            m = max(1, int((b - a) * F.len / every))
+            for i in range(m):
+                fstud(k, F, a + (b - a) * (i + 0.5) / m, (u0 + u1) / 2, 0.008, 0.012)
+    m = max(2, int(F.len / every))
+    for i in range(m): # over the shoulder
+        f = (i + 0.5) / m
+        if any(g0 - 0.02 < f < g1 + 0.02 for g0, g1 in gaps):
+            continue
+        k.ball(*F.p(f, 0.888, F.n(0.325)), 0.011, "rivet", 0.7, "rivet")
+    for f in (0.035 / F.len, 1.0 - 0.035 / F.len): # down the ends
+        for i in range(7):
+            fstud(k, F, f, 0.31 + i * 0.07, 0.0, 0.011)
+
+
+def panel(k, F, f0, f1, u0=0.3, u1=0.74, light="gold_light"):
+    """A sunk panel: a dark groove round it, and in it a raised Y-brace (a stem up from its foot, two arms to its top
+    corners), riveted where the bars end."""
+    g = 0.016
+    lf = g / F.len
+    for a0, a1, b0, b1 in ((f0, f1, u0, u0 + g * 1.2), (f0, f1, u1 - g * 1.2, u1), (f0, f0 + lf, u0, u1),
+                           (f1 - lf, f1, u0, u1)):
+        fbox(k, F, a0, a1, b0, b1, -0.004, 0.003, "seam", 0.0, "groove")
+    fm, um = (f0 + f1) / 2, u0 + (u1 - u0) * 0.48
+    ins = 0.05 / F.len
+    for a, b in (((fm, u0 + 0.03), (fm, um)), ((fm, um), (f0 + ins, u1 - 0.04)), ((fm, um), (f1 - ins, u1 - 0.04))):
+        fstrip(k, F, a, b, 0.05, -0.002, 0.016, light, 0.008, "brace")
+    fcyl(k, F, fm, um, 0.06, 0.0, 0.024, light, 16, 0.006, "boss")
+    for p in ((fm, u0 + 0.045), (f0 + ins, u1 - 0.045), (f1 - ins, u1 - 0.045)):
+        fstud(k, F, p[0], p[1], 0.016, 0.012)
+    for f in (f0 + 0.03 / F.len, f1 - 0.03 / F.len): # rivets inside the groove's corners
+        for u in (u0 + 0.04, u1 - 0.04):
+            fstud(k, F, f, u, 0.0, 0.011)
 
 
 def build(k):
-    band_materials(k)
+    hull_materials(k)
     k.material("lamp_back", (16, 36, 110), 0.3, 0.4)
     k.material("lamp", (50, 190, 225), 0.0, 0.15, 0.5)
     k.material("lamp_core", (150, 232, 250), 0.0, 0.1, 1.5)
     k.material("lamp_rim", (40, 200, 170), 0.3, 0.3, 0.15)
-    F = side_face(True)
-    f0, f1, u0, u1 = 0.17, 0.8, 0.26, 0.8
-    hull_body(k, F, (f0, f1, u0, u1), 0.1)
+    F = west_face()
+    f0, f1, u0, u1 = 0.15, 0.85, 0.27, 0.8
+    hull_body(k, F, (f0, f1, u0, u1), 0.1, seed=121)
+    strakes(k, F)
     fbox(k, F, f0, f1, u0, u1, -0.1, -0.085, "lamp_back", 0.0, "lamp_back")
-    fbox(k, F, f1 - 0.1, f1, u0, u1, -0.1, -0.01, "shadow_blue", 0.004, "lining_n")
+    fbox(k, F, f1 - 0.07, f1, u0, u1, -0.1, -0.01, "shadow_blue", 0.004, "lining_n")
     # under the lamp a bronze housing with dark slots; the lamp a glowing dome in a green-cyan rim
-    fbox(k, F, f0 + 0.02, f1 - 0.1, u0, 0.42, -0.1, -0.05, "gold_dark", 0.01, "housing")
-    for u in (0.29, 0.35):
-        fbox(k, F, f0 + 0.06, f1 - 0.14, u, u + 0.03, -0.055, -0.045, "lamp_back", 0.0, "slot")
-    fc, uc = 0.45, 0.64
+    fbox(k, F, f0 + 0.02, f1 - 0.07, u0, 0.42, -0.1, -0.05, "gold_dark", 0.01, "housing")
+    for u in (0.3, 0.36):
+        fbox(k, F, f0 + 0.06, f1 - 0.11, u, u + 0.03, -0.055, -0.045, "lamp_back", 0.0, "slot")
+    fc, uc = 0.47, 0.64
     fring(k, F, fc, uc, 0.46, 0.05, -0.07, "lamp_rim", 48, 10, "lamp_rim")
     fcyl(k, F, fc, uc, 0.46, -0.09, -0.05, "lamp", 40, 0.01, "lamp")
     fcyl(k, F, fc, uc, 0.4, -0.05, 0.01, "lamp", 40, 0.02, "lamp_dome", r1=0.2)
     fcyl(k, F, fc - 0.03, uc + 0.04, 0.1, -0.01, 0.02, "lamp_core", 16, 0.0, "lamp_core")
-    side_rivets(k, F, [(f, 0.86) for f in (0.16, 0.38, 0.6, 0.82)] + [(0.09, u) for u in (0.34, 0.5, 0.66)] +
-                [(0.9, u) for u in (0.34, 0.5, 0.66)])
