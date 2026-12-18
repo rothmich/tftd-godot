@@ -89,7 +89,12 @@ The inventory (the panel's inventory button, or I) is laid out as the game's: it
 (`UFOGRAPH/TAC01.BDY`) and the aquanaut's figure (`UFOGRAPH/MAN_*.BDY`), and the game's time units for moving an item
 from one place to another, 15 for loading a clip (put it on the weapon in a hand) and 8 for unloading (hold the weapon,
 both hands free, click the button under OK). As in OpenXcom, alike items on the ground are stacked with a count. The
-panel's hand boxes show what each hand holds, with the rounds left.
+panel's hand boxes show what each hand holds, with the rounds left. A click on a hand box offers what can be done
+with what it holds: the weapon's shots, priming a grenade (half the full time units; a timed grenade is given a number
+of turns and goes off at the end of the turn it runs out, a proximity grenade is armed and goes off when somebody comes
+onto or next to it where it lies) and throwing (a quarter of the time units; the reach falls with the weight, a throw
+may go astray, and the item sinks to the floor where it comes down). Items on the ground are drawn lying there, the one
+with the game's highest drawing priority on each tile, where the squad has seen.
 
 The item pictures are renders of the items' 3D models: the first time the game runs it exports the models and starts
 Blender in the background (`tools/blender/item_icons.py`), which renders each from the side the game's picture shows,
