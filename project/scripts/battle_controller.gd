@@ -554,6 +554,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif _map.get_selected_unit() != null:
 			# As far toward the click as the rules allow, keeping back the reserved time units.
 			var u: TftdUnitNode = _map.get_selected_unit()
+			if not bool(_map.preview_path(tile).valid): # as in the game: nowhere one can stand or get to, no move at all
+				_clear_preview()
+				_cost_label.text = "Cannot move there"
+				return
 			var went: int = _map.order_move_toward(tile, _reserved(u))
 			_clear_preview()
 			match went:
@@ -718,6 +722,8 @@ func _has_target(tile: Vector3i) -> bool:
 	return target != null and target.visible and target.is_alive() and target != _map.get_selected_unit()
 
 func _pick_under_mouse(screen_pos: Vector2) -> Vector3i:
+	if _cam.has_method("tile_at"):
+		return _cam.tile_at(screen_pos) # the tile the cursor shows
 	var origin := _cam.project_ray_origin(screen_pos)
 	var dir := _cam.project_ray_normal(screen_pos)
 	var on_unit := _map.pick_unit(origin, dir)

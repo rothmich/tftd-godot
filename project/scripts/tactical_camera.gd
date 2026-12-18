@@ -103,49 +103,135 @@ func set_cursor_mode(aiming: bool, kind := "aim") -> void:
 	_aiming = aiming
 	_cursor_kind = kind
 
+# The pointers shown over the tile cursor while a click shoots, launches or throws: the game's designs (a ring with
+# four darts, a missile, an arcing arrow) drawn afresh here at six times its resolution, so they are as sharp as the
+# cursor's box. Frames: 0 the red crosshair, 1-4 the yellow one closing in, 5-6 unused, 7-8 the missile, 9-10 the arc.
+const CURSOR_SCALE := 6.0
+const CURSOR_W := 192
+const CURSOR_H := 180
+
 func _load_cursor_frames() -> void:
-	if not _map or str(_map.tftd_root).is_empty():
+	if not _map or _aim_sprite:
 		return
-	var dir := str(_map.tftd_root).path_join("UFOGRAPH")
-	var tab := FileAccess.get_file_as_bytes(dir.path_join("CURSOR.TAB"))
-	var pck := FileAccess.get_file_as_bytes(dir.path_join("CURSOR.PCK"))
-	var lbm := FileAccess.get_file_as_bytes(dir.path_join("D%d.LBM" % int(_map.depth)))
-	var cmap := -1
-	for i in lbm.size() - 4:
-		if lbm[i] == 0x43 and lbm[i + 1] == 0x4D and lbm[i + 2] == 0x41 and lbm[i + 3] == 0x50:
-			cmap = i + 8
-			break
-	if tab.size() < 44 or pck.is_empty() or cmap < 0:
-		return
-	for f in range(6, 17):
-		var start := tab.decode_u32(f * 4)
-		var end := tab.decode_u32((f + 1) * 4) if (f + 1) * 4 < tab.size() else pck.size()
-		# Rows of 32: the first byte skips whole rows, 0xFE n skips n pixels, 0xFF ends, anything else is a colour.
-		var img := Image.create(32, 30, false, Image.FORMAT_RGBA8) # the crosshair without its floor diamond
-		var pos := pck[start] * 32
-		var p := start + 1
-		while p < end:
-			var b := pck[p]
-			p += 1
-			if b == 0xFF:
-				break
-			if b == 0xFE:
-				pos += pck[p]
-				p += 1
-				continue
-			if pos < 32 * 30:
-				img.set_pixel(pos % 32, pos / 32, Color8(lbm[cmap + b * 3], lbm[cmap + b * 3 + 1], lbm[cmap + b * 3 + 2]))
-			pos += 1
-		_aim_frames.append(ImageTexture.create_from_image(img))
+	_aim_frames.clear()
+	_aim_frames.append(_draw_crosshair(Color8(225, 30, 30), Color8(255, 130, 110), Color8(120, 0, 0), 0.0))
+	for k in 4:
+		_aim_frames.append(_draw_crosshair(Color8(225, 215, 40), Color8(255, 255, 170), Color8(125, 120, 0), float(k)))
+	_aim_frames.append(_aim_frames[0])
+	_aim_frames.append(_aim_frames[0])
+	_aim_frames.append(_draw_missile(false))
+	_aim_frames.append(_draw_missile(true))
+	_aim_frames.append(_draw_arc(false))
+	_aim_frames.append(_draw_arc(true))
 	_aim_sprite = Sprite3D.new()
 	_aim_sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	_aim_sprite.pixel_size = 2.0 / 32.0 # as wide as a tile
-	_aim_sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	_aim_sprite.pixel_size = 2.0 / CURSOR_W # as wide as a tile
+	_aim_sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_aim_sprite.no_depth_test = true
 	_aim_sprite.shaded = false
 	_aim_sprite.position = Vector3(0.0, 1.3, 0.0)
 	_aim_sprite.visible = false
 	_cursor.add_child(_aim_sprite)
+
+# Shapes are given in the game's 32 x 30 picture units and drawn smooth-edged at CURSOR_SCALE.
+static func _sd_segment(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var ab := b - a
+	var t := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
+	return p.distance_to(a + ab * t)
+
+static func _sd_poly(p: Vector2, pts: PackedVector2Array) -> float:
+	var d := INF
+	var inside := false
+	var j := pts.size() - 1
+	for i in pts.size():
+		d = minf(d, _sd_segment(p, pts[j], pts[i]))
+		if (pts[i].y > p.y) != (pts[j].y > p.y) and p.x < (pts[j].x - pts[i].x) * (p.y - pts[i].y) / (pts[j].y - pts[i].y) + pts[i].x:
+			inside = not inside
+		j = i
+	return -d if inside else d
+
+static func _over(img: Image, x: int, y: int, c: Color, dist: float) -> void:
+	var a := clampf(0.5 - dist * CURSOR_SCALE, 0.0, 1.0) * c.a # one pixel of soft edge
+	if a <= 0.0:
+		return
+	var under := img.get_pixel(x, y)
+	var out_a := a + under.a * (1.0 - a)
+	var rgb := (Color(c.r, c.g, c.b) * a + Color(under.r, under.g, under.b) * under.a * (1.0 - a)) / out_a
+	img.set_pixel(x, y, Color(rgb.r, rgb.g, rgb.b, out_a))
+
+static func _finish(img: Image) -> ImageTexture:
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+func _draw_crosshair(mid: Color, light: Color, dark: Color, closed: float) -> ImageTexture:
+	var img := Image.create(CURSOR_W, CURSOR_H, false, Image.FORMAT_RGBA8)
+	var c := Vector2(16.0, 13.5)
+	var tip := 5.0 - closed # the darts close in on the middle frame by frame
+	var dart := PackedVector2Array([Vector2(0.0, -tip), Vector2(1.7, -tip - 5.0), Vector2(1.0, -tip - 8.2),
+		Vector2(-1.0, -tip - 8.2), Vector2(-1.7, -tip - 5.0)])
+	for y in CURSOR_H:
+		for x in CURSOR_W:
+			var p := Vector2(x + 0.5, y + 0.5) / CURSOR_SCALE - c
+			if absf(p.x) > 15.5 or absf(p.y) > 15.5:
+				continue
+			var ring := absf(p.length() - 9.5)
+			_over(img, x, y, dark, ring - 1.1)
+			_over(img, x, y, mid, ring - 0.55)
+			var q := Vector2(absf(p.x), -absf(p.y)) if absf(p.y) >= absf(p.x) else Vector2(absf(p.y), -absf(p.x)) # four alike
+			var d := _sd_poly(q, dart)
+			_over(img, x, y, dark, d - 0.35)
+			_over(img, x, y, mid, d)
+			_over(img, x, y, light, d + 0.55 + q.x * 0.5) # a bright spine down each dart
+	return _finish(img)
+
+func _draw_missile(lit: bool) -> ImageTexture:
+	var img := Image.create(CURSOR_W, CURSOR_H, false, Image.FORMAT_RGBA8)
+	var body := Color8(196, 196, 226)
+	var shade := Color8(120, 120, 170)
+	var edge := Color8(52, 52, 100)
+	var nose := PackedVector2Array([Vector2(3.0, 13.5), Vector2(8.5, 11.9), Vector2(8.5, 15.1)])
+	var fins := PackedVector2Array([Vector2(17.0, 13.5), Vector2(20.5, 9.8), Vector2(22.0, 9.8), Vector2(21.0, 13.5),
+		Vector2(22.0, 17.2), Vector2(20.5, 17.2)])
+	for y in CURSOR_H:
+		for x in CURSOR_W:
+			var p := Vector2(x + 0.5, y + 0.5) / CURSOR_SCALE
+			if p.y < 8.0 or p.y > 19.0:
+				continue
+			var tube := _sd_segment(p, Vector2(8.5, 13.5), Vector2(21.0, 13.5)) - 1.6
+			var whole := minf(minf(tube, _sd_poly(p, nose)), _sd_poly(p, fins))
+			_over(img, x, y, edge, whole - 0.4)
+			_over(img, x, y, shade, whole)
+			_over(img, x, y, body, maxf(whole, p.y - 13.6)) # lit from above
+			_over(img, x, y, Color.WHITE, _sd_segment(p, Vector2(7.0, 12.9), Vector2(16.0, 12.9)) - 0.25)
+			_over(img, x, y, Color8(235, 110, 20), maxf(tube, absf(p.x - 19.4) - 0.8)) # the orange band
+			for i in 4: # the wake, brighter while it flashes
+				var puff := p.distance_to(Vector2(23.6 + i * 2.1, 13.5)) - (0.75 - i * 0.08)
+				_over(img, x, y, Color8(255, 190, 90) if lit and i < 2 else Color8(200, 200, 230, 255 if lit else 170), puff)
+	return _finish(img)
+
+func _draw_arc(lit: bool) -> ImageTexture:
+	var img := Image.create(CURSOR_W, CURSOR_H, false, Image.FORMAT_RGBA8)
+	var mid := Color8(128, 136, 208) if lit else Color8(104, 110, 184)
+	var light := Color8(214, 220, 255)
+	var edge := Color8(36, 36, 104)
+	var c := Vector2(14.5, 19.0)
+	var head := PackedVector2Array([Vector2(20.0, 15.5), Vector2(28.5, 15.5), Vector2(24.3, 21.5)])
+	for y in CURSOR_H:
+		for x in CURSOR_W:
+			var p := Vector2(x + 0.5, y + 0.5) / CURSOR_SCALE
+			if p.y < 5.0 or p.y > 23.0:
+				continue
+			var q := p - c
+			var band := absf(Vector2(q.x, q.y * 1.25).length() - 9.8) - 1.9 # a flattened half ring over the top
+			band = maxf(band, q.y + 2.4)
+			var whole := minf(band, _sd_poly(p, head))
+			whole = minf(whole, p.distance_to(Vector2(4.9, 17.0)) - 1.9) # the round foot it starts from
+			_over(img, x, y, edge, whole - 0.45)
+			_over(img, x, y, mid, whole)
+			_over(img, x, y, light, absf(Vector2(q.x, q.y * 1.25).length() - 10.6) - 0.3 + maxf(0.0, q.y + 4.0))
+			_over(img, x, y, Color.WHITE, p.distance_to(Vector2(9.5, 11.6)) - 0.8) # the two glints of the game's arrow
+			_over(img, x, y, Color.WHITE, p.distance_to(Vector2(17.5, 10.4)) - 0.8)
+	return _finish(img)
 
 func _animate_cursor() -> void:
 	var t := Time.get_ticks_msec()
@@ -301,10 +387,7 @@ func _update_original_view() -> void:
 func _update_tile_hover(screen_pos: Vector2) -> void:
 	if not _map or not _cursor or not _cursor.is_inside_tree():
 		return
-	var origin := project_ray_origin(screen_pos)
-	var dir := project_ray_normal(screen_pos)
-	var on_unit := _map.pick_unit(origin, dir)
-	_hovered_tile = on_unit if on_unit.x >= 0 else (_pick_on_level(origin, dir) if original_view else _map.pick_tile(origin, dir))
+	_hovered_tile = tile_at(screen_pos)
 	var who: Node3D = _map.unit_at(_hovered_tile) if _hovered_tile.x >= 0 else null
 	_over_unit = who != null and who.visible and who.is_alive()
 	if _hovered_tile.x >= 0:
@@ -313,6 +396,15 @@ func _update_tile_hover(screen_pos: Vector2) -> void:
 	else:
 		_cursor.visible = false
 	_show_levels_below()
+
+# The tile under a point of the screen: the one the cursor shows, and the one a click there means.
+func tile_at(screen_pos: Vector2) -> Vector3i:
+	var origin := project_ray_origin(screen_pos)
+	var dir := project_ray_normal(screen_pos)
+	var on_unit := _map.pick_unit(origin, dir)
+	if on_unit.x >= 0:
+		return on_unit
+	return _pick_on_level(origin, dir) if original_view else _map.pick_tile(origin, dir)
 
 # The game's own view picks as the game does: the tile of the level on show that lies under the pointer, whatever
 # stands in front of it. A wall or a door frame between the eye and a floor does not catch the cursor, so the tiles

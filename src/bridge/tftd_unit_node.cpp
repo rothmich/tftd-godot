@@ -597,7 +597,12 @@ void TftdUnitNode::_process(double delta) {
     if (_dead) return;
     animate(static_cast<float>(delta));
     update_skeleton();
-    if (!_moving || _path_idx + 1 >= _path_world.size()) return;
+    if (_moving && _path_idx + 1 >= _path_world.size()) { // called off before the next step began: the walk is over
+        _moving = false;
+        emit_signal("movement_finished", _grid_pos);
+        return;
+    }
+    if (!_moving) return;
 
     const Vector3i &a_tile = _path_tiles[_path_idx];
     const Vector3i &b_tile = _path_tiles[_path_idx + 1];
