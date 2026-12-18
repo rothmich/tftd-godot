@@ -219,6 +219,26 @@ private:
         std::stable_sort(_out.squad.begin(), _out.squad.end(), [&](const Vector3i &a, const Vector3i &b) {
             return std::max(std::abs(a.x - door.x), std::abs(a.y - door.y)) < std::max(std::abs(b.x - door.x), std::abs(b.y - door.y));
         });
+        // Where the game stands the squad in each of its craft, in this order, everybody facing south (the places as
+        // OpenXcom's crafts.rul lists them); the other free tiles follow for whoever is left over.
+        struct Spot { int x, y; };
+        static const std::vector<Spot> TRITON = {{5, 7}, {4, 7}, {5, 6}, {4, 6}, {5, 5}, {4, 5}, {5, 4}, {4, 4}, {5, 3}, {4, 3},
+            {5, 2}, {4, 2}, {3, 7}, {3, 6}};
+        static const std::vector<Spot> HAMMER = {{5, 7}, {4, 7}, {3, 7}, {5, 6}, {4, 6}, {3, 6}, {5, 5}, {4, 5}, {3, 5}, {5, 4},
+            {4, 4}, {3, 4}};
+        static const std::vector<Spot> LEVIATH = {{5, 10}, {4, 10}, {5, 9}, {4, 9}, {5, 8}, {4, 8}, {5, 7}, {4, 7}, {5, 6}, {4, 6},
+            {5, 5}, {4, 5}, {5, 4}, {4, 4}, {5, 3}, {4, 3}, {6, 8}, {3, 8}, {6, 7}, {3, 7}, {6, 6}, {3, 6}, {6, 5}, {3, 5}, {6, 4}, {3, 4}};
+        const std::vector<Spot> *places = _craft == "TRITON" ? &TRITON : _craft == "HAMMER" ? &HAMMER : _craft == "LEVIATH" ? &LEVIATH : nullptr;
+        if (places) {
+            std::vector<Vector3i> ordered;
+            for (const Spot &p : *places) {
+                if (p.x < from.cols && p.y < from.rows) ordered.push_back(Vector3i(p.x, p.y, 0));
+            }
+            for (const Vector3i &s : _out.squad) {
+                if (std::find(ordered.begin(), ordered.end(), s) == ordered.end()) ordered.push_back(s);
+            }
+            _out.squad = ordered;
+        }
         for (Vector3i &s : _out.squad) s += Vector3i(x0, y0, 0);
     }
 

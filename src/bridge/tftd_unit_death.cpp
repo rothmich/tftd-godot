@@ -108,6 +108,8 @@ void TftdUnitNode::begin_death() {
         d.lies = pick < 0.46f ? Lies::OnSide : pick < 0.78f ? Lies::OnBack : Lies::FaceDown;
         d.knees_first = !d.hard && d.rnd[2] < 0.25f;
     }
+    d.kneeling = _kneel > 0.5f;
+    if (d.kneeling && angle <= PI_F * 0.62f) d.knees_first = true; // already down: he tips over forward, unless the shot throws him back
     if (d.knees_first) { // from the knees there is only one way
         d.lies = Lies::FaceDown;
         want = front;
@@ -179,6 +181,8 @@ void TftdUnitNode::begin_death() {
     }
     d.from[4] = _left_leg->get_quaternion();
     d.from[5] = _right_leg->get_quaternion();
+    d.from[6] = d.from[4] * _bend[0]; // the shins as they are bent: a stride, or a knee on the ground
+    d.from[7] = d.from[5] * _bend[1];
     d.start = _body_pivot->get_position() + Vector3(0.0f, _fall_height, 0.0f);
     _torso->set_position(_rig->joint[RIG_TORSO]); // without the bob of the stride
     _bob = 0.0f;
@@ -188,7 +192,7 @@ void TftdUnitNode::begin_death() {
     }
 
     switch (_type->gait) {
-        case Gait::Walk: d.time = d.knees_first ? 1.75f : d.hard ? 1.35f : 1.45f; break;
+        case Gait::Walk: d.time = d.knees_first ? (d.kneeling ? 1.4f : 1.75f) : d.hard ? 1.35f : 1.45f; break;
         case Gait::Hover: d.time = _type->size == 2 ? 2.4f : 1.8f; break;
         case Gait::AllFours: d.time = 1.7f; break;
         case Gait::Tracks: d.time = 1.3f; break;
@@ -295,7 +299,7 @@ void TftdUnitNode::animate_death(float dt) {
 void TftdUnitNode::die_walking(float t) {
     const Death &d = _death;
     // Beats of the fall: hit, (down on the knees), tipping over, striking the floor, lying still.
-    const float tip = d.knees_first ? 0.62f : d.hard ? 0.02f : 0.16f;
+    const float tip = d.knees_first ? (d.kneeling ? 0.24f : 0.62f) : d.hard ? 0.02f : 0.16f;
     const float strike = tip + (d.knees_first ? 0.50f : d.hard ? 0.48f : 0.62f);
 
     const float u = std::clamp((t - tip) / (strike - tip), 0.0f, 1.0f);
@@ -309,12 +313,12 @@ void TftdUnitNode::die_walking(float t) {
 
     const Pose &last = d.lies == Lies::OnBack ? ON_BACK[d.variant] : d.lies == Lies::FaceDown ? FACE_DOWN[d.variant] : ON_SIDE[d.variant % 2];
     const bool swap = d.swap;
-    const float to_first = ramp(0.0f, d.knees_first ? 0.45f : 0.22f, t);
+    const float to_first = ramp(0.0f, d.knees_first && !d.kneeling ? 0.45f : 0.22f, t);
     const float to_flail = d.knees_first ? 0.0f : ramp(0.18f, strike - 0.12f, t);
     const float to_last = ramp(strike - 0.22f, strike + 0.28f, t);
     const float legs_last = d.knees_first ? ramp(strike - 0.06f, strike + 0.34f, t) : to_last; // or he would stand up again
-    const Pose &first = d.knees_first ? KNEEL : STAGGER;
-    static constexpr int FROM[8] = {0, 2, 1, 3, 4, 5, 4, 5}; // arms are kept as left upper, left fore, right upper, right fore
+    const Pose &first = d.knees_first || d.kneeling ? KNEEL : STAGGER; // nobody gets up to die
+    static constexpr int FROM[8] = {0, 2, 1, 3, 4, 5, 6, 7}; // arms are kept as left upper, left fore, right upper, right fore
     Quaternion q[9];
     for (int i = 0; i < 9; ++i) {
         const float s = i % 2 == 0 ? -1.0f : 1.0f;

@@ -44,6 +44,8 @@ private:
     bool _two_handed = false;
     float _aim_timer = 0.0f;
     float _lunge_timer = 0.0f;
+    float _flinch_timer = 0.0f, _flinch_delay = 0.0f, _flinch_side = 1.0f; // wincing at a shot that passed close by; side: +1 it passed on his right
+    float flinch_amount() const; // 0..1, quick in and slow out
     float _aim_yaw = 0.0f;
     float _aim_pitch = 0.0f;
     float _bob = 0.0f;
@@ -59,6 +61,7 @@ private:
     int _tu = 60;
     int _max_tu = 60;
     int _health = 40;
+    uint8_t _wounds[6] = {};
     int _max_health = 40;
 
     uint8_t _loft_id = 3;
@@ -82,6 +85,7 @@ private:
         float clock = 0.0f, time = 1.45f;
         Lies lies = Lies::OnBack;
         bool knees_first = false;
+        bool kneeling = false; // was on one knee when hit: no standing up first
         bool hard = false; // thrown off his feet
         bool swap = false; // the mirrored pose
         bool room = true;  // there is an open tile to fall toward
@@ -89,7 +93,7 @@ private:
         float side = 1.0f, yaw_from = 0.0f, yaw_turn = 0.0f;
         int variant = 0;
         float rnd[12] = {};
-        Quaternion from[6]; // arms as in _arm_rot, then the legs
+        Quaternion from[8]; // arms as in _arm_rot, then the thighs, then the shins
         Vector3 start;
         Vector3 weapon_to;
         float weapon_yaw = 0.0f, weapon_spin = 1.0f;
@@ -179,6 +183,10 @@ public:
     int get_strength() const { return _strength; }
     void set_look(int number); // skin and hair of an aquanaut: 0 to 3
     void play_lunge();
+    // A shot passed by: 'offset' from him to where it came closest, in the world; he winces when it gets there.
+    void flinch_from(const Vector3 &offset, float delay);
+    // For trying things out: the squad pays no time units, takes no damage.
+    static inline bool debug_free_tu = false, debug_invincible = false;
     uint8_t get_loft_id() const { return _loft_id; }
     int get_stand_height() const { return _kneeling ? _stand_height * 14 / 22 : _stand_height; } // an aquanaut: 22 and 14
     // Kneeling: a steadier aim and a smaller target. Only people on two legs can.
@@ -202,6 +210,15 @@ public:
     void set_death_delay(float seconds) { _death_delay = seconds; } // until the shot arrives
     Vector2 get_body_extent(int only = -1) const;
     void take_damage(int raw_damage);
+    void lose_health(int amount); // past the armour: bleeding
+    // Fatal wounds, as the game has them: only the squad's people get them; each costs 1 health at the start of every
+    // turn of theirs, a leg wound a tenth of the time units, a head or arm wound a tenth of the aim.
+    enum { WOUND_HEAD, WOUND_TORSO, WOUND_RIGHT_ARM, WOUND_LEFT_ARM, WOUND_RIGHT_LEG, WOUND_LEFT_LEG, WOUND_PARTS };
+    bool can_be_wounded() const;
+    int get_wounds(int part) const { return part >= 0 && part < WOUND_PARTS ? _wounds[part] : 0; }
+    int get_total_wounds() const { int n = 0; for (uint8_t w : _wounds) n += w; return n; }
+    void add_wounds(int part, int count);
+    Vector3 get_wound_place(int part) const; // in the body's own space (BodyPivot), for what shows there
     bool is_moving() const { return _moving; }
 
     void set_facing(int dir);

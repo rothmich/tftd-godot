@@ -224,7 +224,10 @@ int TftdMapNode::get_hit_chance(TftdUnitNode *shooter, bool aimed) const {
     if (w.waypoints) return tftd::GUIDED_ACCURACY;
     const int skill = w.melee ? shooter->get_melee_skill() : shooter->get_firing_accuracy();
     const int steady = !w.melee && shooter->is_kneeling() ? 115 : 100; // on one knee
-    return std::clamp(skill * (aimed ? w.aimed_accuracy : w.snap_accuracy) * steady / 10000, 5, 100);
+    // A wound to the head or an arm takes a tenth of the aim each.
+    const int hurt_aim = w.melee ? 100 : std::max(10, 100 - 10 * (shooter->get_wounds(TftdUnitNode::WOUND_HEAD) +
+        shooter->get_wounds(TftdUnitNode::WOUND_RIGHT_ARM) + shooter->get_wounds(TftdUnitNode::WOUND_LEFT_ARM)));
+    return std::clamp(skill * (aimed ? w.aimed_accuracy : w.snap_accuracy) * steady / 10000 * hurt_aim / 100, 5, 100);
 }
 
 // Voxel to aim at: the first of chest, head, legs that the shooter has a clear line to.
@@ -324,6 +327,22 @@ Vector3 TftdMapNode::drawn_hit(const tftd::VoxelHit &hit, const std::vector<tftd
     return struck;
 }
 
+// Whoever a shot passes close by winces as it goes past: not the one who fired, not the one it hit.
+void TftdMapNode::flinch_near(const Vector3 &from, const Vector3 &to, float flight, const TftdUnitNode *shooter, const TftdUnitNode *victim) {
+    const Vector3 line = to - from;
+    const float len2 = line.length_squared();
+    if (len2 < 1.0f) return;
+    for (TftdUnitNode *u : _units) {
+        if (u == shooter || u == victim || !u->is_alive()) continue;
+        const Vector3 chest = u->get_global_position() + Vector3(0.0f, 1.1f, 0.0f);
+        const float t = std::clamp(static_cast<float>((chest - from).dot(line)) / len2, 0.0f, 1.0f);
+        const Vector3 nearest = from + line * t;
+        if (t * std::sqrt(len2) < 2.5f) continue; // beside the muzzle: his own side's shot going out
+        if (nearest.distance_to(chest) > 1.5f) continue; // tiles are 2 wide
+        u->flinch_from(nearest - chest, flight * t);
+    }
+}
+
 // The shot itself, shared by orders and reaction fire. The caller has checked that it is allowed.
 Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed) {
     Dictionary res;
@@ -366,10 +385,22 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
     if (hit.type == tftd::VoxelHitType::UNIT) {
         TftdUnitNode *victim = _units[hit.unit_index];
         victim->set_death_delay(flight);
+        { // the game's way: how far down the body, and which side of it, from where in its tile the shot struck
+            const tftd::UnitVoxelBox &box = boxes[hit.unit_index];
+            const int top = box.tile.z * 24 + box.base_z_offset + box.height;
+            const int down = (top - hit.voxel.z) * 10 / std::max(1, box.height);
+            _hit_band = down < 2 ? 0 : down < 6 ? 1 : 2;
+            const float dx = static_cast<float>(hit.voxel.x % 16) - 7.5f, dy = static_cast<float>(hit.voxel.y % 16) - 7.5f;
+            const int octant = static_cast<int>(std::lround(std::atan2(dx, -dy) / (3.14159265358979 / 4.0))) & 7; // 0 north, clockwise
+            _hit_side = ((octant - victim->get_facing()) & 7) / 2;
+        }
         hurt(victim, damage, shooter, false);
         res["unit"] = victim;
     } else if (hit.type == tftd::VoxelHitType::TERRAIN) {
         res["destroyed"] = damage_terrain(hit.tile, hit.part, damage, flight);
+    }
+    if (!shooter->get_weapon_type().arcing && shooter->get_weapon_type().blast_radius == 0) {
+        flinch_near(muzzle, struck, flight, shooter, hit.type == tftd::VoxelHitType::UNIT ? _units[hit.unit_index] : nullptr);
     }
     update_visibility();
     emit_signal("shot_fired", shooter, res);
@@ -583,6 +614,24 @@ void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *att
     }
     prepare_death(victim);
     victim->take_damage(damage);
+    // A fatal wound: only the squad's own people, only from what got through the armour and did not kill.
+    const int through = before - victim->get_health();
+    if (victim->is_alive() && through > 0 && victim->can_be_wounded() && tftd::roll(0, 10) < through) {
+        int side = _hit_side;
+        if (blast || by_hand) { // from where the blast or the blow came, against the way he faces
+            const Vector3 d = (blast ? *blast : attacker->get_position()) - victim->get_position();
+            const int octant = static_cast<int>(std::lround(std::atan2(d.x, -d.z) / (3.14159265358979 / 4.0))) & 7;
+            side = ((octant - victim->get_facing()) & 7) / 2;
+        }
+        int part = TftdUnitNode::WOUND_HEAD;
+        if (_hit_band == 1) {
+            part = side == 1 ? TftdUnitNode::WOUND_RIGHT_ARM : side == 3 ? TftdUnitNode::WOUND_LEFT_ARM : TftdUnitNode::WOUND_TORSO;
+        } else if (_hit_band == 2) {
+            part = side == 1 ? TftdUnitNode::WOUND_RIGHT_LEG : side == 3 ? TftdUnitNode::WOUND_LEFT_LEG
+                : tftd::roll(0, 1) ? TftdUnitNode::WOUND_RIGHT_LEG : TftdUnitNode::WOUND_LEFT_LEG;
+        }
+        victim->add_wounds(part, tftd::roll(0, 2) + 1);
+    }
     const char *rises = victim->get_type().leaves;
     if (striker && *striker->get_type().victim_becomes && victim->get_health() < before &&
             victim->get_faction() != 1 && victim->get_size() == 1) {
@@ -870,6 +919,8 @@ void TftdMapNode::open_doors_ahead(TftdUnitNode *unit) {
     if (opened.empty()) return;
     show_broken(opened, 0.0f);
     show_craft_doors(false);
+    // As the game: its sound 46 for a sliding door, 47 for a hinged one; a door closing makes none.
+    play_sound(_doors.opened_sliding ? 46 : 47, unit_world_pos(opened.front()));
     emit_signal("door_moved", unit_world_pos(opened.front()), true);
 }
 

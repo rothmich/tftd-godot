@@ -37,7 +37,7 @@ def materials(k):
     k.material("seam", (84, 116, 142), 0.2, 0.55)
     k.material("under", (20, 56, 140), 0.25, 0.45)
     k.material("stripe", (230, 218, 52), 0.1, 0.4)
-    k.material("glass", (3, 22, 64), 0.4, 0.08)
+    k.material("glass", (5, 22, 104), 0.3, 0.16)
     k.material("glass_frame", (60, 100, 136), 0.3, 0.4)
     k.material("port_rim", (34, 150, 176), 0.3, 0.3)
     k.material("cyan", (70, 205, 240), 0.0, 0.3, 0.9)
@@ -397,15 +397,21 @@ def nose(k):
     skin_plate(k, [nose_pt(9.66, 3, 0.42), nose_pt(9.66, 3, 0.72), nose_pt(9.98, 3, 0.58)], 0.003, "glass_frame",
                "window_frame")
     skin_plate(k, [nose_pt(9.7, 3, 0.46), nose_pt(9.7, 3, 0.68), nose_pt(9.94, 3, 0.58)], 0.006, "glass", "window")
-    # the windscreen on the spine's falling front: two panes, a pillar between, a frame round
-    skin_plate(k, [nose_pt(11.03, 3, 0.02), nose_pt(11.03, 3, 0.98), nose_pt(11.38, 3, 0.98),
-                   nose_pt(11.38, 3, 0.02)], 0.003, "glass_frame", "screen_frame")
-    for t0, t1 in ((0.07, 0.47), (0.53, 0.93)):
-        skin_plate(k, [nose_pt(11.06, 3, t0), nose_pt(11.06, 3, t1), nose_pt(11.34, 3, t1), nose_pt(11.34, 3, t0)],
-                   0.006, "glass", "pane")
-    # side panes on the slopes beside the canopy, the east one as the game shows it
-    for i, (t0, t1) in ((4, (0.08, 0.7)), (2, (0.3, 0.92))):
-        skin_plate(k, [nose_pt(10.55, i, t0), nose_pt(10.97, i, t0), nose_pt(10.97, i, t1)], 0.006, "glass", "pane")
+    # the windscreen on the spine's falling front: two panes leaning to a pillar that widens downward, in a raised
+    # frame (the plates stand well clear of the hull, whose twisted face would otherwise show through the glass)
+    skin_plate(k, [nose_pt(10.99, 3, 0.0), nose_pt(10.99, 3, 1.0), nose_pt(11.42, 3, 1.0),
+                   nose_pt(11.42, 3, 0.0)], 0.018, "glass_frame", "screen_frame")
+    for (a0, a1), (b0, b1) in (((0.06, 0.46), (0.06, 0.40)), ((0.54, 0.94), (0.60, 0.94))):
+        skin_plate(k, [nose_pt(11.03, 3, a0), nose_pt(11.03, 3, a1), nose_pt(11.38, 3, b1), nose_pt(11.38, 3, b0)],
+                   0.026, "glass", "pane")
+    # the canopy goes on round the corners as a bay window: a pane on each slope beside the windscreen, in the same
+    # band and joined to it by the frame, tapering down and back
+    for i, (f0, f1), (a0, a1), (b0, b1) in ((2, (0.3, 1.0), (0.42, 0.95), (0.66, 0.95)),
+                                            (4, (0.0, 0.7), (0.05, 0.58), (0.05, 0.34))):
+        skin_plate(k, [nose_pt(10.99, i, f0), nose_pt(10.99, i, f1), nose_pt(11.42, i, f1), nose_pt(11.42, i, f0)],
+                   0.018, "glass_frame", "bay_frame")
+        skin_plate(k, [nose_pt(11.03, i, a0), nose_pt(11.03, i, a1), nose_pt(11.38, i, b1), nose_pt(11.38, i, b0)],
+                   0.026, "glass", "bay_pane")
     # cyan marker strips on the nose's front, below the windscreen
     for Y0, Y1 in ((11.45, 11.6), (11.66, 11.83)):
         skin_plate(k, [nose_pt(Y0, 3, 0.36), nose_pt(Y0, 3, 0.42), nose_pt(Y1, 3, 0.42), nose_pt(Y1, 3, 0.36)], 0.006,

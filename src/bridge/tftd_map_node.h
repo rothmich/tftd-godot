@@ -147,6 +147,8 @@ private:
     Vector3 world_pos_of(const TftdUnitNode *unit, const Vector3i &tile) const; // the middle of all its tiles
     bool find_room(const TftdUnitNode *unit, Vector3i &tile) const;
     void place_unit(TftdUnitNode *unit); // adds it to the battle
+    // Where the last shot struck a body, as the game keeps it: 0 head, 1 body, 2 legs; 0 front, 1 right, 2 rear, 3 left.
+    int _hit_band = 1, _hit_side = 0;
     void hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *attacker, bool by_hand, const Vector3 *blast = nullptr);
     // For a falling body on `from`: bit k = direction k, 0 = N .. 7 = NW. open: room to fall; otherwise: bodies lie there.
     int directions_around(const Vector3i &from, bool open) const;
@@ -193,6 +195,11 @@ public:
     bool get_textures_enhanced() const;
     Ref<AudioStreamWAV> get_battle_music() const; // empty while it is being recorded: ask again
     void set_sound_enhanced(bool v);
+    void set_debug_free_tu(bool on) { TftdUnitNode::debug_free_tu = on; }
+    bool get_debug_free_tu() const { return TftdUnitNode::debug_free_tu; }
+    void set_debug_invincible(bool on) { TftdUnitNode::debug_invincible = on; }
+    bool get_debug_invincible() const { return TftdUnitNode::debug_invincible; }
+    void flinch_near(const Vector3 &from, const Vector3 &to, float flight, const TftdUnitNode *shooter, const TftdUnitNode *victim);
     bool get_sound_enhanced() const;
     Ref<AudioStreamWAV> get_sound_stream(int entry, bool enhanced) const;
     TftdMapNode() = default;
@@ -230,7 +237,7 @@ public:
     void set_squad_craft(const String &name) { _squad_craft = name; }
     String get_squad_craft() const { return _squad_craft; }
     // The models built in code or sculpted are of the Triton's footprint only: any other craft is generated from the rules.
-    bool craft_is_generated() const { return _craft_model == "generated" || (_craft_model != "original" && _squad_craft != "TRITON"); }
+    bool craft_is_generated() const { return _craft_model == "generated" || (_craft_model != "original" && _craft_model != "blender" && _squad_craft != "TRITON"); }
     void set_xcom_armour(const String &key) { _xcom_armour = key; }
     String get_xcom_armour() const { return _xcom_armour; }
     // A new unit of the given type with its weapon, not yet part of the battle.

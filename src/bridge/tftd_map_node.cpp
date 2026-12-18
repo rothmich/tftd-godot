@@ -88,6 +88,10 @@ void TftdMapNode::_bind_methods() {
     ADD_PROPERTY(PropertyInfo(Variant::BOOL, "textures_enhanced"), "set_textures_enhanced", "get_textures_enhanced");
     ClassDB::bind_method(D_METHOD("get_battle_music"), &TftdMapNode::get_battle_music);
     ClassDB::bind_method(D_METHOD("set_sound_enhanced", "enhanced"), &TftdMapNode::set_sound_enhanced);
+    ClassDB::bind_method(D_METHOD("set_debug_free_tu", "on"), &TftdMapNode::set_debug_free_tu);
+    ClassDB::bind_method(D_METHOD("get_debug_free_tu"), &TftdMapNode::get_debug_free_tu);
+    ClassDB::bind_method(D_METHOD("set_debug_invincible", "on"), &TftdMapNode::set_debug_invincible);
+    ClassDB::bind_method(D_METHOD("get_debug_invincible"), &TftdMapNode::get_debug_invincible);
     ClassDB::bind_method(D_METHOD("get_sound_enhanced"), &TftdMapNode::get_sound_enhanced);
     ClassDB::bind_method(D_METHOD("get_sound_stream", "entry", "enhanced"), &TftdMapNode::get_sound_stream);
     ClassDB::bind_method(D_METHOD("reachable_tiles_for", "unit", "max_tu"), &TftdMapNode::reachable_tiles_for);
@@ -439,7 +443,7 @@ void TftdMapNode::spawn_squads(const std::vector<Vector3i> &xcom, const std::vec
             String key = is_xcom ? _xcom_armour : _alien_race;
             const bool aquanaut = key.begins_with("TDXCOM_");
             if (aquanaut && is_xcom) key = key.substr(0, 8) + (number % 2 ? "F" : ""); // men and women by turns
-            TftdUnitNode *unit = create_unit(key, tile, is_xcom ? 3 : 7);
+            TftdUnitNode *unit = create_unit(key, tile, is_xcom ? 4 : 7); // the squad faces south, as the game sets it down
             if (!unit) break;
             if (aquanaut) unit->set_look(number / 2 + _squads * 2); // the next battle brings the other four faces
             Vector3i spot = tile;
@@ -898,6 +902,13 @@ void TftdMapNode::end_turn() {
     }
     for (TftdUnitNode *u : _units) {
         if (u && u->get_faction() == _active_faction) {
+            if (const int bleeding = u->get_total_wounds(); bleeding > 0 && u->is_alive()) { // 1 health for every wound
+                prepare_death(u);
+                u->set_death_delay(0.0f);
+                u->set_death_blow(Vector3(), 0);
+                u->lose_health(bleeding);
+                if (!u->is_alive() && u == _selected_unit) _selected_unit = nullptr;
+            }
             u->reset_tu();
             if (_active_faction == 1 && u->is_alive() && u->uses_items()) reload(u, true); // an empty weapon is loaded again
         }

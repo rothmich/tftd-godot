@@ -40,6 +40,8 @@ var _squad_units: Array = []
 var _squad_of := ""
 var _own_bar: Control # the project's own controls
 var _options: MenuButton
+var _free_tu_item := -1
+var _invincible_item := -1
 var _use_panel := false # the game's own panel is on the screen instead
 var _panel: TextureRect
 var _panel_scale := 3.0
@@ -107,6 +109,9 @@ func _ready() -> void:
 		_map.shot_fired.connect(_on_shot_fired)
 		_map.item_thrown.connect(_on_item_thrown)
 		_map.item_exploded.connect(_on_item_exploded)
+		for u in _map.get_units():
+			if u.can_be_wounded():
+				u.wounded.connect(_on_unit_wounded.bind(u))
 		_ai = AlienAI.new()
 		_ai.setup(_map)
 		_ai.alien_turn_finished.connect(_on_alien_turn_finished)
@@ -340,6 +345,13 @@ func _build_hud() -> void:
 		_view_item = menu.item_count - 1
 		menu.set_item_checked(_view_item, _cam.is_original_view())
 		_cam.view_mode_changed.connect(func(on: bool): menu.set_item_checked(_view_item, on))
+	menu.add_separator()
+	menu.add_check_item("Debug: unlimited time units")
+	_free_tu_item = menu.item_count - 1
+	menu.set_item_checked(_free_tu_item, _map.get_debug_free_tu())
+	menu.add_check_item("Debug: squad takes no damage")
+	_invincible_item = menu.item_count - 1
+	menu.set_item_checked(_invincible_item, _map.get_debug_invincible())
 	menu.index_pressed.connect(_on_option.bind(menu))
 	_build_result_panel(canvas)
 	_use_panel = _panel != null
@@ -358,6 +370,10 @@ func _on_option(i: int, menu: PopupMenu) -> void:
 		4: _set_original_panel(on)
 	if i == _view_item:
 		_cam.set_original_view(on)
+	if i == _free_tu_item:
+		_map.set_debug_free_tu(on)
+	if i == _invincible_item:
+		_map.set_debug_invincible(on)
 	if i == _show_way_item:
 		_show_way = on
 		_clear_preview()
@@ -1460,6 +1476,44 @@ func _make_tow_drone() -> Node3D:
 		root.add_child(body)
 	return root
 
+func _wounds_text(u: TftdUnitNode) -> String:
+	var parts: Array[String] = []
+	for p in WOUND_PARTS.size():
+		if u.get_wounds(p) > 0:
+			parts.append("%s %d" % [WOUND_PARTS[p], u.get_wounds(p)])
+	return ", ".join(parts) if not parts.is_empty() else "none"
+
+const BloodCloudScript := preload("res://scripts/blood_cloud.gd")
+const WOUND_PARTS := ["head", "torso", "right arm", "left arm", "right leg", "left leg"]
+
+## A fatal wound: under water a cloud of blood leaves that part of the body for as long as it bleeds.
+func _on_unit_wounded(part: int, wounds: int, u: TftdUnitNode) -> void:
+	if _cost_label:
+		_cost_label.text = "%s: fatal wound to the %s" % [str(u.name).replace("_", " "), WOUND_PARTS[part]]
+	if int(_map.depth) <= 0:
+		return
+	var body := u.get_node_or_null("BodyPivot") as Node3D
+	if body == null:
+		return
+	var cloud: CPUParticles3D = body.get_node_or_null("Blood%d" % part)
+	if cloud == null:
+		cloud = BloodCloudScript.new()
+		cloud.name = "Blood%d" % part
+		cloud.part = part
+		body.add_child(cloud)
+		if not u.unit_died.is_connected(_stop_bleeding):
+			u.unit_died.connect(_stop_bleeding.bind(u))
+	cloud.position = u.get_wound_place(part)
+	cloud.set_wounds(wounds)
+
+func _stop_bleeding(u: TftdUnitNode) -> void:
+	var body := u.get_node_or_null("BodyPivot")
+	if body == null:
+		return
+	for c in body.get_children():
+		if c.has_method("set_wounds"):
+			c.stop()
+
 func _on_item_exploded(res: Dictionary) -> void:
 	var at: Vector3 = res.world
 	_effects.explosion(at + Vector3.UP * 0.4)
@@ -1655,7 +1709,7 @@ func _toggle_sheet() -> void:
 	box.add_child(grid)
 	var rows := [["Time units", "%d / %d" % [u.get_tu(), u.get_max_tu()]], ["Health", "%d / %d" % [u.get_health(), u.get_max_health()]],
 		["Armour", str(u.get_armor())], ["Firing accuracy", str(u.get_firing_accuracy())], ["Reactions", str(u.get_reactions())],
-		["Stance", "Kneeling" if u.is_kneeling() else "Standing"], ["In the right hand", str(u.get_weapon_key()).replace("_", " ").capitalize()]]
+		["Fatal wounds", _wounds_text(u)], ["Stance", "Kneeling" if u.is_kneeling() else "Standing"], ["In the right hand", str(u.get_weapon_key()).replace("_", " ").capitalize()]]
 	if _map.can_shoot(u, false):
 		rows.append(["Snap shot", "%d%%, %d TU" % [_map.get_hit_chance(u, false), _map.get_shot_tu(u, false)]])
 	if _map.can_shoot(u, true):

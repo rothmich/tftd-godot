@@ -304,7 +304,7 @@ func _update_tile_hover(screen_pos: Vector2) -> void:
 	var origin := project_ray_origin(screen_pos)
 	var dir := project_ray_normal(screen_pos)
 	var on_unit := _map.pick_unit(origin, dir)
-	_hovered_tile = on_unit if on_unit.x >= 0 else _map.pick_tile(origin, dir)
+	_hovered_tile = on_unit if on_unit.x >= 0 else (_pick_on_level(origin, dir) if original_view else _map.pick_tile(origin, dir))
 	var who: Node3D = _map.unit_at(_hovered_tile) if _hovered_tile.x >= 0 else null
 	_over_unit = who != null and who.visible and who.is_alive()
 	if _hovered_tile.x >= 0:
@@ -313,6 +313,29 @@ func _update_tile_hover(screen_pos: Vector2) -> void:
 	else:
 		_cursor.visible = false
 	_show_levels_below()
+
+# The game's own view picks as the game does: the tile of the level on show that lies under the pointer, whatever
+# stands in front of it. A wall or a door frame between the eye and a floor does not catch the cursor, so the tiles
+# of a doorway or a corridor can each be chosen.
+func _pick_on_level(origin: Vector3, dir: Vector3) -> Vector3i:
+	var none := Vector3i(-1, -1, -1)
+	if absf(dir.y) < 1e-5:
+		return none
+	var level := _map.get_visible_level()
+	var base := _map.tile_to_world(Vector3i(0, 0, level)) # the middle of the first tile, at the level's bottom
+	var step := _map.tile_to_world(Vector3i(1, 1, level)) - base
+	var tile := none
+	var y := base.y
+	for i in 2: # first the level's bottom, then the height one stands at on the tile found there
+		var t := (y - origin.y) / dir.y
+		if t <= 0.0:
+			return none
+		var p := origin + dir * t
+		tile = Vector3i(floori(p.x / step.x), floori(p.z / step.z), level)
+		if tile.x < 0 or tile.y < 0 or tile.x >= _map.get_map_cols() or tile.y >= _map.get_map_rows():
+			return none
+		y = _map.unit_world_pos(tile).y
+	return tile
 
 # As in the game: the cursor drawn dotted on every level under its cell, so the stack says how high up it is.
 func _show_levels_below() -> void:

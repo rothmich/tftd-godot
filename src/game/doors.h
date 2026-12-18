@@ -40,6 +40,8 @@ public:
 
     void clear();
 
+    bool opened_sliding = false; // the last open_for_step(): a sliding door (a craft's or a sub's) moved, not a hinged one
+
 private:
     struct OpenLeaf {
         int x = 0;

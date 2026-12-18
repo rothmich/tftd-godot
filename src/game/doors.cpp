@@ -188,6 +188,7 @@ std::vector<godot::Vector3i> DoorKeeper::open_for_step(
             const uint16_t closed_idx = slot;
             slot = open_idx;
             push_unique(changed, godot::Vector3i(lx, ly, wz));
+            opened_sliding = sliding;
             if (sliding) {
                 group.leaves.push_back({lx, ly, wz, north_wall, closed_idx, open_idx});
             }

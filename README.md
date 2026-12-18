@@ -113,12 +113,25 @@ Terrain parts can be modelled in Blender, one script for each of the game's MCD 
 (`tools/blender/terrain/models/SET/NN_name.py`, built from `tools/blender/terrain/kit.py` in tile coordinates), and
 built into `cache/terrain/models` by `tools/blender/terrain/render_terrain.py`, which also draws each one from the
 game's own view and scale to set beside the game's picture. The map draws a part's model on every tile that has the
-part, with the fog laid over it (`shaders/model_fog.gdshader`); its shape from the picture stays for picking, and
+part, shown once the tile has been seen; its shape from the picture stays for picking, and
 damage swaps it for its broken record as before. Parts without a model are drawn from their pictures. Modelled so
 far: the alien subs (UEXT2, UEXT3, UINT1, UINT2, UINT3; their three invisible pieces have no model) and the Triton
 (TRITON: its hull is modelled whole in `models/TRITON/_hull.py` and each hull piece is that model cut to its tile, so
-the slices join; the deck, doors, seats and consoles are pieces of their own). The Triton is drawn this way by default
-(`craft = "blender"` on the map, or `-- --craft=triton` for the one built in code).
+the slices join; the deck, doors, seats and consoles are pieces of their own), and the other two craft that carry a
+squad, the Hammerhead (HAMMER) and the Leviathan (LEVIATH), built the same way. The craft is drawn this way by default
+(`craft = "blender"` on the map, or `-- --craft=triton` for the Triton built in code). **Ship** on the map node, or
+`-- --ship=hammerhead` / `--ship=leviathan` / `--ship=triton`, chooses which craft brought the squad.
+
+## Wounds, winces and doors
+
+Fatal wounds follow the original (`docs/original_damage.md`): only the squad's people get them, from damage that got
+through and did not kill, 1 to 3 at once on the part of the body the shot struck (head, torso, an arm, a leg, from how
+far down and on which side it hit). Each costs 1 health at the start of every turn, a leg wound a tenth of the time
+units, a head or arm wound a tenth of the aim; the unit's sheet lists them. Under water a cloud of blood leaves the
+wounded part (`scripts/blood_cloud.gd`). There is no medi-kit yet.
+A unit winces when a shot passes close by (not at thrown things or blasts), and one that dies on one knee tips over
+from there. A door opening plays the game's sound (46 sliding, 47 hinged). **Options** has two switches for trying
+things out: unlimited time units and a squad that takes no damage.
 
 ## Light
 

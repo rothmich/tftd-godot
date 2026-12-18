@@ -10,6 +10,7 @@ constexpr float PI_F = 3.14159265359f;
 constexpr float FINE_MESH_RANGE = 16.0f; // metres from the camera
 constexpr float AIM_TIME = 0.8f;
 static constexpr float LUNGE_TIME = 0.35f;
+static constexpr float FLINCH_TIME = 0.6f;
 static constexpr float WALK_TILES_PER_SEC = 2.0f; // straight on; a diagonal takes longer
 constexpr float AIM_TWIST = 0.64f; // a rifle points this far to the left of the chest
 
@@ -55,6 +56,13 @@ void TftdUnitNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("can_kneel"), &TftdUnitNode::can_kneel);
     ClassDB::bind_method(D_METHOD("get_weapon_key"), &TftdUnitNode::get_weapon_key);
     ADD_SIGNAL(MethodInfo("footfall", PropertyInfo(Variant::INT, "phase")));
+    ADD_SIGNAL(MethodInfo("wounded", PropertyInfo(Variant::INT, "part"), PropertyInfo(Variant::INT, "wounds")));
+    ClassDB::bind_method(D_METHOD("get_wounds", "part"), &TftdUnitNode::get_wounds);
+    ClassDB::bind_method(D_METHOD("flinch_from", "offset", "delay"), &TftdUnitNode::flinch_from);
+    ClassDB::bind_method(D_METHOD("get_total_wounds"), &TftdUnitNode::get_total_wounds);
+    ClassDB::bind_method(D_METHOD("add_wounds", "part", "count"), &TftdUnitNode::add_wounds);
+    ClassDB::bind_method(D_METHOD("get_wound_place", "part"), &TftdUnitNode::get_wound_place);
+    ClassDB::bind_method(D_METHOD("can_be_wounded"), &TftdUnitNode::can_be_wounded);
     ADD_SIGNAL(MethodInfo("step_completed", PropertyInfo(Variant::VECTOR3I, "tile")));
     ADD_SIGNAL(MethodInfo("unit_died"));
     ADD_SIGNAL(MethodInfo("death_finished")); // the body has come to rest
@@ -254,6 +262,21 @@ Vector3 TftdUnitNode::aim_at(const Vector3 &world_target) {
 }
 
 // Places the arms: swinging, or with both hands brought to the weapon. `blend` is how far to move there now.
+void TftdUnitNode::flinch_from(const Vector3 &offset, float delay) {
+    if (!is_alive() || _type->gait != tftd::Gait::Walk || _flinch_timer > 0.0f || _flinch_delay > 0.0f) return;
+    const Vector3 right(std::cos(_current_yaw), 0.0f, -std::sin(_current_yaw));
+    _flinch_side = offset.dot(right) >= 0.0f ? 1.0f : -1.0f;
+    _flinch_delay = std::max(0.001f, delay);
+}
+
+float TftdUnitNode::flinch_amount() const {
+    if (_flinch_timer <= 0.0f) return 0.0f;
+    const float p = 1.0f - _flinch_timer / FLINCH_TIME;
+    const float in = std::sin(std::min(1.0f, p * 5.0f) * PI_F * 0.5f);
+    const float out = std::clamp((p - 0.35f) / 0.65f, 0.0f, 1.0f);
+    return in * (1.0f - out * out * (3.0f - 2.0f * out));
+}
+
 void TftdUnitNode::play_lunge() {
     _lunge_timer = LUNGE_TIME;
 }
@@ -307,6 +330,11 @@ void TftdUnitNode::pose_arms(float swing, float blend) {
         blend = 1.0f;
     }
     for (int i = 0; i < 4; ++i) _arm_rot[i] = _arm_rot[i].slerp(want[i], blend).normalized();
+    if (const float e = flinch_amount(); e > 0.0f && !_dying) { // the free arm comes up before the face
+        const int a = _weapon || _flinch_side < 0.0f ? 0 : 2;
+        _arm_rot[a] = _arm_rot[a].slerp(Quaternion(x_axis, 1.25f), e).normalized();
+        _arm_rot[a + 1] = _arm_rot[a + 1].slerp(Quaternion(x_axis, 2.3f), e).normalized();
+    }
 
     const Vector3 bob(0.0f, _bob, 0.0f);
     _left_arm->set_quaternion(_arm_rot[0]);
@@ -375,11 +403,18 @@ void TftdUnitNode::animate(float dt) {
     if (!_body_pivot) return;
     _aim_timer = std::max(0.0f, _aim_timer - dt);
     _lunge_timer = std::max(0.0f, _lunge_timer - dt);
+    if (_flinch_delay > 0.0f) {
+        _flinch_delay -= dt;
+        if (_flinch_delay <= 0.0f) _flinch_timer = FLINCH_TIME;
+    } else {
+        _flinch_timer = std::max(0.0f, _flinch_timer - dt);
+    }
     const bool turret = tftd::gait_has_turret(_type->gait); // only its turret turns to aim
     const float target_yaw = _aim_timer > 0.0f && !turret ? _aim_yaw - (_two_handed ? AIM_TWIST : 0.0f) : -static_cast<float>(_facing) * (PI_F / 4.0f);
     _current_yaw = wrap_angle(_current_yaw + wrap_angle(target_yaw - _current_yaw) * std::min(1.0f, dt * 14.0f));
     if (_type->gait == tftd::Gait::Walk) {
-        _body_pivot->set_rotation(Vector3(0.0f, _current_yaw, 0.0f));
+        const float e = flinch_amount(); // ducks forward and leans away from the shot
+        _body_pivot->set_rotation(Vector3(-0.20f * e, _current_yaw, _flinch_side * 0.26f * e));
     } else {
         pose_special(dt);
         if (_type->gait != tftd::Gait::AllFours) return;
@@ -460,11 +495,12 @@ bool TftdUnitNode::can_kneel() const {
 }
 
 void TftdUnitNode::spend_tu(int amount) {
+    if (debug_free_tu && _faction == 0) return;
     _tu = std::max(0, _tu - amount);
 }
 
 void TftdUnitNode::reset_tu() {
-    _tu = _max_tu;
+    _tu = _max_tu * std::max(0, 100 - 10 * (_wounds[WOUND_RIGHT_LEG] + _wounds[WOUND_LEFT_LEG])) / 100;
 }
 
 void TftdUnitNode::cancel_path() {
@@ -478,9 +514,34 @@ bool TftdUnitNode::next_tile(Vector3i &out) const {
     return true;
 }
 
+bool TftdUnitNode::can_be_wounded() const {
+    return _faction == 0 && _type->gait == tftd::Gait::Walk && _type->size == 1;
+}
+
+void TftdUnitNode::add_wounds(int part, int count) {
+    if (part < 0 || part >= WOUND_PARTS || count <= 0) return;
+    _wounds[part] = static_cast<uint8_t>(std::min(255, _wounds[part] + count));
+    emit_signal("wounded", part, static_cast<int>(_wounds[part]));
+}
+
+Vector3 TftdUnitNode::get_wound_place(int part) const {
+    const float h = _body_height * (_kneeling ? 0.68f : 1.0f);
+    switch (part) {
+        case WOUND_HEAD: return Vector3(0.0f, h * 0.93f, -0.08f);
+        case WOUND_TORSO: return Vector3(0.0f, h * 0.68f, -0.14f);
+        case WOUND_RIGHT_ARM: return Vector3(0.27f, h * 0.66f, -0.04f);
+        case WOUND_LEFT_ARM: return Vector3(-0.27f, h * 0.66f, -0.04f);
+        case WOUND_RIGHT_LEG: return Vector3(0.12f, h * 0.28f, -0.05f);
+        default: return Vector3(-0.12f, h * 0.28f, -0.05f);
+    }
+}
+
 void TftdUnitNode::take_damage(int raw_damage) {
-    if (_dead || _dying) return;
-    const int net = std::max(0, raw_damage - _armor);
+    lose_health(std::max(0, raw_damage - _armor));
+}
+
+void TftdUnitNode::lose_health(int net) {
+    if (_dead || _dying || (debug_invincible && _faction == 0)) return;
     _health = std::max(0, _health - net);
     if (_health == 0) {
         _moving = false;

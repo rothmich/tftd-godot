@@ -14,6 +14,14 @@ extends TftdMapNode
 @export_range(1, 12) var squad_size := 8
 ## The squad's craft: "blender" (its own map tiles, each piece modelled in Blender: tools/blender/terrain/models/TRITON), "original" (from the game files, refined), "triton" (built in code) or a sculpted model such as "petrel" (meshes/craft)
 @export var craft := "blender"
+## Which of X-COM's craft carried the squad: "TRITON", "HAMMER" (the Hammerhead) or "LEVIATH" (the Leviathan): the name its map and terrain files share
+@export var ship := "TRITON"
+
+## The tile sets of each kind of battlefield, in the order its map blocks count them
+const TERRAIN_SETS := {
+	"CORAL": ["BLANKS", "SAND", "WEEDS", "CORAL", "ROCKS"],
+	"PORT": ["BLANKS", "PORT01", "PORT02"],
+}
 
 func _ready() -> void:
 	if tftd_root.is_empty():
@@ -29,6 +37,13 @@ func start() -> void:
 	for arg in OS.get_cmdline_user_args(): # godot --path project -- --seed=4 --craft=triton
 		if arg.begins_with("--craft="):
 			craft = arg.trim_prefix("--craft=")
+		if arg.begins_with("--ship="): # triton, hammerhead or leviathan
+			ship = arg.trim_prefix("--ship=").to_upper().left(7).replace("HAMMERH", "HAMMER")
+		if arg.begins_with("--terrain="): # coral (the sea bed) or port (a port under attack)
+			var t := arg.trim_prefix("--terrain=").to_upper()
+			if TERRAIN_SETS.has(t):
+				terrain = t
+				mcd_names = PackedStringArray(TERRAIN_SETS[t])
 		if arg.begins_with("--seed="):
 			battle_seed = maxi(1, int(arg.trim_prefix("--seed=")))
 	if battle_seed == 0:
@@ -44,6 +59,7 @@ func start() -> void:
 		battle_minute = t % 60
 	map_name = "%s battlefield %d" % [terrain, battle_seed]
 	craft_model = craft
+	squad_craft = ship
 	load_battlefield(tftd_root, mcd_names, terrain, battle_seed, blocks, blocks, depth)
 	set_battle_time(battle_hour, battle_minute)
 	spawn_battlefield_units(squad_size)

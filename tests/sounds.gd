@@ -71,7 +71,7 @@ func _initialize() -> void:
 
 	await process_frame
 
-	# 4. Walking 2 tiles emits footfall exactly 4 times with phases [0, 1, 0, 1]
+	# 4. Walking 2 tiles: footfalls with the feet in turn
 	var walker: TftdUnitNode = null
 	var dest := Vector3i(-1, -1, -1)
 	for u in map.get_units():
@@ -93,7 +93,11 @@ func _initialize() -> void:
 		while walker.is_moving() and t_wait < 5.0:
 			await process_frame
 			t_wait += root.get_process_delta_time()
-		_check(phases == [0, 1, 0, 1], "2-tile walk footfall phases == [0, 1, 0, 1] (got %s)" % [str(phases)])
+		# The legs keep step with the ground: three or four footfalls in two tiles, left and right in turn.
+		var in_turn := phases.size() >= 3 and phases.size() <= 4
+		for i in range(1, phases.size()):
+			in_turn = in_turn and phases[i] != phases[i - 1]
+		_check(in_turn, "2-tile walk: 3 or 4 footfalls, feet in turn (got %s)" % [str(phases)])
 
 	# 5. A shot is really heard right beside the camera, and not distorted
 	await create_timer(3.0).timeout
