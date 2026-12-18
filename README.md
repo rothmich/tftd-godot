@@ -45,7 +45,7 @@ and lets natural ground run on across tile borders. How rough or shiny a surface
 
 ## Battle controls
 
-A bar along the bottom (`scripts/battle_controller.gd`): the selected aquanaut with time units and health, the action for the next click (Move, Snap, Aimed or Launch; keys 1 2 3), previous and next aquanaut (Shift+Tab, Tab), Centre (C), the view level (Q, E) and End Turn. Over it one button per aquanaut with a health strip. Sound, music and the enhanced sound and textures are under Options in the top right corner.
+A bar along the bottom (`scripts/battle_controller.gd`): the selected aquanaut with time units and health, the action for the next click (Move, Snap, Aimed or Launch; keys 1 2 3), previous and next aquanaut (Shift+Tab, Tab), Centre (C), the view level (Q, E) and End Turn. Over it one button per aquanaut with a health strip. Sound, music and the enhanced sound and textures are under Options in the top right corner. When the game files are found, the battle screen shows the game's own panel instead (read from `UFOGRAPH/ICONS.BDY` as the screen is built, never stored), with its buttons where the game has them; the buttons the engine has nothing for yet are darkened. Options has a switch back to the bar.
 
 ## Units and weapons
 

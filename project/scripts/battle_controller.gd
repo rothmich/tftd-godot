@@ -38,6 +38,20 @@ var _level_label: Label
 var _roster: HBoxContainer
 var _squad_units: Array = []
 var _squad_of := ""
+var _own_bar: Control # the project's own controls
+var _options: MenuButton
+var _use_panel := false # the game's own panel is on the screen instead
+var _panel: TextureRect
+var _panel_scale := 3
+var _panel_name: Label
+var _panel_tu: Label
+var _panel_hp: Label
+var _panel_hand: Label
+var _panel_move: Label
+var _panel_info: Label
+var _panel_tu_bar: ColorRect
+var _panel_hp_bar: ColorRect
+var _shots_menu: PopupMenu
 
 func _ready() -> void:
 	_map = get_node_or_null(map_node_path) as TftdMapNode
@@ -176,6 +190,7 @@ func _build_hud() -> void:
 	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bottom.add_theme_constant_override("separation", 6)
 	root.add_child(bottom)
+	_own_bar = bottom
 	_roster = HBoxContainer.new()
 	_roster.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_roster.add_theme_constant_override("separation", 4)
@@ -267,6 +282,7 @@ func _build_hud() -> void:
 	options.offset_right = -12
 	options.offset_top = 10
 	root.add_child(options)
+	_options = options
 	var menu := options.get_popup()
 	menu.hide_on_checkable_item_selection = false
 	menu.add_check_item("Sound")
@@ -277,8 +293,14 @@ func _build_hud() -> void:
 	menu.set_item_checked(1, _music_on)
 	menu.set_item_checked(2, true)
 	menu.set_item_checked(3, not _map or _map.get_textures_enhanced())
+	_build_original_panel(root)
+	if _panel:
+		menu.add_check_item("The game's own panel")
+		menu.set_item_checked(4, true)
 	menu.index_pressed.connect(_on_option.bind(menu))
 	_build_result_panel(canvas)
+	_use_panel = _panel != null
+	_own_bar.visible = not _use_panel
 
 func _on_option(i: int, menu: PopupMenu) -> void:
 	var on := not menu.is_item_checked(i)
@@ -290,6 +312,7 @@ func _on_option(i: int, menu: PopupMenu) -> void:
 			_keep_music()
 		2: _map.set_sound_enhanced(on)
 		3: _map.set_textures_enhanced(on)
+		4: _set_original_panel(on)
 
 # One button for each aquanaut over the bar: who is left, how they are, and a click selects them.
 func _refresh_roster() -> void:
@@ -424,6 +447,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_refresh_hud()
 
 func _process(_delta: float) -> void:
+	if _use_panel and _panel_info: # the cost under the mouse changes without anything else changing
+		_panel_info.text = "%s    %s" % [_turn_label.text, _cost_label.text]
 	if _map and _map.any_unit_moving():
 		_refresh_hud() # TUs drop with every step
 
@@ -711,7 +736,203 @@ func _refresh_hud() -> void:
 		pair[0].get_node("Text").text = "%s  %d / %d" % [pair[1], pair[2], pair[3]] if u else ""
 	_level_label.text = "%d / %d" % [_map.get_visible_level() + 1, _map.get_level_count()]
 	_refresh_roster()
+	_refresh_panel()
 	_mode_btn_snap.disabled = u != null and not _map.can_shoot(u, false)
 	_mode_btn_snap.text = "Snap (%d TU)" % _map.get_shot_tu(u, false) if u and not _mode_btn_snap.disabled else "Snap"
 	var aimed_text := "Launch" if u and _map.get_max_waypoints(u) > 0 else "Aimed"
 	_mode_btn_aimed.text = "%s (%d TU)" % [aimed_text, _map.get_shot_tu(u, true)] if u else aimed_text
+
+# --- The game's own panel -------------------------------------------------------------------------------------------
+# The battle panel as the player's game files have it (UFOGRAPH/ICONS.BDY, read when the battle screen is built;
+# nothing of it is stored). Its buttons are where the game has them; those the engine has something for work.
+const PANEL_TOP := 144 # the panel is the lower part of a 320 x 200 picture
+const PANEL_H := 56
+
+func _read_panel() -> ImageTexture:
+	if not _map or str(_map.tftd_root).is_empty():
+		return null
+	var dir := str(_map.tftd_root).path_join("UFOGRAPH")
+	var packed := FileAccess.get_file_as_bytes(dir.path_join("ICONS.BDY"))
+	var lbm := FileAccess.get_file_as_bytes(dir.path_join("D%d.LBM" % int(_map.depth)))
+	if packed.is_empty() or lbm.is_empty():
+		return null
+	var cmap := -1 # the palette: 256 x RGB after the chunk's name and length
+	for i in lbm.size() - 4:
+		if lbm[i] == 0x43 and lbm[i + 1] == 0x4D and lbm[i + 2] == 0x41 and lbm[i + 3] == 0x50:
+			cmap = i + 8
+			break
+	if cmap < 0 or cmap + 768 > lbm.size():
+		return null
+	var pixels := PackedByteArray() # runs: 129 and more repeat the next byte 257 - n times, less copy n + 1 bytes
+	var i := 0
+	while i < packed.size() and pixels.size() < 320 * 200:
+		var c := packed[i]
+		i += 1
+		if c >= 129:
+			if i >= packed.size(): break
+			for k in 257 - c: pixels.push_back(packed[i])
+			i += 1
+		else:
+			pixels.append_array(packed.slice(i, i + c + 1))
+			i += c + 1
+	if pixels.size() < 320 * 200:
+		return null
+	var rgba := PackedByteArray()
+	rgba.resize(320 * PANEL_H * 4)
+	for p in 320 * PANEL_H:
+		var colour := pixels[PANEL_TOP * 320 + p]
+		rgba[p * 4] = lbm[cmap + colour * 3]
+		rgba[p * 4 + 1] = lbm[cmap + colour * 3 + 1]
+		rgba[p * 4 + 2] = lbm[cmap + colour * 3 + 2]
+		rgba[p * 4 + 3] = 255
+	return ImageTexture.create_from_image(Image.create_from_data(320, PANEL_H, false, Image.FORMAT_RGBA8, rgba))
+
+func _panel_spot(x: int, y: int, w: int, h: int, tip: String, action: Callable) -> Button: # a place on the panel to click
+	var b := Button.new()
+	b.flat = true
+	b.focus_mode = Control.FOCUS_NONE
+	b.tooltip_text = tip
+	b.position = Vector2(x, y) * _panel_scale
+	b.size = Vector2(w, h) * _panel_scale
+	b.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	b.add_theme_stylebox_override("hover", _box(Color(1, 1, 1, 0.16), Color(1, 1, 1, 0.5), 2, 1, 0))
+	b.add_theme_stylebox_override("pressed", _box(Color(0, 0, 0, 0.25), Color(1, 1, 1, 0.7), 2, 1, 0))
+	b.add_theme_stylebox_override("disabled", _box(Color(0, 0, 0, 0.35), Color(0, 0, 0, 0), 2, 0, 0))
+	if action.is_valid():
+		b.pressed.connect(action)
+	else:
+		b.disabled = true # the engine has nothing for it yet
+	_panel.add_child(b)
+	return b
+
+func _panel_text(x: int, y: int, w: int, h: int, colour: Color) -> Label:
+	var l := Label.new()
+	l.position = Vector2(x, y) * _panel_scale
+	l.size = Vector2(w, h) * _panel_scale
+	l.clip_text = true
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_font_size_override("font_size", int(6.5 * _panel_scale))
+	l.add_theme_color_override("font_color", colour)
+	_panel.add_child(l)
+	return l
+
+func _build_original_panel(root: Control) -> void:
+	var picture := _read_panel()
+	if picture == null:
+		return
+	_panel_scale = maxi(2, int(get_viewport().get_visible_rect().size.x / 480.0))
+	_panel = TextureRect.new()
+	_panel.texture = picture
+	_panel.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_panel.stretch_mode = TextureRect.STRETCH_SCALE
+	_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_panel.size = Vector2(320, PANEL_H) * _panel_scale
+	_panel.offset_left = -160 * _panel_scale
+	_panel.offset_right = 160 * _panel_scale
+	_panel.offset_top = -PANEL_H * _panel_scale
+	_panel.offset_bottom = 0
+	_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.add_child(_panel)
+	# Two rows of seven buttons, as the picture has them.
+	var none := Callable()
+	var top := [
+		["Aquanaut up a level (not in this engine yet)", none],
+		["Show one level more (E)", func(): _change_level(1)],
+		["Map (not in this engine yet)", none],
+		["Inventory (not in this engine yet)", none],
+		["The next aquanaut (Tab)", func(): _select_next(1)],
+		["Show all levels", func(): _change_level(99)],
+		["End the turn", _on_end_turn_pressed],
+	]
+	var low := [
+		["Aquanaut down a level (not in this engine yet)", none],
+		["Show one level less (Q)", func(): _change_level(-1)],
+		["Kneel (not in this engine yet)", none],
+		["Look at the selected aquanaut (C)", _centre_on_selected],
+		["The aquanaut before (Shift+Tab)", func(): _select_next(-1)],
+		["Options", _show_options],
+		["Abort the mission (not in this engine yet)", none],
+	]
+	for i in 7:
+		_panel_spot(52 + 32 * i, 2, 25, 13, top[i][0], top[i][1])
+		_panel_spot(52 + 32 * i, 18, 25, 13, low[i][0], low[i][1])
+	# The hands: the weapon's shots on the right, walking on the left.
+	_panel_spot(8, 5, 32, 48, "Move: click a tile to walk there (1)", func(): _set_fire_mode(0))
+	_panel_spot(280, 5, 32, 48, "Weapon: choose a shot", _show_shots)
+	_panel_hand = _panel_text(281, 22, 30, 14, Color(0.75, 0.95, 1.0))
+	_panel_hand.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_panel_move = _panel_text(9, 22, 30, 14, Color(0.75, 0.95, 1.0))
+	_panel_move.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# The readouts: name, time units and health as numbers and as bars.
+	_panel_name = _panel_text(136, 32, 132, 8, Color(0.80, 0.90, 1.0))
+	_panel_tu = _panel_text(135, 41, 16, 7, Color(1.0, 1.0, 0.7))
+	_panel_hp = _panel_text(135, 49, 16, 7, Color(1.0, 0.85, 0.8))
+	for l in [_panel_tu, _panel_hp]:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_panel_tu_bar = ColorRect.new()
+	_panel_hp_bar = ColorRect.new()
+	_panel_tu_bar.color = Color(0.72, 0.72, 0.20)
+	_panel_hp_bar.color = Color(0.85, 0.15, 0.12)
+	for pair in [[_panel_tu_bar, 41], [_panel_hp_bar, 49]]:
+		pair[0].position = Vector2(172, pair[1] + 1) * _panel_scale
+		pair[0].size = Vector2(0, 2) * _panel_scale
+		pair[0].mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_panel.add_child(pair[0])
+	# What the click would cost or do, over the panel.
+	_panel_info = Label.new()
+	_panel_info.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_panel_info.offset_left = -160 * _panel_scale
+	_panel_info.offset_right = 160 * _panel_scale
+	_panel_info.offset_bottom = -(PANEL_H + 2) * _panel_scale
+	_panel_info.offset_top = _panel_info.offset_bottom - 26
+	_panel_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_panel_info.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_panel_info.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	_panel_info.add_theme_constant_override("outline_size", 6)
+	root.add_child(_panel_info)
+	_shots_menu = PopupMenu.new()
+	_shots_menu.id_pressed.connect(func(id: int):
+		if id == 2: _on_aimed_pressed()
+		else: _set_fire_mode(id))
+	root.add_child(_shots_menu)
+
+func _show_options() -> void:
+	var menu := _options.get_popup()
+	menu.position = Vector2i(get_viewport().get_mouse_position()) - Vector2i(0, 150)
+	menu.popup()
+
+func _show_shots() -> void:
+	var u: TftdUnitNode = _map.get_selected_unit()
+	if u == null:
+		return
+	_shots_menu.clear()
+	if _map.can_shoot(u, false):
+		_shots_menu.add_item("Snap shot  (%d TU)" % _map.get_shot_tu(u, false), 1)
+	if _map.can_shoot(u, true):
+		_shots_menu.add_item("%s  (%d TU)" % ["Launch" if _map.get_max_waypoints(u) > 0 else "Aimed shot", _map.get_shot_tu(u, true)], 2)
+	_shots_menu.add_item("Cancel: walk", 0)
+	_shots_menu.position = Vector2i(get_viewport().get_mouse_position()) - Vector2i(60, 110)
+	_shots_menu.popup()
+
+# Which of the two sets of controls is on the screen.
+func _set_original_panel(on: bool) -> void:
+	_use_panel = on and _panel != null
+	if _panel:
+		_panel.visible = _use_panel
+		_panel_info.visible = _use_panel
+	_own_bar.visible = not _use_panel
+	_refresh_hud()
+
+func _refresh_panel() -> void:
+	if not _use_panel:
+		return
+	var u: TftdUnitNode = _map.get_selected_unit()
+	_panel_name.text = str(u.name).replace("_", " ") if u else ""
+	_panel_tu.text = str(u.get_tu()) if u else ""
+	_panel_hp.text = str(u.get_health()) if u else ""
+	_panel_tu_bar.size.x = (mini(u.get_tu(), 96) if u else 0) * _panel_scale
+	_panel_hp_bar.size.x = (mini(u.get_health(), 96) if u else 0) * _panel_scale
+	_panel_move.text = "MOVE" if _fire_mode == 0 else ""
+	_panel_hand.text = ["", "SNAP", "LAUNCH" if u and _map.get_max_waypoints(u) > 0 else "AIMED"][_fire_mode]
+	_panel_info.text = "%s    %s" % [_turn_label.text, _cost_label.text]
