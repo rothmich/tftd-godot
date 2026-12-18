@@ -93,7 +93,9 @@ panel's hand boxes show what each hand holds, with the rounds left. A click on a
 with what it holds: the weapon's shots, priming a grenade (half the full time units; a timed grenade is given a number
 of turns and goes off at the end of the turn it runs out, a proximity grenade is armed and goes off when somebody comes
 onto or next to it where it lies) and throwing (a quarter of the time units; the reach falls with the weight, a throw
-may go astray, and the item sinks to the floor where it comes down). Items on the ground are drawn lying there, the one
+may go astray, and the item sinks to the floor where it comes down). Water is too thick to throw through, so a throw
+clips the item to a tow-drone (`tools/blender/items/extras/tow_drone.py`), a throwaway little drone that takes it
+along low over the floor, trailing bubbles and slower the heavier the load, lets go over the target and floats off spent. Items on the ground are drawn lying there, the one
 with the game's highest drawing priority on each tile, where the squad has seen.
 
 The items are modelled in Blender, each by a script of its own (`tools/blender/items/models/NN_name.py`, NN the

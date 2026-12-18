@@ -748,7 +748,7 @@ func _on_turn_changed(_turn: int, active_faction: int) -> void:
 	_end_turn_btn.disabled = active_faction == 1 or _battle_over
 	_waypoints.clear()
 	var map_name: String = _map.map_name
-	while is_inside_tree() and _effects.is_flying(): # nobody acts before the last shot has struck
+	while is_inside_tree() and (_effects.is_flying() or _towing > 0): # nobody acts before the last shot has struck
 		await get_tree().process_frame
 	if active_faction == 1 and is_inside_tree() and not _battle_over and _map.get_active_faction() == 1 and _map.map_name == map_name:
 		_ai.run_alien_turn()
@@ -1227,6 +1227,13 @@ func _prime_with(turns: int) -> void:
 	_refresh_hud()
 
 # A thrown item flies in an arc, turning over, and lies where it lands.
+# Water is too thick to throw through: what is "thrown" is clipped to a tow-drone, a throwaway little drone that
+# takes it along low over the floor, slower the heavier it is, lets go over the target and is spent. The item sinks
+# the last bit, turning over, and is drawn lying there once it is down.
+const TOW_DRONE := "res://../cache/items/models/tow_drone.glb"
+const TOW_SCALE := 0.56 / 34.0 # the model is in picture pixels, 34 long: a drone 0.56 units long
+var _towing := 0 # throws under way
+
 func _on_item_thrown(_unit: TftdUnitNode, res: Dictionary) -> void:
 	_refresh_hud()
 	var mesh: Mesh = _map.get_item_type_mesh(res.type)
@@ -1235,25 +1242,132 @@ func _on_item_thrown(_unit: TftdUnitNode, res: Dictionary) -> void:
 	if mesh == null:
 		_map.refresh_ground_items()
 		return
-	var flying := MeshInstance3D.new()
-	flying.mesh = mesh
-	add_child(flying)
-	var time := 0.45 + from.distance_to(to) * 0.035
-	var top := maxf(from.y, to.y) + 1.0 + from.distance_to(to) * 0.12
-	var spin := randf_range(6.0, 10.0)
-	var step := func(t: float) -> void:
-		if not is_instance_valid(flying):
+	_towing += 1
+	var item := MeshInstance3D.new()
+	item.mesh = mesh
+	add_child(item)
+	var drone := _make_tow_drone()
+	add_child(drone)
+	var line := MeshInstance3D.new() # the tow line
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.008
+	cyl.bottom_radius = 0.008
+	cyl.height = 1.0
+	cyl.radial_segments = 6
+	var line_mat := StandardMaterial3D.new()
+	line_mat.albedo_color = Color(0.85, 0.9, 0.95)
+	line_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cyl.material = line_mat
+	line.mesh = cyl
+	add_child(line)
+	var weight := 3
+	var types: Array = _map.get_item_types()
+	if res.type >= 0 and res.type < types.size():
+		weight = int(types[res.type].get("weight", 3))
+	var flat := Vector3(to.x - from.x, 0.0, to.z - from.z)
+	var dist := flat.length()
+	var way := flat.normalized() if dist > 0.01 else Vector3.FORWARD
+	var side := way.cross(Vector3.UP)
+	var speed := clampf(6.0 - weight * 0.35, 2.0, 6.0) # world units a second: heavy loads slow it
+	var time := clampf(0.5 + dist / speed, 0.6, 4.5)
+	var cruise := to.y + 0.9 # the way runs low over the floor
+	var hang := 0.38 # the line's length
+	var phase := randf() * TAU
+	var bubbled := [0.0]
+	var tow := func(t: float) -> void:
+		if not is_instance_valid(drone):
 			return
-		var p := from.lerp(to, t)
-		p.y = lerpf(lerpf(from.y, top, t), lerpf(top, to.y, t), t) # a bow over the way
-		flying.global_position = p
-		flying.rotation = Vector3(t * spin, t * spin * 0.6, 0.0)
+		var e := t * t * (3.0 - 2.0 * t) # off and in gently
+		var p := from.lerp(to, e)
+		p.y = lerpf(from.y + 0.15, cruise, minf(t * 3.0, 1.0)) + sin(t * PI) * minf(dist * 0.04, 0.5)
+		p += side * sin(t * TAU * 2.5 + phase) * 0.07 * (1.0 - t) # it wobbles
+		p.y += sin(t * TAU * 4.0 + phase) * 0.03
+		drone.global_position = p
+		drone.look_at(p + way, Vector3.UP)
+		drone.rotate_object_local(Vector3.FORWARD, sin(t * TAU * 2.5 + phase) * 0.25) # and rolls with it
+		var under := p - Vector3(0.0, hang, 0.0) - way * 0.05 * sin(t * PI) # the load trails a little
+		item.global_position = under
+		item.look_at(under + way, Vector3.UP)
+		item.rotate_object_local(Vector3.FORWARD, sin(t * TAU * 1.5 + phase) * 0.3)
+		_place_line(line, p - Vector3(0.0, 0.08, 0.0), under)
+		if bubbled[0] < t * time:
+			bubbled[0] += 0.07
+			_effects._bubble(drone.global_position - way * 0.25, false)
+	var sink_from := [Vector3.ZERO, Basis()]
+	var sink := func(t: float) -> void:
+		if not is_instance_valid(item):
+			return
+		var a: Vector3 = sink_from[0]
+		item.global_position = Vector3(a.x, lerpf(a.y, to.y + 0.04, t * t), a.z) + way * 0.15 * t
+		var lying := Basis(Vector3.UP, atan2(-way.x, -way.z)) * Basis(Vector3(0, 0, 1), PI / 2.0)
+		item.basis = (sink_from[1] as Basis).orthonormalized().slerp(lying, t) # turning onto its side
+	var away := func(t: float) -> void: # spent: it floats up, slowing, and fizzles out
+		if not is_instance_valid(drone):
+			return
+		drone.global_position += (Vector3.UP * 1.6 + way * 0.6) * get_process_delta_time() * (1.0 - t)
+		drone.rotate_object_local(Vector3.RIGHT, get_process_delta_time() * 2.0)
+		drone.scale = Vector3.ONE * maxf(0.001, 1.0 - t * t)
+		if randf() < 0.3:
+			_effects._bubble(drone.global_position, false)
 	var tween := create_tween()
-	tween.tween_method(step, 0.0, 1.0, time)
+	tween.tween_method(tow, 0.0, 1.0, time)
 	tween.tween_callback(func():
-		flying.queue_free()
+		line.queue_free()
+		sink_from[0] = item.global_position
+		sink_from[1] = item.basis)
+	tween.set_parallel(true)
+	tween.tween_method(sink, 0.0, 1.0, 0.55)
+	tween.tween_method(away, 0.0, 1.0, 1.1)
+	tween.set_parallel(false)
+	tween.tween_callback(func():
+		item.queue_free()
+		drone.queue_free()
+		_towing -= 1
 		_map.refresh_ground_items()
 		_cost_label.text = "Thrown")
+
+func _place_line(line: MeshInstance3D, a: Vector3, b: Vector3) -> void:
+	var d := b - a
+	if d.length() < 0.001:
+		return
+	line.global_position = (a + b) / 2.0
+	var y := d.normalized()
+	var x := y.cross(Vector3.FORWARD if absf(y.dot(Vector3.FORWARD)) < 0.9 else Vector3.RIGHT).normalized()
+	line.global_basis = Basis(x, y, x.cross(y)).scaled(Vector3(1.0, d.length(), 1.0))
+
+static var _drone_scene: PackedScene = null
+func _make_tow_drone() -> Node3D:
+	var root := Node3D.new()
+	var path := ProjectSettings.globalize_path(TOW_DRONE)
+	var model: Node3D = null
+	if FileAccess.file_exists(path):
+		if _drone_scene == null:
+			var doc := GLTFDocument.new()
+			var state := GLTFState.new()
+			if doc.append_from_file(path, state) == OK:
+				var made := doc.generate_scene(state)
+				if made:
+					_drone_scene = PackedScene.new()
+					_drone_scene.pack(made)
+					made.free()
+		if _drone_scene:
+			model = _drone_scene.instantiate()
+	if model:
+		model.scale = Vector3.ONE * TOW_SCALE
+		model.position = -Vector3(16.0, 0.0, 23.0 - 48.0) * TOW_SCALE # its middle at the root, nose toward -Z
+		root.add_child(model)
+	else: # not rendered yet: an orange capsule
+		var body := MeshInstance3D.new()
+		var cap := CapsuleMesh.new()
+		cap.radius = 0.07
+		cap.height = 0.4
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(1.0, 0.47, 0.08)
+		cap.material = m
+		body.mesh = cap
+		body.rotation = Vector3(PI / 2.0, 0.0, 0.0)
+		root.add_child(body)
+	return root
 
 func _on_item_exploded(res: Dictionary) -> void:
 	var at: Vector3 = res.world

@@ -35,7 +35,7 @@ static func picture(map: TftdMapNode, bigobs: int) -> Texture2D:
 	_textures[bigobs] = tex
 	return tex
 
-const RENDER_STAMP := "blender-models-1" # change to render again after the models changed
+const RENDER_STAMP := "blender-models-2" # change to render again after the models changed
 
 static func _rendered() -> bool:
 	return FileAccess.get_file_as_string(cache_dir().path_join("icons/stamp.txt")).strip_edges() == RENDER_STAMP

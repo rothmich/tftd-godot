@@ -653,7 +653,7 @@ Dictionary TftdMapNode::throw_item(TftdUnitNode *unit, int item, const Vector3i 
     res["ok"] = true;
     res["type"] = it.type;
     res["tile"] = lands;
-    res["from"] = unit->get_global_position() + Vector3(0.0f, unit->get_stand_height() * 0.8f, 0.0f);
+    res["from"] = unit->get_global_position() + Vector3(0.0f, unit->get_stand_height() * 0.1f * 0.8f, 0.0f); // voxels: 24 to a level of 2.4
     res["to"] = unit_world_pos(lands) + Vector3(0.0f, 0.05f, 0.0f);
     emit_signal("item_thrown", unit, res); // it is drawn lying there once it has landed (refresh_ground_items)
     return res;

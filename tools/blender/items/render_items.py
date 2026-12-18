@@ -15,7 +15,7 @@ ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 OUT = ARGS[0] if ARGS else os.path.join(HERE, "out")
 SCALE = int(ARGS[1]) if len(ARGS) > 1 else 8
 STAMP = next((a[6:] for a in ARGS if a.startswith("stamp=")), "")
-ONLY = {int(a) for a in ARGS[2:] if a.isdigit()}
+ONLY = {int(a) for a in ARGS[2:] if a.isdigit()} or ({-1} if "extras" in ARGS else set()) # "extras": only those
 
 
 def models():
@@ -51,6 +51,21 @@ def main():
         except Exception as e:
             print("no glb for", n, e)
         print("rendered", n, os.path.basename(path))
+    # Models of things that are not items (the tow-drone): their models, and a picture to look at.
+    if not ONLY or "extras" in ARGS:
+        for f in sorted(os.listdir(os.path.join(HERE, "extras"))):
+            if not f.endswith(".py"):
+                continue
+            name = f[:-3]
+            spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, "extras", f))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            kit.new_scene(SCALE)
+            k = kit.Kit()
+            mod.build(k)
+            kit.render(os.path.join(OUT, "icons", name + ".png"))
+            kit.export_glb(os.path.join(OUT, "models", name + ".glb"), k.parts)
+            print("rendered", name)
     if STAMP:
         with open(os.path.join(OUT, "icons", "stamp.txt"), "w") as f:
             f.write(STAMP)
