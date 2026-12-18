@@ -13,7 +13,8 @@ var _yaw: float = 0.785398
 var _pitch: float = 0.65
 var _distance: float = 24.0
 var _hovered_tile: Vector3i = Vector3i(-1, -1, -1)
-var _cursor: MeshInstance3D
+const WireBox := preload("res://scripts/wire_box.gd")
+var _cursor: Node3D
 
 func _ready() -> void:
 	_map = get_node_or_null(map_node_path) as TftdMapNode
@@ -34,18 +35,13 @@ func focus(world_pos: Vector3) -> void:
 	_update_camera_transform()
 
 func _create_tile_cursor() -> void:
-	_cursor = MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = Vector3(2.02, 0.12, 2.02)
-	_cursor.mesh = box
-
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.15, 0.95, 1.0, 0.45)
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_cursor.material_override = mat
+	_cursor = WireBox.new(Color(1.0, 0.92, 0.25), 0.04) # a wire box on the tile under the mouse, as in the game
+	_cursor.set_box(Vector3(2.0, 2.4, 2.0))
 	_cursor.visible = false
 	get_parent().call_deferred("add_child", _cursor)
+
+func set_cursor_colour(colour: Color) -> void:
+	_cursor.set_colour(colour)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
@@ -105,7 +101,7 @@ func _update_tile_hover(screen_pos: Vector2) -> void:
 	var dir := project_ray_normal(screen_pos)
 	_hovered_tile = _map.pick_tile(origin, dir)
 	if _hovered_tile.x >= 0:
-		_cursor.global_position = _map.tile_to_world(_hovered_tile) + Vector3(0.0, 0.06, 0.0)
+		_cursor.global_position = _map.unit_world_pos(_hovered_tile) + Vector3(0.0, 0.03, 0.0) # where one would stand on it
 		_cursor.visible = true
 	else:
 		_cursor.visible = false

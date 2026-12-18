@@ -472,6 +472,8 @@ func _process(_delta: float) -> void:
 
 func _set_fire_mode(mode: int) -> void:
 	_fire_mode = mode
+	if _cam and _cam.has_method("set_cursor_colour"): # red while a click shoots
+		_cam.set_cursor_colour(Color(1.0, 0.92, 0.25) if mode == 0 else Color(1.0, 0.25, 0.2))
 	_waypoints.clear()
 	_clear_preview()
 	_refresh_hud()
@@ -796,15 +798,42 @@ func _read_panel() -> ImageTexture:
 			i += c + 1
 	if pixels.size() < 320 * 200:
 		return null
+	# Enlarged four times with its edges kept (Scale2x, twice), so that the small panel is not a blur of squares.
+	var art := pixels.slice(PANEL_TOP * 320, (PANEL_TOP + PANEL_H) * 320)
+	var w := 320
+	var h := PANEL_H
+	for pass_no in 2:
+		art = _scale2x(art, w, h)
+		w *= 2
+		h *= 2
 	var rgba := PackedByteArray()
-	rgba.resize(320 * PANEL_H * 4)
-	for p in 320 * PANEL_H:
-		var colour := pixels[PANEL_TOP * 320 + p]
+	rgba.resize(w * h * 4)
+	for p in w * h:
+		var colour := art[p]
 		rgba[p * 4] = lbm[cmap + colour * 3]
 		rgba[p * 4 + 1] = lbm[cmap + colour * 3 + 1]
 		rgba[p * 4 + 2] = lbm[cmap + colour * 3 + 2]
 		rgba[p * 4 + 3] = 255
-	return ImageTexture.create_from_image(Image.create_from_data(320, PANEL_H, false, Image.FORMAT_RGBA8, rgba))
+	var img := Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, rgba)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+func _scale2x(src: PackedByteArray, w: int, h: int) -> PackedByteArray:
+	var out := PackedByteArray()
+	out.resize(w * h * 4)
+	for y in h:
+		for x in w:
+			var p := src[y * w + x]
+			var a := src[maxi(y - 1, 0) * w + x]
+			var d := src[mini(y + 1, h - 1) * w + x]
+			var c := src[y * w + maxi(x - 1, 0)]
+			var b := src[y * w + mini(x + 1, w - 1)]
+			var o := y * 4 * w + x * 2
+			out[o] = a if c == a and c != d and a != b else p
+			out[o + 1] = b if a == b and a != c and b != d else p
+			out[o + w * 2] = c if d == c and d != b and c != a else p
+			out[o + w * 2 + 1] = d if b == d and b != a and d != c else p
+	return out
 
 func _panel_spot(x: float, y: float, w: float, h: float, tip: String, action: Callable) -> Button: # a place to click
 	var b := Button.new()
@@ -849,13 +878,14 @@ func _build_original_panel(root: Control) -> void:
 		_panel.queue_free()
 		_panel_info.queue_free()
 	var screen := get_viewport().get_visible_rect().size
-	_panel_scale = screen.x / 320.0
+	_panel_scale = maxf(2.0, floorf(screen.x / 480.0)) # small, in the middle
+	var left := floorf((screen.x - 320 * _panel_scale) * 0.5)
 	_panel = TextureRect.new()
 	_panel.texture = _panel_picture
-	_panel.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_panel.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_panel.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_panel.stretch_mode = TextureRect.STRETCH_SCALE
-	_panel.position = Vector2(0, screen.y - PANEL_H * _panel_scale)
+	_panel.position = Vector2(left, screen.y - PANEL_H * _panel_scale)
 	_panel.size = Vector2(320, PANEL_H) * _panel_scale
 	_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	_panel.visible = _use_panel or not _panel_built
