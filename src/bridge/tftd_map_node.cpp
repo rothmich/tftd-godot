@@ -37,6 +37,9 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_craft_model", "name"), &TftdMapNode::set_craft_model);
     ClassDB::bind_method(D_METHOD("get_craft_model"), &TftdMapNode::get_craft_model);
     ADD_PROPERTY(PropertyInfo(Variant::STRING, "craft_model"), "set_craft_model", "get_craft_model");
+    ClassDB::bind_method(D_METHOD("set_squad_craft", "name"), &TftdMapNode::set_squad_craft);
+    ClassDB::bind_method(D_METHOD("get_squad_craft"), &TftdMapNode::get_squad_craft);
+    ADD_PROPERTY(PropertyInfo(Variant::STRING, "squad_craft"), "set_squad_craft", "get_squad_craft");
     ClassDB::bind_method(D_METHOD("set_xcom_armour", "key"), &TftdMapNode::set_xcom_armour);
     ClassDB::bind_method(D_METHOD("get_xcom_armour"), &TftdMapNode::get_xcom_armour);
     ADD_PROPERTY(PropertyInfo(Variant::STRING, "xcom_armour"), "set_xcom_armour", "get_xcom_armour");
@@ -133,7 +136,7 @@ void TftdMapNode::load_battlefield(
     try {
         std::vector<std::string> sets;
         for (int i = 0; i < mcd_names.size(); ++i) sets.push_back(mcd_names[i].utf8().get_data());
-        _field = tftd::make_battlefield(tftd_root.utf8().get_data(), terrain.utf8().get_data(), sets, static_cast<uint32_t>(seed), blocks_x, blocks_y);
+        _field = tftd::make_battlefield(tftd_root.utf8().get_data(), terrain.utf8().get_data(), sets, static_cast<uint32_t>(seed), blocks_x, blocks_y, _squad_craft.utf8().get_data());
         show_map(tftd_root, _field.sets, std::move(_field.map), depth, terrain + String(" battlefield ") + String::num_int64(seed) + ": " + _field.plan.c_str());
     } catch (const std::exception &e) {
         UtilityFunctions::push_error("TFTD load failed: ", e.what());

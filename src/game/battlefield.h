@@ -17,6 +17,7 @@ struct Battlefield {
     int aliens_inside = 0;
     godot::Vector3i triton{-1, -1, -1}; // first tile of the Triton's blocks
     uint16_t triton_first = 0, triton_last = 0; // its records in the combined table
+    int craft_cols = 10, craft_rows = 20; // tiles of its map
     std::string plan; // what lies where, for the log
 };
 
@@ -29,7 +30,8 @@ Battlefield make_battlefield(
     const std::vector<std::string> &terrain_sets,
     uint32_t seed,
     int blocks_x,
-    int blocks_y
+    int blocks_y,
+    const std::string &craft = "TRITON" // the squad's craft: the name its map and terrain files share
 );
 
 } // namespace tftd

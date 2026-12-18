@@ -28,7 +28,7 @@ The Triton is one model (`src/mesh/triton_model.cpp`, shown by `tftd_map_craft.c
 its tile pictures; the rules keep using its tiles. The player sees it in full from the start, as in the original.
 **Craft** on the map node chooses how it is shown: `original` draws it from the player's game files, with the steps of its
 tile solids drawn out into slopes and its colours blended when the map is loaded (`src/mesh/craft_smooth.cpp`; nothing is
-stored); `triton` is the model built in code. Units stand on the craft at the height the game files give each part.
+stored); `triton` is the model built in code. `squad_craft` on the map node picks which of the squad's craft the battle uses, by the name of its map file (`TRITON`, `HAMMER`, `LEVIATH`). Units stand on the craft at the height the game files give each part.
 Or another hull for the same floor plan: `petrel` is a transport sub of our own design,
 sculpted in Blender to what the rules block and carry on each tile (`tools/blender/petrel.py` writes `meshes/craft/petrel.bin`; painted by `shaders/craft.gdshader`).
 `scenes/main.tscn` is the same with a single map block (**Map Name**); most tests use it.

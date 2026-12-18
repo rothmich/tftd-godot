@@ -176,7 +176,7 @@ void TftdMapNode::show_original_craft() {
             }
         }
         const tftd::CraftPicture pic = tftd::build_craft_picture(_map_data, _craft_big, _field.triton_first, _field.triton_last,
-            _field.triton.x, _field.triton.y, 10, 20);
+            _field.triton.x, _field.triton.y, _field.craft_cols, _field.craft_rows);
         PackedByteArray bytes;
         bytes.resize(static_cast<int64_t>(pic.rgba.size()));
         std::memcpy(bytes.ptrw(), pic.rgba.data(), pic.rgba.size());
@@ -193,7 +193,7 @@ void TftdMapNode::show_original_craft() {
         if (!_craft_levels[level]) continue;
         std::vector<int> fit;
         const tftd::SmoothMesh m = tftd::build_smooth_craft(_map_data, _craft_shapes, _craft_art, _field.triton_first,
-            _field.triton_last, _field.triton.x, _field.triton.y, 10, 20, level, level == 0 && !_craft_fit_told ? &fit : nullptr);
+            _field.triton_last, _field.triton.x, _field.triton.y, _field.craft_cols, _field.craft_rows, level, level == 0 && !_craft_fit_told ? &fit : nullptr);
         for (size_t k = 0; k + 1 < fit.size(); k += 2) {
             UtilityFunctions::print("Craft from the game files, level ", static_cast<int64_t>(k / 2), ": ", fit[k + 1], " of ", fit[k], " painted pixels have a solid behind them");
         }

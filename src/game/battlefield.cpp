@@ -30,8 +30,8 @@ template <class T> void shuffle(std::vector<T> &v, std::mt19937 &rng) {
 
 class Builder {
 public:
-    Builder(const std::string &root, const std::string &terrain, const std::vector<std::string> &sets, uint32_t seed, int bx, int by)
-        : _root(root), _terrain(terrain), _rng(seed), _bx(bx), _by(by), _taken(static_cast<size_t>(bx) * by, 0) {
+    Builder(const std::string &root, const std::string &terrain, const std::vector<std::string> &sets, uint32_t seed, int bx, int by, const std::string &craft)
+        : _root(root), _terrain(terrain), _craft(craft), _rng(seed), _bx(bx), _by(by), _taken(static_cast<size_t>(bx) * by, 0) {
         _out.sets = sets;
         for (int i = 0; i < 100; ++i) {
             const std::string name = terrain + (i < 10 ? "0" : "") + std::to_string(i);
@@ -68,6 +68,7 @@ public:
 
 private:
     const std::string &_root, &_terrain;
+    const std::string _craft;
     std::mt19937 _rng;
     int _bx, _by;
     std::vector<uint8_t> _taken;
@@ -110,7 +111,10 @@ private:
 
     void place_vessels() {
         if (_bx * _by < 6 || _by < 2) return; // a single block or two: no room
-        place_somewhere("TRITON", 1, 2, Place::TRITON);
+        const MapData own = load_map(_root + "/MAPS/" + _craft + ".MAP");
+        _out.craft_cols = own.cols;
+        _out.craft_rows = own.rows;
+        place_somewhere(_craft.c_str(), std::max(1, own.cols / BLOCK), std::max(1, own.rows / BLOCK), Place::TRITON);
         const Place triton = _places.back();
         static const std::array<const char *, 4> subs = {"UFO01", "UFO02", "UFO03", "UFO04"};
         const int n = pick(_rng, _bx >= 4 && _by >= 4 ? 4 : 2);
@@ -150,13 +154,13 @@ private:
             }
             for (int b = 0; b < p.w * p.h; ++b) copy(bare, (p.x + b % p.w) * BLOCK, (p.y + b / p.w) * BLOCK);
             const bool triton = p.kind == Place::TRITON;
-            const uint16_t first = triton ? add_sets({"TRITON"}) : add_sets({"UEXT2", "UEXT3", "UINT1", "UINT2", "UINT3"});
+            const uint16_t first = triton ? add_sets({_craft.c_str()}) : add_sets({"UEXT2", "UEXT3", "UINT1", "UINT2", "UINT3"});
             set_down(maps[i], p.x * BLOCK, p.y * BLOCK, first);
             if (triton) {
                 find_deck(maps[i], p.x * BLOCK, p.y * BLOCK);
                 _out.triton = Vector3i(p.x * BLOCK, p.y * BLOCK, 0);
                 _out.triton_first = first;
-                _out.triton_last = static_cast<uint16_t>(first + load_mcd(_root + "/TERRAIN/TRITON.MCD").size() - 1);
+                _out.triton_last = static_cast<uint16_t>(first + load_mcd(_root + "/TERRAIN/" + _craft + ".MCD").size() - 1);
             } else {
                 add_nodes(p, maps[i], _out.aliens, outside);
                 _out.aliens_inside = static_cast<int>(_out.aliens.size());
@@ -201,7 +205,7 @@ private:
 
     // Where the squad stands: clear deck on the lowest level, nearest the door first.
     void find_deck(const MapData &from, int x0, int y0) {
-        const std::vector<McdRecord> own = load_mcd(_root + "/TERRAIN/TRITON.MCD");
+        const std::vector<McdRecord> own = load_mcd(_root + "/TERRAIN/" + _craft + ".MCD");
         auto rec = [&](uint16_t part) { return part >= BLANKS && part < BLANKS + own.size() ? &own[part - BLANKS] : nullptr; };
         Vector3i door(from.cols / 2, from.rows / 2, 0);
         for (int y = 0; y < from.rows; ++y) {
@@ -236,9 +240,10 @@ Battlefield make_battlefield(
     const std::vector<std::string> &terrain_sets,
     uint32_t seed,
     int blocks_x,
-    int blocks_y
+    int blocks_y,
+    const std::string &craft
 ) {
-    return Builder(tftd_root, terrain, terrain_sets, seed, std::clamp(blocks_x, 1, 10), std::clamp(blocks_y, 1, 10)).build();
+    return Builder(tftd_root, terrain, terrain_sets, seed, std::clamp(blocks_x, 1, 10), std::clamp(blocks_y, 1, 10), craft).build();
 }
 
 } // namespace tftd

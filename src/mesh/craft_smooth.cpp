@@ -31,6 +31,8 @@ struct Face {
     uint8_t dir;
     uint8_t level = 0;
     bool shown = false;
+    bool outside = false; // an upright face with nothing of the craft in front of it
+    int16_t z = 0;
 };
 
 } // namespace
@@ -121,6 +123,7 @@ SmoothMesh build_smooth_craft(
         return static_cast<size_t>(v) * IW + u;
     };
     // The collision layers are coarse (a swept wing is a full square in them): only what lies behind paint stays.
+    std::vector<uint8_t> cut(grid.size(), 0); // what the cutting took away
     // First by columns: the picture shows a thing's top, so a column whose top is not painted is not there. (Tested
     // voxel by voxel alone, the lower layers of a plate would stay wherever they lie behind the paint of its top.)
     for (int level = 0; level < map.levels; ++level) {
@@ -141,7 +144,10 @@ SmoothMesh build_smooth_craft(
                     }
                 }
                 if (painted) continue;
-                for (int z = 0; z < 12; ++z) grid[cell_at(x, y, level * 12 + z)] = 0;
+                for (int z = 0; z < 12; ++z) {
+                    if (grid[cell_at(x, y, level * 12 + z)] != 0) cut[cell_at(x, y, level * 12 + z)] = 1;
+                    grid[cell_at(x, y, level * 12 + z)] = 0;
+                }
             }
         }
     }
@@ -159,7 +165,10 @@ SmoothMesh build_smooth_craft(
                         painted = u + du >= 0 && v + dv >= 0 && u + du < IW && v + dv < IH && layer.painted[static_cast<size_t>(v + dv) * IW + u + du];
                     }
                 }
-                if (!painted) cell = 0;
+                if (!painted) {
+                    cell = 0;
+                    cut[cell_at(x, y, z)] = 1;
+                }
             }
         }
     }
@@ -172,6 +181,29 @@ SmoothMesh build_smooth_craft(
                 front = std::max(front, static_cast<int16_t>(x + y));
             }
         }
+    }
+    // The pictures' edges are ragged, pixel by pixel, and the cut follows them: it leaves single voxels standing in
+    // a row like the teeth of a comb. Next to a cut, whatever has at most one neighbour beside it goes too.
+    for (int pass = 0; pass < 2; ++pass) {
+        std::vector<size_t> loose;
+        for (int z = 0; z < D; ++z) {
+            for (int y = 0; y < H; ++y) {
+                for (int x = 0; x < W; ++x) {
+                    if (grid[cell_at(x, y, z)] == 0) continue;
+                    int beside = 0;
+                    bool at_cut = false;
+                    const int around[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+                    for (const auto &d : around) {
+                        const int ax = x + d[0], ay = y + d[1];
+                        if (ax < 0 || ay < 0 || ax >= W || ay >= H) continue;
+                        beside += grid[cell_at(ax, ay, z)] != 0;
+                        at_cut = at_cut || cut[cell_at(ax, ay, z)];
+                    }
+                    if (at_cut && beside <= 1) loose.push_back(cell_at(x, y, z));
+                }
+            }
+        }
+        for (const size_t c : loose) { grid[c] = 0; cut[c] = 1; }
     }
     // 1c. Undersides. Where the picture shows water under a thing's edge, the carving above has found its underside
     // there. Further in, the underside is hidden behind the thing itself and the solid still reaches the ground: a
@@ -288,7 +320,8 @@ SmoothMesh build_smooth_craft(
                     const bool shown = x + y >= layer.front[pixel_of(x + 0.5f, y + 0.5f, vz + 0.5f)] - 2;
                     const size_t at = pixel_of(x + 0.5f + 0.5f * dir.n[0], y + 0.5f + 0.5f * dir.n[1], pz);
                     f.level = static_cast<uint8_t>(z / 12);
-                    if (shown && layer.painted[at]) {
+                    const bool towards = dir.n[0] + dir.n[1] + dir.n[2] > 0; // the game looks from +x, +y and above
+                    if (shown && towards && layer.painted[at]) {
                         f.shown = z / 12 < CRAFT_LEVELS;
                         f.colour = layer.colour[at];
                     } else {
@@ -297,12 +330,42 @@ SmoothMesh build_smooth_craft(
                         const RGBA8 own = inside ? art[part].pixels[v * Sprite32x40::WIDTH + u] : RGBA8{0, 0, 0, 0};
                         f.colour = own.a > 127 ? Color(own.r / 255.0f, own.g / 255.0f, own.b / 255.0f) : mean[part];
                     }
+                    f.z = static_cast<int16_t>(z);
+                    if (dir.n[2] == 0) {
+                        f.outside = true;
+                        for (int ax = x + dir.n[0], ay = y + dir.n[1]; f.outside && ax >= 0 && ay >= 0 && ax < W && ay < H; ax += dir.n[0], ay += dir.n[1]) {
+                            f.outside = !solid(ax, ay, z);
+                        }
+                    }
                     faces.push_back(f);
                 }
             }
         }
     }
     if (faces.empty()) return out;
+
+    // 2b. The sides the game never shows (the stern, the far side). Their parts' pictures show the inside of the
+    // craft there, which is wrong for an outer skin. The hull the game does show says what the skin looks like at
+    // each height: the hidden outer faces take that.
+    {
+        std::vector<Color> band(D, Color(0, 0, 0, 0));
+        for (const Face &f : faces) {
+            if (!f.outside || !f.shown) continue;
+            Color &b = band[f.z];
+            b.r += f.colour.r; b.g += f.colour.g; b.b += f.colour.b; b.a += 1.0f;
+        }
+        for (Face &f : faces) {
+            if (!f.outside || f.shown) continue;
+            const int level_low = (f.z / 12) * 12;
+            for (int away = 0; away < 12; ++away) { // the nearest height of its level that the view shows
+                const int up = f.z + away, down = f.z - away;
+                const int z = up < level_low + 12 && band[up].a >= 8.0f ? up : down >= level_low && band[down].a >= 8.0f ? down : -1;
+                if (z < 0) continue;
+                f.colour = Color(band[z].r / band[z].a, band[z].g / band[z].a, band[z].b / band[z].a);
+                break;
+            }
+        }
+    }
 
     // 3. Draw the steps out: every corner moves towards its neighbours along the surface, half a voxel at most.
     const size_t corners = static_cast<size_t>(CW) * CH * (D + 1);
