@@ -109,10 +109,11 @@ private:
     // Terrain parts modelled in Blender (tools/blender/terrain), by MCD index; their instances, by chunk.
     std::vector<std::string> _mcd_names;      // "UINT1_05": set and record
     std::vector<Ref<ArrayMesh>> _part_models; // empty where the part is drawn from its picture
+    std::vector<float> _part_lift;            // how far a model is raised: a flat one onto the floor's surface
     std::vector<Node3D *> _chunk_models;      // as _chunk_meshes
-    Ref<ShaderMaterial> _model_fog;           // the fog laid over the models
     void load_terrain_models();
     void place_chunk_models(int cx, int cy, int level);
+    void show_terrain_models(); // a model shows once its tile has been seen
     Ref<ShaderMaterial> _terrain_mat;
     bool _textures_enhanced = true;
     Ref<Image> _tops_image; // per tile: the picture on its level top, see show_tops

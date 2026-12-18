@@ -1260,6 +1260,18 @@ func _apply_daylight() -> void:
 	if sun:
 		sun.light_energy = 0.9 * day
 		sun.visible = day > 0.01
+	# The game's pictures are lit from the front, where the view is: a soft daylight from there, so the faces turned
+	# to the player show their colours (the sun above comes from behind). It goes with the sun.
+	var fill := get_node_or_null("FrontLight") as DirectionalLight3D
+	if fill == null:
+		fill = DirectionalLight3D.new()
+		fill.name = "FrontLight"
+		fill.light_color = Color(1.0, 0.94, 0.84)
+		fill.shadow_enabled = false
+		add_child(fill)
+		fill.look_at_from_position(Vector3(1.0, 1.1, 1.0), Vector3.ZERO, Vector3.UP) # from the south-east, above
+	fill.light_energy = 0.75 * day
+	fill.visible = day > 0.01
 	_update_lamps()
 
 func _make_lamp(colour: Color) -> OmniLight3D:

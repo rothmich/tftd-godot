@@ -30,6 +30,16 @@ PX = 32.0 / (2.0 * math.sqrt(2.0)) # picture pixels per map unit
 class Kit(item_kit.Kit):
     """Shapes in tile coordinates (e, s, u). Materials as the item kit has them: k.mat(name), k.material(...)."""
 
+    def material(self, name, colour, metal=0.0, rough=0.4, glow=0.0):
+        """As the item kit's, with its edge highlight and grain sized for a tile (2 units), not a picture pixel."""
+        m = super().material(name, colour, metal, rough, glow)
+        for node in m.node_tree.nodes:
+            if node.type == "BEVEL":
+                node.inputs["Radius"].default_value = 0.012
+            elif node.type == "TEX_NOISE":
+                node.inputs["Scale"].default_value = 9.0
+        return m
+
     @staticmethod
     def to3(e, s, u=0.0):
         return Vector((e * TX, -s * TX, u * TZ))

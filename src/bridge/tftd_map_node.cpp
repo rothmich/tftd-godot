@@ -288,13 +288,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
             _chunk_meshes[idx] = mesh_inst;
         }
 
-        // The parts modelled in Blender, with the fog laid over them as over the rest of the terrain.
-        _model_fog.instantiate();
-        _model_fog->set_shader(ResourceLoader::get_singleton()->load("res://shaders/model_fog.gdshader"));
-        _model_fog->set_shader_parameter("fog_tex", _fog_texture);
-        _model_fog->set_shader_parameter("map_cols", static_cast<int>(_map_data.cols));
-        _model_fog->set_shader_parameter("map_rows", static_cast<int>(_map_data.rows));
-        _model_fog->set_shader_parameter("map_levels", static_cast<int>(_map_data.levels));
+        // The parts modelled in Blender: shown once their tile has been seen, as the game draws its tiles.
         _chunk_models.assign(_chunk_meshes.size(), nullptr);
         for (int level = 0; level < _map_data.levels; ++level) {
             for (int cy = 0; cy < _chunks_y; ++cy) {

@@ -82,6 +82,7 @@ void TftdMapNode::reveal_map() {
     _fog_image->set_data(_map_data.cols, _map_data.rows * _map_data.levels, false, Image::FORMAT_R8, bytes);
     _fog_texture->update(_fog_image);
     show_ground_items();
+    show_terrain_models();
 }
 
 int TftdMapNode::update_visibility() {
@@ -142,6 +143,7 @@ int TftdMapNode::update_visibility() {
     _fog_texture->update(_fog_image);
     for (const auto &[tile, node] : _bubble_columns) node->set_visible(_fog[fog_idx(tile)] != FOG_UNSEEN);
     show_ground_items();
+    show_terrain_models();
     return newly_spotted;
 }
 
