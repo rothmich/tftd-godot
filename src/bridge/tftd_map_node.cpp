@@ -94,6 +94,8 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("path_cost_for", "unit", "dest"), &TftdMapNode::path_cost_for);
     ClassDB::bind_method(D_METHOD("update_visibility"), &TftdMapNode::update_visibility);
     ClassDB::bind_method(D_METHOD("get_tile_fog", "tile"), &TftdMapNode::get_tile_fog);
+    ClassDB::bind_method(D_METHOD("reveal_map"), &TftdMapNode::reveal_map);
+    ClassDB::bind_method(D_METHOD("get_part_info", "part"), &TftdMapNode::get_part_info);
     ClassDB::bind_method(D_METHOD("load_battlefield", "tftd_root", "mcd_names", "terrain", "seed", "blocks_x", "blocks_y", "depth"), &TftdMapNode::load_battlefield);
     ClassDB::bind_method(D_METHOD("spawn_battlefield_units", "count"), &TftdMapNode::spawn_battlefield_units);
     ClassDB::bind_method(D_METHOD("get_tile_parts_xyz", "tile"), &TftdMapNode::get_tile_parts_xyz);
@@ -199,6 +201,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
 
         auto &mcd_table = _mcd_table;
         mcd_table.clear();
+        _mcd_names.clear();
         std::vector<tftd::Sprite32x40> all_sprites;
         std::vector<std::string> set_of_sprite;
 
@@ -220,6 +223,9 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
             }
             const uint32_t mcd_offset = static_cast<uint32_t>(mcd_table.size());
             for (const auto &rec : set_mcd) {
+                char nm[64];
+                std::snprintf(nm, sizeof nm, "%s_%02d", name.c_str(), static_cast<int>(mcd_table.size() - mcd_offset));
+                _mcd_names.emplace_back(nm);
                 mcd_table.push_back({rec, sprite_offset, mcd_offset});
             }
         }
@@ -229,6 +235,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
         _loftemps = loftemps;
         keep_craft_art(all_sprites);
         hide_craft_tiles();
+        load_terrain_models();
         auto built = tftd::build_voxel_map(_map_data, mcd_table, _tile_shapes, all_sprites);
 
         _loftemps = loftemps;
@@ -279,6 +286,20 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
             _level_roots[ch.level]->add_child(mesh_inst);
             const size_t idx = (static_cast<size_t>(ch.level) * _chunks_y + ch.cy) * _chunks_x + ch.cx;
             _chunk_meshes[idx] = mesh_inst;
+        }
+
+        // The parts modelled in Blender, with the fog laid over them as over the rest of the terrain.
+        _model_fog.instantiate();
+        _model_fog->set_shader(ResourceLoader::get_singleton()->load("res://shaders/model_fog.gdshader"));
+        _model_fog->set_shader_parameter("fog_tex", _fog_texture);
+        _model_fog->set_shader_parameter("map_cols", static_cast<int>(_map_data.cols));
+        _model_fog->set_shader_parameter("map_rows", static_cast<int>(_map_data.rows));
+        _model_fog->set_shader_parameter("map_levels", static_cast<int>(_map_data.levels));
+        _chunk_models.assign(_chunk_meshes.size(), nullptr);
+        for (int level = 0; level < _map_data.levels; ++level) {
+            for (int cy = 0; cy < _chunks_y; ++cy) {
+                for (int cx = 0; cx < _chunks_x; ++cx) place_chunk_models(cx, cy, level);
+            }
         }
 
         for (const auto &l : built.lights) {

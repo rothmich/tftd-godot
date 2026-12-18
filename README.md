@@ -107,6 +107,16 @@ held in the soldiers' and aliens' hands, fired from (the muzzle and grip where t
 ground. Until they are rendered, or without Blender, the game's own pictures and models made from them are used. The
 corpses' pictures are the units' own models lying where they fell, rendered by the game as a battle starts.
 
+## Terrain modelled in Blender
+
+Terrain parts can be modelled in Blender, one script for each of the game's MCD records
+(`tools/blender/terrain/models/SET/NN_name.py`, built from `tools/blender/terrain/kit.py` in tile coordinates), and
+built into `cache/terrain/models` by `tools/blender/terrain/render_terrain.py`, which also draws each one from the
+game's own view and scale to set beside the game's picture. The map draws a part's model on every tile that has the
+part, with the fog laid over it (`shaders/model_fog.gdshader`); its shape from the picture stays for picking, and
+damage swaps it for its broken record as before. Parts without a model are drawn from their pictures. Modelled so
+far: the alien subs (UEXT2, UEXT3, UINT1, UINT2, UINT3; their three invisible pieces have no model).
+
 ## Light
 
 As in the game (`src/bridge/tftd_map_light.cpp`, worked out from a decompile of the game kept outside the project):

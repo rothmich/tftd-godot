@@ -106,6 +106,13 @@ private:
     int _chunks_x = 0;
     int _chunks_y = 0;
     std::vector<MeshInstance3D *> _chunk_meshes; // (level * _chunks_y + cy) * _chunks_x + cx
+    // Terrain parts modelled in Blender (tools/blender/terrain), by MCD index; their instances, by chunk.
+    std::vector<std::string> _mcd_names;      // "UINT1_05": set and record
+    std::vector<Ref<ArrayMesh>> _part_models; // empty where the part is drawn from its picture
+    std::vector<Node3D *> _chunk_models;      // as _chunk_meshes
+    Ref<ShaderMaterial> _model_fog;           // the fog laid over the models
+    void load_terrain_models();
+    void place_chunk_models(int cx, int cy, int level);
     Ref<ShaderMaterial> _terrain_mat;
     bool _textures_enhanced = true;
     Ref<Image> _tops_image; // per tile: the picture on its level top, see show_tops
@@ -258,6 +265,8 @@ public:
     int get_active_faction() const { return _active_faction; }
     // tftd_map_combat.cpp
     int update_visibility(); // returns how many aliens came into view
+    void reveal_map();
+    Dictionary get_part_info(int part) const;       // all of it shown as seen before (tests, pictures)
     void set_battle_time(int hour, int minute); // the local time when the craft lands, for the sun's light
     int get_battle_hour() const { return _battle_minutes / 60; }
     int get_battle_minute() const { return _battle_minutes % 60; }

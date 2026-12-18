@@ -131,7 +131,7 @@ Ref<ArrayMesh> build_chunk_mesh(
                     const uint16_t mcd_idx = parts[p];
                     if (mcd_idx == 0 || mcd_idx >= mcd_table.size()) continue;
                     const TileShape &shape = shapes[mcd_idx];
-                    if (shape.voxels.empty()) continue;
+                    if (shape.voxels.empty() || shape.modelled) continue;
                     // Rock and slopes take the place of the floor they are set into; everything else stands on it.
                     const bool replaces = p == 3 && shape.ground;
                     for (int vz = vz_min; vz <= vz_max; ++vz) {

@@ -5,6 +5,7 @@
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/variant/vector3.hpp>
+#include <godot_cpp/variant/transform3d.hpp>
 #include <godot_cpp/variant/vector2.hpp>
 #include <godot_cpp/variant/string.hpp>
 #include <string>
@@ -53,5 +54,8 @@ void clear_item_model_cache();
 
 // Where the items modelled in Blender are (item_NN.glb); they replace the models made from the pictures.
 void set_item_model_dir(const godot::String &dir);
+
+// A model written by Blender (glTF binary) as one mesh, `place` applied, one surface for each material.
+godot::Ref<godot::ArrayMesh> load_glb_mesh(const godot::String &path, const godot::Transform3D &place);
 
 } // namespace tftd

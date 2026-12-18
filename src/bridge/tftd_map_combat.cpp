@@ -70,6 +70,20 @@ bool TftdMapNode::can_see(TftdUnitNode *viewer, TftdUnitNode *target) const {
     return tftd::unit_sees_unit(_map_data, _mcd_table, _loftemps, boxes[vi], viewer->get_facing(), boxes[ti]);
 }
 
+// Everything in view (as the game's own debug switch shows it): for tests and pictures, until the next look round.
+void TftdMapNode::reveal_map() {
+    if (_map_data.tiles.empty() || !_fog_image.is_valid()) return;
+    for (uint8_t &v : _fog) {
+        v = FOG_VISIBLE;
+    }
+    PackedByteArray bytes;
+    bytes.resize(static_cast<int64_t>(_fog.size()));
+    std::memcpy(bytes.ptrw(), _fog.data(), _fog.size());
+    _fog_image->set_data(_map_data.cols, _map_data.rows * _map_data.levels, false, Image::FORMAT_R8, bytes);
+    _fog_texture->update(_fog_image);
+    show_ground_items();
+}
+
 int TftdMapNode::update_visibility() {
     if (_map_data.tiles.empty() || !_fog_image.is_valid()) return 0;
     update_light(); // units have moved, flares lie somewhere else, terrain has gone
@@ -142,6 +156,37 @@ void TftdMapNode::_on_unit_fallen() {
 int TftdMapNode::get_tile_fog(const Vector3i &t) const {
     if (t.x < 0 || t.x >= _map_data.cols || t.y < 0 || t.y >= _map_data.rows || t.z < 0 || t.z >= _map_data.levels) return 0;
     return _fog[(static_cast<size_t>(t.z) * _map_data.rows + t.y) * _map_data.cols + t.x];
+}
+
+// What is drawn for one tile part (MCD index): for tests that look for parts drawn as nothing.
+Dictionary TftdMapNode::get_part_info(int part) const {
+    Dictionary d;
+    if (part <= 0 || part >= static_cast<int>(_tile_shapes.size()) || part >= static_cast<int>(_mcd_table.size())) return d;
+    const tftd::TileShape &sh = _tile_shapes[part];
+    int solid = 0, lowest = 99;
+    for (size_t i = 0; i < sh.voxels.size(); ++i) {
+        if (sh.voxels[i] != tftd::TileShape::EMPTY) { ++solid; lowest = std::min(lowest, static_cast<int>(i / 256)); }
+    }
+    const tftd::McdRecord &r = _mcd_table[part].rec;
+    d["voxels"] = solid;
+    d["lowest_layer"] = lowest;
+    // corner columns at its lowest layer, in tile x/y: (0,0) north-west, (15,0), (0,15), (15,15) south-east
+    if (lowest < 99) {
+        String c;
+        for (const auto &xy : {std::pair{0, 0}, std::pair{15, 0}, std::pair{0, 15}, std::pair{15, 15}}) {
+            c += sh.at(xy.first, xy.second, lowest) == tftd::TileShape::EMPTY ? "." : "#";
+        }
+        d["corners"] = c;
+    }
+    d["ground"] = sh.ground;
+    d["art_row"] = sh.art_row;
+    d["tile_type"] = r.tile_type;
+    d["frame0"] = r.frame[0];
+    d["frame1"] = r.frame[1];
+    d["t_level"] = r.t_level;
+    d["loft0"] = r.loft[0];
+    d["set_first"] = static_cast<int>(_mcd_table[part].mcd_offset);
+    return d;
 }
 
 Vector3i TftdMapNode::get_tile_parts_xyz(const Vector3i &t) const {
@@ -712,6 +757,7 @@ void TftdMapNode::rebuild_chunk(int cx, int cy, int level) {
         mesh_inst->set_surface_override_material(0, _terrain_mat);
     }
     show_tops(cx * tftd::CHUNK_TILES, cy * tftd::CHUNK_TILES, (cx + 1) * tftd::CHUNK_TILES, (cy + 1) * tftd::CHUNK_TILES, level);
+    place_chunk_models(cx, cy, level);
 }
 
 // The chunks whose picture a change on this tile may alter, as indices into _chunk_meshes.

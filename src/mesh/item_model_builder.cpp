@@ -707,6 +707,16 @@ Ref<ArrayMesh> load_blender_item(int bigobs_index, float gx, float gy, float met
     if (model_dir().is_empty()) model_dir() = ProjectSettings::get_singleton()->globalize_path("res://../cache/items/models");
     const String path = model_dir().path_join(vformat("item_%02d.glb", bigobs_index));
     if (!FileAccess::file_exists(path)) return Ref<ArrayMesh>();
+    const float m = metres_per_pixel;
+    const Transform3D place(Basis(Vector3(0, -m, 0), Vector3(m, 0, 0), Vector3(0, 0, m)),
+        Vector3(0, gx * m, (float(SRC_H) - gy) * m));
+    return load_glb_mesh(path, place);
+}
+} // namespace
+
+// A model written by Blender (glTF binary) as one mesh, `place` applied, one surface for each material.
+Ref<ArrayMesh> load_glb_mesh(const String &path, const Transform3D &place) {
+    if (!FileAccess::file_exists(path)) return Ref<ArrayMesh>();
     Ref<GLTFDocument> doc;
     doc.instantiate();
     Ref<GLTFState> state;
@@ -716,24 +726,31 @@ Ref<ArrayMesh> load_blender_item(int bigobs_index, float gx, float gy, float met
     if (!scene) return Ref<ArrayMesh>();
     std::vector<std::pair<Ref<Mesh>, Transform3D>> meshes;
     collect_meshes(scene, Transform3D(), meshes);
-    const float m = metres_per_pixel;
-    const Transform3D place(Basis(Vector3(0, -m, 0), Vector3(m, 0, 0), Vector3(0, 0, m)),
-        Vector3(0, gx * m, (float(SRC_H) - gy) * m));
-    Ref<ArrayMesh> out;
-    out.instantiate();
+    std::vector<std::pair<Ref<Material>, Ref<SurfaceTool>>> by_material;
     for (auto &[mesh, xf] : meshes) {
         for (int s = 0; s < mesh->get_surface_count(); ++s) {
+            const Ref<Material> mat = mesh->surface_get_material(s);
             Ref<SurfaceTool> st;
-            st.instantiate();
+            for (auto &[m, t] : by_material) {
+                if (m == mat) st = t;
+            }
+            if (st.is_null()) {
+                st.instantiate();
+                st->set_material(mat);
+                by_material.emplace_back(mat, st);
+            }
             st->append_from(mesh, s, place * xf);
-            st->set_material(mesh->surface_get_material(s));
-            st->commit(out);
         }
     }
-    scene->queue_free();
+    memdelete(scene);
+    Ref<ArrayMesh> out;
+    out.instantiate();
+    for (auto &[mat, st] : by_material) {
+        st->set_material(mat);
+        st->commit(out);
+    }
     return out->get_surface_count() > 0 ? out : Ref<ArrayMesh>();
 }
-} // namespace
 
 void set_item_model_dir(const String &dir) {
     model_dir() = dir;

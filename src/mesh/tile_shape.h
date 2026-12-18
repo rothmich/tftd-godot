@@ -22,6 +22,7 @@ struct TileShape {
     bool firm = false;              // a mound or boulder standing on the floor that units climb
     bool bushy = false;             // a plant that fills most of its tile: a body comes to lie on it
     bool bubbles = false;           // a rising column of bubbles, not a solid
+    bool modelled = false;          // drawn by its Blender model instead: left out of the chunk meshes, kept for picking
     std::array<uint8_t, 256> top{}; // layers up to the surface, per column
 
     uint16_t at(int x, int y, int z) const { return voxels.empty() ? EMPTY : voxels[(z * 16 + y) * 16 + x]; }

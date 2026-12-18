@@ -26,6 +26,9 @@ func start() -> void:
 		load_map_block(tftd_root, mcd_names, map_name, depth)
 		spawn_demo_units(map_name)
 		return
+	for arg in OS.get_cmdline_user_args(): # godot --path project -- --seed=4
+		if arg.begins_with("--seed="):
+			battle_seed = maxi(1, int(arg.trim_prefix("--seed=")))
 	if battle_seed == 0:
 		battle_seed = randi_range(1, 999999)
 	for arg in OS.get_cmdline_user_args(): # godot --path project -- --hour=21 (or 18:30)
