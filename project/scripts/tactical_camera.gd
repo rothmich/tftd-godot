@@ -6,6 +6,10 @@ extends Camera3D
 @export var zoom_speed: float = 2.5
 @export var min_distance: float = 6.0
 @export var max_distance: float = 60.0
+# The view scrolls when the mouse is at the edge of the screen, as in the game.
+@export var edge_scroll := true
+@export var edge_margin := 14.0 # pixels
+var _mouse_seen := false # only a mouse that has moved in the window scrolls (not one a script left in a corner)
 
 var _map: TftdMapNode
 var _pivot: Vector3 = Vector3(10.0, 0.0, 10.0)
@@ -80,10 +84,43 @@ func _process(delta: float) -> void:
 	if Input.is_key_pressed(KEY_D): move += right
 	if Input.is_key_pressed(KEY_A): move -= right
 
-	if move.length_squared() > 0.0:
+	var edge := _edge_push()
+	if move.length_squared() > 0.0 or edge != Vector2.ZERO:
 		var speed := pan_speed * (2.0 if Input.is_key_pressed(KEY_SHIFT) else 1.0)
-		_pivot += move.normalized() * speed * delta
+		var way := move.normalized() if move.length_squared() > 0.0 else Vector3.ZERO
+		way += right * edge.x - forward * edge.y
+		_pivot += way.limit_length(1.0) * speed * delta
+		if _map and _map.get_map_cols() > 0: # not off the map
+			_pivot.x = clampf(_pivot.x, 0.0, _map.get_map_cols() * 2.0)
+			_pivot.z = clampf(_pivot.z, 0.0, _map.get_map_rows() * 2.0)
 		_update_camera_transform()
+		if edge != Vector2.ZERO: # the map moved under a still mouse: what it points at changed
+			var ev := InputEventMouseMotion.new()
+			ev.position = get_viewport().get_mouse_position()
+			ev.global_position = ev.position
+			Input.parse_input_event(ev)
+
+# How far into the screen's edges the mouse is, -1..1 on each axis; zero when it is not at an edge.
+func _edge_push() -> Vector2:
+	if not edge_scroll or not _mouse_seen or not DisplayServer.window_is_focused():
+		return Vector2.ZERO
+	if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): # orbiting
+		return Vector2.ZERO
+	var vp := get_viewport()
+	var size := vp.get_visible_rect().size
+	var at := vp.get_mouse_position()
+	if at.x < -1.0 or at.y < -1.0 or at.x > size.x + 1.0 or at.y > size.y + 1.0: # outside the window
+		return Vector2.ZERO
+	var push := Vector2.ZERO
+	if at.x < edge_margin: push.x = -1.0
+	elif at.x > size.x - edge_margin: push.x = 1.0
+	if at.y < edge_margin: push.y = -1.0
+	elif at.y > size.y - edge_margin: push.y = 1.0
+	return push
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion and event.relative != Vector2.ZERO:
+		_mouse_seen = true
 
 func _update_camera_transform() -> void:
 	var offset := Vector3(
