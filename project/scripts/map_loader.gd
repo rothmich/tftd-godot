@@ -28,6 +28,11 @@ func start() -> void:
 		return
 	if battle_seed == 0:
 		battle_seed = randi_range(1, 999999)
+	for arg in OS.get_cmdline_user_args(): # godot --path project -- --hour=21 (or 18:30)
+		if arg.begins_with("--hour="):
+			var hm := arg.trim_prefix("--hour=").split(":")
+			battle_hour = clampi(int(hm[0]), 0, 23)
+			battle_minute = clampi(int(hm[1]), 0, 59) if hm.size() > 1 else 0
 	if battle_hour < 0:
 		var t := (battle_seed * 421 + 780) % 1440 # minutes after midnight
 		battle_hour = t / 60
