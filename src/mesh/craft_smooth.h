@@ -43,7 +43,12 @@ SmoothMesh build_smooth_craft(
     size_t first, size_t last,
     int tx0, int ty0, int cols, int rows,
     int level,
-    std::vector<int> *report = nullptr // if given: for each level, the painted pixels of its picture and how many have a solid behind them
+    std::vector<int> *report = nullptr, // if given: for each level, the painted pixels of its picture and how many have a solid behind them
+    // If given, the craft is generated from the rules alone and no picture is used: what each part is (CraftRole
+    // bits, indexed like shapes). The colour of a point is then (material / 255, how open the place is, 0), with the
+    // materials of shaders/craft.gdshader.
+    const std::vector<uint8_t> *roles = nullptr
 );
+enum CraftRole : uint8_t { CRAFT_WINDOW = 1, CRAFT_DOOR = 2, CRAFT_FITTING = 4, CRAFT_DECK = 8 };
 
 } // namespace tftd

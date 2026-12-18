@@ -40,9 +40,11 @@ struct Face {
 
 SmoothMesh build_smooth_craft(
     const MapData &map, const std::vector<TileShape> &shapes, const std::vector<Sprite32x40> &art,
-    size_t first, size_t last, int tx0, int ty0, int cols, int rows, int level, std::vector<int> *report
+    size_t first, size_t last, int tx0, int ty0, int cols, int rows, int level, std::vector<int> *report,
+    const std::vector<uint8_t> *roles
 ) {
     SmoothMesh out;
+    const bool drawn = roles == nullptr; // from the pictures; otherwise from the rules alone
     cols = std::min(cols, static_cast<int>(map.cols) - tx0);
     rows = std::min(rows, static_cast<int>(map.rows) - ty0);
     if (cols <= 0 || rows <= 0 || map.levels == 0) return out;
@@ -127,7 +129,7 @@ SmoothMesh build_smooth_craft(
     std::vector<uint8_t> cut(grid.size(), 0); // what the cutting took away
     // First by columns: the picture shows a thing's top, so a column whose top is not painted is not there. (Tested
     // voxel by voxel alone, the lower layers of a plate would stay wherever they lie behind the paint of its top.)
-    for (int level = 0; level < map.levels; ++level) {
+    for (int level = 0; drawn && level < map.levels; ++level) {
         const Layer &layer = pictures[level];
         for (int y = 0; y < H; ++y) {
             for (int x = 0; x < W; ++x) {
@@ -152,7 +154,7 @@ SmoothMesh build_smooth_craft(
             }
         }
     }
-    for (int z = 0; z < D; ++z) {
+    for (int z = 0; drawn && z < D; ++z) {
         const Layer &layer = pictures[z / 12];
         for (int y = 0; y < H; ++y) {
             for (int x = 0; x < W; ++x) {
@@ -185,7 +187,7 @@ SmoothMesh build_smooth_craft(
     }
     // The pictures' edges are ragged, pixel by pixel, and the cut follows them: it leaves single voxels standing in
     // a row like the teeth of a comb. Next to a cut, whatever has at most one neighbour beside it goes too.
-    for (int pass = 0; pass < 2; ++pass) {
+    for (int pass = 0; drawn && pass < 2; ++pass) {
         std::vector<size_t> loose;
         for (int z = 0; z < D; ++z) {
             for (int y = 0; y < H; ++y) {
@@ -211,7 +213,7 @@ SmoothMesh build_smooth_craft(
     // plate becomes a wedge. So the undersides seen at the edges are carried inward (each hidden column takes the
     // mean of its neighbours until that settles), but not across a jump in height, where another thing begins, and
     // columns seen to stand on the ground stay there.
-    for (int level = 0; level < map.levels; ++level) {
+    for (int level = 0; drawn && level < map.levels; ++level) {
         const Layer &layer = pictures[level];
         const size_t N = static_cast<size_t>(W) * H;
         std::vector<int8_t> top(N, -1), low(N, -1);
@@ -314,6 +316,27 @@ SmoothMesh build_smooth_craft(
                         const int a = (k == 1 || k == 2), b = (k == 2 || k == 3);
                         f.corner[k] = corner_at(o[0] + dir.u[0] * a + dir.v[0] * b, o[1] + dir.u[1] * a + dir.v[1] * b, o[2] + dir.u[2] * a + dir.v[2] * b);
                     }
+                    if (!drawn) { // by what the part is and where the face lies
+                        const uint8_t role = part < roles->size() ? (*roles)[part] : 0;
+                        bool outside = dir.n[2] == 0;
+                        for (int ax = x + dir.n[0], ay = y + dir.n[1]; outside && ax >= 0 && ay >= 0 && ax < W && ay < H; ax += dir.n[0], ay += dir.n[1]) {
+                            outside = !solid(ax, ay, z);
+                        }
+                        bool sky = true;
+                        for (int az = z + 1; sky && az < D; ++az) sky = !solid(x, y, az);
+                        int m;
+                        if (role & CRAFT_DOOR) m = 3;
+                        else if ((role & CRAFT_WINDOW) && dir.n[2] == 0 && vz >= 4 && vz <= 8) m = 2;
+                        else if (d == 0) m = (role & CRAFT_DECK) ? 5 : sky ? 0 : (role & CRAFT_FITTING) ? 10 : 1;
+                        else if (d == 1) m = 4;
+                        else if (outside) m = z < 2 ? 4 : z % 12 == 11 ? 3 : 0;
+                        else if (role & CRAFT_FITTING) m = vz >= 5 && vz <= 7 ? 9 : 3;
+                        else m = 1;
+                        f.colour = Color(m / 255.0f, 0.0f, 0.0f);
+                        f.level = static_cast<uint8_t>(z / 12);
+                        faces.push_back(f);
+                        continue;
+                    }
                     // The middle of the face. If the game's view shows this voxel, it shows this colour; what it
                     // hides takes the part's own picture, or its average colour where that has nothing.
                     const float px = vx + 0.5f + 0.5f * dir.n[0], py = vy + 0.5f + 0.5f * dir.n[1], pz = vz + 0.5f + 0.5f * dir.n[2];
@@ -351,7 +374,7 @@ SmoothMesh build_smooth_craft(
     // 2b. The sides the game never shows (the stern, the far side). Their parts' pictures show the inside of the
     // craft there, which is wrong for an outer skin. The hull the game does show says what the skin looks like at
     // each height: the hidden outer faces take that.
-    {
+    if (drawn) {
         std::vector<Color> band(D, Color(0, 0, 0, 0));
         int axis = -1;
         for (const Face &f : faces) {
@@ -451,7 +474,9 @@ SmoothMesh build_smooth_craft(
     for (size_t i = 0; i < corners; ++i) {
         if (used[i]) at[i] = home(i);
     }
-    for (int round = 0; round < 5; ++round) {
+    const int rounds = drawn ? 5 : 9;
+    const float reach = drawn ? 0.5f : 0.9f; // a generated craft has no picture to keep to: rounder
+    for (int round = 0; round < rounds; ++round) {
         for (size_t i = 0; i < corners; ++i) {
             if (used[i]) { sum[i] = Vector3(); count[i] = 0; }
         }
@@ -466,8 +491,8 @@ SmoothMesh build_smooth_craft(
             if (!used[i] || count[i] == 0) continue;
             const Vector3 h = home(i);
             Vector3 p = at[i].lerp(sum[i] / static_cast<float>(count[i]), 0.6f);
-            p.x = std::clamp(p.x, h.x - 0.5f, h.x + 0.5f);
-            p.y = std::clamp(p.y, h.y - 0.5f, h.y + 0.5f);
+            p.x = std::clamp(p.x, h.x - reach, h.x + reach);
+            p.y = std::clamp(p.y, h.y - reach, h.y + reach);
             p.z = h.z == 0.0f ? 0.0f : std::clamp(p.z, h.z - 0.5f, h.z + 0.5f);
             at[i] = p;
         }
@@ -522,6 +547,7 @@ SmoothMesh build_smooth_craft(
             const float apart = std::abs(mean.r - f.colour.r) + std::abs(mean.g - f.colour.g) + std::abs(mean.b - f.colour.b);
             Color shown = f.colour.lerp(mean, apart < 0.30f ? 1.0f : 0.3f); // an edge in the painting stays an edge
             shown.a = open_at(c);
+            if (!drawn) shown = Color(f.colour.r, open_at(c), 0.0f, 1.0f);
             out.col.push_back(shown);
             const float wx = at[c].x / VOXEL_XY, vx = f.mirrored ? mirror_axis - wx : wx, vy = at[c].z / VOXEL_XY, vz = at[c].y / VOXEL_Z - 12.0f * f.level;
             out.uv.push_back(Vector2((16.0f + (vx - vy) + H) / IW,

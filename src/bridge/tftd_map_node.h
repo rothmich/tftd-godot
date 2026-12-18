@@ -83,6 +83,7 @@ private:
     void keep_craft_art(const std::vector<tftd::Sprite32x40> &sprites);
     void show_original_craft();
     bool _craft_fit_told = false;
+    std::vector<uint8_t> _craft_roles; // "generated": what each craft part is by the rules (tftd::CraftRole)
     std::vector<std::vector<uint8_t>> _craft_big; // the craft parts' pictures, enlarged
     bool is_craft_part(uint16_t part) const { return part && part >= _field.triton_first && part <= _field.triton_last; }
     void hide_craft_tiles();

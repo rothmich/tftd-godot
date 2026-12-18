@@ -18,6 +18,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 #include <godot_cpp/classes/property_tweener.hpp>
 
+#include <algorithm>
 #include <cstring>
 
 using namespace godot;
@@ -108,7 +109,10 @@ void TftdMapNode::keep_craft_art(const std::vector<tftd::Sprite32x40> &sprites) 
     _craft_shapes.clear();
     _craft_art.clear();
     _craft_big.clear();
-    if (_field.triton.x < 0 || _craft_model != "original") return;
+    const bool generated = _craft_model == "generated";
+    _craft_roles.clear();
+    if (_field.triton.x < 0 || (_craft_model != "original" && !generated)) return;
+    if (generated) _craft_roles.assign(_mcd_table.size(), 0);
     _craft_shapes = _tile_shapes;
     // Each tile picture alone does not say how deep its solid is: a wing or a hull side drawn over several tiles came
     // out as separate lumps. The game's collision layers do say it, and they join from tile to tile. So the craft's
@@ -125,6 +129,43 @@ void TftdMapNode::keep_craft_art(const std::vector<tftd::Sprite32x40> &sprites) 
                 if (!slice.is_solid(k % 16, k / 16)) continue;
                 shape.voxels[z * 256 + k] = tftd::TileShape::PAINTED;
                 ++filled;
+            }
+        }
+        if (generated) {
+            // What the rules say the part is. A wall one can see through is a window, an opening wall a door; what
+            // stands in a tile is a fitting; what carries units is deck, and its top is where they stand.
+            const bool wall = (rec.tile_type == 1 || rec.tile_type == 2) && rec.t_level == 0; // raised: stood on, whatever its kind
+            const bool carries = !wall && (rec.tu_walk != 255 || rec.t_level < 0); // a raised part is stood on at its height
+            uint8_t role = 0;
+            if (rec.ufo_door || rec.door) role |= tftd::CRAFT_DOOR;
+            else if (wall && !rec.stop_los) role |= tftd::CRAFT_WINDOW;
+            if (rec.tile_type == 3 && !carries && !rec.big_wall) role |= tftd::CRAFT_FITTING;
+            if (carries) role |= tftd::CRAFT_DECK;
+            _craft_roles[i] = role;
+            if (wall) { // a wall keeps to its edge of the tile: one walks beside it, whatever its collision layers reach
+                for (int z = 0; z < 12; ++z) {
+                    for (int k = 0; k < 256; ++k) {
+                        if ((rec.tile_type == 1 ? k % 16 : k / 16) >= 4) shape.voxels[z * 256 + k] = tftd::TileShape::EMPTY;
+                    }
+                }
+            }
+            if (filled == 0 && rec.tile_type == 3 && rec.tu_walk == 255) { // it blocks the tile but has no solid: a fitting
+                for (int z = 0; z < 5; ++z) {
+                    for (int k = 0; k < 256; ++k) {
+                        if (k % 16 >= 3 && k % 16 <= 12 && k / 16 >= 3 && k / 16 <= 12) shape.voxels[z * 256 + k] = tftd::TileShape::PAINTED;
+                    }
+                }
+                filled = 1;
+            }
+            if (carries && rec.t_level < 0) {
+                const bool whole = filled == 0; // one stands on it, though nothing is solid: a plate over the tile
+                filled = 1;
+                const int top = std::clamp(-rec.t_level / 2, 1, 12);
+                for (int k = 0; k < 256; ++k) {
+                    bool any = whole || rec.tile_type == 0;
+                    for (int z = 0; z < 12 && !any; ++z) any = shape.voxels[z * 256 + k] != tftd::TileShape::EMPTY;
+                    for (int z = 0; z < 12; ++z) shape.voxels[z * 256 + k] = any && z < top ? tftd::TileShape::PAINTED : tftd::TileShape::EMPTY;
+                }
             }
         }
         if (filled > 0) _craft_shapes[i] = shape;
@@ -147,7 +188,7 @@ void TftdMapNode::hide_craft_tiles() {
 
 void TftdMapNode::show_original_craft() {
     // The craft's picture, enlarged like the map's tile pictures, as the surface of all the game's view shows.
-    {
+    if (_craft_roles.empty()) {
         const int S = tftd::CRAFT_ART, K = tftd::ART_SCALE / S, PW = tftd::Sprite32x40::WIDTH * S, PH = tftd::Sprite32x40::HEIGHT * S;
         if (_craft_big.size() != _craft_art.size()) {
             _craft_big.assign(_craft_art.size(), {});
@@ -193,7 +234,8 @@ void TftdMapNode::show_original_craft() {
         if (!_craft_levels[level]) continue;
         std::vector<int> fit;
         const tftd::SmoothMesh m = tftd::build_smooth_craft(_map_data, _craft_shapes, _craft_art, _field.triton_first,
-            _field.triton_last, _field.triton.x, _field.triton.y, _field.craft_cols, _field.craft_rows, level, level == 0 && !_craft_fit_told ? &fit : nullptr);
+            _field.triton_last, _field.triton.x, _field.triton.y, _field.craft_cols, _field.craft_rows, level, level == 0 && !_craft_fit_told && _craft_roles.empty() ? &fit : nullptr,
+            _craft_roles.empty() ? nullptr : &_craft_roles);
         for (size_t k = 0; k + 1 < fit.size(); k += 2) {
             UtilityFunctions::print("Craft from the game files, level ", static_cast<int64_t>(k / 2), ": ", fit[k + 1], " of ", fit[k], " painted pixels have a solid behind them");
         }
@@ -233,9 +275,31 @@ void TftdMapNode::add_craft() {
 
     _craft_levels[0] = _craft_levels[1] = nullptr;
     _craft_fit_told = false;
-    if (_craft_model == "original") {
+    if (_craft_model == "original" || _craft_model == "generated") {
         Ref<ShaderMaterial> paint;
         paint.instantiate();
+        if (_craft_model == "generated") { // the project's own colours
+            paint->set_shader(ResourceLoader::get_singleton()->load("res://shaders/craft.gdshader"));
+            PackedColorArray colours;
+            PackedVector2Array surfaces;
+            colours.resize(16);
+            surfaces.resize(16);
+            for (int i = 0; i < 16; ++i) {
+                colours[i] = Color(0.5f, 0.5f, 0.5f);
+                surfaces[i] = Vector2(0.6f, 0.2f);
+            }
+            colours[0] = Color(0.80f, 0.84f, 0.86f); surfaces[0] = Vector2(0.45f, 0.55f); // hull paint
+            colours[1] = Color(0.62f, 0.70f, 0.72f); surfaces[1] = Vector2(0.55f, 0.35f); // panels inside
+            colours[2] = Color(0.03f, 0.09f, 0.14f); surfaces[2] = Vector2(0.06f, 0.0f);  // glass
+            colours[3] = Color(0.86f, 0.58f, 0.12f); surfaces[3] = Vector2(0.50f, 0.40f); // trim
+            colours[4] = Color(0.26f, 0.31f, 0.37f); surfaces[4] = Vector2(0.70f, 0.30f); // keel
+            colours[5] = Color(0.46f, 0.50f, 0.54f); surfaces[5] = Vector2(0.70f, 0.50f); // deck
+            colours[9] = Color(0.15f, 0.85f, 0.65f); // screens
+            colours[10] = Color(0.90f, 0.75f, 0.30f); // keys
+            colours[14] = Color(1.0f, 0.95f, 0.8f); // lamps
+            paint->set_shader_parameter("paint", colours);
+            paint->set_shader_parameter("surface", surfaces);
+        } else
         paint->set_shader(ResourceLoader::get_singleton()->load("res://shaders/craft_original.gdshader"));
         for (int level = 0; level < 2 && level < static_cast<int>(_level_roots.size()); ++level) {
             auto *node = memnew(MeshInstance3D);
@@ -244,6 +308,23 @@ void TftdMapNode::add_craft() {
             node->set_position(Vector3(_field.triton.x * tftd::TILE_XY, 0.0f, _field.triton.y * tftd::TILE_XY));
             _level_roots[level]->add_child(node);
             _craft_levels[level] = node;
+        }
+        if (_craft_model == "generated") { // cabin lights: over the decks that have a roof
+            int n = 0;
+            for (int y = 0; y < _field.craft_rows; ++y) {
+                for (int x = 0; x < _field.craft_cols; ++x) {
+                    const uint16_t floor = _map_data.at(_field.triton.x + x, _field.triton.y + y, 0).floor;
+                    const uint16_t above = _map_data.levels > 1 ? _map_data.at(_field.triton.x + x, _field.triton.y + y, 1).floor : 0;
+                    if (floor < _field.triton_first || floor > _field.triton_last || above < _field.triton_first || above > _field.triton_last) continue;
+                    if (n++ % 6 != 2) continue;
+                    auto *light = memnew(OmniLight3D);
+                    light->set_position(Vector3((_field.triton.x + x + 0.5f) * tftd::TILE_XY, 2.0f, (_field.triton.y + y + 0.5f) * tftd::TILE_XY));
+                    light->set_color(Color(0.95f, 0.97f, 0.88f));
+                    light->set_param(Light3D::PARAM_ENERGY, 0.9f);
+                    light->set_param(Light3D::PARAM_RANGE, 6.0f);
+                    _level_roots[0]->add_child(light);
+                }
+            }
         }
         show_original_craft();
         return;

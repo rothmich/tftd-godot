@@ -1,7 +1,7 @@
 extends SceneTree
 # The craft's model against the rules, tile by tile: where a unit can stand there is room for it and something under
-# its feet; where the craft blocks the way there is something to see. For the Triton built in code and for each
-# sculpted craft in meshes/craft.
+# its feet; where the craft blocks the way there is something to see. For the Triton built in code, for each
+# sculpted craft in meshes/craft, and for each of the squad's craft generated from the rules.
 # godot --path project --script ../tests/craft_model.gd
 
 var fails := 0
@@ -28,11 +28,13 @@ func faces_of(map: Node, names: Array) -> Dictionary: # tile (x, z) -> [lowest c
 					by_tile[key].push_back(hi)
 	return by_tile
 
-func test(craft: String) -> void:
+func test(craft: String, squad := "TRITON") -> void:
 	var scene = load("res://scenes/battle.tscn").instantiate()
 	var map = scene.get_node("TftdMapNode")
 	map.battle_seed = 4
 	map.craft = craft
+	map.squad_craft = squad
+	if squad != "TRITON": craft = "%s %s" % [craft, squad]
 	root.add_child(scene)
 	await process_frame
 	var origin: Vector3 = map.find_child("Triton", true, false).global_position
@@ -42,7 +44,7 @@ func test(craft: String) -> void:
 	var before := fails
 	for level in 2:
 		var model: Dictionary = hull if level == 0 else roof
-		for ty in range(0, 13):
+		for ty in range(0, 10 if squad == "HAMMER" else 20):
 			for tx in range(0, 10):
 				var tile := first + Vector3i(tx, ty, level)
 				var here: PackedVector3Array = model.get(Vector2i(tx, ty), PackedVector3Array())
@@ -58,10 +60,17 @@ func test(craft: String) -> void:
 						if lo.x > mid.x + 0.45 or hi.x < mid.x - 0.45 or lo.z > mid.z + 0.45 or hi.z < mid.z - 0.45: continue
 						if hi.y > feet + 0.25 and lo.y < feet + 1.9: in_the_way += 1
 						elif hi.y <= feet + 0.25 and hi.y >= level * 2.4 - 0.1: under = maxf(under, hi.y)
+					if level == 0: # a top at the height of the next level belongs to the roof's mesh
+						var above: PackedVector3Array = roof.get(Vector2i(tx, ty), PackedVector3Array())
+						for i in range(0, above.size(), 2):
+							var lo := above[i]
+							var hi := above[i + 1]
+							if lo.x > mid.x + 0.45 or hi.x < mid.x - 0.45 or lo.z > mid.z + 0.45 or hi.z < mid.z - 0.45: continue
+							if hi.y <= feet + 0.25: under = maxf(under, hi.y)
 					check(in_the_way == 0, "%s: one can stand here at %.2f, but the model is in the way (%d faces)" % [name, feet, in_the_way])
 					if feet - level * 2.4 > 0.3:
 						check(absf(under - feet) < 0.3, "%s: feet at %.2f, the model's top at %.2f" % [name, feet, under])
-				elif level == 0 and tx >= 2 and tx <= 6 and ty >= 1 and ty <= 11:
+				elif squad == "TRITON" and level == 0 and tx >= 2 and tx <= 6 and ty >= 1 and ty <= 11:
 					var solid := 0
 					for i in range(0, here.size(), 2):
 						if here[i + 1].y > 0.4 and here[i].y < 2.0: solid += 1
@@ -73,6 +82,7 @@ func test(craft: String) -> void:
 
 func _initialize() -> void:
 	await test("triton")
+	for squad in ["TRITON", "HAMMER", "LEVIATH"]: await test("generated", squad) # from the rules alone
 	var dir := DirAccess.open("res://meshes/craft")
 	if dir:
 		for f in dir.get_files():
