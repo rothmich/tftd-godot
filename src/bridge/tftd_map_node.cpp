@@ -45,6 +45,7 @@ void TftdMapNode::_bind_methods() {
     ADD_PROPERTY(PropertyInfo(Variant::STRING, "xcom_armour"), "set_xcom_armour", "get_xcom_armour");
     ClassDB::bind_method(D_METHOD("create_unit", "key", "tile", "facing"), &TftdMapNode::create_unit);
     ClassDB::bind_method(D_METHOD("get_item_mesh", "name"), &TftdMapNode::get_item_mesh);
+    ClassDB::bind_method(D_METHOD("export_item_meshes", "dir"), &TftdMapNode::export_item_meshes);
     ClassDB::bind_method(D_METHOD("get_item_material", "name"), &TftdMapNode::get_item_material);
     ClassDB::bind_method(D_METHOD("is_standable", "tile"), &TftdMapNode::is_standable);
     ClassDB::bind_method(D_METHOD("get_unit_count"), &TftdMapNode::get_unit_count);

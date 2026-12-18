@@ -379,7 +379,7 @@ static Ref<ArrayMesh> mesh_height_field(
         // Partly remove painted highlight (pull 60% toward average brightness)
         float r = c.r / 255.0f, g = c.g / 255.0f, b = c.b / 255.0f;
         const float cur_l = 0.2126f * r + 0.7152f * g + 0.0722f * b;
-        if (cur_l > 0.02f) {
+        if (avg_luma >= 0.0f && cur_l > 0.02f) { // a negative average: the paint as painted
             const float target_l = cur_l + 0.60f * (avg_luma - cur_l);
             const float s = clampf(target_l / cur_l, 0.5f, 2.2f);
             r = clampf(r * s, 0.0f, 1.0f);
@@ -534,12 +534,12 @@ const ItemDef *find_item_def(const std::string &name) {
     return nullptr;
 }
 
-ItemModel build_item_model(const BigPicture &pic, bool two_handed, float metres_per_pixel) {
+ItemModel build_item_model(const BigPicture &pic, bool two_handed, float metres_per_pixel, bool keep_paint) {
     ItemModel model;
     model.two_handed = two_handed;
 
     // 1. 8x xBR-style edge-following upscale (32x48 -> 64x96 -> 128x192 -> 256x384)
-    const BigPicture clean = without_glints(pic);
+    const BigPicture clean = keep_paint ? pic : without_glints(pic);
     std::vector<RGBA8> img(clean.pixels.begin(), clean.pixels.end());
     img = upscale_xbr_2x(img, SRC_W, SRC_H);
     img = upscale_xbr_2x(img, SRC_W * 2, SRC_H * 2);
@@ -673,7 +673,7 @@ ItemModel build_item_model(const BigPicture &pic, bool two_handed, float metres_
     const int near_stride = pick_stride(24000, 3);
     const int far_stride  = pick_stride(1450, 10);
 
-    model.near_mesh = mesh_height_field(img, height_m, mat_grid, UP_W, UP_H, near_stride, px_m, grip_px, grip_py, avg_luma);
+    model.near_mesh = mesh_height_field(img, height_m, mat_grid, UP_W, UP_H, near_stride, px_m, grip_px, grip_py, keep_paint ? -1.0f : avg_luma);
     model.far_mesh  = mesh_height_field(img, height_m, mat_grid, UP_W, UP_H, far_stride,  px_m, grip_px, grip_py, avg_luma);
     return model;
 }

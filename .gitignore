@@ -30,3 +30,4 @@ thirdparty/godot-cpp/
 # Written by tests/export_models.gd
 project/models/
 __pycache__/
+cache/

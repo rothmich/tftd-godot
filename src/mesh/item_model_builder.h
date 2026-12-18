@@ -35,7 +35,8 @@ const ItemDef *find_item_def(const std::string &name);
 // Builds a 3D item model from a 32x48 BIGOBS picture:
 // 8x xBR-style edge-following upscale -> exact 2D EDT -> per-row round/flat thickness
 // -> brightness relief (<= 8 mm) -> mirrored height-field mesh with hard-edge normal splitting.
-ItemModel build_item_model(const BigPicture &pic, bool two_handed, float metres_per_pixel = 0.022f);
+// keep_paint: the picture's colours and glints as painted (for the inventory pictures), not evened out for lighting.
+ItemModel build_item_model(const BigPicture &pic, bool two_handed, float metres_per_pixel = 0.022f, bool keep_paint = false);
 
 // Cached wrapper keyed by BIGOBS index so map changes do not rebuild items.
 const ItemModel &get_cached_item_model(

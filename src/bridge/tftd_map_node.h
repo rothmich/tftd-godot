@@ -189,6 +189,7 @@ public:
 
     // A mesh of the named item (see get_item_table), muzzle toward -z and grip at the origin.
     Ref<ArrayMesh> get_item_mesh(const String &name);
+    int export_item_meshes(const String &dir); // tftd_map_items.cpp
     Ref<ShaderMaterial> get_item_material(const String &name);
     const tftd::ItemModel *item_model(const std::string &name);
     bool is_standable(const Vector3i &tile) const;
