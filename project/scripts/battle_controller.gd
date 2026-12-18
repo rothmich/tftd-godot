@@ -114,6 +114,7 @@ func _ready() -> void:
 		_refresh_hud()
 		ItemPictures.make_renders(_map, get_tree()) # the inventory pictures, once, in the background
 		ItemPictures.render_corpses(_map, self) # and the corpses' from the units' own models
+		_apply_daylight()
 
 func _build_preview_assets() -> void:
 	_preview_root = Node3D.new()
@@ -545,8 +546,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				3: _cost_label.text = "No way there: as close as possible"
 			_refresh_hud()
 
-func _process(_delta: float) -> void:
-	_spotted_clock -= _delta
+func _process(delta: float) -> void:
+	_lamp_clock += delta
+	if _lamp_clock > 0.25 and _map: # aquanauts fall, flares are thrown and picked up
+		_lamp_clock = 0.0
+		_update_lamps()
+	_spotted_clock -= delta
 	if _spotted_clock <= 0.0:
 		_spotted_clock = 0.2
 		_refresh_spotted()
@@ -884,7 +889,7 @@ func _refresh_hud() -> void:
 	_mode_btn_snap.button_pressed = _fire_mode == 1
 	_mode_btn_aimed.button_pressed = _fire_mode == 2
 	var side := "X-COM Turn" if _map.get_active_faction() == 0 else "Alien Turn..."
-	_turn_label.text = "Turn %d — %s" % [_map.get_turn_number(), side]
+	_turn_label.text = "Turn %d — %s — %s" % [_map.get_turn_number(), side, _local_time()]
 
 	var u: TftdUnitNode = _map.get_selected_unit()
 	_unit_label.text = str(u.name) if u else "No aquanaut selected"
@@ -1227,6 +1232,72 @@ func _prime_with(turns: int) -> void:
 	_refresh_hud()
 
 # A thrown item flies in an arc, turning over, and lies where it lands.
+# The light, as the game has it (the rules are in tftd_map_light.cpp): the sun's shade for the hour sets the overall
+# light; at night every living aquanaut is a lamp for 15 tiles around, and so is a chemical flare lying on the ground.
+# By day they make no difference (a tile takes the brighter of the two), so their lamps fade in with the dark.
+var _darkness := 0.0 # 0 full sun .. 1 the sun's shade at its darkest
+var _unit_lamps := {} # unit -> its OmniLight3D
+var _flare_lamps: Array[OmniLight3D] = []
+var _lamp_clock := 0.0
+const LAMP_REACH := 30.0 # 15 tiles
+
+# The local time the craft landed at, and what light it gives (it stays for the whole battle, as in the game).
+func _local_time() -> String:
+	var shade: int = _map.get_sun_shade()
+	var light := "day" if shade == 0 else "night" if shade >= 16 else "dusk" if _map.get_battle_hour() >= 12 else "dawn"
+	return "%02d:%02d %s" % [_map.get_battle_hour(), _map.get_battle_minute(), light]
+
+func _apply_daylight() -> void:
+	_darkness = clampf(_map.get_sun_shade() / 16.0, 0.0, 1.0)
+	var day := 1.0 - _darkness
+	var env_node := get_node_or_null("WorldEnvironment") as WorldEnvironment
+	if env_node and env_node.environment:
+		var env := env_node.environment
+		env.ambient_light_energy = lerpf(0.10, 1.1, day)
+		env.background_color = Color(0.015, 0.055, 0.09).lerp(Color(0.004, 0.012, 0.022), _darkness)
+		env.volumetric_fog_albedo = Color(0.06, 0.22, 0.3) * lerpf(0.25, 1.0, day)
+	var sun := get_node_or_null("DirectionalLight3D") as DirectionalLight3D
+	if sun:
+		sun.light_energy = 0.9 * day
+		sun.visible = day > 0.01
+	_update_lamps()
+
+func _make_lamp(colour: Color) -> OmniLight3D:
+	var lamp := OmniLight3D.new()
+	lamp.light_color = colour
+	lamp.omni_range = LAMP_REACH
+	lamp.omni_attenuation = 0.3 # nearly even to its edge: a shade a tile over 15 tiles, as the game fades it
+	lamp.light_energy = 0.9 * _darkness
+	lamp.shadow_enabled = false # the game's light goes through walls
+	lamp.visible = _darkness > 0.01
+	return lamp
+
+func _update_lamps() -> void:
+	if not _map:
+		return
+	for u in _map.get_units():
+		var lit: bool = u.get_faction() == 0 and u.is_alive()
+		if lit and not _unit_lamps.has(u):
+			var lamp := _make_lamp(Color(0.75, 0.9, 1.0))
+			lamp.position = Vector3(0.0, 1.6, 0.0)
+			u.add_child(lamp)
+			_unit_lamps[u] = lamp
+		elif not lit and _unit_lamps.has(u):
+			if is_instance_valid(_unit_lamps[u]):
+				_unit_lamps[u].queue_free()
+			_unit_lamps.erase(u)
+	var flares: Array = _map.get_flare_tiles()
+	while _flare_lamps.size() < flares.size():
+		var lamp := _make_lamp(Color(0.45, 1.0, 0.7))
+		lamp.light_energy *= 1.6 # a chemical glow: it reads on the floor next to an aquanaut's own light
+		add_child(lamp)
+		_flare_lamps.append(lamp)
+	for i in _flare_lamps.size():
+		var on := i < flares.size()
+		_flare_lamps[i].visible = on and _darkness > 0.01
+		if on:
+			_flare_lamps[i].global_position = _map.unit_world_pos(flares[i]) + Vector3(0.0, 0.4, 0.0)
+
 # Water is too thick to throw through: what is "thrown" is clipped to a tow-drone, a throwaway little drone that
 # takes it along low over the floor, slower the heavier it is, lets go over the target and is spent. The item sinks
 # the last bit, turning over, and is drawn lying there once it is down.

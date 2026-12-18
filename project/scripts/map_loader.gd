@@ -8,6 +8,8 @@ extends TftdMapNode
 @export var battlefield := false ## Many map blocks with the Triton and an alien sub, instead of the one block above
 @export var terrain := "CORAL"
 @export var battle_seed := 0 ## 0: another one every time
+@export_range(-1, 23) var battle_hour := -1 ## local time when the craft lands, for the light (day 6:45 am to 5:15 pm, night 7:15 pm to 4:45 am, twilight between); -1: a time that goes with the seed
+@export_range(0, 59) var battle_minute := 0
 @export_range(2, 6) var blocks := 4 ## along each side, 10 tiles each
 @export_range(1, 12) var squad_size := 8
 ## The squad's craft: "original" (from the game files, refined), "triton" (built in code) or a sculpted model such as "petrel" (meshes/craft)
@@ -26,8 +28,13 @@ func start() -> void:
 		return
 	if battle_seed == 0:
 		battle_seed = randi_range(1, 999999)
+	if battle_hour < 0:
+		var t := (battle_seed * 421 + 780) % 1440 # minutes after midnight
+		battle_hour = t / 60
+		battle_minute = t % 60
 	map_name = "%s battlefield %d" % [terrain, battle_seed]
 	craft_model = craft
 	load_battlefield(tftd_root, mcd_names, terrain, battle_seed, blocks, blocks, depth)
+	set_battle_time(battle_hour, battle_minute)
 	spawn_battlefield_units(squad_size)
 	set_visible_level(0) # the squad is under the roof of the Triton

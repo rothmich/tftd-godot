@@ -99,6 +99,13 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_tile_parts_xyz", "tile"), &TftdMapNode::get_tile_parts_xyz);
     ClassDB::bind_method(D_METHOD("unit_at", "tile"), &TftdMapNode::unit_at);
     ClassDB::bind_method(D_METHOD("can_see", "viewer", "target"), &TftdMapNode::can_see);
+    ClassDB::bind_method(D_METHOD("set_battle_time", "hour", "minute"), &TftdMapNode::set_battle_time);
+    ClassDB::bind_method(D_METHOD("get_battle_hour"), &TftdMapNode::get_battle_hour);
+    ClassDB::bind_method(D_METHOD("get_battle_minute"), &TftdMapNode::get_battle_minute);
+    ClassDB::bind_method(D_METHOD("get_sun_shade"), &TftdMapNode::get_sun_shade);
+    ClassDB::bind_method(D_METHOD("get_tile_shade", "tile"), &TftdMapNode::get_tile_shade);
+    ClassDB::bind_method(D_METHOD("update_light"), &TftdMapNode::update_light);
+    ClassDB::bind_method(D_METHOD("get_flare_tiles"), &TftdMapNode::get_flare_tiles);
     ClassDB::bind_method(D_METHOD("has_clear_shot", "shooter", "tile"), &TftdMapNode::has_clear_shot);
     ClassDB::bind_method(D_METHOD("can_shoot", "shooter", "aimed"), &TftdMapNode::can_shoot);
     ClassDB::bind_method(D_METHOD("get_max_waypoints", "shooter"), &TftdMapNode::get_max_waypoints);

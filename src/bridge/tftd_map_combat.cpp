@@ -65,12 +65,14 @@ TftdUnitNode *TftdMapNode::unit_at(const Vector3i &tile) const {
 bool TftdMapNode::can_see(TftdUnitNode *viewer, TftdUnitNode *target) const {
     const int vi = unit_index(viewer), ti = unit_index(target);
     if (vi < 0 || ti < 0 || !viewer->is_alive() || !target->is_alive()) return false;
+    if (hidden_by_dark(viewer, target)) return false;
     const auto boxes = unit_boxes();
     return tftd::unit_sees_unit(_map_data, _mcd_table, _loftemps, boxes[vi], viewer->get_facing(), boxes[ti]);
 }
 
 int TftdMapNode::update_visibility() {
     if (_map_data.tiles.empty() || !_fog_image.is_valid()) return 0;
+    update_light(); // units have moved, flares lie somewhere else, terrain has gone
 
     for (uint8_t &v : _fog) {
         if (v == FOG_VISIBLE) v = FOG_EXPLORED;
@@ -112,7 +114,7 @@ int TftdMapNode::update_visibility() {
         bool seen = false;
         for (size_t j = 0; j < _units.size() && !seen; ++j) {
             const TftdUnitNode *v = _units[j];
-            seen = (v->is_alive() || v->is_dying()) && v->get_faction() == 0 &&
+            seen = (v->is_alive() || v->is_dying()) && v->get_faction() == 0 && !hidden_by_dark(v, u) &&
                 tftd::unit_sees_unit(_map_data, _mcd_table, _loftemps, boxes[j], v->get_facing(), boxes[i]);
         }
         if (seen && !u->is_visible()) ++newly_spotted;

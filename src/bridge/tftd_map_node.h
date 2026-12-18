@@ -48,6 +48,12 @@ private:
     // Items (tftd_map_items.cpp): what kinds there are, every item in the battle, the shots of the weapons in hand.
     std::vector<tftd::ItemType> _item_types;
     std::vector<tftd::Item> _items;
+    // Light (tftd_map_light.cpp): a shade for every tile, 0 bright .. 16 dark, the terrain's and the units' layers.
+    int _battle_minutes = 12 * 60; // local time when the craft landed
+    std::vector<uint8_t> _terrain_light;
+    std::vector<uint8_t> _unit_light;
+    void stamp_light(std::vector<uint8_t> &layer, int cx, int cy) const;
+    bool hidden_by_dark(const TftdUnitNode *viewer, const TftdUnitNode *target) const;
     std::deque<tftd::WeaponType> _item_weapons;
     std::deque<std::string> _item_weapon_names;
     std::unordered_map<int, const tftd::WeaponType *> _item_weapon_of; // weapon type * 256 + ammo type
@@ -252,6 +258,13 @@ public:
     int get_active_faction() const { return _active_faction; }
     // tftd_map_combat.cpp
     int update_visibility(); // returns how many aliens came into view
+    void set_battle_time(int hour, int minute); // the local time when the craft lands, for the sun's light
+    int get_battle_hour() const { return _battle_minutes / 60; }
+    int get_battle_minute() const { return _battle_minutes % 60; }
+    int get_sun_shade() const;      // 0 full light .. 16 dark
+    int get_tile_shade(const Vector3i &tile) const;
+    void update_light();
+    TypedArray<Vector3i> get_flare_tiles() const; // chemical flares lying on the ground (they give light)
     int get_tile_fog(const Vector3i &tile) const;
     Vector3i get_tile_parts_xyz(const Vector3i &tile) const; // (floor, object, west * 65536 + north), for tests
     TftdUnitNode *unit_at(const Vector3i &tile) const;

@@ -107,6 +107,17 @@ held in the soldiers' and aliens' hands, fired from (the muzzle and grip where t
 ground. Until they are rendered, or without Blender, the game's own pictures and models made from them are used. The
 corpses' pictures are the units' own models lying where they fell, rendered by the game as a battle starts.
 
+## Light
+
+As in the game (`src/bridge/tftd_map_light.cpp`, worked out from a decompile of the game kept outside the project):
+every tile has a shade, from 0 (full light) to 16 (dark). The overall light comes from the local time the craft
+lands at, as the game's geoscape sets it: full day from about 6:45 am to 5:15 pm, full night from 7:15 pm to
+4:45 am, and four half-hour steps of twilight between; under a floor it is 4 shades darker. At night every living
+aquanaut lights the tiles around, one shade darker for each tile away out to 15, through every level; so do lit tiles
+and chemical flares lying on the ground. Aliens carry no light. Darkness hides: an aquanaut does not see anybody more
+than about 9 tiles away on a tile darker than shade 9; the aliens see in the dark. The battle's local time follows
+its seed, or `battle_hour` and `battle_minute` on the map; the turn line shows it.
+
 ## Controls
 
 | Control | Action |
