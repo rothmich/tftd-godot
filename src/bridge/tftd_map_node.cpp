@@ -194,6 +194,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
 
         _map_data = std::move(map);
         _tile_shapes = tftd::build_tile_shapes(mcd_table, loftemps, all_sprites);
+        keep_craft_art(all_sprites);
         hide_craft_tiles();
         auto built = tftd::build_voxel_map(_map_data, mcd_table, _tile_shapes, all_sprites);
 
@@ -599,9 +600,17 @@ Vector3 TftdMapNode::unit_world_pos(const Vector3i &t) const {
     // On what is drawn: the floor, or the rock and slopes set into it.
     float layers = 0.0f;
     for (const uint16_t part : {tile.floor, tile.object}) {
+        if (part == tile.object && is_craft_part(part)) continue; // see below
         if (part && part < _tile_shapes.size() && (_tile_shapes[part].ground || _tile_shapes[part].firm)) layers = std::max(layers, _tile_shapes[part].middle_height());
     }
     pos.y += layers * tftd::VOXEL_Z;
+    // On the craft the game's own number counts (the part's terrain level, in 24ths of a level), as in the rules: its
+    // wings and the slope of its bow carry units, whatever their pictures suggest.
+    for (const uint16_t part : {tile.floor, tile.object}) {
+        if (is_craft_part(part) && part < _mcd_table.size()) {
+            pos.y = std::max(pos.y, tile_to_world(t).y + static_cast<float>(-_mcd_table[part].rec.t_level) * (tftd::TILE_Z / 24.0f));
+        }
+    }
     return pos;
 }
 

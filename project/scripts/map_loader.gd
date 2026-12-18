@@ -10,7 +10,7 @@ extends TftdMapNode
 @export var battle_seed := 0 ## 0: another one every time
 @export_range(2, 6) var blocks := 4 ## along each side, 10 tiles each
 @export_range(1, 12) var squad_size := 8
-## The squad's craft: "triton" (built in code) or a model sculpted in Blender, such as "petrel" (meshes/craft)
+## The squad's craft: "original" (from the game files, refined), "triton" (built in code) or a sculpted model such as "petrel" (meshes/craft)
 @export var craft := "triton"
 
 func _ready() -> void:

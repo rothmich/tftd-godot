@@ -50,7 +50,6 @@ func test(craft: String) -> void:
 				var mid := Vector3(tx * 2.0 + 1.0, 0.0, ty * 2.0 + 1.0)
 				if map.is_standable(tile):
 					var feet: float = map.unit_world_pos(tile).y
-					if level == 0 and map.is_standable(tile + Vector3i(0, 0, 1)) and feet < 0.3: continue # under the top of a ramp
 					var in_the_way := 0
 					var under := -1.0
 					for i in range(0, here.size(), 2): # the middle of the tile, where the unit is

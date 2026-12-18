@@ -7,9 +7,10 @@ tiles x 0..8, y 0..11), because that decides where one can walk, hide and shoot:
   cabin        x 3..5, y 2..7, deck at 0.2; furniture blocks (3, 2..5); the pilots' row y 8 is closed off by a bulkhead
   hull         blocks x 2, y 2..8 to port and x 6, y 2..5 to starboard, and the stern x 3..5, y 1
   door         two leaves on the line x = 12 for the tiles (6, 6) and (6, 7), which are free
-  bow          x 3 and x 5, y 9..11 are blocked; between them one walks up: 0.9 at y 11, 1.4 at y 10, 2.4 at y 9
+  bow          x 3 and x 5, y 9..11 are blocked; between them one walks up: 0.8 at y 11, 2.0 at y 10, 2.4 at y 9
   roof         one stands at 2.6 on x 3..5, y 2..8, but for the sail on (4, 2) and (4, 3)
-  outside      one stands on things at (7, 2..3) 0.8, (8, 2) 1.05, (8, 3) 0.4, (8, 4) 0.7, (6, 1) 0.65, (1, 1) 0.95;
+  outside      a deck on each side carries units: to port x 1 (at 1.0) and x 0 (0.6, the corner (0, 1) 0.4), y 1..3;
+               to starboard x 7 (1.0) and x 8 (0.6), y 2..4; a block at (6, 1) at 1.8
                everything else around is free sea bed, so nothing of the model may stand there
 tests/craft_model.gd checks the model against the rules.
 
@@ -523,21 +524,23 @@ def stand(tx, ty, top, mat=PANEL, lid=DECK):
         box(fit, x0 + 0.3 + k * 0.5, x0 + 0.62 + k * 0.5, top * 0.35, top * 0.35 + 0.06, z0 + 0.065, z0 + 0.085, RUBBER, 0, 1)
 
 
-for tx, ty, feet in ((7, 2, 0.8), (7, 3, 0.8), (8, 2, 1.05), (8, 3, 0.4), (8, 4, 0.7), (6, 1, 0.65), (1, 1, 0.95)):
-    stand(tx, ty, feet, TRIM if (tx, ty) in ((8, 2), (1, 1)) else PANEL)
+DECKS = [(7, y, 1.0) for y in (2, 3, 4)] + [(8, y, 0.6) for y in (2, 3, 4)] + [(1, y, 1.0) for y in (1, 2, 3)] + [(0, 1, 0.4), (0, 2, 0.6), (0, 3, 0.6), (6, 1, 1.8)]
+for tx, ty, feet in DECKS:
+    stand(tx, ty, feet, TRIM if (tx, ty) in ((8, 2), (0, 1), (6, 1)) else PANEL)
 for x in (14.0, 16.0):   # the work deck hangs on the starboard tank
     tube(fit, [(13.6, 0.55, 5.0 + (x - 14.0)), (14.2, 0.45, 5.0 + (x - 14.0))], 0.06, METAL, 8)
+    tube(fit, [(4.4, 0.55, 3.0 + (x - 14.0)), (3.8, 0.45, 3.0 + (x - 14.0))], 0.06, METAL, 8)
 
 # Bow: the boarding ramp between two shoulders. The rules: feet at 0.9, 1.4 and 2.4 on the three tiles going up.
 def ramp_y(z):
-    pts = ((24.0, 0.36), (23.5, 0.9), (22.25, 0.9), (21.75, 1.4), (20.5, 1.4), (19.5, 2.4), (18.0, 2.4))  # a landing on each tile
+    pts = ((24.0, 0.3), (23.5, 0.8), (22.3, 0.8), (21.6, 2.0), (20.4, 2.0), (19.6, 2.4), (18.0, 2.4))  # a landing on each tile
     for (z1, y1), (z0, y0) in zip(pts, pts[1:]):
         if z >= z0:
             return y0 + (y1 - y0) * (z - z0) / (z1 - z0)
     return 2.4
 
 
-STEPS = 16
+STEPS = 32
 for k in range(STEPS):
     z0 = 18.05 + k * (5.9 / STEPS)
     z1 = z0 + 5.9 / STEPS

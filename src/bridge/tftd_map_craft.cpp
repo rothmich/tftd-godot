@@ -1,6 +1,7 @@
 // The Triton on the battlefield: one model instead of tile blocks. The rules keep using its tiles. Nothing of it can be
 // broken (armour 255), so the model never has to change; only its doors move.
 #include "bridge/tftd_map_node.h"
+#include "mesh/craft_smooth.h"
 #include "mesh/triton_model.h"
 #include "mesh/voxel_mesh_builder.h"
 
@@ -99,12 +100,45 @@ bool read_craft(const String &path, CraftFile &out) {
 
 } // namespace
 
-// Its tiles keep their heights, which units stand on, but are not drawn.
+// "original": the craft is drawn from the game files. Keep what its parts look like, for show_original_craft().
+void TftdMapNode::keep_craft_art(const std::vector<tftd::Sprite32x40> &sprites) {
+    _craft_shapes.clear();
+    _craft_art.clear();
+    if (_field.triton.x < 0 || _craft_model != "original") return;
+    _craft_shapes = _tile_shapes;
+    _craft_art.resize(_mcd_table.size());
+    for (size_t i = _field.triton_first; i <= _field.triton_last && i < _mcd_table.size(); ++i) {
+        const size_t sprite = _mcd_table[i].sprite_offset + _mcd_table[i].rec.frame[0];
+        if (sprite < sprites.size()) _craft_art[i] = sprites[sprite];
+    }
+}
+
+// Its tiles keep their heights, which units stand on, but are not drawn with the map.
 void TftdMapNode::hide_craft_tiles() {
     if (_field.triton.x < 0) return;
     for (size_t i = _field.triton_first; i <= _field.triton_last && i < _tile_shapes.size(); ++i) {
         _tile_shapes[i].voxels.clear();
         _tile_shapes[i].flat_top = false;
+    }
+}
+
+void TftdMapNode::show_original_craft() {
+    for (int level = 0; level < 2; ++level) {
+        if (!_craft_levels[level]) continue;
+        const tftd::SmoothMesh m = tftd::build_smooth_craft(_map_data, _craft_shapes, _craft_art, _field.triton_first,
+            _field.triton_last, _field.triton.x, _field.triton.y, 10, 20, level);
+        Ref<ArrayMesh> mesh;
+        mesh.instantiate();
+        if (m.idx.size() > 0) {
+            Array arrays;
+            arrays.resize(Mesh::ARRAY_MAX);
+            arrays[Mesh::ARRAY_VERTEX] = m.pos;
+            arrays[Mesh::ARRAY_NORMAL] = m.nrm;
+            arrays[Mesh::ARRAY_COLOR] = m.col;
+            arrays[Mesh::ARRAY_INDEX] = m.idx;
+            mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+        }
+        _craft_levels[level]->set_mesh(mesh);
     }
 }
 
@@ -122,6 +156,23 @@ void TftdMapNode::add_craft() {
                 }
             }
         }
+    }
+
+    _craft_levels[0] = _craft_levels[1] = nullptr;
+    if (_craft_model == "original") {
+        Ref<ShaderMaterial> paint;
+        paint.instantiate();
+        paint->set_shader(ResourceLoader::get_singleton()->load("res://shaders/craft_original.gdshader"));
+        for (int level = 0; level < 2 && level < static_cast<int>(_level_roots.size()); ++level) {
+            auto *node = memnew(MeshInstance3D);
+            node->set_name(level == 0 ? "Triton" : "TritonRoof");
+            node->set_material_override(paint);
+            node->set_position(Vector3(_field.triton.x * tftd::TILE_XY, 0.0f, _field.triton.y * tftd::TILE_XY));
+            _level_roots[level]->add_child(node);
+            _craft_levels[level] = node;
+        }
+        show_original_craft();
+        return;
     }
 
     Ref<ShaderMaterial> mat;
@@ -163,6 +214,10 @@ void TftdMapNode::add_craft() {
 }
 
 void TftdMapNode::show_craft_doors(bool at_once) {
+    if (_craft_levels[0]) { // drawn from the game files: the open door is another part
+        show_original_craft();
+        return;
+    }
     if (!_craft_doors[0]) return;
     const Vector3 home(_field.triton.x * tftd::TILE_XY, 0.0f, _field.triton.y * tftd::TILE_XY);
     // The two leaves are the west walls of the tiles (6, 6) and (6, 7) and open together.

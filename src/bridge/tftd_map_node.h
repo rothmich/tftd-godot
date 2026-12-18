@@ -76,6 +76,11 @@ private:
     Ref<ImageTexture> _fog_texture;
     std::vector<size_t> _craft_fog; // cells of the Triton, which the player always sees in full
     MeshInstance3D *_craft_doors[2] = {nullptr, nullptr};
+    std::vector<tftd::TileShape> _craft_shapes; // "original": what the craft's tiles looked like before they were hidden
+    std::vector<tftd::Sprite32x40> _craft_art;  // and the picture of each of its parts
+    MeshInstance3D *_craft_levels[2] = {nullptr, nullptr};
+    void keep_craft_art(const std::vector<tftd::Sprite32x40> &sprites);
+    void show_original_craft();
     bool is_craft_part(uint16_t part) const { return part && part >= _field.triton_first && part <= _field.triton_last; }
     void hide_craft_tiles();
     void add_craft();
