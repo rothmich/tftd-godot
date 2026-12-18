@@ -292,11 +292,11 @@ func _update_original_view() -> void:
 	# As in the game, the level being viewed stays where it is on the screen when it changes.
 	var level := _map.get_visible_level() if _map else 0
 	var target := _pivot + Vector3(0.0, level * LEVEL_HEIGHT, 0.0)
-	var back := 200.0 # beyond the largest map, so nothing between is cut off
+	var back := 40.0 # far enough that nothing on the screen is cut off (it shows less than 20 units); no farther, or the water's haze builds up over the distance and dulls every colour
 	global_position = target + Vector3(sin(ORIGINAL_YAW) * cos(ORIGINAL_PITCH), sin(ORIGINAL_PITCH), cos(ORIGINAL_YAW) * cos(ORIGINAL_PITCH)) * back
 	look_at(target, Vector3.UP)
 	near = 0.5
-	far = 600.0
+	far = 200.0
 
 func _update_tile_hover(screen_pos: Vector2) -> void:
 	if not _map or not _cursor or not _cursor.is_inside_tree():

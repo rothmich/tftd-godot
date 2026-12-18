@@ -3,8 +3,8 @@ corner): a pale cyan metal plate, along its north edge a raised gold beam with a
 
 
 def roof_materials(k):
-    k.material("hull", (120, 196, 204), 0.45, 0.35)
-    k.material("beam", (244, 172, 24), 0.7, 0.3)
+    k.material("hull", (182, 236, 240), 0.2, 0.4)
+    k.material("beam", (255, 192, 44), 0.5, 0.35)
     k.material("groove", (20, 40, 120), 0.3, 0.4)
 
 

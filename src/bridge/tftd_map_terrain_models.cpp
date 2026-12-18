@@ -16,12 +16,44 @@
 
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/base_material3d.hpp>
+#include <godot_cpp/classes/fast_noise_lite.hpp>
+#include <godot_cpp/classes/noise_texture2d.hpp>
 
 #include <algorithm>
 
 using namespace godot;
 
+namespace {
+// The grain of worked metal, shared by every terrain model: a fine bump and a little uneven shine, laid on by
+// position (triplanar), so the panels are not glass smooth. Blender's renders draw theirs with Cycles' own nodes,
+// which do not go into the models.
+Ref<NoiseTexture2D> grain(bool as_normal) {
+    Ref<FastNoiseLite> noise;
+    noise.instantiate();
+    noise->set_noise_type(FastNoiseLite::TYPE_SIMPLEX_SMOOTH);
+    noise->set_frequency(0.045f);
+    noise->set_fractal_octaves(4);
+    noise->set_seed(1995);
+    Ref<NoiseTexture2D> tex;
+    tex.instantiate();
+    tex->set_width(256);
+    tex->set_height(256);
+    tex->set_seamless(true);
+    tex->set_noise(noise);
+    if (as_normal) {
+        tex->set_as_normal_map(true);
+        tex->set_bump_strength(6.0f);
+    }
+    return tex;
+}
+} // namespace
+
 void TftdMapNode::load_terrain_models() {
+    if (_grain_bumps.is_null()) {
+        _grain_bumps = grain(true);
+        _grain_shine = grain(false);
+    }
+    const Ref<Texture2D> &bumps = _grain_bumps, &shine = _grain_shine;
     _part_models.assign(_mcd_table.size(), Ref<ArrayMesh>());
     _part_lift.assign(_mcd_table.size(), 0.0f);
     const String dir = ProjectSettings::get_singleton()->globalize_path("res://../cache/terrain/models");
@@ -38,6 +70,16 @@ void TftdMapNode::load_terrain_models() {
             m = m->duplicate();
             m->set_metallic(std::min(m->get_metallic(), 0.12f));
             m->set_roughness(std::max(m->get_roughness(), 0.5f));
+            if (m->get_emission_energy_multiplier() <= 0.0f || !m->get_feature(BaseMaterial3D::FEATURE_EMISSION)) {
+                m->set_feature(BaseMaterial3D::FEATURE_NORMAL_MAPPING, true);
+                m->set_texture(BaseMaterial3D::TEXTURE_NORMAL, bumps);
+                m->set_normal_scale(0.35f);
+                m->set_texture(BaseMaterial3D::TEXTURE_ROUGHNESS, shine);
+                m->set_flag(BaseMaterial3D::FLAG_UV1_USE_TRIPLANAR, true);
+                m->set_flag(BaseMaterial3D::FLAG_UV1_USE_WORLD_TRIPLANAR, true);
+                m->set_uv1_scale(Vector3(1.6f, 1.6f, 1.6f)); // a few grains to a tile's width
+                m->set_uv1_triplanar_blend_sharpness(4.0f);
+            }
             mesh->surface_set_material(s, m);
         }
         _part_models[i] = mesh;

@@ -3,8 +3,8 @@ with a dark-blue groove on its inner side. Side by side the beams make the gold 
 
 
 def build(k):
-    k.material("hull", (120, 196, 204), 0.45, 0.35)
-    k.material("beam", (244, 172, 24), 0.7, 0.3)
+    k.material("hull", (182, 236, 240), 0.2, 0.4)
+    k.material("beam", (255, 192, 44), 0.5, 0.35)
     k.material("groove", (20, 40, 120), 0.3, 0.4)
     k.block(0.0, 0.0, -0.04, 1.0, 1.0, 0.0, "hull", 0.01, name="plate")
     w = 0.16
