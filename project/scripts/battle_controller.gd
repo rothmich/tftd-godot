@@ -1231,6 +1231,7 @@ func _prime_with(turns: int) -> void:
 # takes it along low over the floor, slower the heavier it is, lets go over the target and is spent. The item sinks
 # the last bit, turning over, and is drawn lying there once it is down.
 const TOW_DRONE := "res://../cache/items/models/tow_drone.glb"
+const DroneSound := preload("res://scripts/drone_sound.gd")
 const TOW_SCALE := 0.56 / 34.0 # the model is in picture pixels, 34 long: a drone 0.56 units long
 var _towing := 0 # throws under way
 
@@ -1248,6 +1249,10 @@ func _on_item_thrown(_unit: TftdUnitNode, res: Dictionary) -> void:
 	add_child(item)
 	var drone := _make_tow_drone()
 	add_child(drone)
+	var whir := DroneSound.player()
+	drone.add_child(whir)
+	whir.pitch_scale = 0.5
+	whir.play()
 	var line := MeshInstance3D.new() # the tow line
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 0.008
@@ -1290,6 +1295,7 @@ func _on_item_thrown(_unit: TftdUnitNode, res: Dictionary) -> void:
 		item.look_at(under + way, Vector3.UP)
 		item.rotate_object_local(Vector3.FORWARD, sin(t * TAU * 1.5 + phase) * 0.3)
 		_place_line(line, p - Vector3(0.0, 0.08, 0.0), under)
+		whir.pitch_scale = lerpf(0.5, 1.0, minf(t * 5.0, 1.0)) + sin(t * TAU * 2.5 + phase) * 0.04 # spins up, strains with the wobble
 		if bubbled[0] < t * time:
 			bubbled[0] += 0.07
 			_effects._bubble(drone.global_position - way * 0.25, false)
@@ -1307,6 +1313,8 @@ func _on_item_thrown(_unit: TftdUnitNode, res: Dictionary) -> void:
 		drone.global_position += (Vector3.UP * 1.6 + way * 0.6) * get_process_delta_time() * (1.0 - t)
 		drone.rotate_object_local(Vector3.RIGHT, get_process_delta_time() * 2.0)
 		drone.scale = Vector3.ONE * maxf(0.001, 1.0 - t * t)
+		whir.pitch_scale = lerpf(1.15, 0.35, t) # let go of its load it races, then winds down
+		whir.volume_db = lerpf(-8.0, -30.0, t * t)
 		if randf() < 0.3:
 			_effects._bubble(drone.global_position, false)
 	var tween := create_tween()
