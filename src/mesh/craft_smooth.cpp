@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 using namespace godot;
 
@@ -29,22 +30,6 @@ struct Face {
     Color colour;
     uint8_t dir;
 };
-
-// The colour of a place in a part's picture; where the picture is empty, the nearest painted pixel.
-Color pick(const Sprite32x40 &art, float u, float v) {
-    const int W = Sprite32x40::WIDTH, H = Sprite32x40::HEIGHT;
-    const int cx = std::clamp(static_cast<int>(u), 0, W - 1), cy = std::clamp(static_cast<int>(v), 0, H - 1);
-    for (int r = 0; r < 8; ++r) {
-        for (int y = cy - r; y <= cy + r; ++y) {
-            for (int x = cx - r; x <= cx + r; ++x) {
-                if (x < 0 || y < 0 || x >= W || y >= H || std::max(std::abs(x - cx), std::abs(y - cy)) != r) continue;
-                const RGBA8 &p = art.pixels[y * W + x];
-                if (p.a > 127) return Color(p.r / 255.0f, p.g / 255.0f, p.b / 255.0f);
-            }
-        }
-    }
-    return Color(0.25f, 0.33f, 0.40f);
-}
 
 } // namespace
 
@@ -85,6 +70,107 @@ SmoothMesh build_smooth_craft(
             }
         }
     }
+    // 1b. The pictures of each level, put together as the game draws them: tile after tile, each over the ones behind.
+    // One tile's picture alone has ragged edges and says nothing about its neighbours; together they give the
+    // craft's true outline and, for everything the game's view shows, its colour.
+    const int IW = W + H + 34, IH = (W + H) / 2 + 44;
+    struct Layer {
+        std::vector<Color> colour;
+        std::vector<uint8_t> painted;
+        std::vector<int16_t> front; // of the solids behind a pixel, how near the nearest is
+    };
+    std::vector<Layer> pictures(map.levels);
+    std::vector<Color> mean(shapes.size(), Color(0.25f, 0.33f, 0.40f));
+    for (size_t part = first; part <= last && part < art.size(); ++part) {
+        float r = 0, g = 0, b = 0, n = 0;
+        for (const RGBA8 &p : art[part].pixels) {
+            if (p.a > 127) { r += p.r; g += p.g; b += p.b; n += 255.0f; }
+        }
+        if (n > 0) mean[part] = Color(r / n, g / n, b / n);
+    }
+    for (int tz = 0; tz < map.levels; ++tz) {
+        Layer &layer = pictures[tz];
+        layer.colour.assign(static_cast<size_t>(IW) * IH, Color());
+        layer.painted.assign(static_cast<size_t>(IW) * IH, 0);
+        layer.front.assign(static_cast<size_t>(IW) * IH, INT16_MIN);
+        for (int ty = 0; ty < rows; ++ty) {
+            for (int tx = 0; tx < cols; ++tx) {
+                const MapTile &tile = map.at(tx0 + tx, ty0 + ty, tz);
+                for (const uint16_t part : {tile.floor, tile.west_wall, tile.north_wall, tile.object}) {
+                    if (part < first || part > last || part >= art.size()) continue;
+                    const int x0 = (tx - ty) * 16 + H, y0 = (tx + ty) * 8;
+                    for (int v = 0; v < Sprite32x40::HEIGHT; ++v) {
+                        for (int u = 0; u < Sprite32x40::WIDTH; ++u) {
+                            const RGBA8 &p = art[part].pixels[v * Sprite32x40::WIDTH + u];
+                            if (p.a <= 127) continue;
+                            const size_t at = static_cast<size_t>(y0 + v) * IW + (x0 + u);
+                            layer.colour[at] = Color(p.r / 255.0f, p.g / 255.0f, p.b / 255.0f);
+                            layer.painted[at] = 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Where a point of the craft (in voxels; z within its level) lies in its level's picture.
+    auto pixel_of = [&](float x, float y, float z) {
+        const int u = std::clamp(static_cast<int>(16.0f + (x - y)) + H, 0, IW - 1);
+        const int v = std::clamp(static_cast<int>(24.5f + 0.5f * (x + y) - 2.0f * z), 0, IH - 1);
+        return static_cast<size_t>(v) * IW + u;
+    };
+    // The collision layers are coarse (a swept wing is a full square in them): only what lies behind paint stays.
+    // First by columns: the picture shows a thing's top, so a column whose top is not painted is not there. (Tested
+    // voxel by voxel alone, the lower layers of a plate would stay wherever they lie behind the paint of its top.)
+    for (int level = 0; level < map.levels; ++level) {
+        const Layer &layer = pictures[level];
+        for (int y = 0; y < H; ++y) {
+            for (int x = 0; x < W; ++x) {
+                int top = -1;
+                for (int z = 11; z >= 0 && top < 0; --z) {
+                    if (grid[cell_at(x, y, level * 12 + z)] != 0) top = z;
+                }
+                if (top < 0) continue;
+                const size_t at = pixel_of(x + 0.5f, y + 0.5f, top + 1.0f);
+                const int u = static_cast<int>(at % IW), v = static_cast<int>(at / IW);
+                bool painted = false;
+                for (int dv = -1; dv <= 1 && !painted; ++dv) {
+                    for (int du = -1; du <= 1 && !painted; ++du) {
+                        painted = u + du >= 0 && v + dv >= 0 && u + du < IW && v + dv < IH && layer.painted[static_cast<size_t>(v + dv) * IW + u + du];
+                    }
+                }
+                if (painted) continue;
+                for (int z = 0; z < 12; ++z) grid[cell_at(x, y, level * 12 + z)] = 0;
+            }
+        }
+    }
+    for (int z = 0; z < D; ++z) {
+        const Layer &layer = pictures[z / 12];
+        for (int y = 0; y < H; ++y) {
+            for (int x = 0; x < W; ++x) {
+                uint16_t &cell = grid[cell_at(x, y, z)];
+                if (cell == 0) continue;
+                const size_t at = pixel_of(x + 0.5f, y + 0.5f, (z % 12) + 0.5f);
+                const int u = static_cast<int>(at % IW), v = static_cast<int>(at / IW);
+                bool painted = false;
+                for (int dv = -1; dv <= 1 && !painted; ++dv) {
+                    for (int du = -1; du <= 1 && !painted; ++du) {
+                        painted = u + du >= 0 && v + dv >= 0 && u + du < IW && v + dv < IH && layer.painted[static_cast<size_t>(v + dv) * IW + u + du];
+                    }
+                }
+                if (!painted) cell = 0;
+            }
+        }
+    }
+    for (int z = 0; z < D; ++z) {
+        Layer &layer = pictures[z / 12];
+        for (int y = 0; y < H; ++y) {
+            for (int x = 0; x < W; ++x) {
+                if (grid[cell_at(x, y, z)] == 0) continue;
+                int16_t &front = layer.front[pixel_of(x + 0.5f, y + 0.5f, (z % 12) + 0.5f)];
+                front = std::max(front, static_cast<int16_t>(x + y));
+            }
+        }
+    }
     auto solid = [&](int x, int y, int z) {
         return x >= 0 && y >= 0 && z >= 0 && x < W && y < H && z < D && grid[cell_at(x, y, z)] != 0;
     };
@@ -109,12 +195,19 @@ SmoothMesh build_smooth_craft(
                         const int a = (k == 1 || k == 2), b = (k == 2 || k == 3);
                         f.corner[k] = corner_at(o[0] + dir.u[0] * a + dir.v[0] * b, o[1] + dir.u[1] * a + dir.v[1] * b, o[2] + dir.u[2] * a + dir.v[2] * b);
                     }
-                    const uint16_t texel = shape.at(vx, vy, vz);
-                    if (texel < TileShape::PAINTED) {
-                        f.colour = pick(art[part], texel % Sprite32x40::WIDTH + 0.5f, texel / Sprite32x40::WIDTH + 0.5f);
-                    } else { // the middle of the face, in the picture
-                        const float px = vx + 0.5f + 0.5f * dir.n[0], py = vy + 0.5f + 0.5f * dir.n[1], pz = vz + 0.5f + 0.5f * dir.n[2];
-                        f.colour = pick(art[part], 16.0f + (px - py), shape.art_row + 0.5f * (px + py) - 2.0f * pz);
+                    // The middle of the face. If the game's view shows this voxel, it shows this colour; what it
+                    // hides takes the part's own picture, or its average colour where that has nothing.
+                    const float px = vx + 0.5f + 0.5f * dir.n[0], py = vy + 0.5f + 0.5f * dir.n[1], pz = vz + 0.5f + 0.5f * dir.n[2];
+                    const Layer &layer = pictures[z / 12];
+                    const bool shown = x + y >= layer.front[pixel_of(x + 0.5f, y + 0.5f, vz + 0.5f)] - 2;
+                    const size_t at = pixel_of(x + 0.5f + 0.5f * dir.n[0], y + 0.5f + 0.5f * dir.n[1], pz);
+                    if (shown && layer.painted[at]) {
+                        f.colour = layer.colour[at];
+                    } else {
+                        const int u = static_cast<int>(16.0f + (px - py)), v = static_cast<int>(shape.art_row + 0.5f * (px + py) - 2.0f * pz);
+                        const bool inside = u >= 0 && v >= 0 && u < Sprite32x40::WIDTH && v < Sprite32x40::HEIGHT;
+                        const RGBA8 own = inside ? art[part].pixels[v * Sprite32x40::WIDTH + u] : RGBA8{0, 0, 0, 0};
+                        f.colour = own.a > 127 ? Color(own.r / 255.0f, own.g / 255.0f, own.b / 255.0f) : mean[part];
                     }
                     faces.push_back(f);
                 }

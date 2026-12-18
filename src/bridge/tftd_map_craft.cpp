@@ -114,26 +114,11 @@ void TftdMapNode::keep_craft_art(const std::vector<tftd::Sprite32x40> &sprites) 
         tftd::TileShape shape;
         shape.voxels.assign(16 * 16 * 12, tftd::TileShape::EMPTY);
         int filled = 0;
-        const size_t sprite = _mcd_table[i].sprite_offset + rec.frame[0];
-        const tftd::Sprite32x40 *picture = sprite < sprites.size() ? &sprites[sprite] : nullptr;
         for (int z = 0; z < 12; ++z) {
             if (rec.loft[z] == 0 || rec.loft[z] >= _loftemps.size()) continue;
             const tftd::LoftSlice &slice = _loftemps[rec.loft[z]];
             for (int k = 0; k < 256; ++k) {
                 if (!slice.is_solid(k % 16, k / 16)) continue;
-                // The layers are coarse: a swept wing is a full square in them. The picture has the true outline, so
-                // only what lies behind a painted pixel stays.
-                const float vx = (k % 16) + 0.5f, vy = (k / 16) + 0.5f, vz = z + 0.5f;
-                const int u = static_cast<int>(16.0f + (vx - vy)), v = static_cast<int>(24.5f + 0.5f * (vx + vy) - 2.0f * vz);
-                bool painted = picture == nullptr;
-                for (int dv = -1; dv <= 1 && !painted; ++dv) { // one pixel of grace: the pictures' edges are ragged, and
-                    for (int du = -1; du <= 1 && !painted; ++du) { // a missing pixel would cut a groove between two tiles
-                        const int pu = u + du, pv = v + dv;
-                        painted = pu >= 0 && pv >= 0 && pu < tftd::Sprite32x40::WIDTH && pv < tftd::Sprite32x40::HEIGHT &&
-                                  picture->pixels[pv * tftd::Sprite32x40::WIDTH + pu].a >= 128;
-                    }
-                }
-                if (!painted) continue;
                 shape.voxels[z * 256 + k] = tftd::TileShape::PAINTED;
                 ++filled;
             }
