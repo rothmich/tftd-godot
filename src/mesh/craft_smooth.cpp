@@ -29,6 +29,8 @@ struct Face {
     int corner[4];
     Color colour;
     uint8_t dir;
+    uint8_t level = 0;
+    bool shown = false;
 };
 
 } // namespace
@@ -171,6 +173,61 @@ SmoothMesh build_smooth_craft(
             }
         }
     }
+    // 1c. Undersides. Where the picture shows water under a thing's edge, the carving above has found its underside
+    // there. Further in, the underside is hidden behind the thing itself and the solid still reaches the ground: a
+    // plate becomes a wedge. So the undersides seen at the edges are carried inward (each hidden column takes the
+    // mean of its neighbours until that settles), but not across a jump in height, where another thing begins, and
+    // columns seen to stand on the ground stay there.
+    for (int level = 0; level < map.levels; ++level) {
+        const Layer &layer = pictures[level];
+        const size_t N = static_cast<size_t>(W) * H;
+        std::vector<int8_t> top(N, -1), low(N, -1);
+        std::vector<uint8_t> known(N, 0);
+        std::vector<float> under(N, 0.0f);
+        for (int y = 0; y < H; ++y) {
+            for (int x = 0; x < W; ++x) {
+                const size_t c = static_cast<size_t>(y) * W + x;
+                for (int z = 0; z < 12; ++z) {
+                    if (grid[cell_at(x, y, level * 12 + z)] == 0) continue;
+                    if (low[c] < 0) low[c] = static_cast<int8_t>(z);
+                    top[c] = static_cast<int8_t>(z);
+                }
+                if (top[c] < 0) continue;
+                under[c] = low[c];
+                known[c] = low[c] > 0 || x + y >= layer.front[pixel_of(x + 0.5f, y + 0.5f, 0.5f)] - 2;
+            }
+        }
+        std::vector<float> next = under;
+        for (int round = 0; round < 400; ++round) {
+            for (int y = 0; y < H; ++y) {
+                for (int x = 0; x < W; ++x) {
+                    const size_t c = static_cast<size_t>(y) * W + x;
+                    if (top[c] < 0 || known[c]) continue;
+                    float sum = 0.0f;
+                    int n = 0;
+                    const int around[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+                    for (const auto &d : around) {
+                        const int ax = x + d[0], ay = y + d[1];
+                        if (ax < 0 || ay < 0 || ax >= W || ay >= H) continue;
+                        const size_t o = static_cast<size_t>(ay) * W + ax;
+                        if (top[o] < 0 || std::abs(top[o] - top[c]) > 2) continue;
+                        sum += under[o];
+                        ++n;
+                    }
+                    if (n > 0) next[c] = sum / n;
+                }
+            }
+            under.swap(next);
+        }
+        for (int y = 0; y < H; ++y) {
+            for (int x = 0; x < W; ++x) {
+                const size_t c = static_cast<size_t>(y) * W + x;
+                if (top[c] < 0 || known[c]) continue;
+                const int from = std::min(static_cast<int>(under[c] + 0.5f), top[c] - 1); // two layers at least stay
+                for (int z = 0; z < from; ++z) grid[cell_at(x, y, level * 12 + z)] = 0;
+            }
+        }
+    }
     // How well do the solids fill the picture? Counted per level: painted pixels with a solid behind them.
     if (report) {
         for (int level = 0; level < map.levels; ++level) {
@@ -230,7 +287,9 @@ SmoothMesh build_smooth_craft(
                     const Layer &layer = pictures[z / 12];
                     const bool shown = x + y >= layer.front[pixel_of(x + 0.5f, y + 0.5f, vz + 0.5f)] - 2;
                     const size_t at = pixel_of(x + 0.5f + 0.5f * dir.n[0], y + 0.5f + 0.5f * dir.n[1], pz);
+                    f.level = static_cast<uint8_t>(z / 12);
                     if (shown && layer.painted[at]) {
+                        f.shown = z / 12 < CRAFT_LEVELS;
                         f.colour = layer.colour[at];
                     } else {
                         const int u = static_cast<int>(16.0f + (px - py)), v = static_cast<int>(shape.art_row + 0.5f * (px + py) - 2.0f * pz);
@@ -331,8 +390,64 @@ SmoothMesh build_smooth_craft(
             Color shown = f.colour.lerp(mean, apart < 0.30f ? 1.0f : 0.3f); // an edge in the painting stays an edge
             shown.a = open_at(c);
             out.col.push_back(shown);
+            const float vx = at[c].x / VOXEL_XY, vy = at[c].z / VOXEL_XY, vz = at[c].y / VOXEL_Z - 12.0f * f.level;
+            out.uv.push_back(Vector2((16.0f + (vx - vy) + H) / IW,
+                (24.5f + 0.5f * (vx + vy) - 2.0f * vz + static_cast<float>(IH) * std::min<int>(f.level, CRAFT_LEVELS - 1)) / (IH * CRAFT_LEVELS)));
+            out.shown.push_back(Vector2(f.shown ? 1.0f : 0.0f, 0.0f));
         }
         for (const int k : {0, 2, 1, 0, 3, 2}) out.idx.push_back(base + k);
+    }
+    return out;
+}
+
+CraftPicture build_craft_picture(
+    const MapData &map, const std::vector<std::vector<uint8_t>> &big, size_t first, size_t last, int tx0, int ty0, int cols, int rows
+) {
+    const int S = CRAFT_ART, W = cols * 16, H = rows * 16, IW = W + H + 34, IH = (W + H) / 2 + 44;
+    const int PW = Sprite32x40::WIDTH * S, PH = Sprite32x40::HEIGHT * S;
+    CraftPicture out;
+    out.w = IW * S;
+    out.h = IH * S * CRAFT_LEVELS;
+    out.rgba.assign(static_cast<size_t>(out.w) * out.h * 4, 0);
+    for (int tz = 0; tz < std::min<int>(map.levels, CRAFT_LEVELS); ++tz) {
+        for (int ty = 0; ty < rows; ++ty) {
+            for (int tx = 0; tx < cols; ++tx) {
+                const MapTile &tile = map.at(tx0 + tx, ty0 + ty, tz);
+                for (const uint16_t part : {tile.floor, tile.west_wall, tile.north_wall, tile.object}) {
+                    if (part < first || part > last || part >= big.size() || big[part].size() < static_cast<size_t>(PW) * PH * 4) continue;
+                    const int x0 = ((tx - ty) * 16 + H) * S, y0 = ((tx + ty) * 8 + IH * tz) * S;
+                    for (int v = 0; v < PH; ++v) {
+                        const uint8_t *from = &big[part][static_cast<size_t>(v) * PW * 4];
+                        uint8_t *to = &out.rgba[(static_cast<size_t>(y0 + v) * out.w + x0) * 4];
+                        for (int u = 0; u < PW; ++u, from += 4, to += 4) {
+                            if (from[3] == 0) continue;
+                            to[0] = from[0]; to[1] = from[1]; to[2] = from[2]; to[3] = 255;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Colours run on into the unpainted part.
+    std::vector<uint8_t> has(static_cast<size_t>(out.w) * out.h);
+    for (size_t i = 0; i < has.size(); ++i) has[i] = out.rgba[i * 4 + 3] != 0;
+    for (int pass = 0; pass < 3; ++pass) {
+        std::vector<uint8_t> next = has;
+        for (int y = 1; y + 1 < out.h; ++y) {
+            for (int x = 1; x + 1 < out.w; ++x) {
+                const size_t i = static_cast<size_t>(y) * out.w + x;
+                if (has[i]) continue;
+                int r = 0, g = 0, b = 0, n = 0;
+                for (const int d : {-1, 1, -out.w, out.w}) {
+                    if (!has[i + d]) continue;
+                    r += out.rgba[(i + d) * 4]; g += out.rgba[(i + d) * 4 + 1]; b += out.rgba[(i + d) * 4 + 2]; ++n;
+                }
+                if (n == 0) continue;
+                out.rgba[i * 4] = static_cast<uint8_t>(r / n); out.rgba[i * 4 + 1] = static_cast<uint8_t>(g / n); out.rgba[i * 4 + 2] = static_cast<uint8_t>(b / n);
+                next[i] = 1;
+            }
+        }
+        has.swap(next);
     }
     return out;
 }

@@ -201,7 +201,10 @@ TileShape build_shape(const McdRecord &rec, const std::vector<LoftSlice> &loftem
     int plan = 0;
     for (int i = 0; i < 256; ++i) plan += stack[0]->is_solid(i % 16, i / 16) ? 1 : 0;
     const bool flat = rec.tile_type == 0 && art.first >= 23; // a floor painted as a bare diamond
-    const bool wall = rec.tile_type == 1 || rec.tile_type == 2;
+    // A slanted or corner piece of a hull is an object in the files, but it is a wall: full height, thin in plan, and
+    // marked as one. Its collision layers are its shape; as a free-standing thing it would be rounded into a mound.
+    const bool wall = rec.tile_type == 1 || rec.tile_type == 2 ||
+        (rec.tile_type == 3 && rec.big_wall != 0 && stack.size() == LAYERS && plan <= 64);
 
     int height = static_cast<int>(stack.size());
     float best = -1.0f, fits[LAYERS + 1] = {};
@@ -224,7 +227,11 @@ TileShape build_shape(const McdRecord &rec, const std::vector<LoftSlice> &loftem
     if (stack.size() == LAYERS) height = LAYERS; // reaches the next level: no gap below what stands on it
 
     const bool raised = rec.t_level <= -4; // weeds may start with a full layer too, but nobody stands on them
-    if (flat || wall || (raised && from == 0 && plan >= 250 && best > 0.6f)) {
+    // A floor whose picture moves (a hatch in a sub's roof): one frame of it cannot be sculpted; it is as flat as its
+    // collision layers say.
+    const bool hatch = rec.tile_type == 0 && stack.size() <= 2 && plan >= 250 && rec.frame[0] != rec.frame[1];
+    if (hatch) height = static_cast<int>(stack.size());
+    if (flat || wall || hatch || (raised && from == 0 && plan >= 250 && best > 0.6f)) {
         if (flat) height = 1;
         s.ground = !wall && from == 0 && plan >= 250;
         s.art_row = flat ? 26.5f : 24.5f; // the floor's picture lies on its surface, one layer up

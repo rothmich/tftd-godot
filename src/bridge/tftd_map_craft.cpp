@@ -2,11 +2,14 @@
 // broken (armour 255), so the model never has to change; only its doors move.
 #include "bridge/tftd_map_node.h"
 #include "mesh/craft_smooth.h"
+#include "mesh/tile_art.h"
 #include "mesh/triton_model.h"
 #include "mesh/voxel_mesh_builder.h"
 
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/file_access.hpp>
+#include <godot_cpp/classes/image.hpp>
+#include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/omni_light3d.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
 #include <godot_cpp/classes/shader.hpp>
@@ -104,6 +107,7 @@ bool read_craft(const String &path, CraftFile &out) {
 void TftdMapNode::keep_craft_art(const std::vector<tftd::Sprite32x40> &sprites) {
     _craft_shapes.clear();
     _craft_art.clear();
+    _craft_big.clear();
     if (_field.triton.x < 0 || _craft_model != "original") return;
     _craft_shapes = _tile_shapes;
     // Each tile picture alone does not say how deep its solid is: a wing or a hull side drawn over several tiles came
@@ -142,6 +146,49 @@ void TftdMapNode::hide_craft_tiles() {
 }
 
 void TftdMapNode::show_original_craft() {
+    // The craft's picture, enlarged like the map's tile pictures, as the surface of all the game's view shows.
+    {
+        const int S = tftd::CRAFT_ART, K = tftd::ART_SCALE / S, PW = tftd::Sprite32x40::WIDTH * S, PH = tftd::Sprite32x40::HEIGHT * S;
+        if (_craft_big.size() != _craft_art.size()) {
+            _craft_big.assign(_craft_art.size(), {});
+            for (size_t i = _field.triton_first; i <= _field.triton_last && i < _craft_art.size(); ++i) {
+                const std::vector<uint8_t> art = tftd::upscale_tile(_craft_art[i]);
+                if (art.size() < static_cast<size_t>(tftd::ART_W) * tftd::ART_H * 4) continue;
+                std::vector<uint8_t> &small = _craft_big[i];
+                small.assign(static_cast<size_t>(PW) * PH * 4, 0);
+                for (int v = 0; v < PH; ++v) {
+                    for (int u = 0; u < PW; ++u) {
+                        // The enlarged picture is filled out to its corners; what is painted, the original says.
+                        if (_craft_art[i].pixels[(v / S) * tftd::Sprite32x40::WIDTH + u / S].a < 128) continue;
+                        int sum[3] = {}, n = 0;
+                        for (int dv = 0; dv < K; ++dv) {
+                            for (int du = 0; du < K; ++du) {
+                                const uint8_t *p = &art[(static_cast<size_t>(v * K + dv) * tftd::ART_W + u * K + du) * 4];
+                                if (p[3] == 0) continue;
+                                sum[0] += p[0]; sum[1] += p[1]; sum[2] += p[2]; ++n;
+                            }
+                        }
+                        if (n == 0) continue;
+                        uint8_t *to = &small[(static_cast<size_t>(v) * PW + u) * 4];
+                        to[0] = static_cast<uint8_t>(sum[0] / n); to[1] = static_cast<uint8_t>(sum[1] / n); to[2] = static_cast<uint8_t>(sum[2] / n); to[3] = 255;
+                    }
+                }
+            }
+        }
+        const tftd::CraftPicture pic = tftd::build_craft_picture(_map_data, _craft_big, _field.triton_first, _field.triton_last,
+            _field.triton.x, _field.triton.y, 10, 20);
+        PackedByteArray bytes;
+        bytes.resize(static_cast<int64_t>(pic.rgba.size()));
+        std::memcpy(bytes.ptrw(), pic.rgba.data(), pic.rgba.size());
+        Ref<Image> img = Image::create_from_data(pic.w, pic.h, false, Image::FORMAT_RGBA8, bytes);
+        img->generate_mipmaps();
+        const Ref<ImageTexture> tex = ImageTexture::create_from_image(img);
+        for (int level = 0; level < 2; ++level) {
+            if (!_craft_levels[level]) continue;
+            const Ref<ShaderMaterial> mat = _craft_levels[level]->get_material_override();
+            if (mat.is_valid()) mat->set_shader_parameter("picture", tex);
+        }
+    }
     for (int level = 0; level < 2; ++level) {
         if (!_craft_levels[level]) continue;
         std::vector<int> fit;
@@ -159,6 +206,8 @@ void TftdMapNode::show_original_craft() {
             arrays[Mesh::ARRAY_VERTEX] = m.pos;
             arrays[Mesh::ARRAY_NORMAL] = m.nrm;
             arrays[Mesh::ARRAY_COLOR] = m.col;
+            arrays[Mesh::ARRAY_TEX_UV] = m.uv;
+            arrays[Mesh::ARRAY_TEX_UV2] = m.shown;
             arrays[Mesh::ARRAY_INDEX] = m.idx;
             mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
         }

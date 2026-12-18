@@ -3,6 +3,7 @@ render_mode cull_back, depth_draw_opaque;
 // The squad's craft from the player's game files, refined at load (src/mesh/craft_smooth.cpp). The colour of a vertex
 // is the colour of the original picture there; its alpha says how open the place is.
 
+uniform sampler2D picture : source_color, filter_linear_mipmap_anisotropic, repeat_disable; // the craft's pictures, enlarged
 varying vec3 v_pos;
 
 void vertex() {
@@ -24,6 +25,8 @@ float noise(vec3 x) {
 
 void fragment() {
 	vec3 col = pow(COLOR.rgb, vec3(2.2));
+	vec4 painted = texture(picture, UV);
+	col = mix(col, painted.rgb, step(0.5, UV2.x) * smoothstep(0.4, 0.6, painted.a)); // what the game's view shows is the picture itself
 	float near = clamp(1.0 - length(fwidth(v_pos)) * 12.0, 0.0, 1.0);
 	float cloud = noise(v_pos * 1.7) * 0.6 + noise(v_pos * 5.3) * 0.4;
 	float grain = noise(v_pos * 41.0);
@@ -35,5 +38,5 @@ void fragment() {
 	SPECULAR = 0.45;
 	AO = COLOR.a;
 	AO_LIGHT_AFFECT = 0.4;
-	EMISSION = col * smoothstep(0.55, 0.95, bright) * 0.35; // lamps and screens in the picture
+	EMISSION = col * (0.10 + smoothstep(0.55, 0.95, bright) * 0.35); // a little of its own colour, so the sea does not tint it away; // lamps and screens in the picture
 }

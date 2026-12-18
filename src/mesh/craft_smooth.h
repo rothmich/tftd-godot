@@ -5,6 +5,7 @@
 
 #include <godot_cpp/variant/packed_color_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
 #include <vector>
 
@@ -17,7 +18,21 @@ struct SmoothMesh {
     godot::PackedVector3Array pos, nrm;
     godot::PackedColorArray col; // colour of the picture; alpha: how open the place is (ambient occlusion)
     godot::PackedInt32Array idx;
+    godot::PackedVector2Array uv;    // where the point lies in the craft's picture (build_craft_picture)
+    godot::PackedVector2Array shown; // x: 1 where the game's view shows the face, so the picture is its surface
 };
+
+// The craft's tile pictures, enlarged (big: for each part CRAFT_ART times 32 x 40, RGBA, alpha 0 where nothing is
+// painted) and put together as the game draws them, one level under the other. Colours run on a little into the
+// unpainted part, which keeps alpha 0, so that the border does not darken.
+constexpr int CRAFT_ART = 4, CRAFT_LEVELS = 2;
+struct CraftPicture {
+    int w = 0, h = 0;
+    std::vector<uint8_t> rgba;
+};
+CraftPicture build_craft_picture(
+    const MapData &map, const std::vector<std::vector<uint8_t>> &big, size_t first, size_t last, int tx0, int ty0, int cols, int rows
+);
 
 // shapes and art (the picture of each part) are indexed like mcd_table. Only the parts first..last are taken, in the
 // tiles from (tx0, ty0), cols x rows of them. The result is for the given level, in the craft's own frame (from the first corner of its tiles).
