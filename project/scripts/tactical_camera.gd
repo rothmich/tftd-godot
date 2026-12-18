@@ -30,8 +30,10 @@ func _ready() -> void:
 	get_window().focus_exited.connect(func(): Input.mouse_mode = Input.MOUSE_MODE_VISIBLE)
 	_confine()
 
+# Only in the game itself, never in a test run from a script, and only once the player's own mouse has moved in the window.
 func _confine() -> void:
-	if confine_mouse and DisplayServer.get_name() != "headless":
+	if confine_mouse and _mouse_seen and DisplayServer.get_name() != "headless" and get_tree().get_script() == null and not "--script" in OS.get_cmdline_args() \
+			and DisplayServer.window_is_focused():
 		Input.mouse_mode = Input.MOUSE_MODE_CONFINED
 
 func _exit_tree() -> void:
@@ -141,8 +143,9 @@ func _edge_push() -> Vector2:
 	return push
 
 func _input(event: InputEvent) -> void:
-	if event is InputEventMouseMotion and event.relative != Vector2.ZERO:
+	if event is InputEventMouseMotion and event.relative != Vector2.ZERO and not _mouse_seen:
 		_mouse_seen = true
+		_confine()
 
 func _update_camera_transform() -> void:
 	var offset := Vector3(
