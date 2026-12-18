@@ -85,7 +85,7 @@ private:
     bool _craft_fit_told = false;
     std::vector<uint8_t> _craft_roles; // "generated": what each craft part is by the rules (tftd::CraftRole)
     std::vector<std::vector<uint8_t>> _craft_big; // the craft parts' pictures, enlarged
-    static constexpr int KNEEL_TU = 4, STAND_UP_TU = 8;
+    static constexpr int KNEEL_TU = 4, STAND_UP_TU = 8, STAND_BUTTON_TU = 6; // standing up for a walk costs 8, by the button 6, as in the game
     bool is_craft_part(uint16_t part) const { return part && part >= _field.triton_first && part <= _field.triton_last; }
     void hide_craft_tiles();
     void add_craft();

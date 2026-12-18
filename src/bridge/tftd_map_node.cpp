@@ -768,7 +768,7 @@ bool TftdMapNode::unit_move(TftdUnitNode *unit, const Vector3i &dest) {
 bool TftdMapNode::order_kneel() {
     TftdUnitNode *u = _selected_unit;
     if (!u || !u->is_alive() || !u->can_kneel() || any_unit_moving() || u->get_faction() != _active_faction) return false;
-    const int cost = u->is_kneeling() ? STAND_UP_TU : KNEEL_TU;
+    const int cost = u->is_kneeling() ? STAND_BUTTON_TU : KNEEL_TU;
     if (u->get_tu() < cost) return false;
     u->spend_tu(cost);
     u->set_kneeling(!u->is_kneeling());
