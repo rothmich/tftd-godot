@@ -106,6 +106,25 @@ void TftdMapNode::keep_craft_art(const std::vector<tftd::Sprite32x40> &sprites) 
     _craft_art.clear();
     if (_field.triton.x < 0 || _craft_model != "original") return;
     _craft_shapes = _tile_shapes;
+    // Each tile picture alone does not say how deep its solid is: a wing or a hull side drawn over several tiles came
+    // out as separate lumps. The game's collision layers do say it, and they join from tile to tile. So the craft's
+    // solids are those layers, and each part's picture is laid on them from the side the game looks from.
+    for (size_t i = _field.triton_first; i <= _field.triton_last && i < _mcd_table.size(); ++i) {
+        const tftd::McdRecord &rec = _mcd_table[i].rec;
+        tftd::TileShape shape;
+        shape.voxels.assign(16 * 16 * 12, tftd::TileShape::EMPTY);
+        int filled = 0;
+        for (int z = 0; z < 12; ++z) {
+            if (rec.loft[z] == 0 || rec.loft[z] >= _loftemps.size()) continue;
+            const tftd::LoftSlice &slice = _loftemps[rec.loft[z]];
+            for (int k = 0; k < 256; ++k) {
+                if (!slice.is_solid(k % 16, k / 16)) continue;
+                shape.voxels[z * 256 + k] = tftd::TileShape::PAINTED;
+                ++filled;
+            }
+        }
+        if (filled > 0) _craft_shapes[i] = shape;
+    }
     _craft_art.resize(_mcd_table.size());
     for (size_t i = _field.triton_first; i <= _field.triton_last && i < _mcd_table.size(); ++i) {
         const size_t sprite = _mcd_table[i].sprite_offset + _mcd_table[i].rec.frame[0];

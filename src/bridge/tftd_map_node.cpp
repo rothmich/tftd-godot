@@ -194,6 +194,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
 
         _map_data = std::move(map);
         _tile_shapes = tftd::build_tile_shapes(mcd_table, loftemps, all_sprites);
+        _loftemps = loftemps;
         keep_craft_art(all_sprites);
         hide_craft_tiles();
         auto built = tftd::build_voxel_map(_map_data, mcd_table, _tile_shapes, all_sprites);
