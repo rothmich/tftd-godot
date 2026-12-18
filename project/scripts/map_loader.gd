@@ -12,8 +12,8 @@ extends TftdMapNode
 @export_range(0, 59) var battle_minute := 0
 @export_range(2, 6) var blocks := 4 ## along each side, 10 tiles each
 @export_range(1, 12) var squad_size := 8
-## The squad's craft: "original" (from the game files, refined), "triton" (built in code) or a sculpted model such as "petrel" (meshes/craft)
-@export var craft := "triton"
+## The squad's craft: "blender" (its own map tiles, each piece modelled in Blender: tools/blender/terrain/models/TRITON), "original" (from the game files, refined), "triton" (built in code) or a sculpted model such as "petrel" (meshes/craft)
+@export var craft := "blender"
 
 func _ready() -> void:
 	if tftd_root.is_empty():
@@ -26,7 +26,9 @@ func start() -> void:
 		load_map_block(tftd_root, mcd_names, map_name, depth)
 		spawn_demo_units(map_name)
 		return
-	for arg in OS.get_cmdline_user_args(): # godot --path project -- --seed=4
+	for arg in OS.get_cmdline_user_args(): # godot --path project -- --seed=4 --craft=triton
+		if arg.begins_with("--craft="):
+			craft = arg.trim_prefix("--craft=")
 		if arg.begins_with("--seed="):
 			battle_seed = maxi(1, int(arg.trim_prefix("--seed=")))
 	if battle_seed == 0:

@@ -115,7 +115,10 @@ built into `cache/terrain/models` by `tools/blender/terrain/render_terrain.py`, 
 game's own view and scale to set beside the game's picture. The map draws a part's model on every tile that has the
 part, with the fog laid over it (`shaders/model_fog.gdshader`); its shape from the picture stays for picking, and
 damage swaps it for its broken record as before. Parts without a model are drawn from their pictures. Modelled so
-far: the alien subs (UEXT2, UEXT3, UINT1, UINT2, UINT3; their three invisible pieces have no model).
+far: the alien subs (UEXT2, UEXT3, UINT1, UINT2, UINT3; their three invisible pieces have no model) and the Triton
+(TRITON: its hull is modelled whole in `models/TRITON/_hull.py` and each hull piece is that model cut to its tile, so
+the slices join; the deck, doors, seats and consoles are pieces of their own). The Triton is drawn this way by default
+(`craft = "blender"` on the map, or `-- --craft=triton` for the one built in code).
 
 ## Light
 

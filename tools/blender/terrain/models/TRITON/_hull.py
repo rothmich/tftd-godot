@@ -1,0 +1,594 @@
+"""Shared by the Triton's hull pieces: the whole outside of X-COM's troop sub built once, in the craft's own map
+coordinates, and cut into the tile a piece stands on. Not a part itself (no number in its name): each piece loads it
+with load(__file__) and calls piece(k, x, y, level).
+
+The craft's coordinates are the map's: X east and Y south in tiles from the craft's north-west corner (TRITON.MAP's
+tile (0, 0)), U up in levels; so k.to3(X, Y, U) places a point. As the game has it: a pale grey-blue sub lying on the
+seabed, its nose to the south (Y 9 to 12), a long box cabin (X 3 to 6, Y 2 to 9) roofed with plates on the level above,
+its sides falling in steep chamfers (X 2 to 3, 6 to 7) to swept wings (out to X 0 and 9, Y 2 to 5) with a yellow stripe
+down each, a raised block on the roof (X 4 to 5, Y 2 to 4) with a fan and aerials, fans let into the roof behind it,
+the lower edge of everything painted a deep blue. The roof plates are floors on the level above, which the game lifts
+LIFT onto that level's floor layer, so the hull rises to the plates' top, R."""
+import importlib.util, math, os
+import bmesh, bpy
+from mathutils import Vector, Matrix
+
+
+def load(here):
+    spec = importlib.util.spec_from_file_location("triton_hull", os.path.join(os.path.dirname(here), "_hull.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+LIFT = 0.212 # map units: the game lifts a flat part (a floor) by this onto its level's floor layer
+PLATE = 0.03 # map units: the roof plates' top above that
+R = 1.0 + (LIFT + PLATE) / 2.4 # the roof's top, in levels: the hull's sides rise to it
+XC = 4.5 # the craft's middle line
+SKIN = 0.06 # levels: the grey plating's thickness over the blue underbody, at the edges
+
+
+def materials(k):
+    k.material("hull", (176, 196, 208), 0.25, 0.42)
+    k.material("hull_light", (196, 210, 218), 0.25, 0.4)
+    k.material("roof", (206, 218, 226), 0.2, 0.4)
+    k.material("hull_mid", (146, 174, 190), 0.25, 0.45)
+    k.material("hull_shade", (108, 146, 170), 0.25, 0.48)
+    k.material("seam", (84, 116, 142), 0.2, 0.55)
+    k.material("under", (20, 56, 140), 0.25, 0.45)
+    k.material("stripe", (230, 218, 52), 0.1, 0.4)
+    k.material("glass", (3, 22, 64), 0.4, 0.08)
+    k.material("glass_frame", (60, 100, 136), 0.3, 0.4)
+    k.material("port_rim", (34, 150, 176), 0.3, 0.3)
+    k.material("cyan", (70, 205, 240), 0.0, 0.3, 0.9)
+    k.material("rivet", (210, 220, 226), 0.5, 0.3)
+    k.material("inner", (70, 150, 164), 0.15, 0.5)
+    k.material("inner_light", (220, 222, 182), 0.1, 0.45)
+    k.material("inner_rib", (140, 182, 180), 0.15, 0.45)
+    k.material("inner_dark", (32, 90, 144), 0.15, 0.5)
+    k.material("vent", (40, 70, 100), 0.3, 0.5)
+
+
+# --- shapes in craft coordinates -----------------------------------------------------------------------------------
+
+def loft(k, rings, mat, bevel=0.0, name="loft", caps=True):
+    """A solid through rings of craft points (each a closed outline, all the same count), capped at both ends."""
+    bm = bmesh.new()
+    vs = [[bm.verts.new(k.to3(*p)) for p in ring] for ring in rings]
+    if caps:
+        bm.faces.new(vs[0])
+        bm.faces.new(list(reversed(vs[-1])))
+    for a, b in zip(vs, vs[1:]):
+        n = len(a)
+        for j in range(n):
+            jj = (j + 1) % n
+            bm.faces.new((a[j], a[jj], b[jj], b[j]))
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return k._obj(name, bm, mat, True, bevel, 2)
+
+
+def box(k, X0, Y0, U0, X1, Y1, U1, mat, bevel=0.01, name="box"):
+    return k.block(min(X0, X1), min(Y0, Y1), min(U0, U1), max(X0, X1), max(Y0, Y1), max(U0, U1), mat, bevel, name)
+
+
+class Plane:
+    """A flat face of the hull to lay things on: o its origin (a craft point), a and b two craft points that give its
+    axes (o->a and o->b, each 1 long in plane units), lifted along its normal (map units) by up."""
+
+    def __init__(self, k, o, a, b):
+        self.k = k
+        self.O, self.A, self.B = k.to3(*o), k.to3(*a) - k.to3(*o), k.to3(*b) - k.to3(*o)
+        self.N = self.A.cross(self.B).normalized()
+
+    def at(self, a, b, n=0.0):
+        return self.O + self.A * a + self.B * b + self.N * n
+
+    def plate(self, pts, n0, n1, mat, bevel=0.0, name="plate"):
+        """An outline (a, b points) on the plane standing n0..n1 off it (map units)."""
+        bm = bmesh.new()
+        lo = [bm.verts.new(self.at(a, b, n0)) for a, b in pts]
+        hi = [bm.verts.new(self.at(a, b, n1)) for a, b in pts]
+        bm.faces.new(lo)
+        bm.faces.new(hi)
+        m = len(pts)
+        for i in range(m):
+            j = (i + 1) % m
+            bm.faces.new((lo[i], lo[j], hi[j], hi[i]))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        return self.k._obj(name, bm, mat, bevel > 0, bevel, 2)
+
+    def rect(self, a0, b0, a1, b1, n0, n1, mat, bevel=0.0, name="rect"):
+        return self.plate([(a0, b0), (a1, b0), (a1, b1), (a0, b1)], n0, n1, mat, bevel, name)
+
+    def disc(self, a, b, ra, rb, n0, n1, mat, verts=24, name="disc"):
+        return self.plate([(a + ra * math.cos(2 * math.pi * i / verts), b + rb * math.sin(2 * math.pi * i / verts))
+                           for i in range(verts)], n0, n1, mat, 0.0, name)
+
+    def rivet(self, a, b, r=0.012, name="rivet"):
+        p = self.at(a, b, 0.0)
+        bm = bmesh.new()
+        bmesh.ops.create_uvsphere(bm, u_segments=8, v_segments=4, radius=r * 2.0)
+        rot = self.N.to_track_quat("Z", "Y").to_matrix().to_4x4()
+        for v in bm.verts:
+            v.co = (rot @ Vector((v.co.x, v.co.y, v.co.z * 0.5)).to_4d()).to_3d() + p
+        return self.k._obj(name, bm, "rivet", True, 0.0)
+
+
+# --- the craft ---------------------------------------------------------------------------------------------------
+
+def wing_top(d):
+    """The wing's top (levels) d tiles out from the middle line: from the chamfer's foot (d 2.5) to the tip (d 4.5)."""
+    return 0.42 - (d - 2.5) * 0.18
+
+
+def chamfer_top(d):
+    """The cabin's chamfered side (levels), from the roof's edge (d 1.5) to the wing's root (d 2.5)."""
+    return R + (0.42 - R) * (d - 1.5)
+
+
+# the wings' leading and trailing edges in plan (Y) at d 2.5 (the root), 3.5 and 4.5 (the tip). As the game has them
+# the west wing's leading edge sweeps forward to its root; the east wing's runs nearly straight.
+WING = {-1: ((2.5, 1.5, 5.12), (3.5, 1.95, 4.74), (4.5, 2.0, 4.36)),
+        1: ((2.5, 1.86, 5.55), (3.5, 2.09, 4.95), (4.5, 2.32, 4.36))}
+CHAMFER = (1.86, 5.96) # the chamfer's ends
+D_IN = 1.505 # the hull's inner faces, a hair inside the cabin's tile line
+D_SLAB = 1.56 # the chamfer's own inner face, behind the cabin's lining
+
+
+def wing_edges(d, sgn=1):
+    st = WING[sgn]
+    for a, b in zip(st, st[1:]):
+        if a[0] <= d <= b[0] + 1e-9:
+            f = (d - a[0]) / (b[0] - a[0])
+            return (a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f)
+    return st[-1][1:]
+
+
+def slab(k, sgn, stations, name):
+    """A side's plating and blue underbody lofted out across the stations (d, top, y_rear, y_front)."""
+    X = lambda d: XC + sgn * d
+    skin, base = [], []
+    for d, top, yr, yf in stations:
+        x = X(d)
+        g = min(SKIN, top * 0.6)
+        skin.append([(x, yr + 0.01, top - g), (x, yr + 0.035, top), (x, yf - 0.035, top), (x, yf - 0.01, top - g)])
+        base.append([(x, yr + 0.05, 0.0), (x, yr + 0.02, top - g + 0.005), (x, yf - 0.02, top - g + 0.005),
+                     (x, yf - 0.06, 0.0)])
+    if sgn > 0:
+        skin, base = [list(reversed(r)) for r in skin], [list(reversed(r)) for r in base]
+    loft(k, skin, "hull", 0.0, name)
+    loft(k, base, "under", 0.0, name + "_under")
+
+
+def side(k, sgn):
+    """One side of the cabin: its chamfer down from the roof's edge, the wing out to its tip, and on them the plating's
+    seams and rivets, the yellow stripe, the wing's hatch and the chamfer's portholes."""
+    X = lambda d: XC + sgn * d
+    slab(k, sgn, [(D_SLAB, chamfer_top(D_SLAB), CHAMFER[0], CHAMFER[1]), (2.5, 0.42, CHAMFER[0], CHAMFER[1])],
+         "chamfer")
+    # the chamfer's top edge, a rail at the roof's height over the cabin's lining
+    box(k, X(D_IN), CHAMFER[0], chamfer_top(D_SLAB) - 0.03, X(D_SLAB + 0.02), CHAMFER[1], R, "hull_light", 0.006,
+        "chamfer_rail")
+    slab(k, sgn, [(d, wing_top(d)) + wing_edges(d, sgn) for d in (2.5, 3.5, 4.5)], "wing")
+    # the chamfer's face: a along Y (tiles), b from its top edge (0) to its foot (1)
+    ch = Plane(k, (X(D_IN), 0.0, R), (X(D_IN), 1.0, R), (X(2.5), 0.0, 0.42))
+    if sgn < 0:
+        ch = Plane(k, (X(D_IN), 0.0, R), (X(2.5), 0.0, 0.42), (X(D_IN), 1.0, R))
+        cha = lambda a, b: (b, a)
+    else:
+        cha = lambda a, b: (a, b)
+
+    def crect(a0, b0, a1, b1, n0, n1, mat, name):
+        p0, p1 = cha(a0, b0), cha(a1, b1)
+        return ch.rect(p0[0], p0[1], p1[0], p1[1], n0, n1, mat, 0.0, name)
+
+    def cdisc(a, b, ra, rb, n0, n1, mat, name):
+        p = cha(a, b)
+        r = cha(ra, rb)
+        return ch.disc(p[0], p[1], r[0], r[1], n0, n1, mat, 24, name)
+
+    y0, y1 = CHAMFER[0] + 0.035, CHAMFER[1] - 0.035
+    # a rail along its top edge and a seam along its foot, where the wing meets it
+    crect(y0, 0.0, y1, 0.035, -0.003, 0.006, "hull_light", "edge")
+    crect(y0, 0.955, y1, 0.97, -0.003, 0.003, "seam", "seam")
+    # portholes: one to a tile on the west (its pieces are alike all along), as the game has them on the east
+    ports = (2.82, 4.0, 5.21) if sgn > 0 else (2.5, 3.5, 4.5, 5.5)
+    for yp in ports:
+        cdisc(yp, 0.38, 0.2, 0.13, -0.004, 0.006, "port_rim", "port_rim")
+        cdisc(yp, 0.38, 0.16, 0.095, -0.004, 0.009, "glass", "port")
+    # seams across it between the plates, riveted
+    cuts = [2.0 + i * 1.0 for i in range(4)] if sgn < 0 else [2.3, 3.4, 4.6, 5.7]
+    for yc in cuts:
+        crect(yc - 0.007, 0.04, yc + 0.007, 0.95, -0.003, 0.003, "seam", "seam")
+        for i in range(5):
+            p = cha(yc + 0.04, 0.12 + i * 0.18)
+            ch.rivet(*p, 0.008)
+    # the wing's top: a along Y (tiles), b across the span from the root (0) to the tip (1)
+    root, tip = X(2.5), X(4.5)
+    wg = Plane(k, (root, 0.0, 0.42), (root, 1.0, 0.42), (tip, 0.0, wing_top(4.5)))
+    flip = sgn < 0
+    if flip:
+        wg = Plane(k, (root, 0.0, 0.42), (tip, 0.0, wing_top(4.5)), (root, 1.0, 0.42))
+    sw = lambda a, b: (b, a) if flip else (a, b)
+
+    def wedges(b):
+        return wing_edges(2.5 + 2.0 * b, sgn)
+
+    def wpoly(pts, n0, n1, mat, name):
+        return wg.plate([sw(a, b) for a, b in pts], n0, n1, mat, 0.0, name)
+
+    # the yellow stripe down the wing, a little out from its root
+    sb = (0.39, 0.47) if sgn < 0 else (0.1, 0.17)
+    for b0, b1, mat, n1 in ((sb[0], sb[1], "stripe", 0.006),):
+        r0, r1 = wedges(b0), wedges(b1)
+        wpoly([(r0[0] + 0.07, b0), (r0[1] - 0.12, b0), (r1[1] - 0.12, b1), (r1[0] + 0.07, b1)], -0.003, n1, mat,
+              "stripe")
+    # seams: one along the span near each edge, one across near the root and one near the tip
+    for b0, b1 in ((0.03, 0.045), (0.93, 0.945)):
+        r0, r1 = wedges(b0), wedges(b1)
+        wpoly([(r0[0] + 0.06, b0), (r0[1] - 0.06, b0), (r1[1] - 0.06, b1), (r1[0] + 0.06, b1)], -0.003, 0.003,
+              "seam", "seam")
+    for f in (0.12, 0.88):
+        pts = []
+        for b in (0.05, 0.92):
+            e = wedges(b)
+            pts.append((e[0] + (e[1] - e[0]) * f, b))
+        a0, a1 = pts[0][0], pts[1][0]
+        wpoly([(a0 - 0.007, 0.05), (a0 + 0.007, 0.05), (a1 + 0.007, 0.92), (a1 - 0.007, 0.92)], -0.003, 0.003,
+              "seam", "seam")
+        for i in range(8):
+            b = 0.1 + i * 0.105
+            e = wedges(b)
+            wg.rivet(*sw(e[0] + (e[1] - e[0]) * f + 0.03, b), 0.008)
+    # a long hatch in the outer wing, sunk and dark
+    am, bm = (3.55, 0.55) if sgn < 0 else (3.65, 0.425)
+    wpoly([(am - 0.42, bm - 0.045), (am + 0.42, bm - 0.045), (am + 0.42, bm + 0.045), (am - 0.42, bm + 0.045)],
+          -0.003, 0.004, "hull_shade", "hatch")
+    wpoly([(am - 0.37, bm - 0.025), (am + 0.37, bm - 0.025), (am + 0.37, bm + 0.025), (am - 0.37, bm + 0.025)],
+          -0.003, 0.006, "under", "hatch")
+    # a fine diagonal brace line on the inner wing, as the game paints it
+    r0, r1 = wedges(0.08), wedges(0.36)
+    wpoly([(r0[0] + 0.4, 0.08), (r0[0] + 0.42, 0.08), (r1[1] - 0.3, 0.36), (r1[1] - 0.32, 0.36)], -0.003, 0.003,
+          "hull_mid", "brace")
+
+
+def inner_wall(k, X0, Y0, X1, Y1, face):
+    """The cabin's lining on a hull wall: teal panels between pale ribs, a pale rail at hand height and at the top, dark
+    blue recesses. face: the way the lining looks ('e' east, 's' south); the lining stands just inside the tile line."""
+    if face == "e": # lining along Y at X1 (a hair inside), looking east
+        L = Y1 - Y0
+        at = lambda a, d, u: (X1 - d, Y0 + a, u)
+    else: # along X at Y1, looking south
+        L = X1 - X0
+        at = lambda a, d, u: (X0 + a, Y1 - d, u)
+
+    def bx(a0, a1, d0, d1, u0, u1, mat, bevel=0.0, name="lining"):
+        p, q = at(a0, d0, u0), at(a1, d1, u1)
+        return box(k, p[0], p[1], p[2], q[0], q[1], q[2], mat, bevel, name)
+
+    bx(0.0, L, 0.012, 0.05, 0.0, 1.0, "inner", 0.0, "lining")
+    n = int(round(L * 3))
+    for i in range(n + 1):
+        a = L * i / n
+        bx(max(0.0, a - 0.016), min(L, a + 0.016), 0.003, 0.016, 0.0, 1.0, "inner_rib", 0.004, "rib")
+    for i in range(n):
+        a0, a1 = L * i / n + 0.04, L * (i + 1) / n - 0.04
+        bx(a0, a1, 0.009, 0.0125, 0.36, 0.6, "inner_dark", 0.0, "recess")
+        bx(a0 + 0.03, a1 - 0.03, 0.006, 0.013, 0.4, 0.42, "inner_rib", 0.0, "bar")
+        bx(a0 + 0.03, a1 - 0.03, 0.006, 0.013, 0.54, 0.56, "inner_rib", 0.0, "bar")
+        bx(a0 + 0.02, a1 - 0.02, 0.01, 0.0125, 0.08, 0.26, "inner_rib", 0.0, "panel")
+        bx(a0 + 0.02, a1 - 0.02, 0.01, 0.0125, 0.7, 0.9, "inner_rib", 0.0, "panel")
+    bx(0.0, L, 0.004, 0.016, 0.29, 0.35, "inner_light", 0.004, "rail")
+    bx(0.0, L, 0.004, 0.016, 0.61, 0.66, "inner_light", 0.004, "rail")
+    bx(0.0, L, 0.004, 0.016, 0.94, 1.0, "inner_light", 0.004, "rail")
+    bx(0.0, L, 0.006, 0.016, 0.0, 0.04, "inner_dark", 0.0, "kick")
+
+
+def cabin(k):
+    """The cabin's walls where it has no chamfer: the west wall in front of the wing (Y 6 to 9) and the rear wall
+    (Y 1.8 to 2), each up to the roof; the linings inside."""
+    # west wall, its outside plated with a blue foot
+    box(k, 2.88, 5.9, 0.12, 2.96, 9.0, R, "hull", 0.008, "wall")
+    box(k, 2.9, 5.9, 0.0, 2.96, 9.0, 0.125, "under", 0.0, "wall_under")
+    for yc in (6.6, 7.5, 8.4):
+        box(k, 2.875, yc - 0.007, 0.15, 2.885, yc + 0.007, R - 0.03, "seam", 0.0, "seam")
+    # rear wall
+    box(k, D_IN_X(-1), 1.88, 0.12, D_IN_X(1), 1.96, R, "hull", 0.008, "rear")
+    box(k, D_IN_X(-1), 1.9, 0.0, D_IN_X(1), 1.96, 0.125, "under", 0.0, "rear_under")
+    inner_wall(k, 2.9, 2.0, 3.0 - 0.005, 9.0, "e")
+    inner_wall(k, 6.005, 2.0, 6.1, 6.0, "e") # (the east chamfer's inside, out of sight)
+    inner_wall(k, 3.0, 1.9, 6.0, 2.0 - 0.005, "s")
+
+
+def D_IN_X(sgn):
+    return XC + sgn * D_IN
+
+
+# the nose's sections, as the game's pictures cut them: at each Y the outline (X, U) from the west foot over the top
+# to the east foot. From the cabin's full width at Y 9 a high spine runs on to Y 11 between sides that fall to low
+# ledges; past the windscreen it drops to a blunt nose at Y 12, a little east of the middle line at its cheeks.
+NOSE = [(9.0, [(3.0, 0.1), (3.0, 0.8), (3.02, R), (3.6, R), (5.4, R), (5.98, R), (6.0, 0.8), (6.0, 0.1)]),
+        (9.3, [(3.04, 0.1), (3.04, 0.78), (3.12, 0.92), (3.8, R - 0.03), (5.2, R - 0.03), (5.85, 0.88), (5.96, 0.72),
+               (5.97, 0.1)]),
+        (10.0, [(3.1, 0.1), (3.12, 0.62), (3.35, 0.66), (4.0, 0.97), (5.0, 0.97), (5.25, 0.6), (5.6, 0.56),
+                (5.95, 0.1)]),
+        (11.0, [(3.7, 0.1), (3.72, 0.5), (4.08, 0.53), (4.43, 0.93), (4.9, 0.9), (5.08, 0.55), (5.45, 0.47),
+                (5.72, 0.1)]),
+        (11.4, [(3.84, 0.1), (3.86, 0.43), (4.12, 0.47), (4.45, 0.72), (4.95, 0.72), (5.1, 0.48), (5.35, 0.41),
+                (5.52, 0.1)]),
+        (11.85, [(3.98, 0.1), (4.0, 0.32), (4.2, 0.37), (4.4, 0.42), (4.9, 0.42), (5.0, 0.37), (5.12, 0.31),
+                 (5.14, 0.1)]),
+        (12.0, [(4.06, 0.1), (4.08, 0.26), (4.24, 0.3), (4.42, 0.33), (4.86, 0.33), (4.97, 0.3), (5.04, 0.25),
+                (5.05, 0.1)])]
+NOSE_MID = (4.55, 0.35) # a point inside every section, to tell out from in
+
+
+def nose_section(Y):
+    for (ya, a), (yb, b) in zip(NOSE, NOSE[1:]):
+        if ya <= Y <= yb:
+            f = (Y - ya) / (yb - ya)
+            return [(pa[0] + (pb[0] - pa[0]) * f, pa[1] + (pb[1] - pa[1]) * f) for pa, pb in zip(a, b)]
+    return NOSE[-1][1]
+
+
+def nose_pt(Y, i, t=0.0, out=0.0):
+    """The point t of the way along the section's edge i -> i + 1 at Y, lifted out by out (tiles)."""
+    sec = nose_section(Y)
+    a, b = sec[i], sec[i + 1]
+    x, u = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+    if out:
+        dx, du = b[0] - a[0], (b[1] - a[1]) * 1.2
+        m = math.hypot(dx, du) or 1.0
+        nx, nu = du / m, -dx / m # a normal to the edge, one way or the other
+        if (nx * (x - NOSE_MID[0]) + nu * (u - NOSE_MID[1]) * 1.2) < 0:
+            nx, nu = -nx, -nu
+        x, u = x + nx * out, u + nu * out / 1.2
+    return (x, Y, u)
+
+
+def skin_plate(k, pts, h, mat, name="plate"):
+    """A thin plate over craft points on the hull, standing h (map units) off it, outward from the nose's core."""
+    P = [k.to3(*p) for p in pts]
+    n = Vector((0.0, 0.0, 0.0))
+    for a, b in zip(P, P[1:] + P[:1]):
+        n += a.cross(b)
+    n.normalize()
+    c = sum(P, Vector()) / len(P)
+    core = k.to3(NOSE_MID[0], pts[0][1], NOSE_MID[1])
+    if n.dot(c - core) < 0:
+        n = -n
+    bm = bmesh.new()
+    lo = [bm.verts.new(p - n * 0.004) for p in P]
+    hi = [bm.verts.new(p + n * h) for p in P]
+    bm.faces.new(lo)
+    bm.faces.new(hi)
+    for i in range(len(P)):
+        j = (i + 1) % len(P)
+        bm.faces.new((lo[i], lo[j], hi[j], hi[i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return k._obj(name, bm, mat, False, 0.0)
+
+
+def nose(k):
+    loft(k, [[(x, Y, u) for x, u in sec] for Y, sec in NOSE], "hull", 0.0, "nose")
+    base = []
+    for Y, sec in NOSE:
+        w, e = sec[0][0] + 0.03, sec[-1][0] - 0.03
+        base.append([(w, Y, 0.0), (w, Y, 0.12), (e, Y, 0.12), (e, Y, 0.0)])
+    base[-1] = [(x, y - 0.03, u) for x, y, u in base[-1]]
+    loft(k, base, "under", 0.0, "nose_under")
+    # seams round it between its plates, riveted along the top
+    for Ys in (9.32, 10.05, 11.02):
+        rings = []
+        for Y in (Ys, Ys + 0.016):
+            sec = nose_section(Y)
+            rings.append([nose_pt(Y, min(i, 6), 1.0 if i == 7 else 0.0, 0.004) for i in range(8)])
+        loft(k, rings, "seam", 0.0, "seam")
+        for i in (2, 3, 4):
+            for t in (0.2, 0.5, 0.8):
+                p = nose_pt(Ys + 0.04, i, t, 0.002)
+                k.ball(p[0], p[1], p[2], 0.006, "rivet", 0.5, "rivet")
+    # a seam along each side of the spine
+    for i, t in ((2, 0.97), (4, 0.03)):
+        skin_plate(k, [nose_pt(9.35, i, t - 0.01), nose_pt(9.35, i, t + 0.01), nose_pt(10.95, i, t + 0.01),
+                       nose_pt(10.95, i, t - 0.01)], 0.003, "seam", "seam")
+    # the small window let into the spine's top, framed
+    skin_plate(k, [nose_pt(9.66, 3, 0.42), nose_pt(9.66, 3, 0.72), nose_pt(9.98, 3, 0.58)], 0.003, "glass_frame",
+               "window_frame")
+    skin_plate(k, [nose_pt(9.7, 3, 0.46), nose_pt(9.7, 3, 0.68), nose_pt(9.94, 3, 0.58)], 0.006, "glass", "window")
+    # the windscreen on the spine's falling front: two panes, a pillar between, a frame round
+    skin_plate(k, [nose_pt(11.03, 3, 0.02), nose_pt(11.03, 3, 0.98), nose_pt(11.38, 3, 0.98),
+                   nose_pt(11.38, 3, 0.02)], 0.003, "glass_frame", "screen_frame")
+    for t0, t1 in ((0.07, 0.47), (0.53, 0.93)):
+        skin_plate(k, [nose_pt(11.06, 3, t0), nose_pt(11.06, 3, t1), nose_pt(11.34, 3, t1), nose_pt(11.34, 3, t0)],
+                   0.006, "glass", "pane")
+    # side panes on the slopes beside the canopy, the east one as the game shows it
+    for i, (t0, t1) in ((4, (0.08, 0.7)), (2, (0.3, 0.92))):
+        skin_plate(k, [nose_pt(10.55, i, t0), nose_pt(10.97, i, t0), nose_pt(10.97, i, t1)], 0.006, "glass", "pane")
+    # cyan marker strips on the nose's front, below the windscreen
+    for Y0, Y1 in ((11.45, 11.6), (11.66, 11.83)):
+        skin_plate(k, [nose_pt(Y0, 3, 0.36), nose_pt(Y0, 3, 0.42), nose_pt(Y1, 3, 0.42), nose_pt(Y1, 3, 0.36)], 0.006,
+                   "cyan", "marker")
+    # a dark vent low on its east side, and a hatch outline on its west
+    skin_plate(k, [nose_pt(10.02, 6, 0.45), nose_pt(10.22, 6, 0.45), nose_pt(10.22, 6, 0.75), nose_pt(10.02, 6, 0.75)],
+               0.006, "under", "vent")
+    for Y0, Y1 in ((10.15, 10.17), (10.75, 10.77)):
+        skin_plate(k, [nose_pt(Y0, 0, 0.2), nose_pt(Y1, 0, 0.2), nose_pt(Y1, 0, 0.9), nose_pt(Y0, 0, 0.9)], 0.003,
+                   "seam", "hatch")
+
+
+def roof_plate(k, x, y, fan=False):
+    """A roof plate on tile (x, y) of the level above: plated, seamed round its edge, riveted; or a fan's plate."""
+    e0, s0, e1, s1 = x + 0.0005, y + 0.0005, x + 0.9995, y + 0.9995
+    box(k, e0, s0, 1.0, e1, s1, R, "roof", 0.006, "roof")
+    for a0, b0, a1, b1 in ((e0, s0, e1, s0 + 0.012), (e0, s0, e0 + 0.012, s1)):
+        box(k, a0, b0, R - 0.002, a1, b1, R + 0.0015, "hull_mid", 0.0, "seam")
+    for i in range(9):
+        f = 0.06 + i * 0.11
+        for p in ((x + f, y + 0.04), (x + 0.04, y + f)):
+            k.ball(p[0], p[1], R, 0.006, "rivet", 0.5, "rivet")
+    if not fan:
+        return
+    # the fan: a square well with a grille of diagonal slats, a ring and a hub over it
+    box(k, x + 0.12, y + 0.12, R - 0.002, x + 0.88, y + 0.88, R + 0.002, "hull_mid", 0.0, "fan_well")
+    for i in range(-6, 7):
+        c = i * 0.11
+        # slats across the well's diagonal (NE to SW), clipped to the well by their ends
+        pts = []
+        for t in (-1.0, 1.0):
+            pts.append((0.5 + c / 2 + t * 0.5, 0.5 + c / 2 - t * 0.5))
+        (a0, b0), (a1, b1) = pts
+        def clip(a, b, a2, b2):
+            for _ in range(2):
+                if a < 0.14 or a > 0.86 or b < 0.14 or b > 0.86:
+                    # walk toward the other end until inside
+                    for t in range(1, 101):
+                        aa, bb = a + (a2 - a) * t / 100, b + (b2 - b) * t / 100
+                        if 0.14 <= aa <= 0.86 and 0.14 <= bb <= 0.86:
+                            return aa, bb
+            return a, b
+        a0c, b0c = clip(a0, b0, a1, b1)
+        a1c, b1c = clip(a1, b1, a0, b0)
+        if math.hypot(a1c - a0c, b1c - b0c) < 0.05:
+            continue
+        k.bar((x + a0c, y + b0c, R + 0.004), (x + a1c, y + b1c, R + 0.004), 0.012, "hull_light", 6, "slat")
+    k.turned(x + 0.5, y + 0.5, [(R, 0.25), (R + 0.012, 0.25), (R + 0.012, 0.19), (R, 0.19)], "seam", 40, "ring")
+    k.turned(x + 0.5, y + 0.5, [(R, 0.19), (R + 0.006, 0.19), (R + 0.006, 0.0)], "hull_shade", 40, "disc")
+    k.turned(x + 0.5, y + 0.5, [(R, 0.07), (R + 0.02, 0.06), (R + 0.024, 0.0)], "hull_light", 24, "hub")
+    for i in range(6):
+        t = math.pi * i / 3 + 0.3
+        k.bar((x + 0.5 + 0.06 * math.cos(t), y + 0.5 + 0.06 * math.sin(t), R + 0.009),
+              (x + 0.5 + 0.185 * math.cos(t + 0.35), y + 0.5 + 0.185 * math.sin(t + 0.35), R + 0.009), 0.012,
+              "hull_mid", 6, "blade")
+
+
+def turret(k):
+    """The raised block on the roof (X 4 to 5, Y 2 to 4): plated, its top edges chamfered, a fan let into its top at
+    the front, three aerials behind, yellow marks and a dark port on its sides, vents along its east face."""
+    b, t = R, R + 0.56
+    xa, xb, ya, yb = 4.04, 4.97, 2.05, 3.96
+    c = 0.09 # the top's chamfer
+    rings = []
+    for Y in (ya, yb):
+        rings.append([(xa, Y, b), (xa, Y, t - c), (xa + c, Y, t), (xb - c, Y, t), (xb, Y, t - c), (xb, Y, b)])
+    loft(k, rings, "hull", 0.012, "turret")
+    # a dark band round it under the top's chamfer, where the cap overhangs
+    box(k, xa - 0.006, ya + 0.02, t - c - 0.06, xb + 0.006, yb + 0.006, t - c - 0.03, "hull_shade", 0.0, "band")
+    # panel seams round it
+    for Y in (2.7, 3.3):
+        box(k, xa - 0.004, Y - 0.006, b + 0.03, xb + 0.004, Y + 0.006, t - c, "seam", 0.0, "seam")
+    box(k, xa + c, 2.7 - 0.006, t - 0.002, xb - c, 2.7 + 0.006, t + 0.003, "seam", 0.0, "seam")
+    # vents along its east face
+    for i in range(6):
+        Y = 2.15 + i * 0.09
+        box(k, xb - 0.01, Y, b + 0.2, xb + 0.008, Y + 0.05, b + 0.38, "vent", 0.0, "vent")
+    # yellow marks: two on its east face behind, one on its front
+    for Y in (2.42, 2.58):
+        box(k, xb - 0.005, Y - 0.035, b + 0.04, xb + 0.006, Y + 0.035, b + 0.3, "stripe", 0.0, "mark")
+    box(k, 4.4, yb - 0.005, b + 0.03, 4.56, yb + 0.006, b + 0.3, "stripe", 0.0, "mark")
+    # a dark port high on its east face, at the front
+    box(k, xb - 0.005, 3.55, b + 0.28, xb + 0.008, 3.8, b + 0.38, "glass", 0.0, "port")
+    # the fan on its top
+    fc = (4.5, 3.4)
+    k.turned(fc[0], fc[1], [(t - 0.003, 0.3), (t + 0.015, 0.3), (t + 0.015, 0.25), (t + 0.002, 0.25)], "hull_mid", 40,
+             "fan_ring")
+    k.turned(fc[0], fc[1], [(t - 0.003, 0.25), (t + 0.004, 0.25), (t + 0.004, 0.0)], "hull_shade", 40, "fan")
+    k.turned(fc[0], fc[1], [(t, 0.08), (t + 0.025, 0.07), (t + 0.03, 0.0)], "hull_light", 24, "hub")
+    for i in range(7):
+        a = 2 * math.pi * i / 7
+        k.bar((fc[0] + 0.07 * math.cos(a), fc[1] + 0.07 * math.sin(a), t + 0.01),
+              (fc[0] + 0.24 * math.cos(a + 0.4), fc[1] + 0.24 * math.sin(a + 0.4), t + 0.01), 0.014, "hull_mid", 6,
+              "blade")
+    # the aerials, on little bosses
+    for xe, ye, h in ((4.42, 2.5, 0.42), (4.6, 2.32, 0.55), (4.78, 2.52, 0.4)):
+        k.column(xe, ye, 0.045, t - 0.01, t + 0.04, "hull_mid", 16, 0.004, "boss")
+        k.column(xe, ye, 0.016, t, t + h, "hull_shade", 12, 0.0, "aerial")
+        k.column(xe, ye, 0.026, t + h * 0.55, t + h * 0.62, "glass_frame", 12, 0.0, "aerial_band")
+    # rivets along its top edges
+    for i in range(14):
+        Y = ya + 0.08 + i * 0.13
+        k.ball(xb - c - 0.02, Y, t, 0.006, "rivet", 0.5, "rivet")
+        k.ball(xa + c + 0.02, Y, t, 0.006, "rivet", 0.5, "rivet")
+
+
+def craft(k, groups):
+    materials(k)
+    if "hull" in groups:
+        side(k, -1)
+        side(k, 1)
+        cabin(k)
+        nose(k)
+    if "turret" in groups:
+        turret(k)
+
+
+# --- cutting a piece out -----------------------------------------------------------------------------------------
+
+def _bounds(obj):
+    dg = bpy.context.evaluated_depsgraph_get()
+    ev = obj.evaluated_get(dg)
+    pts = [obj.matrix_world @ Vector(c) for c in ev.bound_box]
+    return Vector([min(p[i] for p in pts) for i in range(3)]), Vector([max(p[i] for p in pts) for i in range(3)])
+
+
+def cut(k, lo, hi, offset):
+    """Keeps what of k.parts lies in the box lo..hi (Blender coordinates), then moves it all by offset."""
+    cutter = None
+    keep = []
+    eps = 1e-4
+    for obj in list(k.parts):
+        a, b = _bounds(obj)
+        if any(b[i] <= lo[i] + eps or a[i] >= hi[i] - eps for i in range(3)):
+            bpy.data.objects.remove(obj)
+            continue
+        if not all(a[i] >= lo[i] - eps and b[i] <= hi[i] + eps for i in range(3)):
+            if cutter is None:
+                bm = bmesh.new()
+                bmesh.ops.create_cube(bm, size=1.0)
+                for v in bm.verts:
+                    v.co = Vector([lo[i] + (v.co[i] + 0.5) * (hi[i] - lo[i]) for i in range(3)])
+                mesh = bpy.data.meshes.new("cutter")
+                bm.to_mesh(mesh)
+                bm.free()
+                cutter = bpy.data.objects.new("cutter", mesh)
+                bpy.context.scene.collection.objects.link(cutter)
+                cutter.hide_render = True
+                cutter.display_type = "WIRE"
+            mod = obj.modifiers.new("cut", "BOOLEAN")
+            mod.operation = "INTERSECT"
+            mod.solver = "EXACT"
+            mod.object = cutter
+        keep.append(obj)
+    k.parts[:] = keep
+    move = Matrix.Translation(offset)
+    for obj in keep + ([cutter] if cutter else []):
+        obj.matrix_world = move @ obj.matrix_world
+    # drop what the cut left empty
+    dg = bpy.context.evaluated_depsgraph_get()
+    for obj in list(k.parts):
+        if len(obj.evaluated_get(dg).data.polygons) == 0:
+            k.parts.remove(obj)
+            bpy.data.objects.remove(obj)
+    return keep
+
+
+def piece(k, x, y, level=0, floor=False):
+    """The hull's piece on tile (x, y, level): what of the craft lies in that tile, in the tile's own coordinates. A
+    floor (a roof plate) is built a lift low, as the game lifts it."""
+    if floor:
+        materials(k)
+        roof_plate(k, x, y, fan=floor == "fan")
+        lo, hi = k.to3(x, y, level), k.to3(x + 1, y + 1, level + 1)
+    elif level == 0:
+        craft(k, {"hull"})
+        lo, hi = k.to3(x, y, -0.2), k.to3(x + 1, y + 1, 1.6)
+    else:
+        craft(k, {"turret"})
+        lo, hi = k.to3(x, y, level - 0.01), k.to3(x + 1, y + 1, level + 1.5)
+    lo, hi = Vector((min(lo.x, hi.x), min(lo.y, hi.y), min(lo.z, hi.z))), Vector((max(lo.x, hi.x), max(lo.y, hi.y),
+                                                                                 max(lo.z, hi.z)))
+    offset = -k.to3(x, y, level) - Vector((0.0, 0.0, LIFT if floor else 0.0))
+    cut(k, lo, hi, offset)
+    top = max((_bounds(o)[1].z for o in k.parts), default=0.0)
+    print("piece", x, y, level, "parts", len(k.parts), "top %.3f" % top)

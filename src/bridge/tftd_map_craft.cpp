@@ -179,7 +179,7 @@ void TftdMapNode::keep_craft_art(const std::vector<tftd::Sprite32x40> &sprites) 
 
 // Its tiles keep their heights, which units stand on, but are not drawn with the map.
 void TftdMapNode::hide_craft_tiles() {
-    if (_field.triton.x < 0) return;
+    if (_field.triton.x < 0 || _craft_model == "blender") return; // "blender": its own tiles, modelled piece by piece
     for (size_t i = _field.triton_first; i <= _field.triton_last && i < _tile_shapes.size(); ++i) {
         _tile_shapes[i].voxels.clear();
         _tile_shapes[i].flat_top = false;
@@ -275,6 +275,7 @@ void TftdMapNode::add_craft() {
 
     _craft_levels[0] = _craft_levels[1] = nullptr;
     _craft_fit_told = false;
+    if (_craft_model == "blender") return; // drawn from its tiles, each piece's model from tools/blender/terrain
     if (_craft_model == "original" || craft_is_generated()) {
         Ref<ShaderMaterial> paint;
         paint.instantiate();
