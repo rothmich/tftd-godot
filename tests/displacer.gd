@@ -170,6 +170,8 @@ func _initialize() -> void:
 	ck(s._cost_label.text != "Torpedo away", "never tells the result")
 	await settle(map)
 	if p.is_alive() and not s._battle_over:
+		ck(s._fire_mode == 0, "still aiming after the launch") # as in the game: the shot is chosen again
+		s._set_fire_mode(2)
 		s._add_waypoint(a); s._add_waypoint(far); s._on_aimed_pressed()
 		ck(p.get_tu() == 34 and s._cost_label.text.begins_with("Cannot"), "launched without TUs: " + s._cost_label.text)
 		ck(s._waypoints.size() == 2, "the plan is gone")

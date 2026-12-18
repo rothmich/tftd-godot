@@ -45,7 +45,7 @@ and lets natural ground run on across tile borders. How rough or shiny a surface
 
 ## Battle controls
 
-A bar along the bottom (`scripts/battle_controller.gd`): the selected aquanaut with time units and health, the action for the next click (Move, Snap, Aimed or Launch; keys 1 2 3), previous and next aquanaut (Shift+Tab, Tab), Centre (C), the view level (Q, E) and End Turn. Over it one button per aquanaut with a health strip. The view scrolls when the mouse reaches an edge of the screen (Shift: faster), as do W A S D. The selected unit and the tile under the mouse are marked with wire boxes, as in the game; the cursor box turns red while a click shoots. Sound, music and the enhanced sound and textures are under Options in the top right corner. When the game files are found, the battle screen shows the game's own panel instead (read from `UFOGRAPH/ICONS.BDY` as the screen is built, never stored), small and in the middle, its art enlarged four times with the edges kept (Scale2x), with its buttons where the game has them: aquanaut and view up and down a level, map (M), the aquanaut's sheet (I), kneel (K; 4 TUs down, 8 up, 15 % steadier aim, a lower target), centre, next and next-and-done, all levels, options, end turn, abort (those aboard the craft return), and the time units kept back for a shot or for kneeling. There is no auto shot and nobody carries anything but a weapon, so that button is dark and the sheet is no inventory. Options has a switch back to the bar.
+A bar along the bottom (`scripts/battle_controller.gd`): the selected aquanaut with time units and health, the action for the next click (Move, Snap, Aimed or Launch; keys 1 2 3), previous and next aquanaut (Shift+Tab, Tab), Centre (C), the view level (Q, E) and End Turn. Over it one button per aquanaut with a health strip. The view scrolls when the mouse reaches an edge of the screen (Shift: faster), as do W A S D; it eases in and out, and the pointer is kept inside the window while it has focus so the edge is always there. The selected unit and the tile under the mouse are marked with wire boxes, as in the game; the cursor box turns red while a click shoots. Sound, music and the enhanced sound and textures are under Options in the top right corner. When the game files are found, the battle screen shows the game's own panel instead (read from `UFOGRAPH/ICONS.BDY` as the screen is built, never stored), small and in the middle, its art enlarged four times with the edges kept (Scale2x), with its buttons where the game has them: aquanaut and view up and down a level, map (M), the aquanaut's sheet (I), kneel (K; 4 TUs down, 8 up, 15 % steadier aim, a lower target), centre, next and next-and-done, all levels, options, end turn, abort (those aboard the craft return), and the time units kept back for a shot or for kneeling. There is no auto shot and nobody carries anything but a weapon, so that button is dark and the sheet is no inventory. Options has a switch back to the bar.
 
 ## Units and weapons
 
@@ -80,9 +80,10 @@ recordings: the choir voice, the glass pad and the piano. The recordings are in 
 
 | Control | Action |
 |---|---|
-| Left-click | Select a soldier, walk to a tile, or shoot in Snap/Aimed mode |
-| Left-click in Launch mode (Displacer with torpedoes) | Set the next waypoint, with Shift one level higher; click the last one again, or the button, to launch |
-| Right-click | Turn the selected soldier; in Launch mode take back the last waypoint |
+| Left-click | Select a soldier or walk to a tile, as in the game (no path is drawn; Options can show it) |
+| Click on the weapon hand | Choose a shot (with its accuracy and TUs); the next left-click fires it, then clicks walk again |
+| Left-click after choosing Launch (Displacer with torpedoes) | Set the next waypoint, with Shift one level higher; click the last one again, or the button, to launch |
+| Right-click | Turn the selected soldier; while aiming put the weapon down; in Launch mode take back the last waypoint |
 | Right-drag, mouse wheel | Orbit, zoom |
 | W A S D (Shift: faster) | Pan |
 | Q / E or Page Down / Page Up | Hide / show upper levels |

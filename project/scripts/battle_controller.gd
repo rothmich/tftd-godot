@@ -46,6 +46,8 @@ var _panel_scale := 3.0
 var _panel_picture: ImageTexture
 var _panel_built := false
 var _hud_root: Control
+var _show_way := false # dots along the way under the mouse (the game shows none)
+var _show_way_item := -1
 var _reserve := 0 # time units kept back: 0 none, 1 for a snap shot, 2 for an aimed one
 var _reserve_kneel := false
 var _reserve_btns: Array[Button] = []
@@ -309,6 +311,9 @@ func _build_hud() -> void:
 	if _panel:
 		menu.add_check_item("The game's own panel")
 		menu.set_item_checked(4, true)
+	menu.add_check_item("Show the way before walking")
+	_show_way_item = menu.item_count - 1
+	menu.set_item_checked(_show_way_item, _show_way)
 	menu.index_pressed.connect(_on_option.bind(menu))
 	_build_result_panel(canvas)
 	_use_panel = _panel != null
@@ -325,6 +330,10 @@ func _on_option(i: int, menu: PopupMenu) -> void:
 		2: _map.set_sound_enhanced(on)
 		3: _map.set_textures_enhanced(on)
 		4: _set_original_panel(on)
+	if i == _show_way_item:
+		_show_way = on
+		_clear_preview()
+		_last_hover_tile = Vector3i(-1, -1, -1)
 
 # One button for each aquanaut over the bar: who is left, how they are, and a click selects them.
 func _refresh_roster() -> void:
@@ -439,6 +448,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.position.distance_to(_right_press) < 6.0 and not _waypoints.is_empty():
 			_waypoints.pop_back() # takes the last waypoint back
 			_show_waypoints()
+		elif event.position.distance_to(_right_press) < 6.0 and _fire_mode > 0:
+			_set_fire_mode(0) # as in the game: a right-click puts the weapon down again
 		elif event.position.distance_to(_right_press) < 6.0:
 			var toward := _pick_under_mouse(event.position)
 			if toward.x >= 0 and _map.order_turn(toward):
@@ -454,6 +465,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			var shot: Dictionary = _map.fire_shot(tile, _fire_mode == 2)
 			if not shot.fired and _map.get_selected_unit() != null:
 				_cost_label.text = "Not enough TUs to fire"
+			else: # one shot for each choice of it, as in the game
+				_walk_again()
 			return
 		# Try selecting a friendly unit on this tile first; otherwise move selected unit
 		if _map.select_unit_at(tile):
@@ -477,6 +490,12 @@ func _set_fire_mode(mode: int) -> void:
 	_waypoints.clear()
 	_clear_preview()
 	_refresh_hud()
+
+# After a shot the weapon is lowered: the next click walks again. What the shot did stays on show.
+func _walk_again() -> void:
+	var said := _cost_label.text
+	_set_fire_mode(0)
+	_cost_label.text = said
 
 # Is the player planning the way of a steered shot?
 func _steering() -> bool:
@@ -512,6 +531,8 @@ func _launch() -> void:
 		_show_waypoints()
 		_refresh_hud()
 		_cost_label.text = "Cannot launch: too few TUs"
+	else:
+		_walk_again()
 
 func _waypoint_pos(tile: Vector3i) -> Vector3:
 	var at := _map.unit_world_pos(tile)
@@ -540,7 +561,8 @@ func _show_waypoints() -> void:
 
 func _update_hover(tile: Vector3i) -> void:
 	if _fire_mode == 0:
-		_update_path_preview(tile)
+		if _show_way:
+			_update_path_preview(tile)
 		return
 	if _steering():
 		_show_waypoints()
@@ -568,7 +590,7 @@ func _pick_under_mouse(screen_pos: Vector2) -> Vector3i:
 func _clear_preview() -> void:
 	for c in _preview_root.get_children():
 		c.queue_free()
-	_cost_label.text = "Path TU: -"
+	_cost_label.text = "Path TU: -" if _show_way and not _use_panel else ""
 
 func _update_path_preview(dest: Vector3i) -> void:
 	_clear_preview()
@@ -929,7 +951,7 @@ func _build_original_panel(root: Control) -> void:
 	_reserve_kneel_btn.set_pressed_no_signal(_reserve_kneel)
 	_panel_spot(97, 34, 10, 20, "Give away the rest of the time units", _spend_all)
 	# The hands: walking on the left, the weapon's shots on the right.
-	_panel_spot(7, 3, 33, 49, "Move: click a tile to walk there (1)", func(): _set_fire_mode(0))
+	_panel_spot(7, 3, 33, 49, "Left hand: empty", func(): pass)
 	_panel_spot(279, 3, 34, 49, "Weapon: choose a shot", _show_shots)
 	_panel_move = _panel_text(8, 20, 31, 14, Color(0.75, 0.95, 1.0))
 	_panel_hand = _panel_text(280, 14, 32, 26, Color(0.75, 0.95, 1.0))
@@ -993,7 +1015,7 @@ func _show_shots() -> void:
 		_shots_menu.add_item("Snap shot  %d%%  (%d TU)" % [_map.get_hit_chance(u, false), _map.get_shot_tu(u, false)], 1)
 	if _map.can_shoot(u, true):
 		_shots_menu.add_item("%s  %d%%  (%d TU)" % ["Launch" if _map.get_max_waypoints(u) > 0 else "Aimed shot", _map.get_hit_chance(u, true), _map.get_shot_tu(u, true)], 2)
-	_shots_menu.add_item("Cancel: walk", 0)
+	_shots_menu.add_item("Cancel", 0)
 	_shots_menu.position = Vector2i(get_viewport().get_mouse_position()) - Vector2i(120, 110)
 	_shots_menu.popup()
 
@@ -1216,7 +1238,7 @@ func _refresh_panel() -> void:
 	_panel_hp.text = str(u.get_health()) if u else ""
 	_panel_tu_bar.size.x = (mini(u.get_tu(), 98) if u else 0) * _panel_scale
 	_panel_hp_bar.size.x = (mini(u.get_health(), 98) if u else 0) * _panel_scale
-	_panel_move.text = "MOVE" if _fire_mode == 0 else ""
+	_panel_move.text = ""
 	var weapon := str(u.get_weapon_key()).replace("_", " ").to_upper() if u else ""
 	_panel_hand.text = weapon + ["", "\nSNAP", "\nLAUNCH" if u and _map.get_max_waypoints(u) > 0 else "\nAIMED"][_fire_mode]
 	for i in _reserve_btns.size():

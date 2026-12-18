@@ -10,6 +10,7 @@ constexpr float PI_F = 3.14159265359f;
 constexpr float FINE_MESH_RANGE = 16.0f; // metres from the camera
 constexpr float AIM_TIME = 0.8f;
 static constexpr float LUNGE_TIME = 0.35f;
+static constexpr float WALK_TILES_PER_SEC = 2.0f; // straight on; a diagonal takes longer
 constexpr float AIM_TWIST = 0.64f; // a rifle points this far to the left of the chest
 
 static float wrap_angle(float a) {
@@ -374,42 +375,74 @@ void TftdUnitNode::animate(float dt) {
         if (_type->gait != tftd::Gait::AllFours) return;
     }
 
-    float swing = _left_leg->get_rotation().x;
-    float bob = 0.0f;
-    if (_moving) {
-        _walk_cycle += dt * 15.0f;
-        swing = std::sin(_walk_cycle) * 0.55f;
-        bob = std::abs(std::cos(_walk_cycle)) * 0.06f; // highest when the legs pass each other
-    } else {
-        _walk_cycle = 0.0f;
-        swing *= 1.0f - std::min(1.0f, dt * 12.0f);
-    }
-    // Kneeling: the left thigh forward with the shin under it, the right knee on the ground, the body that much lower.
-    const float kneel_to = _kneeling && !_moving ? 1.0f : 0.0f;
-    if (_kneel != kneel_to || _kneel > 0.0f) {
+    const bool legs = _type->gait == tftd::Gait::Walk && _rig && _rig->knees;
+    float swing = 0.0f;
+    if (legs) {
+        // Two-legged walk: each foot stays where it is put while it bears the weight and the knee lifts it forward
+        // in the swing; the hips sink a little as both feet touch. Worked out from where the feet are (two-bone).
+        _stride_blend += ((_moving ? 1.0f : 0.0f) - _stride_blend) * std::min(1.0f, dt * (_moving ? 12.0f : 8.0f));
+        const float hip = _rig->joint[tftd::RIG_THIGH_L].y, knee = _rig->joint[tftd::RIG_SHIN_L].y;
+        const float a = std::max(0.05f, hip - knee), b = std::max(0.05f, knee), reach = a + b;
+        const float step = stride_step();
+        const float low = std::sqrt(std::max(0.0f, reach * reach - step * step * 0.25f)) * 0.995f, high = reach * 0.997f;
+        const float s2 = std::sin(_gait * 2.0f * PI_F);
+        const float h = low + (high - low) * s2 * s2; // hip height: lowest at a footfall
+        float thigh[2], bend[2];
+        for (int leg = 0; leg < 2; ++leg) {
+            const float p = std::fmod(_gait + (leg == 0 ? 0.0f : 0.5f), 1.0f);
+            float fwd, lift = 0.0f;
+            if (p < 0.6f) {
+                fwd = step * (0.5f - p / 0.6f); // planted: the body passes over it
+            } else {
+                const float u = (p - 0.6f) / 0.4f;
+                const float e = u * u * (3.0f - 2.0f * u);
+                fwd = step * (e - 0.5f);
+                lift = std::sin(u * PI_F) * reach * 0.10f;
+            }
+            const float down = h - lift;
+            const float len = std::clamp(std::sqrt(fwd * fwd + down * down), std::abs(a - b) + 0.01f, reach * 0.9995f);
+            const float knee_in = std::acos(std::clamp((a * a + b * b - len * len) / (2.0f * a * b), -1.0f, 1.0f));
+            const float at_hip = std::acos(std::clamp((a * a + len * len - b * b) / (2.0f * a * len), -1.0f, 1.0f));
+            thigh[leg] = std::atan2(fwd, down) + at_hip; // forward is positive
+            bend[leg] = -(PI_F - knee_in);
+        }
+        const float w = _stride_blend;
+        swing = (thigh[0] - thigh[1]) * 0.5f * w;
+        // Kneeling: the left thigh forward with the shin under it, the right knee on the ground, the body that much lower.
+        const float kneel_to = _kneeling && !_moving ? 1.0f : 0.0f;
         _kneel += (kneel_to - _kneel) * std::min(1.0f, dt * 10.0f);
         if (std::abs(_kneel - kneel_to) < 0.002f) _kneel = kneel_to;
         const float k = _kneel;
-        _left_leg->set_rotation(Vector3(swing + 1.45f * k, 0.0f, 0.0f));
-        _right_leg->set_rotation(Vector3(-swing - 0.10f * k, 0.0f, 0.0f));
-        float drop = 0.0f;
-        if (_rig && _rig->knees) {
-            _bend[0] = Quaternion(Vector3(1, 0, 0), -1.45f * k);
-            _bend[1] = Quaternion(Vector3(1, 0, 0), -1.45f * k);
-            apply_bends();
-            const float hip = _rig->joint[tftd::RIG_THIGH_L].y, knee = _rig->joint[tftd::RIG_SHIN_L].y;
-            drop = std::max(0.0f, hip - std::max(hip - knee, knee) - 0.03f);
-        }
-        if (_type->gait == tftd::Gait::Walk) _body_pivot->set_position(Vector3(0.0f, -drop * k, 0.0f));
+        _left_leg->set_rotation(Vector3(thigh[0] * w + 1.45f * k, 0.0f, 0.0f));
+        _right_leg->set_rotation(Vector3(thigh[1] * w - 0.10f * k, 0.0f, 0.0f));
+        _bend[0] = Quaternion(Vector3(1, 0, 0), bend[0] * w - 1.45f * k);
+        _bend[1] = Quaternion(Vector3(1, 0, 0), bend[1] * w - 1.45f * k);
+        apply_bends();
+        const float drop = std::max(0.0f, hip - std::max(hip - knee, knee) - 0.03f);
+        _body_pivot->set_position(Vector3(0.0f, (h - hip) * w - drop * k, 0.0f));
     } else {
+        float bob = 0.0f;
+        swing = _left_leg->get_rotation().x;
+        if (_moving) {
+            swing = std::sin(_gait * 2.0f * PI_F) * 0.55f;
+            bob = std::abs(std::cos(_gait * 2.0f * PI_F)) * 0.06f; // highest when the legs pass each other
+        } else {
+            swing *= 1.0f - std::min(1.0f, dt * 12.0f);
+        }
         _left_leg->set_rotation(Vector3(swing, 0.0f, 0.0f));
         _right_leg->set_rotation(Vector3(-swing, 0.0f, 0.0f));
+        for (MeshInstance3D *part : {_torso, _left_arm, _right_arm}) {
+            part->set_position(part->get_position() + Vector3(0.0f, bob - _bob, 0.0f));
+        }
+        _bob = bob;
     }
-    for (MeshInstance3D *part : {_torso, _left_arm, _right_arm}) {
-        part->set_position(part->get_position() + Vector3(0.0f, bob - _bob, 0.0f));
-    }
-    _bob = bob;
     pose_arms(swing, std::min(1.0f, dt * 14.0f));
+}
+
+// How far one step carries the body: as long as the legs allow, up to a little more than half a tile.
+float TftdUnitNode::stride_step() const {
+    if (!_rig || !_rig->knees) return 1.0f;
+    return std::min(1.15f, _rig->joint[tftd::RIG_THIGH_L].y * 0.85f);
 }
 
 bool TftdUnitNode::can_kneel() const {
@@ -465,7 +498,7 @@ void TftdUnitNode::start_path(
     _path_world = world_pts;
     _path_idx = 0;
     _step_progress = 0.0f;
-    _footfalls = 0;
+    _gait = 0.0f;
     _moving = true;
 }
 
@@ -509,19 +542,22 @@ void TftdUnitNode::_process(double delta) {
     }
 
     // Aliens nobody sees hurry along; they still stop at every tile for spotting and reactions.
-    const float tiles_per_sec = (_faction == 1 && !is_visible()) ? 45.0f : 3.5f;
-    _step_progress += static_cast<float>(delta) * tiles_per_sec;
-    for (const float at : {0.40f, 0.90f}) {
-        const int phase = at > 0.5f ? 1 : 0;
-        if (_footfalls == phase && _step_progress >= at) {
-            ++_footfalls;
-            emit_signal("footfall", phase);
-        }
+    // Others walk at an even pace, diagonals included, and the legs keep step with the ground they cover.
+    const Vector3 leg = _path_world[_path_idx + 1] - _path_world[_path_idx];
+    const float across = std::max(0.5f, Vector2(leg.x, leg.z).length() / 2.0f); // in tiles
+    const float tiles_per_sec = (_faction == 1 && !is_visible()) ? 45.0f : WALK_TILES_PER_SEC / across;
+    const float before = _step_progress;
+    _step_progress = std::min(1.0f, _step_progress + static_cast<float>(delta) * tiles_per_sec);
+    const float gait_before = _gait;
+    _gait += (_step_progress - before) * across * 2.0f / (2.0f * stride_step());
+    for (int foot = 0; foot < 2; ++foot) { // a foot comes down at 0 (left) and at 0.5 (right) of the cycle
+        const float at = foot * 0.5f;
+        if (std::floor(gait_before - at) != std::floor(_gait - at)) emit_signal("footfall", foot);
     }
+    _gait = std::fmod(_gait, 1.0f);
 
     if (_step_progress >= 1.0f) {
         _step_progress = 0.0f;
-        _footfalls = 0;
         spend_tu(_path_costs[_path_idx]);
         ++_path_idx;
         _grid_pos = _path_tiles[_path_idx];

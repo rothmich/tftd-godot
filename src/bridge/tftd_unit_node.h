@@ -48,7 +48,8 @@ private:
     float _aim_pitch = 0.0f;
     float _bob = 0.0f;
     float _current_yaw = 0.0f;
-    float _walk_cycle = 0.0f;
+    float _gait = 0.0f; // where the legs are in their cycle of two steps, 0..1; it moves with the distance walked
+    float _stride_blend = 0.0f; // 1 while walking, easing to 0 on stopping
     float _back_depth = 0.0f;
     float _body_height = 0.0f;
     int _facing = 4; // 0=N .. 7=NW
@@ -111,7 +112,6 @@ private:
     std::vector<Vector3> _path_world;
     size_t _path_idx = 0;
     float _step_progress = 0.0f;
-    int _footfalls = 0; // of this step
     bool _moving = false;
 
     MeshInstance3D *add_mesh(Node3D *parent, const char *name, const Ref<ArrayMesh> &mesh, const Ref<ArrayMesh> &far_mesh, const Ref<ShaderMaterial> &material);
@@ -175,6 +175,7 @@ public:
     int get_stand_height() const { return _kneeling ? _stand_height * 14 / 22 : _stand_height; } // an aquanaut: 22 and 14
     // Kneeling: a steadier aim and a smaller target. Only people on two legs can.
     bool can_kneel() const;
+    float stride_step() const;
     bool is_kneeling() const { return _kneeling; }
     void set_kneeling(bool on) { _kneeling = on && can_kneel(); }
     bool is_alive() const { return !_dead && !_dying && _health > 0; }

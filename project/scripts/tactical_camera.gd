@@ -8,7 +8,8 @@ extends Camera3D
 @export var max_distance: float = 60.0
 # The view scrolls when the mouse is at the edge of the screen, as in the game.
 @export var edge_scroll := true
-@export var edge_margin := 14.0 # pixels
+@export var edge_margin := 0.03 # of the window's height, at least 12 pixels
+@export var confine_mouse := true # keeps the pointer in the window, so the edge is always there to push against
 var _mouse_seen := false # only a mouse that has moved in the window scrolls (not one a script left in a corner)
 
 var _map: TftdMapNode
@@ -19,11 +20,22 @@ var _distance: float = 24.0
 var _hovered_tile: Vector3i = Vector3i(-1, -1, -1)
 const WireBox := preload("res://scripts/wire_box.gd")
 var _cursor: Node3D
+var _velocity := Vector3.ZERO # of the view's pan, eased in and out
 
 func _ready() -> void:
 	_map = get_node_or_null(map_node_path) as TftdMapNode
 	_create_tile_cursor()
 	recenter()
+	get_window().focus_entered.connect(_confine)
+	get_window().focus_exited.connect(func(): Input.mouse_mode = Input.MOUSE_MODE_VISIBLE)
+	_confine()
+
+func _confine() -> void:
+	if confine_mouse and DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_CONFINED
+
+func _exit_tree() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func recenter() -> void:
 	if _map and _map.get_map_cols() > 0:
@@ -85,16 +97,25 @@ func _process(delta: float) -> void:
 	if Input.is_key_pressed(KEY_A): move -= right
 
 	var edge := _edge_push()
+	var want := Vector3.ZERO
 	if move.length_squared() > 0.0 or edge != Vector2.ZERO:
-		var speed := pan_speed * (2.0 if Input.is_key_pressed(KEY_SHIFT) else 1.0)
 		var way := move.normalized() if move.length_squared() > 0.0 else Vector3.ZERO
 		way += right * edge.x - forward * edge.y
-		_pivot += way.limit_length(1.0) * speed * delta
+		var speed := pan_speed * (2.0 if Input.is_key_pressed(KEY_SHIFT) else 1.0) * clampf(_distance / 24.0, 0.6, 2.0)
+		want = way.limit_length(1.0) * speed
+	# Starts and stops in a fifth of a second rather than at once.
+	_velocity = _velocity.lerp(want, 1.0 - exp(-delta * 14.0))
+	if want == Vector3.ZERO and _velocity.length() < 0.05:
+		_velocity = Vector3.ZERO
+	if _velocity != Vector3.ZERO:
+		_pivot += _velocity * delta
 		if _map and _map.get_map_cols() > 0: # not off the map
 			_pivot.x = clampf(_pivot.x, 0.0, _map.get_map_cols() * 2.0)
 			_pivot.z = clampf(_pivot.z, 0.0, _map.get_map_rows() * 2.0)
 		_update_camera_transform()
-		if edge != Vector2.ZERO: # the map moved under a still mouse: what it points at changed
+		# The map moved under a still mouse: what it points at changed.
+		_update_tile_hover(get_viewport().get_mouse_position())
+		if Engine.get_process_frames() % 3 == 0:
 			var ev := InputEventMouseMotion.new()
 			ev.position = get_viewport().get_mouse_position()
 			ev.global_position = ev.position
@@ -109,13 +130,14 @@ func _edge_push() -> Vector2:
 	var vp := get_viewport()
 	var size := vp.get_visible_rect().size
 	var at := vp.get_mouse_position()
-	if at.x < -1.0 or at.y < -1.0 or at.x > size.x + 1.0 or at.y > size.y + 1.0: # outside the window
+	var m := maxf(12.0, size.y * edge_margin)
+	if at.x < -m or at.y < -m or at.x > size.x + m or at.y > size.y + m: # well outside the window
 		return Vector2.ZERO
 	var push := Vector2.ZERO
-	if at.x < edge_margin: push.x = -1.0
-	elif at.x > size.x - edge_margin: push.x = 1.0
-	if at.y < edge_margin: push.y = -1.0
-	elif at.y > size.y - edge_margin: push.y = 1.0
+	if at.x < m: push.x = -1.0
+	elif at.x > size.x - m: push.x = 1.0
+	if at.y < m: push.y = -1.0
+	elif at.y > size.y - m: push.y = 1.0
 	return push
 
 func _input(event: InputEvent) -> void:
