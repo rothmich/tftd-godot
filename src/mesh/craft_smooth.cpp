@@ -32,7 +32,8 @@ struct Face {
     uint8_t level = 0;
     bool shown = false;
     bool outside = false; // an upright face with nothing of the craft in front of it
-    int16_t z = 0;
+    int16_t x = 0, y = 0, z = 0;
+    bool mirrored = false; // its picture is that of the same place on the other side of the craft
 };
 
 } // namespace
@@ -330,6 +331,8 @@ SmoothMesh build_smooth_craft(
                         const RGBA8 own = inside ? art[part].pixels[v * Sprite32x40::WIDTH + u] : RGBA8{0, 0, 0, 0};
                         f.colour = own.a > 127 ? Color(own.r / 255.0f, own.g / 255.0f, own.b / 255.0f) : mean[part];
                     }
+                    f.x = static_cast<int16_t>(x);
+                    f.y = static_cast<int16_t>(y);
                     f.z = static_cast<int16_t>(z);
                     if (dir.n[2] == 0) {
                         f.outside = true;
@@ -344,15 +347,82 @@ SmoothMesh build_smooth_craft(
     }
     if (faces.empty()) return out;
 
+    float mirror_axis = 0.0f;
     // 2b. The sides the game never shows (the stern, the far side). Their parts' pictures show the inside of the
     // craft there, which is wrong for an outer skin. The hull the game does show says what the skin looks like at
     // each height: the hidden outer faces take that.
     {
         std::vector<Color> band(D, Color(0, 0, 0, 0));
+        int axis = -1;
         for (const Face &f : faces) {
             if (!f.outside || !f.shown) continue;
             Color &b = band[f.z];
             b.r += f.colour.r; b.g += f.colour.g; b.b += f.colour.b; b.a += 1.0f;
+        }
+        // A craft is the same on both sides, mostly. Where it is, the far side of the hull, which the game never
+        // shows, takes the picture of the near side: its windows and panel lines, not only its colour. Outer skin
+        // only; nothing inside the craft is doubled.
+        {
+            std::vector<uint8_t> plan(static_cast<size_t>(W) * H, 0);
+            int columns = 0;
+            for (int y = 0; y < H; ++y) {
+                for (int x = 0; x < W; ++x) {
+                    for (int z = 0; z < D && !plan[static_cast<size_t>(y) * W + x]; ++z) plan[static_cast<size_t>(y) * W + x] = grid[cell_at(x, y, z)] != 0;
+                    columns += plan[static_cast<size_t>(y) * W + x];
+                }
+            }
+            int best = 0;
+            for (int a = W / 2; a < W * 3 / 2; ++a) { // x and a - 1 - x are a pair
+                int same = 0;
+                for (int y = 0; y < H; ++y) {
+                    for (int x = 0; x < W; ++x) {
+                        const int other = a - 1 - x;
+                        same += plan[static_cast<size_t>(y) * W + x] && other >= 0 && other < W && plan[static_cast<size_t>(y) * W + other];
+                    }
+                }
+                if (same > best) { best = same; axis = a; }
+            }
+            if (best * 10 < columns * 7) axis = -1; // not a craft with two like sides
+        }
+        mirror_axis = static_cast<float>(axis);
+        if (axis >= 0) {
+            std::vector<uint8_t> seen(grid.size(), 0); // cells whose +x face is outer skin in the game's view
+            // A face that looks up is outer skin if nothing of the craft is above it.
+            auto open_above = [&](const Face &f) {
+                for (int z = f.z + 1; z < D; ++z) {
+                    if (grid[cell_at(f.x, f.y, z)] != 0) return false;
+                }
+                return true;
+            };
+            std::vector<uint8_t> seen_top(grid.size(), 0);
+            for (const Face &f : faces) {
+                if (f.dir == 2 && f.outside && f.shown) seen[cell_at(f.x, f.y, f.z)] = 1;
+                if (f.dir == 0 && f.shown && open_above(f)) seen_top[cell_at(f.x, f.y, f.z)] = 1;
+            }
+            for (Face &f : faces) {
+                if (f.dir != 0 || f.shown || f.z / 12 >= CRAFT_LEVELS || !open_above(f)) continue;
+                const int other = axis - 1 - f.x;
+                bool pair = false;
+                for (int d = -2; d <= 2 && !pair; ++d) pair = other + d >= 0 && other + d < W && seen_top[cell_at(other + d, f.y, f.z)];
+                if (!pair) continue;
+                const Layer &layer = pictures[f.z / 12];
+                const size_t at = pixel_of(other + 0.5f, f.y + 0.5f, (f.z % 12) + 1.0f);
+                if (!layer.painted[at]) continue;
+                f.colour = layer.colour[at];
+                f.shown = f.mirrored = true;
+            }
+            for (Face &f : faces) {
+                if (f.dir != 3 || !f.outside || f.shown || f.z / 12 >= CRAFT_LEVELS) continue;
+                const int other = axis - 1 - f.x;
+                bool pair = false;
+                for (int d = -2; d <= 2 && !pair; ++d) pair = other + d >= 0 && other + d < W && seen[cell_at(other + d, f.y, f.z)];
+                if (!pair) continue;
+                const Layer &layer = pictures[f.z / 12];
+                const size_t at = pixel_of(other + 1.0f, f.y + 0.5f, (f.z % 12) + 0.5f);
+                if (!layer.painted[at]) continue;
+                f.colour = layer.colour[at];
+                f.shown = f.mirrored = true;
+            }
         }
         for (Face &f : faces) {
             if (!f.outside || f.shown) continue;
@@ -453,7 +523,7 @@ SmoothMesh build_smooth_craft(
             Color shown = f.colour.lerp(mean, apart < 0.30f ? 1.0f : 0.3f); // an edge in the painting stays an edge
             shown.a = open_at(c);
             out.col.push_back(shown);
-            const float vx = at[c].x / VOXEL_XY, vy = at[c].z / VOXEL_XY, vz = at[c].y / VOXEL_Z - 12.0f * f.level;
+            const float wx = at[c].x / VOXEL_XY, vx = f.mirrored ? mirror_axis - wx : wx, vy = at[c].z / VOXEL_XY, vz = at[c].y / VOXEL_Z - 12.0f * f.level;
             out.uv.push_back(Vector2((16.0f + (vx - vy) + H) / IW,
                 (24.5f + 0.5f * (vx + vy) - 2.0f * vz + static_cast<float>(IH) * std::min<int>(f.level, CRAFT_LEVELS - 1)) / (IH * CRAFT_LEVELS)));
             out.shown.push_back(Vector2(f.shown ? 1.0f : 0.0f, 0.0f));
