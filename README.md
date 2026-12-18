@@ -76,6 +76,26 @@ tune 18 under water, 19 on land). `tftd_music_synth.cpp` mixes them into a hall 
 recordings: the choir voice, the glass pad and the piano. The recordings are in `project/sounds/orchestra.bin` (27 MB), made by
 `tools/make_orchestra.py`; without that file everything is synthesized. **Music** in the battle panel switches it off.
 
+## Items and the inventory
+
+The items are the game's, read from `GEODATA/OBDATA.DAT` and named from `GEODATA/ENGLISH2.DAT` as the battle starts
+(`src/game/items.cpp`): sizes, weights, clips and which weapon takes them, the time units and accuracy of each shot.
+Aquanauts start with a loaded Gauss Rifle, two spare clips and a Magna Blast Grenade on the belt; the aliens that carry
+a weapon have a loaded Sonic-Blasta and a spare clip, and load it again when it runs dry. A shot needs a weapon in hand
+with rounds in it and uses one; an empty clip is thrown away. The dead drop what they carry where they fall, and their
+body lies there as an item.
+
+The inventory (the panel's inventory button, or I) is laid out as the game's: its cells, its buttons
+(`UFOGRAPH/TAC01.BDY`) and the aquanaut's figure (`UFOGRAPH/MAN_*.BDY`), and the game's time units for moving an item
+from one place to another, 15 for loading a clip (put it on the weapon in a hand) and 8 for unloading (hold the weapon,
+both hands free, click the button under OK). As in OpenXcom, alike items on the ground are stacked with a count. The
+panel's hand boxes show what each hand holds, with the rounds left.
+
+The item pictures are renders of the items' 3D models: the first time the game runs it exports the models and starts
+Blender in the background (`tools/blender/item_icons.py`), which renders each from the side the game's picture shows,
+in the same place in its frame, into `cache/items` (made from the player's files, so never part of the project). Until
+then, or without Blender, the game's own pictures are shown.
+
 ## Controls
 
 | Control | Action |

@@ -22,6 +22,7 @@ static float wrap_angle(float a) {
 void TftdUnitNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_facing", "dir"), &TftdUnitNode::set_facing);
     ClassDB::bind_method(D_METHOD("set_look", "number"), &TftdUnitNode::set_look);
+    ClassDB::bind_method(D_METHOD("get_look"), &TftdUnitNode::get_look);
     ClassDB::bind_method(D_METHOD("get_facing"), &TftdUnitNode::get_facing);
     ClassDB::bind_method(D_METHOD("get_grid_pos"), &TftdUnitNode::get_grid_pos);
     ClassDB::bind_method(D_METHOD("get_faction"), &TftdUnitNode::get_faction);
@@ -171,6 +172,7 @@ void TftdUnitNode::update_skeleton() {
 }
 
 void TftdUnitNode::set_look(int number) {
+    _look = ((number % 4) + 4) % 4;
     if (!_skeleton) return;
     const std::string_view key = _type->key;
     const tftd::Look &look = tftd::LOOKS[key.back() == 'F' ? 1 : 0][((number % 4) + 4) % 4];
@@ -213,6 +215,14 @@ void TftdUnitNode::set_held_item(const tftd::ItemModel &item) {
     _support = item.support;
     _muzzle = item.muzzle;
     pose_arms(0.0f, 1.0f);
+}
+
+void TftdUnitNode::clear_held_item() {
+    if (_weapon) {
+        _weapon->queue_free();
+        _weapon = nullptr;
+    }
+    _two_handed = false;
 }
 
 Vector3 TftdUnitNode::aim_at(const Vector3 &world_target) {

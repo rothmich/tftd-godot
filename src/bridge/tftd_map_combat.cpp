@@ -145,6 +145,11 @@ Vector3i TftdMapNode::get_tile_parts_xyz(const Vector3i &t) const {
 // Some weapons know only the aimed shot.
 bool TftdMapNode::can_shoot(TftdUnitNode *shooter, bool aimed) const {
     if (!shooter || !shooter->is_alive()) return false;
+    if (shooter->uses_items()) { // a weapon in hand, with rounds in it if it takes any
+        const int w = weapon_item(shooter);
+        if (w < 0) return false;
+        if (_item_types[_items[w].type].needs_ammo() && (_items[w].clip < 0 || _items[_items[w].clip].rounds <= 0)) return false;
+    }
     const auto &w = shooter->get_weapon_type();
     return (aimed ? w.aimed_tu_pct : w.snap_tu_pct) > 0;
 }
@@ -270,6 +275,7 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
     Dictionary res;
     const int si = unit_index(shooter);
     const int cost = get_shot_tu(shooter, aimed);
+    if (!shooter->is_melee()) use_round(shooter);
     const TftdUnitNode *target = unit_at(target_tile);
     shooter->set_facing(direction_to(shooter->get_grid_pos(), target ? target->get_grid_pos() : target_tile,
         shooter->get_size(), target ? target->get_size() : 1));
@@ -343,6 +349,7 @@ Dictionary TftdMapNode::execute_launch(TftdUnitNode *shooter, const std::vector<
     const int si = unit_index(shooter);
     const auto &weapon = shooter->get_weapon_type();
     shooter->spend_tu(get_shot_tu(shooter, true));
+    use_round(shooter);
     shooter->set_facing(direction_to(shooter->get_grid_pos(), way[0], shooter->get_size()));
 
     const auto boxes = unit_boxes();

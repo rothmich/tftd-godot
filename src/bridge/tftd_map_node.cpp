@@ -46,6 +46,13 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("create_unit", "key", "tile", "facing"), &TftdMapNode::create_unit);
     ClassDB::bind_method(D_METHOD("get_item_mesh", "name"), &TftdMapNode::get_item_mesh);
     ClassDB::bind_method(D_METHOD("export_item_meshes", "dir"), &TftdMapNode::export_item_meshes);
+    ClassDB::bind_method(D_METHOD("get_item_types"), &TftdMapNode::get_item_types);
+    ClassDB::bind_method(D_METHOD("get_unit_items", "unit"), &TftdMapNode::get_unit_items);
+    ClassDB::bind_method(D_METHOD("get_ground_items", "tile"), &TftdMapNode::get_ground_items);
+    ClassDB::bind_method(D_METHOD("inventory_move", "unit", "item", "container", "x", "y"), &TftdMapNode::inventory_move);
+    ClassDB::bind_method(D_METHOD("inventory_unload", "unit", "item"), &TftdMapNode::inventory_unload);
+    ClassDB::bind_method(D_METHOD("unit_reload", "unit"), &TftdMapNode::unit_reload);
+    ClassDB::bind_method(D_METHOD("get_move_cost", "from", "to"), &TftdMapNode::get_move_cost);
     ClassDB::bind_method(D_METHOD("get_item_material", "name"), &TftdMapNode::get_item_material);
     ClassDB::bind_method(D_METHOD("is_standable", "tile"), &TftdMapNode::is_standable);
     ClassDB::bind_method(D_METHOD("get_unit_count"), &TftdMapNode::get_unit_count);
@@ -156,6 +163,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
     }
     _level_roots.clear();
     _units.clear();
+    _items.clear();
     _chunk_meshes.clear();
     _bubble_columns.clear();
     _selected_unit = nullptr;
@@ -311,6 +319,8 @@ void TftdMapNode::place_unit(TftdUnitNode *unit) {
     unit->connect("step_completed", callable_mp(this, &TftdMapNode::_on_unit_step).bind(unit));
     unit->connect("death_finished", callable_mp(this, &TftdMapNode::_on_unit_fallen));
     unit->connect("movement_finished", callable_mp(this, &TftdMapNode::_on_unit_finished).bind(unit));
+    unit->connect("unit_died", callable_mp(this, &TftdMapNode::_on_unit_died).bind(unit));
+    give_kit(unit);
 }
 
 // The nearest free place for a unit around `tile`.
@@ -857,6 +867,7 @@ void TftdMapNode::end_turn() {
     for (TftdUnitNode *u : _units) {
         if (u && u->get_faction() == _active_faction) {
             u->reset_tu();
+            if (_active_faction == 1 && u->is_alive() && u->uses_items()) reload(u, true); // an empty weapon is loaded again
         }
     }
     update_visibility();

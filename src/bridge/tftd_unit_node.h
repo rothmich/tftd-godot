@@ -64,6 +64,8 @@ private:
     uint8_t _loft_id = 3;
     int _stand_height = 22;
     const tftd::WeaponType *_weapon_type = &tftd::WEAPON_TYPES[0];
+    bool _uses_items = false;
+    int _look = 0; // which of the four faces (and of the game's MAN_ pictures)
     int _melee_skill = 0;
     int _strength = 0;
     int _armor = 12;
@@ -162,6 +164,12 @@ public:
     bool next_tile(Vector3i &out) const;
     void set_grid_pos(const Vector3i &pos) { _grid_pos = pos; }
     const tftd::WeaponType &get_weapon_type() const { return *_weapon_type; }
+    // Units that carry items fight with the item in their hand (TftdMapNode keeps the items).
+    bool uses_items() const { return _uses_items; }
+    void set_uses_items(bool on) { _uses_items = on; }
+    void set_weapon_type(const tftd::WeaponType *w) { if (w) _weapon_type = w; }
+    void clear_held_item();
+    int get_look() const { return _look; }
     bool is_melee() const { return _weapon_type->melee; }
     String get_weapon_key() const { return _weapon_type->key; }
     int get_fire_sound() const { return _weapon_type->fire_sound; }

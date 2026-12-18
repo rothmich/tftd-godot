@@ -1,5 +1,9 @@
 #pragma once
 
+#include "game/items.h"
+#include <deque>
+#include <unordered_map>
+
 #include "bridge/tftd_unit_node.h"
 #include "game/battlefield.h"
 #include "game/doors.h"
@@ -41,6 +45,26 @@ private:
     void ensure_battle_bus() const;
     tftd::Palette _palette{};
     std::vector<tftd::BigPicture> _bigobs;
+    // Items (tftd_map_items.cpp): what kinds there are, every item in the battle, the shots of the weapons in hand.
+    std::vector<tftd::ItemType> _item_types;
+    std::vector<tftd::Item> _items;
+    std::deque<tftd::WeaponType> _item_weapons;
+    std::deque<std::string> _item_weapon_names;
+    std::unordered_map<int, const tftd::WeaponType *> _item_weapon_of; // weapon type * 256 + ammo type
+    bool load_items();
+    bool ensure_bigobs();
+    void give_kit(TftdUnitNode *unit);
+    int new_item(int type, TftdUnitNode *owner, int container, int x, int y, const Vector3i &tile);
+    int weapon_item(const TftdUnitNode *unit) const; // in hand, the right one first; -1: none
+    int item_at(const TftdUnitNode *unit, int container, int x, int y, int ignore = -1) const;
+    bool item_fits(const TftdUnitNode *unit, int item, int container, int x, int y) const;
+    void set_item_place(int item, TftdUnitNode *owner, int container, int x, int y, const Vector3i &tile);
+    const tftd::WeaponType *item_weapon(int weapon, int ammo);
+    void sync_unit_weapon(TftdUnitNode *unit);
+    void use_round(TftdUnitNode *unit);
+    bool reload(TftdUnitNode *unit, bool pay);
+    void _on_unit_died(TftdUnitNode *unit);
+    Dictionary item_info(int item) const;
     tftd::MapData _map_data;
     std::vector<tftd::ResolvedMcd> _mcd_table;
     std::vector<Node3D *> _level_roots;
@@ -190,6 +214,13 @@ public:
     // A mesh of the named item (see get_item_table), muzzle toward -z and grip at the origin.
     Ref<ArrayMesh> get_item_mesh(const String &name);
     int export_item_meshes(const String &dir); // tftd_map_items.cpp
+    Array get_item_types() const;
+    Array get_unit_items(TftdUnitNode *unit) const;
+    Array get_ground_items(const Vector3i &tile) const;
+    Dictionary inventory_move(TftdUnitNode *unit, int item, int container, int x, int y);
+    Dictionary inventory_unload(TftdUnitNode *unit, int item);
+    bool unit_reload(TftdUnitNode *unit);
+    int get_move_cost(int from, int to) const;
     Ref<ShaderMaterial> get_item_material(const String &name);
     const tftd::ItemModel *item_model(const std::string &name);
     bool is_standable(const Vector3i &tile) const;

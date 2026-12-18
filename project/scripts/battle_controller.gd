@@ -69,6 +69,11 @@ var _panel_tu: Label
 var _panel_hp: Label
 var _panel_hand: Label
 var _panel_move: Label
+var _panel_hand_pics: Array[TextureRect] = [] # left box (the left hand), right box (the right hand)
+var _panel_hand_rounds: Array[Label] = []
+const ItemPictures := preload("res://scripts/item_pictures.gd")
+const InventoryScreen := preload("res://scripts/inventory_screen.gd")
+var _inventory: Control
 var _panel_info: Label
 var _panel_bars: Control # drawn as the game draws them: the most as an outline, what is left filled in
 var _palette := PackedColorArray() # of the panel's picture, kept for the bars' colours
@@ -101,6 +106,7 @@ func _ready() -> void:
 		_ai.alien_turn_finished.connect(_on_alien_turn_finished)
 		add_child(_ai)
 		_refresh_hud()
+		ItemPictures.make_renders(_map, get_tree()) # the inventory pictures, once, in the background
 
 func _build_preview_assets() -> void:
 	_preview_root = Node3D.new()
@@ -431,6 +437,11 @@ func _change_level(step: int) -> void:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not _map or not event.pressed or event.echo or _battle_over or _map.get_active_faction() != 0:
 		return
+	if _inventory and is_instance_valid(_inventory):
+		if event.keycode == KEY_ESCAPE or event.keycode == KEY_I:
+			_toggle_inventory()
+			get_viewport().set_input_as_handled()
+		return
 	match event.keycode:
 		KEY_TAB: _select_next(-1 if event.shift_pressed else 1)
 		KEY_1: _set_fire_mode(0)
@@ -441,7 +452,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_C: _centre_on_selected()
 		KEY_K: _kneel()
 		KEY_M: _toggle_map()
-		KEY_I: _toggle_sheet()
+		KEY_I: _toggle_inventory()
 		_: return
 	get_viewport().set_input_as_handled()
 
@@ -1015,7 +1026,7 @@ func _build_original_panel(root: Control) -> void:
 		["Aquanaut up a level", func(): _unit_level(1)],
 		["Show one level more (E)", func(): _change_level(1)],
 		["Map (M)", _toggle_map],
-		["The aquanaut's sheet (I)", _toggle_sheet],
+		["Inventory (I)", _toggle_inventory],
 		["The next aquanaut (Tab)", func(): _select_next(1)],
 		["Show all levels, or only up to the aquanaut's", _toggle_layers],
 		["End the turn", _on_end_turn_pressed],
@@ -1056,6 +1067,20 @@ func _build_original_panel(root: Control) -> void:
 	var stats := _panel_spot(106, 34, 158, 18, "The aquanaut's sheet", _toggle_sheet) # name and bars, as in the game
 	stats.add_theme_stylebox_override("hover", StyleBoxEmpty.new())
 	stats.add_theme_stylebox_override("pressed", StyleBoxEmpty.new())
+	_panel_hand_pics.clear()
+	_panel_hand_rounds.clear()
+	for box in [Vector2(8, 4), Vector2(280, 4)]: # what is in each hand, as the game shows it
+		var pic := TextureRect.new()
+		pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		pic.stretch_mode = TextureRect.STRETCH_SCALE
+		pic.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pic.position = box * _panel_scale
+		pic.size = Vector2(32, 48) * _panel_scale
+		_panel.add_child(pic)
+		_panel_hand_pics.append(pic)
+		var n := _panel_text(box.x, box.y, 16, 7, Color(1.0, 1.0, 0.7)) # rounds left, in the corner
+		_panel_hand_rounds.append(n)
 	_panel_move = _panel_text(8, 20, 31, 14, Color(0.75, 0.95, 1.0))
 	_panel_hand = _panel_text(280, 14, 32, 26, Color(0.75, 0.95, 1.0))
 	for l in [_panel_move, _panel_hand]:
@@ -1256,6 +1281,29 @@ func _look_at_alien(alien: TftdUnitNode) -> void:
 	_map.set_visible_level(alien.get_grid_pos().z)
 	_refresh_hud()
 
+# The inventory of the selected aquanaut, over everything; Escape or OK closes it.
+func _toggle_inventory() -> void:
+	if _inventory and is_instance_valid(_inventory):
+		_inventory.queue_free()
+		_inventory = null
+		_cam.edge_scroll = true
+		_refresh_hud()
+		return
+	var u: TftdUnitNode = _map.get_selected_unit()
+	if u == null or u.get_faction() != 0 or not _mine() or _map.get_item_types().is_empty():
+		return
+	_set_fire_mode(0)
+	_cam.edge_scroll = false # the view stays put behind the screen
+	_inventory = InventoryScreen.new()
+	_hud_root.add_child(_inventory)
+	_inventory.open(_map, u)
+	_inventory.closed.connect(_toggle_inventory)
+	_inventory.switch_unit.connect(func(step: int):
+		_select_next(step)
+		var now: TftdUnitNode = _map.get_selected_unit()
+		if now and _inventory:
+			_inventory.show_unit(now))
+
 # The aquanaut's sheet: what the engine knows of them. Nobody carries anything but their weapon yet.
 func _toggle_sheet() -> void:
 	if _sheet and is_instance_valid(_sheet):
@@ -1382,8 +1430,27 @@ func _refresh_panel() -> void:
 	_panel_hp.text = str(u.get_health()) if u else ""
 	_panel_bars.queue_redraw()
 	_panel_move.text = ""
-	var weapon := str(u.get_weapon_key()).replace("_", " ").to_upper() if u else ""
-	_panel_hand.text = weapon + ["", "\nSNAP", "\nLAUNCH" if u and _map.get_max_waypoints(u) > 0 else "\nAIMED"][_fire_mode]
+	_panel_hand.text = ["", "\n\n\nSNAP", "\n\n\nLAUNCH" if u and _map.get_max_waypoints(u) > 0 else "\n\n\nAIMED"][_fire_mode]
+	var types: Array = _map.get_item_types()
+	var in_hand := {}
+	if u:
+		for it in _map.get_unit_items(u):
+			if it.container == 2 or it.container == 3:
+				in_hand[it.container] = it
+	for i in 2:
+		var it: Dictionary = in_hand.get(3 if i == 0 else 2, {})
+		var pic := _panel_hand_pics[i]
+		pic.texture = null
+		_panel_hand_rounds[i].text = ""
+		if it.is_empty() or types.is_empty():
+			continue
+		var t: Dictionary = types[it.type]
+		pic.texture = ItemPictures.picture(_map, t.bigobs)
+		pic.position = (Vector2(8 if i == 0 else 280, 4) + Vector2((2 - t.width) * 8, (3 - t.height) * 8)) * _panel_scale
+		if it.clip_type >= 0:
+			_panel_hand_rounds[i].text = str(it.clip_rounds)
+		elif not (t.ammo as Array).is_empty():
+			_panel_hand_rounds[i].text = "0"
 	for i in _reserve_btns.size():
 		_reserve_btns[i].set_pressed_no_signal(_reserve == i)
 	_panel_info.text = "%s    %s" % [_turn_label.text, _cost_label.text]
