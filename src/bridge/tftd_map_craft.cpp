@@ -134,7 +134,7 @@ void TftdMapNode::keep_craft_art(const std::vector<tftd::Sprite32x40> &sprites) 
         if (generated) {
             // What the rules say the part is. A wall one can see through is a window, an opening wall a door; what
             // stands in a tile is a fitting; what carries units is deck, and its top is where they stand.
-            const bool wall = (rec.tile_type == 1 || rec.tile_type == 2) && rec.t_level == 0; // raised: stood on, whatever its kind
+            const bool wall = rec.tile_type == 1 || rec.tile_type == 2;
             const bool carries = !wall && (rec.tu_walk != 255 || rec.t_level < 0); // a raised part is stood on at its height
             uint8_t role = 0;
             if (rec.ufo_door || rec.door) role |= tftd::CRAFT_DOOR;
