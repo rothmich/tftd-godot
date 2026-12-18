@@ -74,6 +74,28 @@ class Kit:
         b.inputs["Base Color"].default_value = srgb(colour)
         b.inputs["Metallic"].default_value = metal
         b.inputs["Roughness"].default_value = rough
+        # Made things, not flat paint: the roughness varies a little, the surface has a faint grain, and every edge
+        # catches the light as a small rounded chamfer (the Bevel node: drawn by Cycles, it costs no geometry).
+        nodes, links = m.node_tree.nodes, m.node_tree.links
+        coords = nodes.new("ShaderNodeTexCoord")
+        noise = nodes.new("ShaderNodeTexNoise")
+        noise.inputs["Scale"].default_value = 0.9
+        noise.inputs["Detail"].default_value = 6.0
+        links.new(coords.outputs["Object"], noise.inputs["Vector"])
+        vary = nodes.new("ShaderNodeMapRange")
+        vary.inputs["To Min"].default_value = max(0.02, rough - 0.08)
+        vary.inputs["To Max"].default_value = min(1.0, rough + 0.10)
+        links.new(noise.outputs["Fac"], vary.inputs["Value"])
+        links.new(vary.outputs["Result"], b.inputs["Roughness"])
+        edge = nodes.new("ShaderNodeBevel")
+        edge.samples = 8
+        edge.inputs["Radius"].default_value = 0.16
+        bump = nodes.new("ShaderNodeBump")
+        bump.inputs["Strength"].default_value = 0.06
+        bump.inputs["Distance"].default_value = 0.05
+        links.new(noise.outputs["Fac"], bump.inputs["Height"])
+        links.new(edge.outputs["Normal"], bump.inputs["Normal"])
+        links.new(bump.outputs["Normal"], b.inputs["Normal"])
         if glow > 0:
             b.inputs["Emission Color"].default_value = srgb(colour)
             b.inputs["Emission Strength"].default_value = glow
@@ -139,6 +161,10 @@ class Kit:
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
         for v in bm.verts:
             a, b, c = v.co.x, v.co.y, v.co.z # c along the axis, -0.5..0.5
+            if axis == "z": # its round face toward the viewer: screw heads, lenses, buttons, dials
+                d = depth if depth is not None else 1.0
+                v.co = Vector((cx + a * (x1 - x0), H - (cy - b * (y1 - y0)), z + c * d))
+                continue
             if axis == "y":
                 w = x1 - x0
                 d = depth if depth is not None else w
@@ -190,6 +216,66 @@ class Kit:
             v.co = self.to3(cx + v.co.x, cy - v.co.y, z + v.co.z * squash)
         return self._obj(name, bm, mat, True, 0.0)
 
+    def tube(self, points, r, mat="steel_dark", name="tube", sides=12):
+        """A pipe, cable or hose through picture points (x, y) or (x, y, z), rounded at its bends."""
+        curve = bpy.data.curves.new(name, "CURVE")
+        curve.dimensions = "3D"
+        curve.bevel_depth = r
+        curve.bevel_resolution = max(2, sides // 4)
+        curve.use_fill_caps = True
+        spline = curve.splines.new("BEZIER")
+        spline.bezier_points.add(len(points) - 1)
+        for bp, p in zip(spline.bezier_points, points):
+            bp.co = self.to3(p[0], p[1], p[2] if len(p) > 2 else 0.0)
+            bp.handle_left_type = bp.handle_right_type = "AUTO"
+        obj = bpy.data.objects.new(name, curve)
+        bpy.context.scene.collection.objects.link(obj)
+        curve.materials.append(self.mat(mat))
+        # as a mesh, like every other part (and so it goes into the game's model)
+        bpy.context.view_layer.objects.active = obj
+        dg = bpy.context.evaluated_depsgraph_get()
+        mesh = bpy.data.meshes.new_from_object(obj.evaluated_get(dg))
+        bpy.data.objects.remove(obj)
+        out = bpy.data.objects.new(name, mesh)
+        bpy.context.scene.collection.objects.link(out)
+        mesh.shade_smooth()
+        self.parts.append(out)
+        return out
+
+    def torus(self, cx, cy, R, r, mat="steel", axis="y", z=0.0, name="ring", verts=32, tube_verts=12, squash=1.0):
+        """A ring of radius R, its tube r thick: round the picture's vertical line (axis y: a band round a barrel),
+        or facing the viewer (axis z: a lens rim, a dial)."""
+        bm = bmesh.new()
+        rows = []
+        for i in range(verts):
+            a = 2 * math.pi * i / verts
+            row = []
+            for j in range(tube_verts):
+                b = 2 * math.pi * j / tube_verts
+                rr = R + r * math.cos(b)
+                if axis == "y":
+                    p = self.to3(cx + rr * math.cos(a), cy - r * math.sin(b), z + rr * math.sin(a) * squash)
+                else:
+                    p = self.to3(cx + rr * math.cos(a), cy - rr * math.sin(a), z + r * math.sin(b))
+                row.append(bm.verts.new(p))
+            rows.append(row)
+        for i in range(verts):
+            ra, rb = rows[i], rows[(i + 1) % verts]
+            for j in range(tube_verts):
+                bm.faces.new((ra[j], rb[j], rb[(j + 1) % tube_verts], ra[(j + 1) % tube_verts]))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        return self._obj(name, bm, mat, True, 0.0)
+
+    def screw(self, cx, cy, z, r=0.45, mat="steel", name="screw"):
+        """A small screw head facing the viewer at depth z, with its slot."""
+        k = self.cyl(cx - r, cy - r, cx + r, cy + r, mat, axis="z", depth=0.3, z=z + 0.15, verts=12, bevel=0.08, name=name)
+        self.box(cx - r * 0.8, cy - 0.08, cx + r * 0.8, cy + 0.08, 0.12, "black", 0.0, z=z + 0.32, name=name + "_slot")
+        return k
+
+    def groove(self, x0, y0, x1, y1, z, mat="black", name="groove"):
+        """A panel line: a thin dark seam on a face at depth z (its front)."""
+        return self.box(x0, y0, x1, y1, 0.1, mat, 0.0, z=z + 0.02, name=name)
+
     def slots(self, x0, y0, x1, y1, n, mat="black", depth=None, z=None, along="x", gap=0.5, inset=0.3, name="slot"):
         """n stripes across a face (vents, cell windows): along x (side by side) or y (one over another).
         They stand a little out of the face at z (default: just in front of z = depth of the part they sit on)."""
@@ -223,18 +309,22 @@ VIEW_PITCH = 10.0
 def new_scene(scale=8):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
-    engines = {e.identifier for e in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items}
-    scene.render.engine = "BLENDER_EEVEE" if "BLENDER_EEVEE" in engines else "BLENDER_EEVEE_NEXT"
+    scene.render.engine = "CYCLES" # path traced: soft light, real shadows in the seams, edges that catch the light
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 96
+    scene.cycles.use_denoising = True
+    scene.cycles.max_bounces = 6
     scene.render.resolution_x, scene.render.resolution_y = W * scale, H * scale
     scene.render.film_transparent = True
     scene.render.filter_size = 1.0
     scene.render.image_settings.file_format = "PNG"
     scene.render.image_settings.color_mode = "RGBA"
     scene.view_settings.view_transform = "Standard"
+    scene.view_settings.exposure = 0.45
     world = bpy.data.worlds.new("w")
     world.use_nodes = True
     world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.55, 0.62, 0.7, 1.0)
-    world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.5
+    world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.35
     scene.world = world
     cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
     cam.data.type = "ORTHO"
@@ -251,11 +341,16 @@ def new_scene(scale=8):
     cam.matrix_world.translation = centre + back * 200.0
     scene.collection.objects.link(cam)
     scene.camera = cam
-    # The game's pictures are lit from the top left and the front; a weak fill from the right, a rim from behind.
-    for name, energy, direction in (("key", 4.0, (-0.9, 0.7, 0.55)), ("fill", 0.6, (1.0, -0.4, 0.5)), ("rim", 2.0, (0.6, 0.8, -0.8))):
-        light = bpy.data.objects.new(name, bpy.data.lights.new(name, "SUN"))
+    # The game's pictures are lit from the top left and the front: a big soft key there, a fill from the right, a rim
+    # from behind on the right, all large and soft (area lights) as in a photographer's studio.
+    for name, energy, size, direction in (("key", 9000.0, 40.0, (-0.8, 0.75, 0.8)), ("fill", 2200.0, 60.0, (1.0, -0.2, 0.7)),
+                                          ("rim", 7000.0, 25.0, (0.7, 0.5, -0.9))):
+        light = bpy.data.objects.new(name, bpy.data.lights.new(name, "AREA"))
         light.data.energy = energy
-        light.rotation_euler = Vector(direction).to_track_quat("Z", "Y").to_euler()
+        light.data.size = size
+        d = Vector(direction).normalized()
+        light.location = Vector((W / 2, H / 2, 0.0)) + d * 70.0
+        light.rotation_euler = (-d).to_track_quat("-Z", "Y").to_euler()
         scene.collection.objects.link(light)
     return scene
 

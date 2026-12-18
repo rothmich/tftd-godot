@@ -1,19 +1,31 @@
-"""Sonic Pistol Power Clip: a small flat round canister, a blue band between two gold rings, a little gold foot
-under it, and a narrow blue neck with a gold collar and tip on top."""
+"""Sonic Pistol Power Clip: a small flat power cell turned round its axis: a glossy blue band between two inlaid gold
+bands (engraved round the middle, the upper one set with cyan beads), a small gold-framed charge gauge with two lit
+cyan cells on its face, fine seams down the band, and a little grooved gold foot under it; on top a narrow ringed blue
+neck carries a gold-domed contact over a glowing cyan ring."""
 import math
 
 
 # --- shared by the sonic weapons (copied into each of their files) ----------------------------------------------------
-def ramp_mat(k, name, stops, metal, rough):
-    """A paint shaded across the part as the game paints it: pale on the left-facing side, dark on the right.
-    stops: (position 0..1 from facing left to facing right, sRGB colour)."""
+# The aliens' sonic family: glossy lacquered blue resonator drums turned round the gun's axis, inlaid gold bands with
+# an engraved line and small cyan beads, fine resonator grooves and vertical seams on the drums, a gold-domed emitter
+# on top, and pale grey-blue grips with lensed indicator lights.
+def k_srgb(c):
+    def f(v):
+        v /= 255.0
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    return (f(c[0]), f(c[1]), f(c[2]), 1.0)
+
+
+def lacquer(k, name, stops, metal, rough, glow=0.3, coat=0.35):
+    """A paint shaded across the part as the game paints it: pale on the left-facing side, dark on the right, under a
+    clear glossy coat. stops: (position 0..1 from facing left to facing right, sRGB colour)."""
     m = k.material(name, stops[len(stops) // 2][1], metal, rough)
     nt = m.node_tree
     bsdf = nt.nodes["Principled BSDF"]
     geo = nt.nodes.new("ShaderNodeNewGeometry")
     sep = nt.nodes.new("ShaderNodeSeparateXYZ")
     mr = nt.nodes.new("ShaderNodeMapRange")
-    mr.inputs["From Min"].default_value, mr.inputs["From Max"].default_value = -1.0, 0.8
+    mr.inputs["From Min"].default_value, mr.inputs["From Max"].default_value = -0.95, 0.6
     cr = nt.nodes.new("ShaderNodeValToRGB")
     els = cr.color_ramp.elements
     while len(els) < len(stops):
@@ -25,79 +37,167 @@ def ramp_mat(k, name, stops, metal, rough):
     nt.links.new(mr.outputs["Result"], cr.inputs["Fac"])
     nt.links.new(cr.outputs["Color"], bsdf.inputs["Base Color"])
     nt.links.new(cr.outputs["Color"], bsdf.inputs["Emission Color"])
-    bsdf.inputs["Emission Strength"].default_value = 0.25 # the paint reads through the shading
-    bsdf.inputs["Specular IOR Level"].default_value = 0.25 # no glare on the dark side
+    bsdf.inputs["Emission Strength"].default_value = glow # the paint reads through the shading
+    bsdf.inputs["Coat Weight"].default_value = coat
+    bsdf.inputs["Coat Roughness"].default_value = 0.06
+    bsdf.inputs["Specular IOR Level"].default_value = 0.3 # the coat gives the gloss; the paint stays saturated
     return m
 
 
-def k_srgb(c):
-    def f(v):
-        v /= 255.0
-        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
-    return (f(c[0]), f(c[1]), f(c[2]), 1.0)
-
-
 def sonic_mats(k):
-    ramp_mat(k, "sonic_blue", [(0.0, (120, 240, 255)), (0.2, (225, 255, 255)), (0.32, (0, 228, 245)),
-                               (0.5, (0, 150, 205)), (0.7, (30, 74, 172)), (1.0, (30, 50, 128))], 0.1, 0.3)
-    ramp_mat(k, "gold", [(0.0, (255, 250, 200)), (0.3, (250, 226, 40)), (0.7, (200, 180, 80)), (1.0, (130, 120, 80))],
-             0.2, 0.35)
-    ramp_mat(k, "sonic_grip", [(0.0, (230, 240, 245)), (0.3, (160, 186, 206)), (1.0, (100, 130, 160))], 0.2, 0.4)
+    lacquer(k, "sonic_blue", [(0.0, (0, 180, 240)), (0.34, (0, 226, 255)), (0.42, (180, 255, 255)),
+                              (0.47, (0, 236, 255)), (0.62, (0, 196, 245)), (0.76, (0, 116, 220)), (0.88, (24, 62, 165)),
+                              (1.0, (18, 34, 110))], 0.15, 0.3)
+    lacquer(k, "sonic_grip", [(0.0, (200, 220, 236)), (0.44, (244, 250, 254)), (0.66, (186, 208, 226)),
+                              (0.85, (140, 166, 194)), (1.0, (96, 126, 160))], 0.1, 0.38,
+            0.08, 0.4)
+    lacquer(k, "grip_dark", [(0.0, (130, 156, 182)), (0.4, (92, 116, 146)), (1.0, (56, 74, 104))], 0.0, 0.6, 0.04, 0.0)
+    k.material("gold", (255, 214, 50), 0.7, 0.24, 0.12)
+    k.material("gold_deep", (200, 150, 30), 0.8, 0.3)
+    k.material("sonic_navy", (14, 26, 70), 0.4, 0.35)
+    k.material("sonic_glow", (60, 220, 255), 0.0, 0.2, 1.2)
+    k.material("sonic_line", (8, 70, 160), 0.3, 0.35)
 
 
-def drum(k, cx, y0, y1, r, mat="sonic_blue", squash=0.8, round_=0.5, name="drum"):
-    """A round drum up the picture from y0 to y1, its rims rounded off."""
+def drum(k, cx, y0, y1, r, mat="sonic_blue", squash=1.0, round_=0.5, bulge=0.0, name="drum"):
+    """A round drum up the picture from y0 to y1, its rims rounded off; bulge: how much fuller it is at its middle."""
     e = min(round_, (y1 - y0) / 3)
-    prof = [(y0, r - e)]
-    for i in range(1, 5):
+    R = lambda y: r - bulge * ((2 * (y - y0) / (y1 - y0) - 1) ** 2)
+    prof = []
+    for i in range(5):
         a = math.pi / 2 * i / 4
-        prof.append((y0 + e - e * math.cos(a), r - e + e * math.sin(a)))
-    for i in range(1, 5):
+        prof.append((y0 + e - e * math.cos(a), R(y0 + e) - e + e * math.sin(a)))
+    n = 8 if bulge else 1
+    for i in range(1, n):
+        y = y0 + e + (y1 - y0 - 2 * e) * i / n
+        prof.append((y, R(y)))
+    for i in range(5):
         a = math.pi / 2 * i / 4
-        prof.append((y1 - e + e * math.sin(a), r - e * (1 - math.cos(a))))
-    prof[-1] = (y1, r - e)
-    return k.lathe(prof, cx, mat, 40, squash=squash, name=name)
+        prof.append((y1 - e + e * math.sin(a), R(y1 - e) - e + e * math.cos(a)))
+    return k.lathe(prof, cx, mat, 48, squash=squash, name=name)
 
 
-def rim(k, cx, y0, y1, r, squash=0.8, name="rim"):
-    return drum(k, cx, y0, y1, r, "gold", squash, 0.3, name)
+def around(k, obj, cx, y, degrees):
+    """Turns a part made on the front of a drum (axis x = cx) round the drum: + to the right."""
+    return k.turn(obj, degrees, about=(cx, y), axis="Y")
 
 
-def nub(k, cx, y_tip, squash=0.8):
-    """The small gold-tipped knob on top: a tip, a gold collar, a blue neck."""
-    k.sphere(cx, y_tip + 0.8, 0.8, "gold", name="tip")
-    rim(k, cx, y_tip + 1.2, y_tip + 2.2, 2.0, squash, "collar")
+def band(k, cx, y0, y1, r, beads=(), name="band"):
+    """An inlaid gold band: a rounded gold ring with an engraved line round its middle and, at the given angles, small
+    cyan beads set into it."""
+    drum(k, cx, y0, y1, r, "gold", 1.0, min(0.3, (y1 - y0) / 3), name=name)
+    ym = (y0 + y1) / 2
+    k.torus(cx, ym, r, 0.07, "gold_deep", axis="y", verts=48, tube_verts=6, name=name + "_line")
+    for a in beads:
+        b = k.sphere(cx, ym, min(0.32, (y1 - y0) * 0.3), "sonic_glow", z=r, squash=0.6, rings=8, name=name + "_bead")
+        around(k, b, cx, ym, a)
+
+
+def grooves(k, cx, ys, r, name="groove"):
+    """Fine resonator grooves round a drum, at the heights ys (r: the drum's radius there)."""
+    for y, rr in zip(ys, r if isinstance(r, (list, tuple)) else [r] * len(ys)):
+        k.torus(cx, y, rr - 0.02, 0.08, "sonic_navy", axis="y", verts=48, tube_verts=6, name=name)
+
+
+def radius(y0, y1, r, bulge, y):
+    """A bulged drum's radius at the height y."""
+    return r - bulge * ((2 * (y - y0) / (y1 - y0) - 1) ** 2)
+
+
+def seams(k, cx, y0, y1, r, angles, bulge=0.0, name="seam"):
+    """Vertical panel seams down a drum's face (the drum from y0 to y1), at the given angles (0: facing the viewer)."""
+    e = 0.6
+    pts = [(cx, y, radius(y0, y1, r, bulge, y) - 0.04) for y in (y0 + e, (y0 + y1) / 2, y1 - e)]
+    for a in angles:
+        around(k, k.tube(pts, 0.08, "sonic_navy", name=name), cx, (y0 + y1) / 2, a)
+
+
+def emitter(k, cx, y_tip, r=2.0, name="emitter"):
+    """The gold-tipped emitter on top: a gold dome over a glowing cyan ring, a grooved gold collar under it."""
+    k.sphere(cx, y_tip + 0.85, 0.85, "gold", name=name + "_dome", rings=12)
+    k.torus(cx, y_tip + 1.25, 0.8, 0.16, "sonic_glow", axis="y", tube_verts=8, name=name + "_ring")
+    band(k, cx, y_tip + 1.2, y_tip + 2.3, r, name=name + "_collar")
+    k.torus(cx, y_tip + 1.3, r - 0.35, 0.12, "gold", axis="y", tube_verts=8, name=name + "_lip")
+
+
+def neck(k, cx, y0, y1, r=1.6, name="neck"):
+    """The narrow blue neck under the emitter, ringed by two fine grooves."""
+    drum(k, cx, y0, y1, r, "sonic_blue", 1.0, 0.2, name=name)
+    grooves(k, cx, [y0 + (y1 - y0) * 0.35, y0 + (y1 - y0) * 0.7], r, name + "_groove")
+
+
+def lamp(k, x, y, z, r, glow, name="lamp"):
+    """An indicator light: a lit domed lens in a steel bezel."""
+    k.cyl(x - r - 0.2, y - r - 0.2, x + r + 0.2, y + r + 0.2, "sonic_navy", axis="z", depth=0.3, z=z + 0.1, verts=20,
+          bevel=0.05, name=name + "_socket")
+    k.torus(x, y, r + 0.08, 0.14, "steel", axis="z", z=z + 0.25, verts=20, tube_verts=6, name=name + "_bezel")
+    k.sphere(x, y, r, glow, z=z + 0.25, squash=0.55, rings=10, name=name + "_lens")
 
 
 def grip(k, x, y, depth=5.0):
-    """The pale grip hanging under the drums, kicking out to the right; (x, y) its top left corner."""
+    """The pale grip hanging under the drums, kicking out to the right; (x, y) its top left corner. A darker ribbed
+    hand panel, a seam with two screws, the two lights (orange, green) in bezels, a gold trigger at its foot."""
     pts = [(1, 0), (8, 0), (8, 4.5), (10, 6), (13, 6.5), (13, 13), (10, 12.6), (8, 11.2), (6.4, 13), (4.4, 13),
            (1.6, 9.4), (0, 5), (0, 1.6)]
     k.shape([(x + a, y + b) for a, b in pts], depth, "sonic_grip", 1.0, name="grip")
-    f = depth / 2 + 0.05
-    k.box(x + 7, y + 7.2, x + 12, y + 8, 0.4, "steel_dark", 0.1, z=f, name="grip_seam")
-    k.sphere(x + 4.5, y + 9.4, 0.7, "glow_orange", z=f - 0.2, squash=0.6, name="light")
-    k.sphere(x + 4.5, y + 11.4, 0.7, "glow_green", z=f - 0.2, squash=0.6, name="light")
+    f = depth / 2
+    # a darker hand panel set into its upper part, ribbed across
+    k.shape([(x + a, y + b) for a, b in [(1.6, 1.2), (6.6, 1.2), (6.6, 4.8), (5.4, 6.2), (2.4, 6.2), (1.2, 4.4)]],
+            0.4, "grip_dark", 0.15, z=f + 0.05, name="grip_panel")
+    for i in range(4):
+        yy = y + 2.0 + i * 1.1
+        k.tube([(x + 1.6, yy, f + 0.3), (x + 6.4, yy, f + 0.3)], 0.16, "sonic_grip", name="grip_rib")
+    # the seam across the kick, with two screws
+    k.groove(x + 7.4, y + 7.3, x + 12.4, y + 7.6, f + 0.05, "sonic_navy", name="grip_seam")
+    k.screw(x + 8.4, y + 9.6, f, 0.32, "steel")
+    k.screw(x + 11.6, y + 9.6, f, 0.32, "steel")
+    k.slots(x + 9.6, y + 10.6, x + 12.4, y + 11.9, 3, "sonic_navy", 0.2, f + 0.05, "x", 0.35, name="grip_vent")
+    lamp(k, x + 4.5, y + 9.2, f, 0.62, "glow_orange", "lamp_orange")
+    lamp(k, x + 4.5, y + 11.3, f, 0.62, "glow_green", "lamp_green")
+
+
+def charge(k, cx, y0, y1, r, n=3, angle=-12, name="charge"):
+    """A power cell's charge gauge on a drum's face: a small gold-framed dark window with n lit cyan cells, between
+    the heights y0 and y1 (r: the drum's radius there), turned the given angle round the drum."""
+    ym = (y0 + y1) / 2
+    w = 0.55 * n + 0.3
+    parts = [k.box(cx - w / 2 - 0.2, y0 - 0.2, cx + w / 2 + 0.2, y1 + 0.2, 0.3, "gold", 0.08, z=r - 0.02, name=name + "_frame"),
+             k.box(cx - w / 2, y0, cx + w / 2, y1, 0.3, "sonic_navy", 0.05, z=r + 0.06, name=name + "_window")]
+    for i in range(n):
+        x = cx - w / 2 + 0.15 + 0.55 * i
+        parts.append(k.box(x + 0.05, y0 + 0.15, x + 0.45, y1 - 0.15, 0.2, "sonic_glow", 0.05, z=r + 0.16, name=name + "_cell"))
+    for p in parts:
+        around(k, p, cx, ym, angle)
+
+
+def lid(k, cx, y, r, name="lid"):
+    """A deep blue top plate closing a cell at the height y, with a fine gold ring round its edge."""
+    k.material("sonic_lid", (18, 52, 140), 0.4, 0.3)
+    k.cyl(cx - r, y - 0.25, cx + r, y + 0.05, "sonic_lid", axis="y", verts=48, bevel=0.05, name=name)
+    k.torus(cx, y - 0.2, r - 0.15, 0.1, "gold", axis="y", verts=48, tube_verts=6, name=name + "_ring")
 
 
 def rod(k, pts, name="rod"):
-    """The thin gold rod down the left side: a bent line of round pieces."""
-    for (xa, ya), (xb, yb) in zip(pts, pts[1:]):
-        ln = math.hypot(xb - xa, yb - ya)
-        c = k.cyl(xa - 0.7, ya, xa + 0.7, ya + ln, "gold", axis="y", depth=1.4, verts=12, bevel=0.0, name=name)
-        k.turn(c, -math.degrees(math.atan2(xb - xa, yb - ya)), about=(xa, ya))
-        k.sphere(xb, yb, 0.7, "gold", name=name)
+    """The thin gold rod down the left side: a bent gold tube held at its ends by clamps."""
+    k.tube([(a, b, 0.0) for a, b in pts], 0.6, "gold", name=name)
+    for (a, b) in (pts[0], pts[-1]):
+        k.sphere(a, b, 0.75, "gold_deep", name=name + "_end", rings=10)
+    for (a, b), (c, d) in zip(pts, pts[1:]):
+        if abs(c - a) < 0.1 and abs(d - b) > 3: # a clamp ring halfway down each long straight run
+            k.torus(a, (b + d) / 2, 0.62, 0.16, "gold_deep", axis="y", verts=16, tube_verts=6, name=name + "_clamp")
 # -----------------------------------------------------------------------------------------------------------------------
-
-
 
 
 def build(k):
     sonic_mats(k)
     cx = 8.5
-    nub(k, 8.0, 0.8)
-    k.cyl(6.4, 2.8, 9.6, 5.4, "sonic_blue", axis="y", depth=2.6, name="neck")
-    drum(k, cx, 5.0, 9.0, 5.4, squash=0.55, round_=0.3, name="core")
-    rim(k, cx, 5.0, 6.0, 5.7, 0.55)
-    rim(k, cx, 8.0, 9.0, 5.7)
-    rim(k, 8.0, 8.8, 10.0, 2.4, 0.55)
+    emitter(k, 8.1, 0.6, 1.8)
+    neck(k, 8.2, 2.7, 5.4, 1.5)
+    drum(k, cx, 5.0, 9.0, 5.3, round_=0.3, name="core")
+    lid(k, cx, 5.0, 5.0)
+    seams(k, cx, 5.0, 9.0, 5.3, (-55, 35, 70))
+    band(k, cx, 5.0, 6.0, 5.75, (-35, 25))
+    band(k, cx, 8.0, 9.0, 5.75)
+    charge(k, cx, 6.35, 7.65, 5.3, 2, -8)
+    drum(k, 8.1, 8.8, 10.0, 2.4, "gold", round_=0.3, name="foot")
+    grooves(k, 8.1, [9.45], [2.4], "foot_groove")
