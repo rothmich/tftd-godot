@@ -66,7 +66,9 @@ func set_cursor_colour(colour: Color) -> void:
 # yellow over somebody; while aiming, a red crosshair over nobody, a turning yellow one over somebody.
 const RED := Color(1.0, 0.18, 0.12)
 const YELLOW := Color(1.0, 0.92, 0.25)
-const PURPLE := Color(0.78, 0.5, 0.95) # a tile above the level on show, as the game's dotted cursor
+const PURPLE := Color(0.78, 0.5, 0.95) # the game's dotted cursor, on the levels under the cursor's cell
+const DottedBox := preload("res://scripts/dotted_box.gd")
+var _below: Array = [] # one dotted box for each level under the cursor's cell, down to the bottom
 var _aiming := false
 var _over_unit := false
 var _aim_sprite: Sprite3D
@@ -122,8 +124,7 @@ func _load_cursor_frames() -> void:
 func _animate_cursor() -> void:
 	var t := Time.get_ticks_msec()
 	var flash := _over_unit and (t / 150) % 2 == 1
-	var above := _map != null and _hovered_tile.x >= 0 and _hovered_tile.z > _map.get_visible_level()
-	_cursor.set_colour(YELLOW if (_aiming and _over_unit) or (not _aiming and flash) else (PURPLE if above else RED))
+	_cursor.set_colour(YELLOW if (_aiming and _over_unit) or (not _aiming and flash) else RED)
 	if _aim_sprite:
 		_aim_sprite.visible = _aiming and _cursor.visible
 		if _aim_sprite.visible and _aim_frames.size() == 5:
@@ -239,3 +240,18 @@ func _update_tile_hover(screen_pos: Vector2) -> void:
 		_cursor.visible = true
 	else:
 		_cursor.visible = false
+	_show_levels_below()
+
+# As in the game: the cursor drawn dotted on every level under its cell, so the stack says how high up it is.
+func _show_levels_below() -> void:
+	var levels := _hovered_tile.z if _hovered_tile.x >= 0 and _cursor.visible else 0
+	while _below.size() < levels:
+		var box := DottedBox.new(PURPLE)
+		get_parent().add_child(box)
+		_below.append(box)
+	var at := _cursor.global_position
+	for i in _below.size():
+		var box: Node3D = _below[i]
+		box.visible = i < levels
+		if box.visible: # level i, on its floor
+			box.global_position = Vector3(at.x, i * 2.4 + 0.03, at.z)

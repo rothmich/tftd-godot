@@ -536,12 +536,17 @@ Vector3i TftdMapNode::pick_tile(const Vector3 &ray_origin, const Vector3 &ray_di
                     // that is the tile meant, even while the view shows only this level (as OpenXcom does).
                     const Vector3i hit(tx, ty, tz);
                     const Vector3i above(tx, ty, tz + 1);
-                    if (tz + 1 < _map_data.levels && !is_standable(hit) && is_standable(above)) return above;
+                    if (tz + 1 <= _visible_level && !is_standable(hit) && is_standable(above)) return above;
                     return hit;
                 }
             }
         }
 
+        // As in the game, the cursor is on the level on show: a ray that passes that level's floor through open
+        // water picks the cell there, in mid-water (where a flier can go), rather than the ground below.
+        const bool crosses_floor = step_z < 0 && _visible_level > 0 && vz == _visible_level * 24 &&
+            !(t_max_x < t_max_y ? t_max_x < t_max_z : t_max_y < t_max_z);
+        if (crosses_floor) return Vector3i(tx, ty, _visible_level);
         if (t_max_x < t_max_y) {
             if (t_max_x < t_max_z) {
                 vx += step_x;

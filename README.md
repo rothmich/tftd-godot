@@ -86,7 +86,7 @@ recordings: the choir voice, the glass pad and the piano. The recordings are in 
 | Red numbered boxes, right edge | One for each alien the selected aquanaut sees; a click looks at it |
 | Left-click after choosing Launch (Displacer with torpedoes) | Set the next waypoint, with Shift one level higher; the Launch button at the top right (or a second click on the last waypoint) sends it |
 | Right-click | Turn the selected soldier; while aiming put the weapon down; in Launch mode take back the last waypoint |
-| Cursor | The game's own: a red box, flashing yellow over somebody, purple on a tile above the level shown; while aiming its crosshair (from `UFOGRAPH/CURSOR.PCK`, read at run time), red over nobody, a turning yellow one over somebody |
+| Cursor | The game's own: a red box on the level on show (as in the game, a raised view puts it in mid-water, where fliers can go), flashing yellow over somebody, with the game's purple dotted box on every level under it down to the bottom, so the stack tells how high up it is; while aiming its crosshair (from `UFOGRAPH/CURSOR.PCK`, read at run time), red over nobody, a turning yellow one over somebody |
 | Climbing | Show the level above (E or the panel) and click the top of the ledge; a click on the top of anything as tall as a level means the tile above it, as in OpenXcom |
 | Right-drag, mouse wheel | Orbit, zoom |
 | W A S D (Shift: faster) | Pan |

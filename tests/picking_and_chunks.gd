@@ -41,6 +41,14 @@ func _initialize() -> void:
 				if h.is_empty(): continue
 				var p: Vector3 = h.position - h.normal * 0.02
 				var want := Vector3i(floori(p.x / 2.0), floori(p.z / 2.0), floori(p.y / 2.4))
+				# As in the game, the cursor is on the level on show: a ray that passes that level's floor before it
+				# hits anything means the cell there.
+				var view: int = map.get_visible_level()
+				var floor_y := view * 2.4
+				if view > 0 and p.y < floor_y and d.y < 0.0:
+					var at := o + d * ((floor_y - o.y) / d.y)
+					p = at + Vector3(0, 0.01, 0)
+					want = Vector3i(floori(at.x / 2.0), floori(at.z / 2.0), view)
 				var q0 := Time.get_ticks_usec()
 				var got: Vector3i = map.pick_tile(o, d)
 				us += Time.get_ticks_usec() - q0; picks += 1

@@ -503,9 +503,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			_clear_preview()
 			_refresh_hud()
 		elif _map.get_selected_unit() != null:
-			if _move_allowed(_map.get_selected_unit(), tile) and _map.order_move(tile):
-				_clear_preview()
-				_refresh_hud()
+			if _move_allowed(_map.get_selected_unit(), tile):
+				if _map.order_move(tile):
+					_clear_preview()
+					_refresh_hud()
+				elif not _map.is_standable(tile):
+					_cost_label.text = "Nowhere to stand there"
 
 func _process(_delta: float) -> void:
 	_spotted_clock -= _delta
