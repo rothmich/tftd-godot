@@ -96,10 +96,12 @@ var _below: Array = [] # one dotted box for each level under the cursor's cell, 
 var _aiming := false
 var _over_unit := false
 var _aim_sprite: Sprite3D
-var _aim_frames: Array[ImageTexture] = [] # 6 red, 7..10 yellow turning
+var _aim_frames: Array[ImageTexture] = [] # CURSOR.PCK 6..16: 6 red, 7..10 yellow turning; 13, 14 missile; 15, 16 throw
+var _cursor_kind := "aim" # what a click does: "aim" (crosshair), "throw" (the arcing arrow) or "launch" (the missile)
 
-func set_cursor_mode(aiming: bool) -> void:
+func set_cursor_mode(aiming: bool, kind := "aim") -> void:
 	_aiming = aiming
+	_cursor_kind = kind
 
 func _load_cursor_frames() -> void:
 	if not _map or str(_map.tftd_root).is_empty():
@@ -115,7 +117,7 @@ func _load_cursor_frames() -> void:
 			break
 	if tab.size() < 44 or pck.is_empty() or cmap < 0:
 		return
-	for f in range(6, 11):
+	for f in range(6, 17):
 		var start := tab.decode_u32(f * 4)
 		var end := tab.decode_u32((f + 1) * 4) if (f + 1) * 4 < tab.size() else pck.size()
 		# Rows of 32: the first byte skips whole rows, 0xFE n skips n pixels, 0xFF ends, anything else is a colour.
@@ -151,8 +153,14 @@ func _animate_cursor() -> void:
 	_cursor.set_colour(YELLOW if (_aiming and _over_unit) or (not _aiming and flash) else RED)
 	if _aim_sprite:
 		_aim_sprite.visible = _aiming and _cursor.visible
-		if _aim_sprite.visible and _aim_frames.size() == 5:
-			_aim_sprite.texture = _aim_frames[1 + (t / 90) % 4] if _over_unit else _aim_frames[0]
+		if _aim_sprite.visible and _aim_frames.size() == 11:
+			match _cursor_kind:
+				"throw": # the game's arc, its second frame flashing over somebody
+					_aim_sprite.texture = _aim_frames[10 if _over_unit and (t / 150) % 2 == 1 else 9]
+				"launch":
+					_aim_sprite.texture = _aim_frames[8 if _over_unit and (t / 150) % 2 == 1 else 7]
+				_:
+					_aim_sprite.texture = _aim_frames[1 + (t / 90) % 4] if _over_unit else _aim_frames[0]
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:

@@ -561,8 +561,8 @@ func _process(_delta: float) -> void:
 
 func _set_fire_mode(mode: int) -> void:
 	_fire_mode = mode
-	if _cam and _cam.has_method("set_cursor_mode"): # the game's crosshair while a click shoots
-		_cam.set_cursor_mode(mode > 0)
+	if _cam and _cam.has_method("set_cursor_mode"): # the game's crosshair while a click shoots, its arc to throw
+		_cam.set_cursor_mode(mode > 0, "throw" if mode == 3 else "launch" if _steering() else "aim")
 	_waypoints.clear()
 	_clear_preview()
 	if _launch_btn:
