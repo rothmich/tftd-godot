@@ -837,7 +837,8 @@ bool TftdMapNode::unit_turn(TftdUnitNode *unit, const Vector3i &toward) {
     if (unit->covers(toward)) return false;
     const int dir = direction_to(unit->get_grid_pos(), toward, unit->get_size());
     const int cost = tftd::turn_tu_cost(unit->get_facing(), dir);
-    if (cost == 0 || cost > unit->get_tu()) return false;
+    if (cost == 0) return open_door_faced(unit); // as in the game: a right-click the way one faces opens the door there
+    if (cost > unit->get_tu()) return false;
     unit->spend_tu(cost);
     unit->set_facing(dir);
     update_visibility();
@@ -915,13 +916,43 @@ bool TftdMapNode::look_before_step(TftdUnitNode *unit, const Vector3i &next) {
 void TftdMapNode::open_doors_ahead(TftdUnitNode *unit) {
     Vector3i next;
     if (!unit->is_alive() || !unit->next_tile(next)) return;
-    const auto opened = _doors.open_for_step(_map_data, _mcd_table, unit->get_grid_pos(), next, unit->get_size());
-    if (opened.empty()) return;
+    if (!open_doors_between(unit, unit->get_grid_pos(), next)) return;
+    // What the open door shows stops the walk in front of it, as in the game.
+    const int spotted = update_visibility();
+    if (unit->get_faction() == 0 && spotted > 0) {
+        unit->cancel_path();
+        emit_signal("enemy_spotted", unit, spotted);
+    }
+}
+
+bool TftdMapNode::open_doors_between(TftdUnitNode *unit, const Vector3i &from, const Vector3i &to) {
+    const auto opened = _doors.open_for_step(_map_data, _mcd_table, from, to, unit->get_size());
+    if (opened.empty()) return false;
     show_broken(opened, 0.0f);
     show_craft_doors(false);
     // As the game: its sound 46 for a sliding door, 47 for a hinged one; a door closing makes none.
     play_sound(_doors.opened_sliding ? 46 : 47, unit_world_pos(opened.front()));
     emit_signal("door_moved", unit_world_pos(opened.front()), true);
+    return true;
+}
+
+// Opens the door the unit stands in front of and faces, without going through; costs what the door costs to pass.
+bool TftdMapNode::open_door_faced(TftdUnitNode *unit) {
+    static constexpr int DX[8] = {0, 1, 1, 1, 0, -1, -1, -1}, DY[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
+    const Vector3i from = unit->get_grid_pos();
+    const Vector3i to = from + Vector3i(DX[unit->get_facing() & 7], DY[unit->get_facing() & 7], 0);
+    int cost = 0;
+    for (int i = 0; i < unit->get_size() * unit->get_size(); ++i) {
+        const Vector3i part(i % unit->get_size(), i / unit->get_size(), 0);
+        cost = std::max(cost, tftd::DoorKeeper::crossing_cost(_map_data, _mcd_table, from + part, to + part));
+    }
+    if (cost == 0 || cost > unit->get_tu()) return false;
+    if (!open_doors_between(unit, from, to)) return false;
+    unit->spend_tu(cost);
+    const int spotted = update_visibility();
+    if (unit->get_faction() == 0 && spotted > 0) emit_signal("enemy_spotted", unit, spotted);
+    check_reaction_fire(unit);
+    return true;
 }
 
 void TftdMapNode::close_doors() {

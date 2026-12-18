@@ -100,18 +100,25 @@ int DoorKeeper::crossing_cost(
     const godot::Vector3i &from,
     const godot::Vector3i &to
 ) {
-    if (!in_bounds(map, from.x, from.y, from.z) || !in_bounds(map, to.x, to.y, to.z)) {
+    if (from.z != to.z || !in_bounds(map, from.x, from.y, from.z) || !in_bounds(map, to.x, to.y, to.z)) {
         return 0;
     }
-    WallRef wall;
-    if (!orthogonal_wall_between(from, to, wall)) {
+    const int dx = to.x - from.x;
+    const int dy = to.y - from.y;
+    if (std::abs(dx) > 1 || std::abs(dy) > 1 || (dx == 0 && dy == 0)) {
         return 0;
     }
-    const uint16_t idx = wall_slot(map.at(wall.x, wall.y, wall.z), wall.north);
-    if (!is_closed_door(mcd, idx)) {
-        return 0;
-    }
-    return static_cast<int>(mcd[idx].rec.tu_walk);
+    auto door_tu = [&](int x, int y, bool north) -> int {
+        if (!in_bounds(map, x, y, from.z)) return 0;
+        const uint16_t idx = wall_slot(map.at(x, y, from.z), north);
+        return is_closed_door(mcd, idx) ? static_cast<int>(mcd[idx].rec.tu_walk) : 0;
+    };
+    // As the game counts it: going north the wall of the tile left, going south that of the tile entered; going
+    // west the wall of the tile left, going east that of the tile entered. A step on the slant pays half.
+    int cost = 0;
+    if (dy != 0) cost += door_tu(dy < 0 ? from.x : to.x, std::max(from.y, to.y), true);
+    if (dx != 0) cost += door_tu(std::max(from.x, to.x), dx < 0 ? from.y : to.y, false);
+    return dx != 0 && dy != 0 ? cost / 2 : cost;
 }
 
 std::vector<godot::Vector3i> DoorKeeper::open_for_step(
@@ -127,14 +134,13 @@ std::vector<godot::Vector3i> DoorKeeper::open_for_step(
     }
     const int dx = to.x - from.x;
     const int dy = to.y - from.y;
-    if (std::abs(dx) + std::abs(dy) != 1) {
+    if (std::abs(dx) > 1 || std::abs(dy) > 1 || (dx == 0 && dy == 0)) {
         return changed;
     }
 
     const int size = std::max(1, unit_size);
-    const bool north_wall = (dy != 0);
 
-    auto try_open_line = [&](int wx, int wy, int wz) {
+    auto try_open_line = [&](int wx, int wy, int wz, bool north_wall) {
         if (!in_bounds(map, wx, wy, wz)) {
             return;
         }
@@ -156,7 +162,7 @@ std::vector<godot::Vector3i> DoorKeeper::open_for_step(
                 break;
             }
             const uint16_t nidx = wall_slot(map.at(nx, ny, wz), north_wall);
-            if (!is_closed_door(mcd, nidx) || is_sliding_door(mcd, nidx) != sliding) {
+            if (!sliding || !is_closed_door(mcd, nidx) || !is_sliding_door(mcd, nidx)) { // only sliding doors open in a row
                 break;
             }
             --lo;
@@ -170,7 +176,7 @@ std::vector<godot::Vector3i> DoorKeeper::open_for_step(
                 break;
             }
             const uint16_t nidx = wall_slot(map.at(nx, ny, wz), north_wall);
-            if (!is_closed_door(mcd, nidx) || is_sliding_door(mcd, nidx) != sliding) {
+            if (!sliding || !is_closed_door(mcd, nidx) || !is_sliding_door(mcd, nidx)) {
                 break;
             }
             ++hi;
@@ -199,22 +205,16 @@ std::vector<godot::Vector3i> DoorKeeper::open_for_step(
         }
     };
 
-    // Check every edge along the unit's leading face.
-    if (dx == 1) {
-        for (int j = 0; j < size; ++j) {
-            try_open_line(from.x + size, from.y + j, from.z);
+    // Every wall edge the step crosses, for each tile of the unit: a step on the slant crosses four.
+    for (int i = 0; i < size * size; ++i) {
+        const int fx = from.x + i % size, fy = from.y + i / size;
+        if (dx != 0) {
+            try_open_line(std::max(fx, fx + dx), fy, from.z, false);
+            if (dy != 0) try_open_line(std::max(fx, fx + dx), fy + dy, from.z, false);
         }
-    } else if (dx == -1) {
-        for (int j = 0; j < size; ++j) {
-            try_open_line(from.x, from.y + j, from.z);
-        }
-    } else if (dy == 1) {
-        for (int i = 0; i < size; ++i) {
-            try_open_line(from.x + i, from.y + size, from.z);
-        }
-    } else {
-        for (int i = 0; i < size; ++i) {
-            try_open_line(from.x + i, from.y, from.z);
+        if (dy != 0) {
+            try_open_line(fx, std::max(fy, fy + dy), from.z, true);
+            if (dx != 0) try_open_line(fx + dx, std::max(fy, fy + dy), from.z, true);
         }
     }
 

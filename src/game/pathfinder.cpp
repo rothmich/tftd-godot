@@ -204,10 +204,12 @@ int Pathfinder::tile_step_cost(const Vector3i &from, const Vector3i &to) const {
         if (big_wall(from.x + dx, from.y) || big_wall(from.x, from.y + dy)) {
             return -1;
         }
-        if (is_wall_blocked(from.x, from.y, check_z, dx, 0, true) ||
-            is_wall_blocked(from.x, from.y, check_z, 0, dy, true) ||
-            is_wall_blocked(from.x + dx, from.y, check_z, 0, dy, true) ||
-            is_wall_blocked(from.x, from.y + dy, check_z, dx, 0, true)) {
+        // As in the game a closed door is no wall: it opens to a step on the slant as to a straight one.
+        const bool doors = dz != 0;
+        if (is_wall_blocked(from.x, from.y, check_z, dx, 0, doors) ||
+            is_wall_blocked(from.x, from.y, check_z, 0, dy, doors) ||
+            is_wall_blocked(from.x + dx, from.y, check_z, 0, dy, doors) ||
+            is_wall_blocked(from.x, from.y + dy, check_z, dx, 0, doors)) {
             return -1;
         }
     } else {

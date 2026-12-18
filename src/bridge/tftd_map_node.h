@@ -178,6 +178,8 @@ private:
     void show_settled();
     tftd::DoorKeeper _doors;
     void open_doors_ahead(TftdUnitNode *unit); // of the step it is about to take
+    bool open_doors_between(TftdUnitNode *unit, const Vector3i &from, const Vector3i &to);
+    bool open_door_faced(TftdUnitNode *unit);
     void close_doors();
     void _on_unit_step(const Vector3i &tile, TftdUnitNode *unit);
     bool look_before_step(TftdUnitNode *unit, const Vector3i &next);
