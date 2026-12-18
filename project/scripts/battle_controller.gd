@@ -52,6 +52,11 @@ var _reserve := 0 # time units kept back: 0 none, 1 for a snap shot, 2 for an ai
 var _reserve_kneel := false
 var _reserve_btns: Array[Button] = []
 var _reserve_kneel_btn: Button
+var _layers_btn: Button
+# The aliens the selected aquanaut sees, as numbered red boxes at the right of the screen; a click looks at one.
+var _spotted_root: Control
+var _spotted: Array = []
+var _spotted_clock := 0.0
 var _done_units: Array = [] # not offered again this turn
 var _abort_ask: ConfirmationDialog
 var _abort_counts := Vector2i.ZERO
@@ -462,6 +467,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			_add_waypoint(tile + Vector3i(0, 0, 1) if event.shift_pressed else tile)
 			return
 		if _fire_mode > 0 and _map.get_selected_unit() != null:
+			if not _has_target(tile) and not event.ctrl_pressed:
+				_cost_label.text = "No target: hold Ctrl to fire at it anyway"
+				return
 			var shot: Dictionary = _map.fire_shot(tile, _fire_mode == 2)
 			if not shot.fired and _map.get_selected_unit() != null:
 				_cost_label.text = "Not enough TUs to fire"
@@ -478,6 +486,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_refresh_hud()
 
 func _process(_delta: float) -> void:
+	_spotted_clock -= _delta
+	if _spotted_clock <= 0.0:
+		_spotted_clock = 0.2
+		_refresh_spotted()
 	if _use_panel and _panel_info: # the cost under the mouse changes without anything else changing
 		_panel_info.text = "%s    %s" % [_turn_label.text, _cost_label.text]
 	if _map and _map.any_unit_moving():
@@ -575,11 +587,18 @@ func _update_hover(tile: Vector3i) -> void:
 	var target: TftdUnitNode = _map.unit_at(tile)
 	if not _map.can_shoot(shooter, aimed):
 		_cost_label.text = "This weapon has no such shot"
+	elif not _has_target(tile):
+		_cost_label.text = "No target (Ctrl: fire anyway)"
 	elif target and target.visible and target.get_faction() == 1:
 		if _map.has_clear_shot(shooter, tile):
 			_cost_label.text = "Accuracy: %d%%  (%d TU)" % [_map.get_hit_chance(shooter, aimed), _map.get_shot_tu(shooter, aimed)]
 		else:
 			_cost_label.text = "Line of fire blocked"
+
+# Is there somebody seen on the tile to shoot at? Anything else needs Ctrl, as in the game.
+func _has_target(tile: Vector3i) -> bool:
+	var target: TftdUnitNode = _map.unit_at(tile)
+	return target != null and target.visible and target.is_alive() and target != _map.get_selected_unit()
 
 func _pick_under_mouse(screen_pos: Vector2) -> Vector3i:
 	var origin := _cam.project_ray_origin(screen_pos)
@@ -859,15 +878,15 @@ func _scale2x(src: PackedByteArray, w: int, h: int) -> PackedByteArray:
 
 func _panel_spot(x: float, y: float, w: float, h: float, tip: String, action: Callable) -> Button: # a place to click
 	var b := Button.new()
-	b.flat = true
+	b.flat = false # a flat button draws none of the boxes: the lit look of a chosen one would never show
 	b.focus_mode = Control.FOCUS_NONE
 	b.tooltip_text = tip
 	b.position = Vector2(x, y) * _panel_scale
 	b.size = Vector2(w, h) * _panel_scale
 	b.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
 	b.add_theme_stylebox_override("hover", _box(Color(1, 1, 1, 0.16), Color(1, 1, 1, 0.5), 2, 1, 0))
-	b.add_theme_stylebox_override("pressed", _box(Color(0, 0, 0, 0.28), Color(1, 1, 1, 0.8), 2, 2, 0))
-	b.add_theme_stylebox_override("hover_pressed", _box(Color(0, 0, 0, 0.22), Color(1, 1, 1, 0.9), 2, 2, 0))
+	b.add_theme_stylebox_override("pressed", _box(Color(1.0, 0.85, 0.25, 0.55), Color(1.0, 0.95, 0.5, 1.0), 2, 2, 0)) # lit, as a chosen button is
+	b.add_theme_stylebox_override("hover_pressed", _box(Color(1.0, 0.9, 0.35, 0.5), Color(1.0, 1.0, 0.7, 1.0), 2, 2, 0))
 	b.add_theme_stylebox_override("disabled", _box(Color(0, 0, 0, 0.35), Color(0, 0, 0, 0), 2, 0, 0))
 	if action.is_valid():
 		b.pressed.connect(action)
@@ -920,7 +939,7 @@ func _build_original_panel(root: Control) -> void:
 		["Map (M)", _toggle_map],
 		["The aquanaut's sheet (I)", _toggle_sheet],
 		["The next aquanaut (Tab)", func(): _select_next(1)],
-		["Show all levels, or only up to the aquanaut's", _toggle_layers],
+		["Show all levels, or only up to the aquanaut's", Callable()],
 		["End the turn", _on_end_turn_pressed],
 	]
 	var low := [
@@ -933,7 +952,12 @@ func _build_original_panel(root: Control) -> void:
 		["Abort the mission", _ask_abort],
 	]
 	for i in 7:
-		_panel_spot(52 + 32 * i, 2, 25, 13, top[i][0], top[i][1])
+		var b := _panel_spot(52 + 32 * i, 2, 25, 13, top[i][0], top[i][1])
+		if i == 5: # stays lit while every level shows
+			_layers_btn = b
+			b.disabled = false
+			b.toggle_mode = true
+			b.toggled.connect(func(_on: bool): _toggle_layers())
 		_panel_spot(52 + 32 * i, 18, 25, 13, low[i][0], low[i][1])
 	# Time units kept back: for kneeling, for nothing, for a snap shot, for an aimed one; and giving the rest away.
 	_reserve_btns.clear()
@@ -1112,6 +1136,50 @@ func _abort() -> void:
 	_end_turn_btn.disabled = true
 	_result_panel.visible = true
 
+func _refresh_spotted() -> void:
+	if _hud_root == null or _map == null:
+		return
+	var seen: Array = []
+	var u: TftdUnitNode = _map.get_selected_unit()
+	if u and not _battle_over and _map.get_active_faction() == 0:
+		for other in _map.get_units():
+			if other.get_faction() == 1 and other.is_alive() and other.visible and _map.can_see(u, other):
+				seen.append(other)
+	if seen == _spotted and _spotted_root and _spotted_root.is_inside_tree():
+		return
+	_spotted = seen
+	if _spotted_root:
+		_spotted_root.queue_free()
+	_spotted_root = Control.new()
+	_spotted_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_root.add_child(_spotted_root)
+	var sc := _panel_scale if _use_panel and _panel else 2.0
+	var screen := get_viewport().get_visible_rect().size
+	var bottom := (_panel.position.y if _use_panel and _panel else screen.y - 150.0) - 4.0
+	var side := 11.0 * sc
+	for i in seen.size(): # from the bottom up along the right edge
+		var b := Button.new()
+		b.text = str(i + 1)
+		b.focus_mode = Control.FOCUS_NONE
+		b.tooltip_text = "Look at this alien"
+		b.size = Vector2(side, side)
+		b.position = Vector2(screen.x - side - 6.0, bottom - (i + 1) * (side + 3.0))
+		b.add_theme_font_size_override("font_size", int(7 * sc))
+		b.add_theme_color_override("font_color", Color.WHITE)
+		b.add_theme_color_override("font_hover_color", Color.WHITE)
+		b.add_theme_stylebox_override("normal", _box(Color(0.72, 0.06, 0.04), Color(1.0, 0.45, 0.4), 1, 1, 0))
+		b.add_theme_stylebox_override("hover", _box(Color(0.9, 0.12, 0.08), Color(1.0, 0.8, 0.75), 1, 1, 0))
+		b.add_theme_stylebox_override("pressed", _box(Color(0.5, 0.03, 0.02), Color(1.0, 0.8, 0.75), 1, 1, 0))
+		b.pressed.connect(_look_at_alien.bind(seen[i]))
+		_spotted_root.add_child(b)
+
+func _look_at_alien(alien: TftdUnitNode) -> void:
+	if not is_instance_valid(alien):
+		return
+	_cam.focus(alien.global_position)
+	_map.set_visible_level(alien.get_grid_pos().z)
+	_refresh_hud()
+
 # The aquanaut's sheet: what the engine knows of them. Nobody carries anything but their weapon yet.
 func _toggle_sheet() -> void:
 	if _sheet and is_instance_valid(_sheet):
@@ -1243,4 +1311,6 @@ func _refresh_panel() -> void:
 	_panel_hand.text = weapon + ["", "\nSNAP", "\nLAUNCH" if u and _map.get_max_waypoints(u) > 0 else "\nAIMED"][_fire_mode]
 	for i in _reserve_btns.size():
 		_reserve_btns[i].set_pressed_no_signal(_reserve == i)
+	if _layers_btn:
+		_layers_btn.set_pressed_no_signal(_map.get_visible_level() >= _map.get_level_count() - 1)
 	_panel_info.text = "%s    %s" % [_turn_label.text, _cost_label.text]
