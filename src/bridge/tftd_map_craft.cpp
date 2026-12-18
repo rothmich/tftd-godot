@@ -144,8 +144,13 @@ void TftdMapNode::hide_craft_tiles() {
 void TftdMapNode::show_original_craft() {
     for (int level = 0; level < 2; ++level) {
         if (!_craft_levels[level]) continue;
+        std::vector<int> fit;
         const tftd::SmoothMesh m = tftd::build_smooth_craft(_map_data, _craft_shapes, _craft_art, _field.triton_first,
-            _field.triton_last, _field.triton.x, _field.triton.y, 10, 20, level);
+            _field.triton_last, _field.triton.x, _field.triton.y, 10, 20, level, level == 0 && !_craft_fit_told ? &fit : nullptr);
+        for (size_t k = 0; k + 1 < fit.size(); k += 2) {
+            UtilityFunctions::print("Craft from the game files, level ", static_cast<int64_t>(k / 2), ": ", fit[k + 1], " of ", fit[k], " painted pixels have a solid behind them");
+        }
+        if (!fit.empty()) _craft_fit_told = true;
         Ref<ArrayMesh> mesh;
         mesh.instantiate();
         if (m.idx.size() > 0) {
@@ -178,6 +183,7 @@ void TftdMapNode::add_craft() {
     }
 
     _craft_levels[0] = _craft_levels[1] = nullptr;
+    _craft_fit_told = false;
     if (_craft_model == "original") {
         Ref<ShaderMaterial> paint;
         paint.instantiate();

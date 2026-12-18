@@ -35,7 +35,7 @@ struct Face {
 
 SmoothMesh build_smooth_craft(
     const MapData &map, const std::vector<TileShape> &shapes, const std::vector<Sprite32x40> &art,
-    size_t first, size_t last, int tx0, int ty0, int cols, int rows, int level
+    size_t first, size_t last, int tx0, int ty0, int cols, int rows, int level, std::vector<int> *report
 ) {
     SmoothMesh out;
     cols = std::min(cols, static_cast<int>(map.cols) - tx0);
@@ -169,6 +169,35 @@ SmoothMesh build_smooth_craft(
                 int16_t &front = layer.front[pixel_of(x + 0.5f, y + 0.5f, (z % 12) + 0.5f)];
                 front = std::max(front, static_cast<int16_t>(x + y));
             }
+        }
+    }
+    // How well do the solids fill the picture? Counted per level: painted pixels with a solid behind them.
+    if (report) {
+        for (int level = 0; level < map.levels; ++level) {
+            const Layer &layer = pictures[level];
+            std::vector<uint8_t> behind(layer.painted.size(), 0);
+            for (int z = 0; z < 12; ++z) {
+                for (int y = 0; y < H; ++y) {
+                    for (int x = 0; x < W; ++x) {
+                        if (grid[cell_at(x, y, level * 12 + z)] == 0) continue;
+                        for (const float dz : {0.0f, 0.5f, 1.0f}) behind[pixel_of(x + 0.5f, y + 0.5f, z + dz)] = 1;
+                    }
+                }
+            }
+            int painted = 0, filled = 0;
+            for (int v = 1; v + 1 < IH; ++v) {
+                for (int u = 1; u + 1 < IW; ++u) {
+                    if (!layer.painted[static_cast<size_t>(v) * IW + u]) continue;
+                    ++painted;
+                    bool any = false;
+                    for (int dv = -1; dv <= 1 && !any; ++dv) {
+                        for (int du = -1; du <= 1 && !any; ++du) any = behind[static_cast<size_t>(v + dv) * IW + u + du];
+                    }
+                    filled += any;
+                }
+            }
+            report->push_back(painted);
+            report->push_back(filled);
         }
     }
     auto solid = [&](int x, int y, int z) {

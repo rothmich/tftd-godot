@@ -27,7 +27,8 @@ SmoothMesh build_smooth_craft(
     const std::vector<Sprite32x40> &art,
     size_t first, size_t last,
     int tx0, int ty0, int cols, int rows,
-    int level
+    int level,
+    std::vector<int> *report = nullptr // if given: for each level, the painted pixels of its picture and how many have a solid behind them
 );
 
 } // namespace tftd
