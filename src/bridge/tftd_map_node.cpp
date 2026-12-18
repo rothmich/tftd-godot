@@ -93,6 +93,9 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("unit_fire", "shooter", "target_tile", "aimed"), &TftdMapNode::unit_fire);
     ClassDB::bind_method(D_METHOD("apply_terrain_damage", "tile", "part", "damage"), &TftdMapNode::apply_terrain_damage);
     ClassDB::bind_method(D_METHOD("order_turn", "toward"), &TftdMapNode::order_turn);
+    ClassDB::bind_method(D_METHOD("order_kneel"), &TftdMapNode::order_kneel);
+    ClassDB::bind_method(D_METHOD("order_spend_all"), &TftdMapNode::order_spend_all);
+    ClassDB::bind_method(D_METHOD("is_craft_tile", "tile"), &TftdMapNode::is_craft_tile);
     ClassDB::bind_method(D_METHOD("unit_move", "unit", "dest"), &TftdMapNode::unit_move);
 
     ADD_SIGNAL(MethodInfo("enemy_spotted", PropertyInfo(Variant::OBJECT, "unit"), PropertyInfo(Variant::INT, "count")));
@@ -740,10 +743,16 @@ bool TftdMapNode::unit_move(TftdUnitNode *unit, const Vector3i &dest) {
     if (!unit || !unit->is_alive() || any_unit_moving() || _map_data.tiles.empty()) return false;
     if (unit->get_faction() != _active_faction) return false;
 
+    const int rise = unit->is_kneeling() ? STAND_UP_TU : 0; // nobody walks on their knees
+    if (unit->get_tu() < rise) return false;
     const auto pf = pathfinder_for(unit);
     auto res = pf.find_path(
-        unit->get_grid_pos(), unit->get_facing(), dest, unit->get_tu(), collect_occupied(_units, unit));
+        unit->get_grid_pos(), unit->get_facing(), dest, unit->get_tu() - rise, collect_occupied(_units, unit));
     if (!res.valid || res.tiles.size() < 2) return false;
+    if (rise) {
+        unit->spend_tu(rise);
+        unit->set_kneeling(false);
+    }
 
     std::vector<Vector3> world_pts;
     world_pts.reserve(res.tiles.size());
@@ -754,6 +763,34 @@ bool TftdMapNode::unit_move(TftdUnitNode *unit, const Vector3i &dest) {
     unit->start_path(res.tiles, world_pts, res.costs);
     open_doors_ahead(unit);
     return true;
+}
+
+bool TftdMapNode::order_kneel() {
+    TftdUnitNode *u = _selected_unit;
+    if (!u || !u->is_alive() || !u->can_kneel() || any_unit_moving() || u->get_faction() != _active_faction) return false;
+    const int cost = u->is_kneeling() ? STAND_UP_TU : KNEEL_TU;
+    if (u->get_tu() < cost) return false;
+    u->spend_tu(cost);
+    u->set_kneeling(!u->is_kneeling());
+    update_visibility();
+    return true;
+}
+
+bool TftdMapNode::order_spend_all() {
+    TftdUnitNode *u = _selected_unit;
+    if (!u || !u->is_alive() || any_unit_moving() || u->get_faction() != _active_faction) return false;
+    u->spend_tu(u->get_tu());
+    return true;
+}
+
+bool TftdMapNode::is_craft_tile(const Vector3i &t) const {
+    if (t.x < 0 || t.x >= _map_data.cols || t.y < 0 || t.y >= _map_data.rows || t.z < 0 || t.z >= _map_data.levels) return false;
+    for (int z = t.z; z >= 0; --z) { // standing over its deck counts
+        const auto &tile = _map_data.at(t.x, t.y, z);
+        if (is_craft_part(tile.floor) || is_craft_part(tile.object)) return true;
+        if (tile.floor) return false;
+    }
+    return false;
 }
 
 void TftdMapNode::end_turn() {

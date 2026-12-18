@@ -49,6 +49,9 @@ void TftdUnitNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("is_alive"), &TftdUnitNode::is_alive);
     ClassDB::bind_method(D_METHOD("get_armor"), &TftdUnitNode::get_armor);
     ClassDB::bind_method(D_METHOD("get_firing_accuracy"), &TftdUnitNode::get_firing_accuracy);
+    ClassDB::bind_method(D_METHOD("is_kneeling"), &TftdUnitNode::is_kneeling);
+    ClassDB::bind_method(D_METHOD("can_kneel"), &TftdUnitNode::can_kneel);
+    ClassDB::bind_method(D_METHOD("get_weapon_key"), &TftdUnitNode::get_weapon_key);
     ADD_SIGNAL(MethodInfo("footfall", PropertyInfo(Variant::INT, "phase")));
     ADD_SIGNAL(MethodInfo("step_completed", PropertyInfo(Variant::VECTOR3I, "tile")));
     ADD_SIGNAL(MethodInfo("unit_died"));
@@ -381,13 +384,36 @@ void TftdUnitNode::animate(float dt) {
         _walk_cycle = 0.0f;
         swing *= 1.0f - std::min(1.0f, dt * 12.0f);
     }
-    _left_leg->set_rotation(Vector3(swing, 0.0f, 0.0f));
-    _right_leg->set_rotation(Vector3(-swing, 0.0f, 0.0f));
+    // Kneeling: the left thigh forward with the shin under it, the right knee on the ground, the body that much lower.
+    const float kneel_to = _kneeling && !_moving ? 1.0f : 0.0f;
+    if (_kneel != kneel_to || _kneel > 0.0f) {
+        _kneel += (kneel_to - _kneel) * std::min(1.0f, dt * 10.0f);
+        if (std::abs(_kneel - kneel_to) < 0.002f) _kneel = kneel_to;
+        const float k = _kneel;
+        _left_leg->set_rotation(Vector3(swing + 1.45f * k, 0.0f, 0.0f));
+        _right_leg->set_rotation(Vector3(-swing - 0.10f * k, 0.0f, 0.0f));
+        float drop = 0.0f;
+        if (_rig && _rig->knees) {
+            _bend[0] = Quaternion(Vector3(1, 0, 0), -1.45f * k);
+            _bend[1] = Quaternion(Vector3(1, 0, 0), -1.45f * k);
+            apply_bends();
+            const float hip = _rig->joint[tftd::RIG_THIGH_L].y, knee = _rig->joint[tftd::RIG_SHIN_L].y;
+            drop = std::max(0.0f, hip - std::max(hip - knee, knee) - 0.03f);
+        }
+        if (_type->gait == tftd::Gait::Walk) _body_pivot->set_position(Vector3(0.0f, -drop * k, 0.0f));
+    } else {
+        _left_leg->set_rotation(Vector3(swing, 0.0f, 0.0f));
+        _right_leg->set_rotation(Vector3(-swing, 0.0f, 0.0f));
+    }
     for (MeshInstance3D *part : {_torso, _left_arm, _right_arm}) {
         part->set_position(part->get_position() + Vector3(0.0f, bob - _bob, 0.0f));
     }
     _bob = bob;
     pose_arms(swing, std::min(1.0f, dt * 14.0f));
+}
+
+bool TftdUnitNode::can_kneel() const {
+    return _type && _type->gait == tftd::Gait::Walk && _type->size == 1 && _faction == 0 && _rig && _rig->knees;
 }
 
 void TftdUnitNode::spend_tu(int amount) {

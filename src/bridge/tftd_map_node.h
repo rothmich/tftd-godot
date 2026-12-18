@@ -85,6 +85,7 @@ private:
     bool _craft_fit_told = false;
     std::vector<uint8_t> _craft_roles; // "generated": what each craft part is by the rules (tftd::CraftRole)
     std::vector<std::vector<uint8_t>> _craft_big; // the craft parts' pictures, enlarged
+    static constexpr int KNEEL_TU = 4, STAND_UP_TU = 8;
     bool is_craft_part(uint16_t part) const { return part && part >= _field.triton_first && part <= _field.triton_last; }
     void hide_craft_tiles();
     void add_craft();
@@ -215,6 +216,10 @@ public:
     Dictionary unit_fire(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed);
     bool apply_terrain_damage(const Vector3i &tile, int part, int damage);
     bool order_turn(const Vector3i &toward);
+    // The selected unit kneels down (4 TUs) or stands up (8 TUs), as in the game.
+    bool order_kneel();
+    bool order_spend_all(); // gives away the rest of its TUs
+    bool is_craft_tile(const Vector3i &tile) const;
     bool unit_turn(TftdUnitNode *unit, const Vector3i &toward);
     bool has_shot_from(TftdUnitNode *shooter, const Vector3i &from, const Vector3i &target) const;
     Array get_units() const;

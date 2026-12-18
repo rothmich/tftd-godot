@@ -164,7 +164,8 @@ int TftdMapNode::get_hit_chance(TftdUnitNode *shooter, bool aimed) const {
     const auto &w = shooter->get_weapon_type();
     if (w.waypoints) return tftd::GUIDED_ACCURACY;
     const int skill = w.melee ? shooter->get_melee_skill() : shooter->get_firing_accuracy();
-    return std::clamp(skill * (aimed ? w.aimed_accuracy : w.snap_accuracy) / 100, 5, 100);
+    const int steady = !w.melee && shooter->is_kneeling() ? 115 : 100; // on one knee
+    return std::clamp(skill * (aimed ? w.aimed_accuracy : w.snap_accuracy) * steady / 10000, 5, 100);
 }
 
 // Voxel to aim at: the first of chest, head, legs that the shooter has a clear line to.

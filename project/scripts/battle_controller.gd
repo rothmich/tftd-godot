@@ -42,7 +42,19 @@ var _own_bar: Control # the project's own controls
 var _options: MenuButton
 var _use_panel := false # the game's own panel is on the screen instead
 var _panel: TextureRect
-var _panel_scale := 3
+var _panel_scale := 3.0
+var _panel_picture: ImageTexture
+var _panel_built := false
+var _hud_root: Control
+var _reserve := 0 # time units kept back: 0 none, 1 for a snap shot, 2 for an aimed one
+var _reserve_kneel := false
+var _reserve_btns: Array[Button] = []
+var _reserve_kneel_btn: Button
+var _done_units: Array = [] # not offered again this turn
+var _abort_ask: ConfirmationDialog
+var _abort_counts := Vector2i.ZERO
+var _sheet: PanelContainer
+var _minimap: PanelContainer
 var _panel_name: Label
 var _panel_tu: Label
 var _panel_hp: Label
@@ -365,6 +377,9 @@ func _select_next(step: int) -> void:
 	var alive := _squad().filter(func(u): return is_instance_valid(u) and u.is_alive())
 	if alive.is_empty():
 		return
+	var left := alive.filter(func(u): return not _done_units.has(u) or u == _map.get_selected_unit())
+	if left.size() > 1 or (left.size() == 1 and left[0] != _map.get_selected_unit()):
+		alive = left
 	var at := alive.find(_map.get_selected_unit())
 	_select_unit(alive[posmod(at + step, alive.size())] if at >= 0 else alive[0])
 
@@ -388,6 +403,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 				_set_fire_mode(1)
 		KEY_3: _on_aimed_pressed()
 		KEY_C: _centre_on_selected()
+		KEY_K: _kneel()
+		KEY_M: _toggle_map()
+		KEY_I: _toggle_sheet()
 		_: return
 	get_viewport().set_input_as_handled()
 
@@ -442,7 +460,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_clear_preview()
 			_refresh_hud()
 		elif _map.get_selected_unit() != null:
-			if _map.order_move(tile):
+			if _move_allowed(_map.get_selected_unit(), tile) and _map.order_move(tile):
 				_clear_preview()
 				_refresh_hud()
 
@@ -585,6 +603,7 @@ func _on_unit_moved(_unit: TftdUnitNode, _new_tile: Vector3i) -> void:
 	_refresh_hud()
 
 func _on_turn_changed(_turn: int, active_faction: int) -> void:
+	_done_units.clear()
 	_refresh_hud()
 	_end_turn_btn.disabled = active_faction == 1 or _battle_over
 	_waypoints.clear()
@@ -744,7 +763,7 @@ func _refresh_hud() -> void:
 
 # --- The game's own panel -------------------------------------------------------------------------------------------
 # The battle panel as the player's game files have it (UFOGRAPH/ICONS.BDY, read when the battle screen is built;
-# nothing of it is stored). Its buttons are where the game has them; those the engine has something for work.
+# nothing of it is stored), across the whole width of the screen, with its buttons where the game has them.
 const PANEL_TOP := 144 # the panel is the lower part of a 320 x 200 picture
 const PANEL_H := 56
 
@@ -787,7 +806,7 @@ func _read_panel() -> ImageTexture:
 		rgba[p * 4 + 3] = 255
 	return ImageTexture.create_from_image(Image.create_from_data(320, PANEL_H, false, Image.FORMAT_RGBA8, rgba))
 
-func _panel_spot(x: int, y: int, w: int, h: int, tip: String, action: Callable) -> Button: # a place on the panel to click
+func _panel_spot(x: float, y: float, w: float, h: float, tip: String, action: Callable) -> Button: # a place to click
 	var b := Button.new()
 	b.flat = true
 	b.focus_mode = Control.FOCUS_NONE
@@ -796,16 +815,17 @@ func _panel_spot(x: int, y: int, w: int, h: int, tip: String, action: Callable) 
 	b.size = Vector2(w, h) * _panel_scale
 	b.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
 	b.add_theme_stylebox_override("hover", _box(Color(1, 1, 1, 0.16), Color(1, 1, 1, 0.5), 2, 1, 0))
-	b.add_theme_stylebox_override("pressed", _box(Color(0, 0, 0, 0.25), Color(1, 1, 1, 0.7), 2, 1, 0))
+	b.add_theme_stylebox_override("pressed", _box(Color(0, 0, 0, 0.28), Color(1, 1, 1, 0.8), 2, 2, 0))
+	b.add_theme_stylebox_override("hover_pressed", _box(Color(0, 0, 0, 0.22), Color(1, 1, 1, 0.9), 2, 2, 0))
 	b.add_theme_stylebox_override("disabled", _box(Color(0, 0, 0, 0.35), Color(0, 0, 0, 0), 2, 0, 0))
 	if action.is_valid():
 		b.pressed.connect(action)
 	else:
-		b.disabled = true # the engine has nothing for it yet
+		b.disabled = true # the engine has nothing for it
 	_panel.add_child(b)
 	return b
 
-func _panel_text(x: int, y: int, w: int, h: int, colour: Color) -> Label:
+func _panel_text(x: float, y: float, w: float, h: float, colour: Color) -> Label:
 	var l := Label.new()
 	l.position = Vector2(x, y) * _panel_scale
 	l.size = Vector2(w, h) * _panel_scale
@@ -817,55 +837,77 @@ func _panel_text(x: int, y: int, w: int, h: int, colour: Color) -> Label:
 	_panel.add_child(l)
 	return l
 
+# Builds the panel for the size the screen has now; called again whenever that changes.
 func _build_original_panel(root: Control) -> void:
-	var picture := _read_panel()
-	if picture == null:
-		return
-	_panel_scale = maxi(2, int(get_viewport().get_visible_rect().size.x / 480.0))
+	_hud_root = root
+	if _panel_picture == null:
+		_panel_picture = _read_panel()
+		if _panel_picture == null:
+			return
+		get_viewport().size_changed.connect(func(): _build_original_panel(_hud_root))
+	if _panel:
+		_panel.queue_free()
+		_panel_info.queue_free()
+	var screen := get_viewport().get_visible_rect().size
+	_panel_scale = screen.x / 320.0
 	_panel = TextureRect.new()
-	_panel.texture = picture
+	_panel.texture = _panel_picture
 	_panel.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_panel.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_panel.stretch_mode = TextureRect.STRETCH_SCALE
-	_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_panel.position = Vector2(0, screen.y - PANEL_H * _panel_scale)
 	_panel.size = Vector2(320, PANEL_H) * _panel_scale
-	_panel.offset_left = -160 * _panel_scale
-	_panel.offset_right = 160 * _panel_scale
-	_panel.offset_top = -PANEL_H * _panel_scale
-	_panel.offset_bottom = 0
 	_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_panel.visible = _use_panel or not _panel_built
 	root.add_child(_panel)
+	root.move_child(_panel, 0)
 	# Two rows of seven buttons, as the picture has them.
-	var none := Callable()
 	var top := [
-		["Aquanaut up a level (not in this engine yet)", none],
+		["Aquanaut up a level", func(): _unit_level(1)],
 		["Show one level more (E)", func(): _change_level(1)],
-		["Map (not in this engine yet)", none],
-		["Inventory (not in this engine yet)", none],
+		["Map (M)", _toggle_map],
+		["The aquanaut's sheet (I)", _toggle_sheet],
 		["The next aquanaut (Tab)", func(): _select_next(1)],
-		["Show all levels", func(): _change_level(99)],
+		["Show all levels, or only up to the aquanaut's", _toggle_layers],
 		["End the turn", _on_end_turn_pressed],
 	]
 	var low := [
-		["Aquanaut down a level (not in this engine yet)", none],
+		["Aquanaut down a level", func(): _unit_level(-1)],
 		["Show one level less (Q)", func(): _change_level(-1)],
-		["Kneel (not in this engine yet)", none],
+		["Kneel down (4 TU) or stand up (8 TU) (K)", _kneel],
 		["Look at the selected aquanaut (C)", _centre_on_selected],
-		["The aquanaut before (Shift+Tab)", func(): _select_next(-1)],
+		["Done with this aquanaut: the next one", _next_and_done],
 		["Options", _show_options],
-		["Abort the mission (not in this engine yet)", none],
+		["Abort the mission", _ask_abort],
 	]
 	for i in 7:
 		_panel_spot(52 + 32 * i, 2, 25, 13, top[i][0], top[i][1])
 		_panel_spot(52 + 32 * i, 18, 25, 13, low[i][0], low[i][1])
-	# The hands: the weapon's shots on the right, walking on the left.
-	_panel_spot(8, 5, 32, 48, "Move: click a tile to walk there (1)", func(): _set_fire_mode(0))
-	_panel_spot(280, 5, 32, 48, "Weapon: choose a shot", _show_shots)
-	_panel_hand = _panel_text(281, 22, 30, 14, Color(0.75, 0.95, 1.0))
-	_panel_hand.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_panel_move = _panel_text(9, 22, 30, 14, Color(0.75, 0.95, 1.0))
-	_panel_move.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# Time units kept back: for kneeling, for nothing, for a snap shot, for an aimed one; and giving the rest away.
+	_reserve_btns.clear()
+	var spots := [[54, 34, 20, 9, "Keep no time units back", 0], [75.5, 34, 20, 9, "Keep the time units for a snap shot", 1],
+		[54, 45, 20, 9, "Keep the time units for an aimed shot", 2]]
+	for s in spots:
+		var b := _panel_spot(s[0], s[1], s[2], s[3], s[4], _set_reserve.bind(s[5]))
+		b.toggle_mode = true
+		_reserve_btns.append(b)
+	_panel_spot(75.5, 45, 20, 9, "Auto shot: no weapon in this engine fires one", Callable())
+	_reserve_kneel_btn = _panel_spot(43, 34, 9.5, 20, "Keep the time units for kneeling down as well", Callable())
+	_reserve_kneel_btn.disabled = false
+	_reserve_kneel_btn.toggle_mode = true
+	_reserve_kneel_btn.toggled.connect(func(on: bool): _reserve_kneel = on)
+	_reserve_kneel_btn.set_pressed_no_signal(_reserve_kneel)
+	_panel_spot(97, 34, 10, 20, "Give away the rest of the time units", _spend_all)
+	# The hands: walking on the left, the weapon's shots on the right.
+	_panel_spot(7, 3, 33, 49, "Move: click a tile to walk there (1)", func(): _set_fire_mode(0))
+	_panel_spot(279, 3, 34, 49, "Weapon: choose a shot", _show_shots)
+	_panel_move = _panel_text(8, 20, 31, 14, Color(0.75, 0.95, 1.0))
+	_panel_hand = _panel_text(280, 14, 32, 26, Color(0.75, 0.95, 1.0))
+	for l in [_panel_move, _panel_hand]:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD
 	# The readouts: name, time units and health as numbers and as bars.
-	_panel_name = _panel_text(136, 32, 132, 8, Color(0.80, 0.90, 1.0))
+	_panel_name = _panel_text(136, 32.5, 134, 8, Color(0.80, 0.90, 1.0))
 	_panel_tu = _panel_text(135, 41, 16, 7, Color(1.0, 1.0, 0.7))
 	_panel_hp = _panel_text(135, 49, 16, 7, Color(1.0, 0.85, 0.8))
 	for l in [_panel_tu, _panel_hp]:
@@ -874,46 +916,257 @@ func _build_original_panel(root: Control) -> void:
 	_panel_hp_bar = ColorRect.new()
 	_panel_tu_bar.color = Color(0.72, 0.72, 0.20)
 	_panel_hp_bar.color = Color(0.85, 0.15, 0.12)
-	for pair in [[_panel_tu_bar, 41], [_panel_hp_bar, 49]]:
-		pair[0].position = Vector2(172, pair[1] + 1) * _panel_scale
+	for pair in [[_panel_tu_bar, 42], [_panel_hp_bar, 50]]:
+		pair[0].position = Vector2(172, pair[1]) * _panel_scale
 		pair[0].size = Vector2(0, 2) * _panel_scale
 		pair[0].mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_panel.add_child(pair[0])
 	# What the click would cost or do, over the panel.
 	_panel_info = Label.new()
-	_panel_info.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_panel_info.offset_left = -160 * _panel_scale
-	_panel_info.offset_right = 160 * _panel_scale
-	_panel_info.offset_bottom = -(PANEL_H + 2) * _panel_scale
-	_panel_info.offset_top = _panel_info.offset_bottom - 26
+	_panel_info.position = Vector2(0, _panel.position.y - 30)
+	_panel_info.size = Vector2(screen.x, 26)
 	_panel_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_panel_info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_panel_info.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	_panel_info.add_theme_constant_override("outline_size", 6)
+	_panel_info.visible = _panel.visible
 	root.add_child(_panel_info)
-	_shots_menu = PopupMenu.new()
-	_shots_menu.id_pressed.connect(func(id: int):
-		if id == 2: _on_aimed_pressed()
-		else: _set_fire_mode(id))
-	root.add_child(_shots_menu)
+	if _shots_menu == null:
+		_shots_menu = PopupMenu.new()
+		_shots_menu.id_pressed.connect(func(id: int):
+			if id == 2: _on_aimed_pressed()
+			else: _set_fire_mode(id))
+		root.add_child(_shots_menu)
+		_abort_ask = ConfirmationDialog.new()
+		_abort_ask.title = "Abort the mission"
+		_abort_ask.ok_button_text = "Abort"
+		_abort_ask.confirmed.connect(_abort)
+		root.add_child(_abort_ask)
+	if _panel_built:
+		_refresh_hud()
+	_panel_built = true
+
+func _mine() -> bool: # may the player give an order now?
+	return _map != null and not _battle_over and _map.get_active_faction() == 0 and not _map.any_unit_moving()
 
 func _show_options() -> void:
 	var menu := _options.get_popup()
-	menu.position = Vector2i(get_viewport().get_mouse_position()) - Vector2i(0, 150)
+	menu.position = Vector2i(get_viewport().get_mouse_position()) - Vector2i(0, 170)
 	menu.popup()
 
 func _show_shots() -> void:
 	var u: TftdUnitNode = _map.get_selected_unit()
-	if u == null:
+	if u == null or not _mine():
 		return
 	_shots_menu.clear()
 	if _map.can_shoot(u, false):
-		_shots_menu.add_item("Snap shot  (%d TU)" % _map.get_shot_tu(u, false), 1)
+		_shots_menu.add_item("Snap shot  %d%%  (%d TU)" % [_map.get_hit_chance(u, false), _map.get_shot_tu(u, false)], 1)
 	if _map.can_shoot(u, true):
-		_shots_menu.add_item("%s  (%d TU)" % ["Launch" if _map.get_max_waypoints(u) > 0 else "Aimed shot", _map.get_shot_tu(u, true)], 2)
+		_shots_menu.add_item("%s  %d%%  (%d TU)" % ["Launch" if _map.get_max_waypoints(u) > 0 else "Aimed shot", _map.get_hit_chance(u, true), _map.get_shot_tu(u, true)], 2)
 	_shots_menu.add_item("Cancel: walk", 0)
-	_shots_menu.position = Vector2i(get_viewport().get_mouse_position()) - Vector2i(60, 110)
+	_shots_menu.position = Vector2i(get_viewport().get_mouse_position()) - Vector2i(120, 110)
 	_shots_menu.popup()
+
+# Up or down a level: by whatever way the rules give the aquanaut from where they stand.
+func _unit_level(step: int) -> void:
+	var u: TftdUnitNode = _map.get_selected_unit()
+	if u == null or not _mine():
+		return
+	var to := u.get_grid_pos() + Vector3i(0, 0, step)
+	if not _move_allowed(u, to):
+		return
+	if _map.order_move(to):
+		_map.set_visible_level(maxi(_map.get_visible_level(), to.z))
+	else:
+		_cost_label.text = "No way %s from here" % ("up" if step > 0 else "down")
+	_refresh_hud()
+
+func _kneel() -> void:
+	var u: TftdUnitNode = _map.get_selected_unit()
+	if u == null or not _mine():
+		return
+	if not u.can_kneel():
+		_cost_label.text = "Cannot kneel"
+	elif not _map.order_kneel():
+		_cost_label.text = "Not enough TUs to %s" % ("stand up" if u.is_kneeling() else "kneel")
+	else:
+		_cost_label.text = "Kneeling" if u.is_kneeling() else "Standing"
+	_refresh_hud()
+
+func _spend_all() -> void:
+	if _mine() and _map.order_spend_all():
+		_clear_preview()
+		_refresh_hud()
+
+func _set_reserve(kind: int) -> void:
+	_reserve = kind
+	_refresh_hud()
+
+# The time units the selected aquanaut is to keep.
+func _reserved(u: TftdUnitNode) -> int:
+	var keep := 0
+	if _reserve > 0 and _map.can_shoot(u, _reserve == 2):
+		keep = _map.get_shot_tu(u, _reserve == 2)
+	if _reserve_kneel and u.can_kneel() and not u.is_kneeling():
+		keep += 4
+	return keep
+
+# Would the walk leave what is kept back? Says so if not.
+func _move_allowed(u: TftdUnitNode, dest: Vector3i) -> bool:
+	var keep := _reserved(u)
+	if keep == 0:
+		return true
+	var cost: int = _map.path_cost_for(u, dest)
+	if cost < 0:
+		return true # no way at all: the order itself says so
+	if u.is_kneeling():
+		cost += 8
+	if cost <= u.get_tu() - keep:
+		return true
+	_cost_label.text = "Time units reserved (%d)" % keep
+	_refresh_panel()
+	return false
+
+func _toggle_layers() -> void:
+	var top: int = _map.get_level_count() - 1
+	var u: TftdUnitNode = _map.get_selected_unit()
+	_map.set_visible_level(top if _map.get_visible_level() < top else (u.get_grid_pos().z if u else 0))
+	_refresh_hud()
+
+func _next_and_done() -> void:
+	var u: TftdUnitNode = _map.get_selected_unit()
+	if u and not _done_units.has(u):
+		_done_units.append(u)
+	_select_next(1)
+
+# The mission ends with whoever is aboard the craft.
+func _ask_abort() -> void:
+	if _battle_over or _map.get_active_faction() != 0:
+		return
+	var aboard := 0
+	var out := 0
+	for u in _squad():
+		if is_instance_valid(u) and u.is_alive():
+			if _map.is_craft_tile(u.get_grid_pos()): aboard += 1
+			else: out += 1
+	_abort_counts = Vector2i(aboard, out)
+	_abort_ask.dialog_text = "%d aboard the craft would return.\n%d outside would be left behind." % [aboard, out]
+	_abort_ask.popup_centered()
+
+func _abort() -> void:
+	_battle_over = true
+	_clear_preview()
+	_result_label.text = "MISSION ABORTED\n%d returned with the craft, %d left behind." % [_abort_counts.x, _abort_counts.y]
+	_end_turn_btn.disabled = true
+	_result_panel.visible = true
+
+# The aquanaut's sheet: what the engine knows of them. Nobody carries anything but their weapon yet.
+func _toggle_sheet() -> void:
+	if _sheet and is_instance_valid(_sheet):
+		_sheet.queue_free()
+		_sheet = null
+		return
+	var u: TftdUnitNode = _map.get_selected_unit()
+	if u == null:
+		return
+	_sheet = PanelContainer.new()
+	var box := VBoxContainer.new()
+	box.custom_minimum_size = Vector2(340, 0)
+	_sheet.add_child(box)
+	var title := Label.new()
+	title.text = str(u.name).replace("_", " ")
+	title.add_theme_font_size_override("font_size", 20)
+	box.add_child(title)
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 24)
+	box.add_child(grid)
+	var rows := [["Time units", "%d / %d" % [u.get_tu(), u.get_max_tu()]], ["Health", "%d / %d" % [u.get_health(), u.get_max_health()]],
+		["Armour", str(u.get_armor())], ["Firing accuracy", str(u.get_firing_accuracy())], ["Reactions", str(u.get_reactions())],
+		["Stance", "Kneeling" if u.is_kneeling() else "Standing"], ["In the right hand", str(u.get_weapon_key()).replace("_", " ").capitalize()]]
+	if _map.can_shoot(u, false):
+		rows.append(["Snap shot", "%d%%, %d TU" % [_map.get_hit_chance(u, false), _map.get_shot_tu(u, false)]])
+	if _map.can_shoot(u, true):
+		rows.append(["Launch" if _map.get_max_waypoints(u) > 0 else "Aimed shot", "%d%%, %d TU" % [_map.get_hit_chance(u, true), _map.get_shot_tu(u, true)]])
+	for r in rows:
+		for k in 2:
+			var l := Label.new()
+			l.text = r[k]
+			if k == 0: l.add_theme_color_override("font_color", HUD_DIM)
+			grid.add_child(l)
+	var close := _hud_button("Close", "", 80)
+	close.size_flags_horizontal = Control.SIZE_SHRINK_END
+	close.pressed.connect(_toggle_sheet)
+	box.add_child(close)
+	_hud_root.add_child(_sheet)
+	_sheet.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_sheet.position.y -= 80
+
+# The map: the level in view from above, what has been seen of it, the squad and the aliens in sight. A click looks there.
+func _toggle_map() -> void:
+	if _minimap and is_instance_valid(_minimap):
+		_minimap.queue_free()
+		_minimap = null
+		return
+	var cols: int = _map.get_map_cols()
+	var rows: int = _map.get_map_rows()
+	var level: int = _map.get_visible_level()
+	var img := Image.create(cols * 3, rows * 3, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.01, 0.03, 0.05))
+	for y in rows:
+		for x in cols:
+			var seen := 0
+			var z := level
+			var parts := Vector3i.ZERO
+			while z >= 0: # the highest thing at or below the level in view
+				seen = _map.get_tile_fog(Vector3i(x, y, z))
+				parts = _map.get_tile_parts_xyz(Vector3i(x, y, z))
+				if seen > 0 and parts != Vector3i.ZERO: break
+				z -= 1
+			if z < 0:
+				continue
+			var depth := 1.0 - 0.22 * (level - z)
+			var c := Color(0.10, 0.24, 0.30) if parts.x > 0 else Color(0.03, 0.08, 0.11)
+			if _map.is_craft_tile(Vector3i(x, y, z)): c = Color(0.30, 0.34, 0.38)
+			if parts.y > 0: c = c.lightened(0.28)
+			c = c * depth * (1.0 if seen == 255 else 0.6)
+			c.a = 1.0
+			img.fill_rect(Rect2i(x * 3, y * 3, 3, 3), c)
+			var wall := Color(0.75, 0.85, 0.9) * (1.0 if seen == 255 else 0.6)
+			wall.a = 1.0
+			if parts.z >= 65536: img.fill_rect(Rect2i(x * 3, y * 3, 1, 3), wall)
+			if parts.z % 65536 > 0: img.fill_rect(Rect2i(x * 3, y * 3, 3, 1), wall)
+	for u in _map.get_units():
+		if not u.is_alive() or (u.get_faction() != 0 and not u.visible):
+			continue
+		var at: Vector3i = u.get_grid_pos()
+		var dot := Color(1.0, 0.9, 0.2) if u.get_faction() == 0 else Color(1.0, 0.2, 0.15)
+		if u == _map.get_selected_unit(): dot = Color.WHITE
+		img.fill_rect(Rect2i(at.x * 3, at.y * 3, 3 * u.get_size(), 3 * u.get_size()), dot)
+	var screen := get_viewport().get_visible_rect().size
+	var room := Vector2(screen.x * 0.8, (screen.y - PANEL_H * _panel_scale) * 0.86)
+	var zoom := maxf(1.0, floorf(minf(room.x / img.get_width(), room.y / img.get_height())))
+	_minimap = PanelContainer.new()
+	var box := VBoxContainer.new()
+	_minimap.add_child(box)
+	var title := Label.new()
+	title.text = "Level %d of %d: click to look there" % [level + 1, _map.get_level_count()]
+	title.add_theme_color_override("font_color", HUD_DIM)
+	box.add_child(title)
+	var picture := TextureRect.new()
+	picture.texture = ImageTexture.create_from_image(img)
+	picture.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	picture.custom_minimum_size = Vector2(img.get_size()) * zoom
+	picture.mouse_filter = Control.MOUSE_FILTER_STOP
+	picture.gui_input.connect(func(event: InputEvent):
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			var tile := Vector3i(int(event.position.x / (3 * zoom)), int(event.position.y / (3 * zoom)), level)
+			if _cam and _cam.has_method("focus"): _cam.focus(_map.unit_world_pos(tile))
+			_toggle_map())
+	box.add_child(picture)
+	_hud_root.add_child(_minimap)
+	_minimap.position = Vector2((screen.x - picture.custom_minimum_size.x) * 0.5 - 8, maxf(8.0, (room.y / 0.86 - picture.custom_minimum_size.y) * 0.5 - 20))
 
 # Which of the two sets of controls is on the screen.
 func _set_original_panel(on: bool) -> void:
@@ -925,14 +1178,17 @@ func _set_original_panel(on: bool) -> void:
 	_refresh_hud()
 
 func _refresh_panel() -> void:
-	if not _use_panel:
+	if not _use_panel or _panel == null:
 		return
 	var u: TftdUnitNode = _map.get_selected_unit()
-	_panel_name.text = str(u.name).replace("_", " ") if u else ""
+	_panel_name.text = str(u.name).replace("_", " ") + ("   (kneeling)" if u.is_kneeling() else "") if u else ""
 	_panel_tu.text = str(u.get_tu()) if u else ""
 	_panel_hp.text = str(u.get_health()) if u else ""
-	_panel_tu_bar.size.x = (mini(u.get_tu(), 96) if u else 0) * _panel_scale
-	_panel_hp_bar.size.x = (mini(u.get_health(), 96) if u else 0) * _panel_scale
+	_panel_tu_bar.size.x = (mini(u.get_tu(), 98) if u else 0) * _panel_scale
+	_panel_hp_bar.size.x = (mini(u.get_health(), 98) if u else 0) * _panel_scale
 	_panel_move.text = "MOVE" if _fire_mode == 0 else ""
-	_panel_hand.text = ["", "SNAP", "LAUNCH" if u and _map.get_max_waypoints(u) > 0 else "AIMED"][_fire_mode]
+	var weapon := str(u.get_weapon_key()).replace("_", " ").to_upper() if u else ""
+	_panel_hand.text = weapon + ["", "\nSNAP", "\nLAUNCH" if u and _map.get_max_waypoints(u) > 0 else "\nAIMED"][_fire_mode]
+	for i in _reserve_btns.size():
+		_reserve_btns[i].set_pressed_no_signal(_reserve == i)
 	_panel_info.text = "%s    %s" % [_turn_label.text, _cost_label.text]

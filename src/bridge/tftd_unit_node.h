@@ -68,6 +68,8 @@ private:
     int _armor = 12;
     int _firing_accuracy = 65;
     int _reactions = 45;
+    bool _kneeling = false;
+    float _kneel = 0.0f; // how far down, 0..1
     bool _dying = false;
     bool _dead = false;
 
@@ -161,6 +163,7 @@ public:
     void set_grid_pos(const Vector3i &pos) { _grid_pos = pos; }
     const tftd::WeaponType &get_weapon_type() const { return *_weapon_type; }
     bool is_melee() const { return _weapon_type->melee; }
+    String get_weapon_key() const { return _weapon_type->key; }
     int get_fire_sound() const { return _weapon_type->fire_sound; }
     int get_hit_sound() const { return _weapon_type->hit_sound; }
     int get_death_sound() const { return _type ? tftd::unit_sounds(_type->key).death : -1; }
@@ -169,7 +172,11 @@ public:
     void set_look(int number); // skin and hair of an aquanaut: 0 to 3
     void play_lunge();
     uint8_t get_loft_id() const { return _loft_id; }
-    int get_stand_height() const { return _stand_height; }
+    int get_stand_height() const { return _kneeling ? _stand_height * 14 / 22 : _stand_height; } // an aquanaut: 22 and 14
+    // Kneeling: a steadier aim and a smaller target. Only people on two legs can.
+    bool can_kneel() const;
+    bool is_kneeling() const { return _kneeling; }
+    void set_kneeling(bool on) { _kneeling = on && can_kneel(); }
     bool is_alive() const { return !_dead && !_dying && _health > 0; }
     int get_armor() const { return _armor; }
     int get_firing_accuracy() const { return _firing_accuracy; }
