@@ -28,6 +28,11 @@ func recenter() -> void:
 			_distance = 15.0
 	_update_camera_transform()
 
+# Looks at a place on the map, keeping angle and distance.
+func focus(world_pos: Vector3) -> void:
+	_pivot = Vector3(world_pos.x, 0.0, world_pos.z)
+	_update_camera_transform()
+
 func _create_tile_cursor() -> void:
 	_cursor = MeshInstance3D.new()
 	var box := BoxMesh.new()

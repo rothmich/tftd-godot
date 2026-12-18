@@ -32,6 +32,12 @@ var _turn_label: Label
 var _unit_label: Label
 var _cost_label: Label
 var _end_turn_btn: Button
+var _tu_bar: ProgressBar
+var _hp_bar: ProgressBar
+var _level_label: Label
+var _roster: HBoxContainer
+var _squad_units: Array = []
+var _squad_of := ""
 
 func _ready() -> void:
 	_map = get_node_or_null(map_node_path) as TftdMapNode
@@ -78,68 +84,289 @@ func _build_preview_assets() -> void:
 	_preview_mat_bad.albedo_color = Color(0.95, 0.25, 0.25)
 	_preview_mat_bad.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
+# The battle screen's controls, in the project's own style: a bar along the bottom with the selected aquanaut, what
+# they can do and the turn; the squad above it; the options in the corner.
+const HUD_BG := Color(0.035, 0.085, 0.12, 0.90)
+const HUD_EDGE := Color(0.16, 0.62, 0.70, 0.9)
+const HUD_ACCENT := Color(0.25, 0.90, 0.95)
+const HUD_TEXT := Color(0.86, 0.94, 0.96)
+const HUD_DIM := Color(0.55, 0.68, 0.72)
+
+func _box(bg: Color, edge: Color, radius := 6, border := 1, pad := 8) -> StyleBoxFlat:
+	var b := StyleBoxFlat.new()
+	b.bg_color = bg
+	b.border_color = edge
+	b.set_border_width_all(border)
+	b.set_corner_radius_all(radius)
+	b.set_content_margin_all(pad)
+	return b
+
+func _hud_theme() -> Theme:
+	var t := Theme.new()
+	t.default_font_size = 15
+	t.set_stylebox("panel", "PanelContainer", _box(HUD_BG, HUD_EDGE))
+	t.set_stylebox("normal", "Button", _box(Color(0.08, 0.17, 0.22, 0.95), Color(0.14, 0.40, 0.47), 5, 1, 7))
+	t.set_stylebox("hover", "Button", _box(Color(0.11, 0.26, 0.32, 0.98), HUD_EDGE, 5, 1, 7))
+	t.set_stylebox("pressed", "Button", _box(Color(0.10, 0.42, 0.48, 1.0), HUD_ACCENT, 5, 2, 6))
+	t.set_stylebox("disabled", "Button", _box(Color(0.06, 0.10, 0.13, 0.8), Color(0.10, 0.20, 0.24), 5, 1, 7))
+	t.set_stylebox("focus", "Button", StyleBoxEmpty.new())
+	t.set_color("font_color", "Button", HUD_TEXT)
+	t.set_color("font_hover_color", "Button", Color.WHITE)
+	t.set_color("font_pressed_color", "Button", Color.WHITE)
+	t.set_color("font_disabled_color", "Button", Color(0.35, 0.45, 0.48))
+	t.set_color("font_color", "Label", HUD_TEXT)
+	t.set_stylebox("background", "ProgressBar", _box(Color(0.02, 0.05, 0.07, 0.9), Color(0.10, 0.25, 0.30), 3, 1, 0))
+	t.set_stylebox("fill", "ProgressBar", _box(HUD_ACCENT, HUD_ACCENT, 3, 0, 0))
+	return t
+
+func _hud_button(text: String, tip: String, min_width := 0.0) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(min_width, 34)
+	return b
+
+func _hud_bar(colour: Color) -> ProgressBar:
+	var bar := ProgressBar.new()
+	bar.custom_minimum_size = Vector2(190, 18)
+	bar.show_percentage = false
+	bar.add_theme_stylebox_override("fill", _box(colour, colour, 3, 0, 0))
+	var text := Label.new() # the numbers, on the bar
+	text.name = "Text"
+	text.set_anchors_preset(Control.PRESET_FULL_RECT)
+	text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	text.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	text.add_theme_font_size_override("font_size", 12)
+	text.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	text.add_theme_constant_override("outline_size", 4)
+	bar.add_child(text)
+	return bar
+
+func _hud_group(title: String, into: Control) -> HBoxContainer: # a caption over a row of controls
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 3)
+	var cap := Label.new()
+	cap.text = title
+	cap.add_theme_font_size_override("font_size", 11)
+	cap.add_theme_color_override("font_color", HUD_DIM)
+	col.add_child(cap)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	col.add_child(row)
+	into.add_child(col)
+	return row
+
 func _build_hud() -> void:
 	var canvas := CanvasLayer.new()
 	add_child(canvas)
+	var root := Control.new() # passes the mouse on to the map wherever there is no control
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.theme = _hud_theme()
+	canvas.add_child(root)
 
-	var panel := PanelContainer.new()
-	panel.position = Vector2(16, 16)
-	canvas.add_child(panel)
+	# Along the bottom: the squad, and under it the bar.
+	var bottom := VBoxContainer.new()
+	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	bottom.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	bottom.offset_left = 12
+	bottom.offset_right = -12
+	bottom.offset_bottom = -10
+	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom.add_theme_constant_override("separation", 6)
+	root.add_child(bottom)
+	_roster = HBoxContainer.new()
+	_roster.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_roster.add_theme_constant_override("separation", 4)
+	bottom.add_child(_roster)
+	var bar := PanelContainer.new()
+	bottom.add_child(bar)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 16)
+	bar.add_child(row)
 
-	var vbox := VBoxContainer.new()
-	vbox.custom_minimum_size = Vector2(240, 0)
-	panel.add_child(vbox)
-
-	_turn_label = Label.new()
+	# The selected aquanaut.
+	var card := VBoxContainer.new()
+	card.custom_minimum_size = Vector2(250, 0)
+	card.add_theme_constant_override("separation", 3)
+	row.add_child(card)
 	_unit_label = Label.new()
-	_cost_label = Label.new()
-	_end_turn_btn = Button.new()
-	_end_turn_btn.text = "End Turn"
-	_end_turn_btn.focus_mode = Control.FOCUS_NONE
-	_end_turn_btn.pressed.connect(_on_end_turn_pressed)
+	_unit_label.add_theme_font_size_override("font_size", 16)
+	card.add_child(_unit_label)
+	_tu_bar = _hud_bar(Color(0.14, 0.62, 0.78))
+	_hp_bar = _hud_bar(Color(0.20, 0.66, 0.34))
+	card.add_child(_tu_bar)
+	card.add_child(_hp_bar)
+	row.add_child(VSeparator.new())
 
-	vbox.add_child(_turn_label)
-	vbox.add_child(_unit_label)
-	vbox.add_child(_cost_label)
-	var hbox := HBoxContainer.new()
-	_mode_btn_move = Button.new(); _mode_btn_move.text = "Move"
-	_mode_btn_snap = Button.new(); _mode_btn_snap.text = "Snap"
-	_mode_btn_aimed = Button.new(); _mode_btn_aimed.text = "Aimed"
+	# What they do with the next click on the map.
+	var modes := _hud_group("ACTION  [1] [2] [3]", row)
+	_mode_btn_move = _hud_button("Move", "Click a tile to walk there (1)", 76)
+	_mode_btn_snap = _hud_button("Snap", "Click a target for a quick shot (2)", 118)
+	_mode_btn_aimed = _hud_button("Aimed", "Click a target for a careful shot, or plan a torpedo's way (3)", 128)
 	_mode_btn_move.pressed.connect(func(): _set_fire_mode(0))
 	_mode_btn_snap.pressed.connect(func(): _set_fire_mode(1))
 	_mode_btn_aimed.pressed.connect(_on_aimed_pressed)
-	hbox.add_child(_mode_btn_move); hbox.add_child(_mode_btn_snap); hbox.add_child(_mode_btn_aimed)
-	vbox.add_child(hbox)
 	for b in [_mode_btn_move, _mode_btn_snap, _mode_btn_aimed]:
-		b.focus_mode = Control.FOCUS_NONE
 		b.toggle_mode = true
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vbox.add_child(_end_turn_btn)
-	var sound_btn := CheckButton.new()
-	sound_btn.text = "Sound"
-	sound_btn.focus_mode = Control.FOCUS_NONE
-	sound_btn.button_pressed = not AudioServer.is_bus_mute(0)
-	sound_btn.toggled.connect(func(on: bool): AudioServer.set_bus_mute(0, not on))
-	vbox.add_child(sound_btn)
-	var music_btn := CheckButton.new()
-	music_btn.text = "Music"
-	music_btn.focus_mode = Control.FOCUS_NONE
-	music_btn.button_pressed = _music_on
-	music_btn.toggled.connect(func(on: bool): _music_on = on; _keep_music())
-	vbox.add_child(music_btn)
-	var enhanced_btn := CheckButton.new()
-	enhanced_btn.text = "Enhanced sound"
-	enhanced_btn.focus_mode = Control.FOCUS_NONE
-	enhanced_btn.button_pressed = true
-	enhanced_btn.toggled.connect(func(on: bool): _map.set_sound_enhanced(on))
-	vbox.add_child(enhanced_btn)
-	var textures_btn := CheckButton.new()
-	textures_btn.text = "Enhanced textures"
-	textures_btn.focus_mode = Control.FOCUS_NONE
-	textures_btn.button_pressed = not _map or _map.get_textures_enhanced()
-	textures_btn.toggled.connect(func(on: bool): _map.set_textures_enhanced(on))
-	vbox.add_child(textures_btn)
+		modes.add_child(b)
+
+	var squad := _hud_group("SQUAD  [Tab]", row)
+	var prev := _hud_button("<", "The aquanaut before (Shift+Tab)", 36)
+	var next := _hud_button(">", "The next aquanaut (Tab)", 36)
+	var centre := _hud_button("Centre", "Look at the selected aquanaut (C)", 70)
+	prev.pressed.connect(func(): _select_next(-1))
+	next.pressed.connect(func(): _select_next(1))
+	centre.pressed.connect(_centre_on_selected)
+	squad.add_child(prev)
+	squad.add_child(next)
+	squad.add_child(centre)
+
+	var view := _hud_group("VIEW LEVEL  [Q] [E]", row)
+	var down := _hud_button("-", "Show one level less (Q)", 36)
+	var up := _hud_button("+", "Show one level more (E)", 36)
+	_level_label = Label.new()
+	_level_label.custom_minimum_size = Vector2(44, 0)
+	_level_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	down.pressed.connect(func(): _change_level(-1))
+	up.pressed.connect(func(): _change_level(1))
+	view.add_child(down)
+	view.add_child(_level_label)
+	view.add_child(up)
+
+	# What the click would cost or do, the turn, and its end.
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_child(info)
+	_turn_label = Label.new()
+	_turn_label.add_theme_color_override("font_color", HUD_DIM)
+	_turn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_cost_label = Label.new()
+	_cost_label.add_theme_color_override("font_color", HUD_ACCENT)
+	_cost_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_cost_label.clip_text = true
+	info.add_child(_turn_label)
+	info.add_child(_cost_label)
+	_end_turn_btn = _hud_button("END TURN", "Hand the turn to the aliens", 120)
+	_end_turn_btn.custom_minimum_size.y = 52
+	_end_turn_btn.add_theme_stylebox_override("normal", _box(Color(0.30, 0.20, 0.06, 0.95), Color(0.85, 0.60, 0.15), 5, 1, 7))
+	_end_turn_btn.add_theme_stylebox_override("hover", _box(Color(0.42, 0.28, 0.08, 1.0), Color(1.0, 0.75, 0.25), 5, 2, 6))
+	_end_turn_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_end_turn_btn.pressed.connect(_on_end_turn_pressed)
+	row.add_child(_end_turn_btn)
+
+	# Top right: the options, out of the way.
+	var options := MenuButton.new()
+	options.text = "Options"
+	options.flat = false
+	options.focus_mode = Control.FOCUS_NONE
+	options.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	options.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	options.offset_right = -12
+	options.offset_top = 10
+	root.add_child(options)
+	var menu := options.get_popup()
+	menu.hide_on_checkable_item_selection = false
+	menu.add_check_item("Sound")
+	menu.add_check_item("Music")
+	menu.add_check_item("Enhanced sound")
+	menu.add_check_item("Enhanced textures")
+	menu.set_item_checked(0, not AudioServer.is_bus_mute(0))
+	menu.set_item_checked(1, _music_on)
+	menu.set_item_checked(2, true)
+	menu.set_item_checked(3, not _map or _map.get_textures_enhanced())
+	menu.index_pressed.connect(_on_option.bind(menu))
 	_build_result_panel(canvas)
+
+func _on_option(i: int, menu: PopupMenu) -> void:
+	var on := not menu.is_item_checked(i)
+	menu.set_item_checked(i, on)
+	match i:
+		0: AudioServer.set_bus_mute(0, not on)
+		1:
+			_music_on = on
+			_keep_music()
+		2: _map.set_sound_enhanced(on)
+		3: _map.set_textures_enhanced(on)
+
+# One button for each aquanaut over the bar: who is left, how they are, and a click selects them.
+func _refresh_roster() -> void:
+	var squad := _squad()
+	if _roster.get_child_count() != squad.size():
+		for c in _roster.get_children():
+			_roster.remove_child(c)
+			c.queue_free()
+		for i in squad.size():
+			var b := _hud_button(str(i + 1), "", 40)
+			b.toggle_mode = true
+			b.custom_minimum_size = Vector2(40, 40)
+			b.pressed.connect(_select_unit.bind(squad[i]))
+			var hp := ColorRect.new() # a strip along the bottom: health
+			hp.name = "Health"
+			hp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			hp.position = Vector2(4, 33)
+			hp.size = Vector2(32, 3)
+			b.add_child(hp)
+			_roster.add_child(b)
+	var selected: TftdUnitNode = _map.get_selected_unit()
+	for i in squad.size():
+		var u: TftdUnitNode = squad[i]
+		var b: Button = _roster.get_child(i)
+		var alive := is_instance_valid(u) and u.is_alive()
+		b.disabled = not alive
+		b.set_pressed_no_signal(alive and u == selected)
+		var part := float(u.get_health()) / maxf(1.0, u.get_max_health()) if alive else 0.0
+		var strip: ColorRect = b.get_node("Health")
+		strip.size.x = 32.0 * part
+		strip.color = Color(0.85, 0.25, 0.2).lerp(Color(0.25, 0.85, 0.4), part)
+		b.tooltip_text = "%s: TU %d/%d, health %d/%d" % [u.name, u.get_tu(), u.get_max_tu(), u.get_health(), u.get_max_health()] if alive else "Lost"
+
+func _squad() -> Array:
+	var stale: bool = _squad_of != str(_map.map_name) or _squad_units.is_empty()
+	for u in _squad_units:
+		stale = stale or not is_instance_valid(u)
+	if stale: # the squad as the battle began, so that the numbers stay
+		_squad_of = str(_map.map_name)
+		_squad_units = _map.get_units().filter(func(u): return u.get_faction() == 0)
+	return _squad_units
+
+func _select_unit(u: TftdUnitNode) -> void:
+	if is_instance_valid(u) and u.is_alive() and _map.get_active_faction() == 0 and not _battle_over and _map.select_unit_at(u.get_grid_pos()):
+		_clear_preview()
+		_centre_on_selected()
+	_refresh_hud()
+
+func _select_next(step: int) -> void:
+	var alive := _squad().filter(func(u): return is_instance_valid(u) and u.is_alive())
+	if alive.is_empty():
+		return
+	var at := alive.find(_map.get_selected_unit())
+	_select_unit(alive[posmod(at + step, alive.size())] if at >= 0 else alive[0])
+
+func _centre_on_selected() -> void:
+	var u: TftdUnitNode = _map.get_selected_unit()
+	if u and _cam and _cam.has_method("focus"):
+		_cam.focus(_map.unit_world_pos(u.get_grid_pos()))
+
+func _change_level(step: int) -> void:
+	_map.set_visible_level(clampi(_map.get_visible_level() + step, 0, _map.get_level_count() - 1))
+	_refresh_hud()
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not _map or not event.pressed or event.echo or _battle_over or _map.get_active_faction() != 0:
+		return
+	match event.keycode:
+		KEY_TAB: _select_next(-1 if event.shift_pressed else 1)
+		KEY_1: _set_fire_mode(0)
+		KEY_2:
+			if not _mode_btn_snap.disabled:
+				_set_fire_mode(1)
+		KEY_3: _on_aimed_pressed()
+		KEY_C: _centre_on_selected()
+		_: return
+	get_viewport().set_input_as_handled()
 
 # Plays the tune that fits the map, from its start after a pause in the switch or on another kind of map.
 func _keep_music() -> void:
@@ -476,12 +703,14 @@ func _refresh_hud() -> void:
 	_turn_label.text = "Turn %d — %s" % [_map.get_turn_number(), side]
 
 	var u: TftdUnitNode = _map.get_selected_unit()
-	if u:
-		_unit_label.text = "%s | TU: %d/%d | HP: %d/%d" % [
-			u.name, u.get_tu(), u.get_max_tu(), u.get_health(), u.get_max_health()
-		]
-	else:
-		_unit_label.text = "No aquanaut selected"
+	_unit_label.text = str(u.name) if u else "No aquanaut selected"
+	for pair in [[_tu_bar, "Time units", u.get_tu() if u else 0, u.get_max_tu() if u else 1], [_hp_bar, "Health", u.get_health() if u else 0, u.get_max_health() if u else 1]]:
+		pair[0].max_value = pair[3]
+		pair[0].value = pair[2]
+		pair[0].modulate.a = 1.0 if u else 0.35
+		pair[0].get_node("Text").text = "%s  %d / %d" % [pair[1], pair[2], pair[3]] if u else ""
+	_level_label.text = "%d / %d" % [_map.get_visible_level() + 1, _map.get_level_count()]
+	_refresh_roster()
 	_mode_btn_snap.disabled = u != null and not _map.can_shoot(u, false)
 	_mode_btn_snap.text = "Snap (%d TU)" % _map.get_shot_tu(u, false) if u and not _mode_btn_snap.disabled else "Snap"
 	var aimed_text := "Launch" if u and _map.get_max_waypoints(u) > 0 else "Aimed"

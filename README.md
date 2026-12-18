@@ -43,6 +43,10 @@ is smoothed, edges are followed. `shaders/terrain.gdshader` cuts the painted lig
 and lets natural ground run on across tile borders. How rough or shiny a surface is depends on its terrain set
 (`surface_of`). **Enhanced textures** in the battle panel switches back to the original pixels (`tftd_fog.gdshader`).
 
+## Battle controls
+
+A bar along the bottom (`scripts/battle_controller.gd`): the selected aquanaut with time units and health, the action for the next click (Move, Snap, Aimed or Launch; keys 1 2 3), previous and next aquanaut (Shift+Tab, Tab), Centre (C), the view level (Q, E) and End Turn. Over it one button per aquanaut with a health strip. Sound, music and the enhanced sound and textures are under Options in the top right corner.
+
 ## Units and weapons
 
 25 unit types: the aquanauts (men and women on CC0 bodies), the aliens and the two SWS tanks are made by Blender scripts (`tools/blender/creatures`, see `project/meshes/README.md`; the older sculptures in code, `src/mesh/unit_sculpt*.cpp`, only step in if a mesh file is missing), the people and the zombie are made from CC0 bodies. They are listed in `src/game/unit_types.h`.
