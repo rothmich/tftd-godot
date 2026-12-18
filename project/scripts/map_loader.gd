@@ -11,7 +11,7 @@ extends TftdMapNode
 @export_range(2, 6) var blocks := 4 ## along each side, 10 tiles each
 @export_range(1, 12) var squad_size := 8
 ## The squad's craft: "original" (from the game files, refined), "triton" (built in code) or a sculpted model such as "petrel" (meshes/craft)
-@export var craft := "triton"
+@export var craft := "original"
 
 func _ready() -> void:
 	if tftd_root.is_empty():

@@ -54,6 +54,7 @@ func _initialize() -> void:
 	var main: Node = (load("res://scenes/battle.tscn") as PackedScene).instantiate()
 	var map := main.get_node("TftdMapNode") as TftdMapNode
 	map.battle_seed = 1
+	map.craft = "triton" # the checks below are about that model and its sliding door leaves
 	root.add_child(main)
 	await process_frame
 	_check(map.get_map_cols() == 40 and map.get_map_rows() == 40, "40 x 40 tiles")
