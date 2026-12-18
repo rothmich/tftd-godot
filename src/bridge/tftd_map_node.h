@@ -178,6 +178,8 @@ public:
     String get_craft_model() const { return _craft_model; }
     void set_squad_craft(const String &name) { _squad_craft = name; }
     String get_squad_craft() const { return _squad_craft; }
+    // The models built in code or sculpted are of the Triton's footprint only: any other craft is generated from the rules.
+    bool craft_is_generated() const { return _craft_model == "generated" || (_craft_model != "original" && _squad_craft != "TRITON"); }
     void set_xcom_armour(const String &key) { _xcom_armour = key; }
     String get_xcom_armour() const { return _xcom_armour; }
     // A new unit of the given type with its weapon, not yet part of the battle.

@@ -109,7 +109,7 @@ void TftdMapNode::keep_craft_art(const std::vector<tftd::Sprite32x40> &sprites) 
     _craft_shapes.clear();
     _craft_art.clear();
     _craft_big.clear();
-    const bool generated = _craft_model == "generated";
+    const bool generated = craft_is_generated();
     _craft_roles.clear();
     if (_field.triton.x < 0 || (_craft_model != "original" && !generated)) return;
     if (generated) _craft_roles.assign(_mcd_table.size(), 0);
@@ -275,10 +275,10 @@ void TftdMapNode::add_craft() {
 
     _craft_levels[0] = _craft_levels[1] = nullptr;
     _craft_fit_told = false;
-    if (_craft_model == "original" || _craft_model == "generated") {
+    if (_craft_model == "original" || craft_is_generated()) {
         Ref<ShaderMaterial> paint;
         paint.instantiate();
-        if (_craft_model == "generated") { // the project's own colours
+        if (craft_is_generated()) { // the project's own colours
             paint->set_shader(ResourceLoader::get_singleton()->load("res://shaders/craft.gdshader"));
             PackedColorArray colours;
             PackedVector2Array surfaces;
@@ -309,7 +309,7 @@ void TftdMapNode::add_craft() {
             _level_roots[level]->add_child(node);
             _craft_levels[level] = node;
         }
-        if (_craft_model == "generated") { // cabin lights: over the decks that have a roof
+        if (craft_is_generated()) { // cabin lights: over the decks that have a roof
             int n = 0;
             for (int y = 0; y < _field.craft_rows; ++y) {
                 for (int x = 0; x < _field.craft_cols; ++x) {

@@ -18,8 +18,8 @@ constexpr float CX = 9.0f;
 constexpr float DECK_Y = 0.20f;
 constexpr float WALL_TOP_Y = 2.40f;
 constexpr float KEEL_BAND_Y = 0.35f;
-constexpr float ROOF_BOT_Y = 2.66f;
-constexpr float ROOF_TOP_Y = 2.84f;
+constexpr float ROOF_BOT_Y = 2.64f;
+constexpr float ROOF_TOP_Y = 2.74f; // units stand on the roof at 2.60: nothing on it may reach their knees
 constexpr float ROOF_SHIFT_Y = 0.24f;
 constexpr float IN_X_MIN = 5.95f;
 constexpr float IN_X_MAX = 12.05f;
@@ -771,8 +771,12 @@ float hull_swell(float z) {
 
 float bow_top_y(float z) {
     if (z <= Z_BOW_SLOPE_START) return WALL_TOP_Y;
-    const float t = clampf((z - Z_BOW_SLOPE_START) / (Z_BOW_TIP - Z_BOW_SLOPE_START), 0.0f, 1.0f);
-    return lerpf(WALL_TOP_Y, 0.95f, t);
+    // The rules let units walk up the middle of the bow: they stand at 0.8 on its last tile (z 22 .. 24) and at 2.0
+    // on the one before. So the crown keeps its line to z = 22, steps down to 0.93 by 22.5 and runs out flat.
+    if (z >= 22.5f) return lerpf(0.93f, 0.80f, clampf((z - 22.5f) / (Z_BOW_TIP - 22.5f), 0.0f, 1.0f));
+    const float t = clampf((std::min(z, 22.0f) - Z_BOW_SLOPE_START) / (Z_BOW_TIP - Z_BOW_SLOPE_START), 0.0f, 1.0f);
+    const float line = lerpf(WALL_TOP_Y, 0.95f, t);
+    return z <= 22.0f ? line : lerpf(line, 0.93f, (z - 22.0f) / 0.5f);
 }
 
 float bow_half_w(float z) {
@@ -1090,21 +1094,24 @@ void build_stern_and_thrusters(MeshBuilder &mb) {
 void build_wing(MeshBuilder &mb, bool starboard) {
     const float sign = starboard ? 1.0f : -1.0f;
     // Extend root cleanly inside the hull (u = 3.20) so the leading edge enters the swollen side as one swept line.
-    const std::vector<float> us = {3.20f, 3.90f, 4.45f, 5.00f, 6.00f, 6.86f, 7.14f, 8.00f, 8.80f};
+    const std::vector<float> us = {3.20f, 3.90f, 4.45f, 5.00f, 5.45f, 6.00f, 6.86f, 7.14f, 8.00f, 8.80f};
 
     auto wing_station = [&](float u) {
         if (u <= 5.00f) {
             const float rt = clampf((5.00f - u) / 1.80f, 0.0f, 1.0f);
-            const float z_te = lerpf(3.00f, 3.80f, rt);
+            const float z_te = starboard ? 4.10f : lerpf(3.60f, 3.80f, rt); // clear of the free tile behind the port root
             const float z_le = lerpf(11.00f, 10.65f, rt);
             const float y_top = lerpf(1.10f, 1.15f, rt);
             const float thick = lerpf(0.45f, 0.52f, rt);
             return std::array<float, 4>{z_te, z_le, y_top, y_top - thick};
         }
-        const float span_t = clampf((u - 5.0f) / (8.80f - 5.0f), 0.0f, 1.0f);
-        const float z_te = lerpf(3.00f, 2.20f, span_t);
-        const float z_le = lerpf(11.00f, 6.00f, span_t);
-        const float y_top = lerpf(1.10f, 0.65f, span_t);
+        // Outside the hull the wing is what the rules stand units on: the port wing over the tile rows 1 .. 3
+        // (z 2 .. 8), the starboard wing over the rows 2 .. 4 (z 4 .. 10); 1.0 high over the inner tiles, 0.6 over
+        // the outer ones. The tiles before and behind are free ground and stay clear.
+        const float span_t = clampf((u - 5.45f) / (8.80f - 5.45f), 0.0f, 1.0f);
+        const float z_te = starboard ? lerpf(4.00f, 4.30f, span_t) : lerpf(2.15f, 2.40f, span_t);
+        const float z_le = starboard ? lerpf(10.20f, 9.70f, span_t) : lerpf(8.30f, 7.75f, span_t);
+        const float y_top = lerpf(1.10f, 0.60f, clampf((u - 5.0f) / 2.0f, 0.0f, 1.0f));
         const float thick = lerpf(0.45f, 0.20f, span_t);
         return std::array<float, 4>{z_te, z_le, y_top, y_top - thick};
     };
@@ -1186,7 +1193,7 @@ void build_wing(MeshBuilder &mb, bool starboard) {
 
     {
         Vec3 wn;
-        const Vec3 sc = wing_top_pt(5.85f, 6.60f, wn);
+        const Vec3 sc = wing_top_pt(6.30f, starboard ? 7.10f : 5.20f, wn); // in the middle of its side's wing
         Vec3 right = normalize(Vec3{sign, 0.0f, 0.0f} - wn * (sign * wn.x));
         Vec3 fwd = normalize(cross(right, wn));
         if (fwd.z < 0.0f) fwd = -fwd;
@@ -1194,22 +1201,24 @@ void build_wing(MeshBuilder &mb, bool starboard) {
                          M_HULL_DARK, M_RUBBER, 0.008f, exterior_ao);
     }
 
-    for (float pz : {4.70f, 8.20f}) {
-        const float pu = (pz < 6.0f) ? 5.65f : 5.55f;
+    for (int panel = 0; panel < 2; ++panel) { // towards the wing's two ends, well inside it
+        const float pz = starboard ? (panel == 0 ? 5.00f : 9.20f) : (panel == 0 ? 3.20f : 7.30f);
+        const float pu = 7.60f;
         Vec3 wn;
         const Vec3 pc = wing_top_pt(pu, pz, wn);
         Vec3 right = normalize(Vec3{sign, 0.0f, 0.0f} - wn * (sign * wn.x));
         Vec3 fwd = normalize(cross(right, wn));
         if (fwd.z < 0.0f) fwd = -fwd;
         add_beveled_box_oriented(mb, pc + wn * 0.015f, right, fwd, wn,
-                                 0.62f, (pz < 6.0f) ? 0.58f : 0.45f, 0.018f, 0.012f, M_HULL_DARK, exterior_ao);
+                                 0.40f, 0.30f, 0.018f, 0.012f, M_HULL_DARK, exterior_ao);
     }
 
     const float x_tip = CX + sign * 8.80f;
-    add_beveled_box(mb, x_tip - 0.14f, x_tip + 0.14f, 0.44f, 0.68f, 2.35f, 5.85f,
+    const float tip_z0 = starboard ? 4.40f : 2.50f, tip_z1 = starboard ? 9.60f : 7.65f;
+    add_beveled_box(mb, x_tip - 0.14f, x_tip + 0.14f, 0.36f, 0.60f, tip_z0, tip_z1,
                     0.06f, M_RUBBER, exterior_ao, 50.0f);
     add_beveled_box(mb, x_tip + sign * 0.08f - 0.06f, x_tip + sign * 0.08f + 0.06f,
-                    0.50f, 0.62f, 5.45f, 5.75f, 0.02f, M_LAMP, exterior_ao, 45.0f);
+                    0.42f, 0.54f, tip_z1 - 0.45f, tip_z1 - 0.15f, 0.02f, M_LAMP, exterior_ao, 45.0f);
 }
 
 void add_surface_pane(
@@ -1271,7 +1280,7 @@ void add_surface_pane(
 void build_bow(MeshBuilder &mb) {
     // Exact shared half_profile(18.00) connects seamlessly to build_side_wall and build_lower_hull_and_deck.
     const std::vector<float> zs = {
-        18.00f, 18.50f, 18.90f, 19.30f, 19.60f, 20.50f, 21.40f, 21.95f, 22.55f, 23.05f, 23.40f, 23.72f, 23.90f
+        18.00f, 18.50f, 18.90f, 19.30f, 19.60f, 20.50f, 21.40f, 22.00f, 22.50f, 23.05f, 23.40f, 23.72f, 23.90f
     };
 
     std::vector<std::vector<Vec3>> rings;
@@ -1336,14 +1345,14 @@ void build_bow(MeshBuilder &mb) {
     // Raised dorsal spine along the top of the bow from cockpit window (z=21.38) to chin (z=23.64)
     {
         std::vector<std::vector<Vec3>> spine_rings;
-        const std::vector<float> szs = {21.38f, 21.80f, 22.35f, 22.90f, 23.38f, 23.64f};
+        const std::vector<float> szs = {21.38f, 21.80f, 22.00f, 22.50f, 23.38f, 23.64f};
         for (size_t i = 0; i < szs.size(); ++i) {
             const float z = szs[i];
             const float yt = bow_top_y(z) - 0.010f; // actual crown height in closed_hull_ring
             const float t = clampf((z - 21.38f) / (23.64f - 21.38f), 0.0f, 1.0f);
             const float hw = lerpf(0.24f, 0.14f, t);
             const float sh = (i == 5) ? 0.015f : 0.055f;
-            const float y_base = (z > Z_BOW_TIP) ? lerpf(0.94f, 0.71f, (z - Z_BOW_TIP) / 0.50f) : yt;
+            const float y_base = (z > Z_BOW_TIP) ? lerpf(0.79f, 0.62f, (z - Z_BOW_TIP) / 0.50f) : yt;
             spine_rings.push_back({
                 {CX - hw, y_base - 0.015f, z},
                 {CX + hw, y_base - 0.015f, z},
@@ -1365,8 +1374,8 @@ void build_bow(MeshBuilder &mb) {
                                      length(pb - pa) * 0.5f, width * 0.5f, 0.009f, 0.002f, M_RUBBER, exterior_ao, 30.0f);
         };
         for (float s : {-1.0f, 1.0f}) {
-            add_bow_seam(CX + s * 0.42f, 21.44f, CX + s * 0.36f, 23.34f, 0.022f);
-            add_bow_seam(CX + s * 0.84f, 21.44f, CX + s * 0.62f, 23.30f, 0.020f);
+            add_bow_seam(CX + s * 0.42f, 21.44f, CX + s * 0.40f, 21.98f, 0.022f);
+            add_bow_seam(CX + s * 0.84f, 21.44f, CX + s * 0.78f, 21.98f, 0.020f);
         }
         add_bow_seam(CX - 0.84f, 21.75f, CX + 0.84f, 21.75f, 0.020f);
         add_bow_seam(CX - 0.68f, 22.98f, CX + 0.68f, 22.98f, 0.020f);
@@ -1374,7 +1383,7 @@ void build_bow(MeshBuilder &mb) {
 
     // Oval escape hatch seated cleanly on top of the bow spine (z = 22.35)
     {
-        const Vec3 hc{CX, bow_top_y(22.35f) + 0.018f, 22.35f};
+        const Vec3 hc{CX, bow_top_y(21.50f) + 0.018f, 21.50f}; // on the straight part of the crown
         std::vector<Vec2> oval, oval_in;
         for (int i = 0; i < 20; ++i) {
             const float a = static_cast<float>(i) * (2.0f * PI / 20.0f);
@@ -1802,40 +1811,42 @@ void build_sliding_door(MeshBuilder &mb, float z0, float z1, bool is_a) {
 // -------------------- ROOF & CONNING TOWER --------------------
 
 void build_deck_hatch(MeshBuilder &mb, float cx, float cz) {
-    const float y0 = ROOF_SHIFT_Y;
-    add_beveled_box(mb, cx - 0.88f, cx + 0.88f, 2.58f + y0, 2.64f + y0, cz - 0.88f, cz + 0.88f,
+    // Low: units walk over it. Heights as drawn (2.58 .. 2.85) are pressed into 0.12 above the roof.
+    const float K = 0.45f;
+    auto hy = [&](float y) { return ROOF_TOP_Y - 0.02f + (y - 2.58f) * K; };
+    add_beveled_box(mb, cx - 0.88f, cx + 0.88f, hy(2.58f), hy(2.64f), cz - 0.88f, cz + 0.88f,
                     0.025f, M_HULL_DARK, exterior_ao);
     for (float off : {-0.74f, 0.74f}) {
-        add_beveled_box(mb, cx - 0.84f, cx + 0.84f, 2.63f + y0, 2.67f + y0, cz + off - 0.04f, cz + off + 0.04f,
+        add_beveled_box(mb, cx - 0.84f, cx + 0.84f, hy(2.63f), hy(2.67f), cz + off - 0.04f, cz + off + 0.04f,
                         0.008f, M_METAL, exterior_ao);
     }
 
-    add_lathe(mb, {cx, 2.62f + y0, cz}, {0, 1, 0},
-              {{0.73f, 0.00f}, {0.72f, 0.08f}, {0.66f, 0.14f}, {0.58f, 0.14f}, {0.55f, 0.08f}},
+    add_lathe(mb, {cx, hy(2.62f), cz}, {0, 1, 0},
+              {{0.73f, 0.00f}, {0.72f, 0.08f * K}, {0.66f, 0.14f * K}, {0.58f, 0.14f * K}, {0.55f, 0.08f * K}},
               28, [](size_t s) { return (s == 1 || s == 2) ? M_METAL : M_HULL_DARK; },
               true, true, 50.0f, exterior_ao);
-    add_lathe(mb, {cx, 2.68f + y0, cz}, {0, 1, 0},
-              {{0.56f, 0.00f}, {0.52f, 0.06f}, {0.20f, 0.09f}}, 24,
+    add_lathe(mb, {cx, hy(2.68f), cz}, {0, 1, 0},
+              {{0.56f, 0.00f}, {0.52f, 0.06f * K}, {0.20f, 0.09f * K}}, 24,
               [](size_t) { return M_HULL; }, true, true, 50.0f, exterior_ao);
 
-    add_beveled_box(mb, cx - 0.56f, cx + 0.56f, 2.72f + y0, 2.78f + y0, cz - 0.035f, cz + 0.035f, 0.008f, M_METAL, exterior_ao);
-    add_beveled_box(mb, cx - 0.035f, cx + 0.035f, 2.72f + y0, 2.78f + y0, cz - 0.56f, cz + 0.56f, 0.008f, M_METAL, exterior_ao);
-    add_lathe(mb, {cx, 2.76f + y0, cz}, {0, 1, 0},
-              {{0.04f, 0.0f}, {0.04f, 0.06f}, {0.14f, 0.06f}, {0.14f, 0.085f}}, 14,
+    add_beveled_box(mb, cx - 0.56f, cx + 0.56f, hy(2.72f), hy(2.78f), cz - 0.035f, cz + 0.035f, 0.008f, M_METAL, exterior_ao);
+    add_beveled_box(mb, cx - 0.035f, cx + 0.035f, hy(2.72f), hy(2.78f), cz - 0.56f, cz + 0.56f, 0.008f, M_METAL, exterior_ao);
+    add_lathe(mb, {cx, hy(2.76f), cz}, {0, 1, 0},
+              {{0.04f, 0.0f}, {0.04f, 0.06f * K}, {0.14f, 0.06f * K}, {0.14f, 0.085f * K}}, 14,
               [](size_t) { return M_YELLOW; }, true, true, 48.0f, exterior_ao);
 }
 
 void build_roof(MeshBuilder &mb) {
     const float y0 = ROOF_SHIFT_Y;
     // Raised roof plate clearing 2.62 m helmets: y = 2.66 .. 2.84
-    add_beveled_box(mb, 5.75f, 12.25f, ROOF_BOT_Y, ROOF_TOP_Y, 3.70f, 18.55f, 0.045f, M_HULL, exterior_ao, 40.0f);
+    add_beveled_box(mb, 5.75f, 12.25f, ROOF_BOT_Y, ROOF_TOP_Y, 3.70f, 18.50f, 0.045f, M_HULL, exterior_ao, 40.0f);
 
     // Slightly sloped overlapping skirt on all four sides (y = 2.36 .. 2.70) staying outside cabin x=5.95..12.05.
     // Built with a flush horizontal dark seam band at y = 2.45..2.49 (never buried on the swollen aft end).
     auto add_skirt_side = [&](bool starboard) {
         const float sign = starboard ? 1.0f : -1.0f;
         const std::vector<float> szs = {
-            3.62f, 4.00f, 6.50f, 8.80f, 9.60f, 10.40f, 11.10f, 11.80f, 12.50f, 15.50f, 18.55f
+            3.62f, 4.00f, 6.50f, 8.80f, 9.60f, 10.40f, 11.10f, 11.80f, 12.50f, 15.50f, 18.50f
         };
         std::vector<std::vector<Vec3>> rings;
         rings.reserve(szs.size());
@@ -1899,13 +1910,13 @@ void build_roof(MeshBuilder &mb) {
     }
 
     for (float pz : {14.6f, 16.0f, 17.4f}) {
-        add_beveled_box(mb, 6.00f, 12.00f, 2.58f + y0, 2.615f + y0, pz - 0.02f, pz + 0.02f, 0.004f, M_HULL_DARK, exterior_ao);
+        add_beveled_box(mb, 6.00f, 12.00f, ROOF_TOP_Y - 0.02f, ROOF_TOP_Y + 0.015f, pz - 0.02f, pz + 0.02f, 0.004f, M_HULL_DARK, exterior_ao);
     }
     for (float px : {6.45f, 11.55f}) {
-        add_beveled_box(mb, px - 0.42f, px + 0.42f, 2.58f + y0, 2.63f + y0, 8.20f, 17.80f, 0.015f, M_HULL_DARK, exterior_ao);
-        add_tube(mb, {px, 2.70f + y0, 8.40f}, {px, 2.70f + y0, 17.60f}, 0.022f, 0.022f, 8, M_METAL, true, true, exterior_ao);
+        add_beveled_box(mb, px - 0.42f, px + 0.42f, ROOF_TOP_Y - 0.02f, ROOF_TOP_Y + 0.03f, 8.20f, 17.80f, 0.015f, M_HULL_DARK, exterior_ao);
+        add_tube(mb, {px, ROOF_TOP_Y + 0.07f, 8.40f}, {px, ROOF_TOP_Y + 0.07f, 17.60f}, 0.022f, 0.022f, 8, M_METAL, true, true, exterior_ao); // a low grab rail: units step over it
         for (float rz : {8.40f, 11.40f, 14.50f, 17.60f}) {
-            add_tube(mb, {px, 2.62f + y0, rz}, {px, 2.70f + y0, rz}, 0.018f, 0.018f, 6, M_METAL, true, true, exterior_ao);
+            add_tube(mb, {px, ROOF_TOP_Y, rz}, {px, ROOF_TOP_Y + 0.07f, rz}, 0.018f, 0.018f, 6, M_METAL, true, true, exterior_ao);
         }
     }
 
@@ -1916,7 +1927,7 @@ void build_roof(MeshBuilder &mb) {
     // Conning tower (sail) raised by +0.24 (y = 2.82 .. 4.59)
     std::vector<std::vector<Vec3>> sail_rings;
     const std::array<std::array<float, 5>, 4> st = {{
-        {2.58f + y0, 1.00f, 4.00f, 8.00f, 0.24f},
+        {ROOF_TOP_Y - 0.02f, 1.00f, 4.00f, 8.00f, 0.24f}, // the sail stands on the roof
         {2.70f + y0, 0.96f, 4.06f, 7.92f, 0.22f},
         {4.26f + y0, 0.78f, 4.28f, 7.36f, 0.20f},
         {4.35f + y0, 0.72f, 4.34f, 7.28f, 0.18f},
@@ -2013,6 +2024,10 @@ TritonMesh build_triton(TritonPart part) {
             build_stern_and_thrusters(mb);
             build_wing(mb, false);
             build_wing(mb, true);
+            // The rules stand a unit 1.8 high on the tile behind the starboard wing root (tile 6, 1): an equipment
+            // locker on the hull's quarter, its lid the place to stand.
+            add_beveled_box(mb, 12.30f, 13.70f, 0.30f, 1.80f, 2.35f, 3.65f, 0.06f, M_HULL, exterior_ao);
+            add_beveled_box(mb, 12.42f, 13.58f, 1.02f, 1.08f, 2.33f, 2.36f, 0.008f, M_HULL_DARK, exterior_ao);
             build_bow(mb);
             build_exterior_side_details(mb);
             build_starboard_doorway_and_ramp(mb);
