@@ -22,11 +22,24 @@ const WireBox := preload("res://scripts/wire_box.gd")
 var _cursor: Node3D
 var _velocity := Vector3.ZERO # of the view's pan, eased in and out
 
+# Two ways to look: the game's own fixed view, or the free one that turns and zooms.
+# The game's view is an orthographic one from the south-east, 30 degrees down: a tile (2 units) is then
+# 32 pixels across and 16 deep, and a level (2.4 units) 24 high, as in the game's 320x200 screen.
+# It shows the game's 320x200 pixels of map, fitted to the window, and stays on the level being viewed.
+@export var original_view := true
+const ORIGINAL_YAW := PI / 4.0
+const ORIGINAL_PITCH := PI / 6.0
+const ORIGINAL_UNITS_PER_PIXEL := 2.0 * sqrt(2.0) / 32.0 # a tile's diagonal is 32 pixels
+const ORIGINAL_SCREEN := Vector2(320.0, 200.0)
+const LEVEL_HEIGHT := 2.4
+signal view_mode_changed(original: bool)
+
 func _ready() -> void:
 	_map = get_node_or_null(map_node_path) as TftdMapNode
 	_create_tile_cursor()
 	_load_cursor_frames()
 	recenter()
+	get_viewport().size_changed.connect(_update_camera_transform)
 	get_window().focus_entered.connect(_confine)
 	get_window().focus_exited.connect(func(): Input.mouse_mode = Input.MOUSE_MODE_VISIBLE)
 	_confine()
@@ -47,6 +60,17 @@ func recenter() -> void:
 			_pivot = _map.unit_world_pos(_map.get_units()[0].get_grid_pos())
 			_distance = 15.0
 	_update_camera_transform()
+
+func set_original_view(on: bool) -> void:
+	if on == original_view:
+		return
+	original_view = on
+	_update_camera_transform()
+	_update_tile_hover(get_viewport().get_mouse_position())
+	view_mode_changed.emit(on)
+
+func is_original_view() -> bool:
+	return original_view
 
 # Looks at a place on the map, keeping angle and distance.
 func focus(world_pos: Vector3) -> void:
@@ -132,14 +156,16 @@ func _animate_cursor() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
-		if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and not original_view:
 			_yaw -= event.relative.x * orbit_sensitivity
 			_pitch = clamp(_pitch + event.relative.y * orbit_sensitivity, 0.25, 1.4)
 			_update_camera_transform()
 		else:
 			_update_tile_hover(event.position)
 	elif event is InputEventMouseButton and event.pressed:
-		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+		if original_view and (event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN):
+			pass # the game's view has one size
+		elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_distance = clamp(_distance - zoom_speed, min_distance, max_distance)
 			_update_camera_transform()
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
@@ -153,14 +179,27 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.keycode == KEY_PAGEUP or event.keycode == KEY_E:
 			_map.set_visible_level(_map.get_visible_level() + 1)
 			print("Visible level: ", _map.get_visible_level())
+			_update_camera_transform()
 		elif event.keycode == KEY_PAGEDOWN or event.keycode == KEY_Q:
 			_map.set_visible_level(_map.get_visible_level() - 1)
 			print("Visible level: ", _map.get_visible_level())
+			_update_camera_transform()
+		elif event.keycode == KEY_V:
+			set_original_view(not original_view)
+			get_viewport().set_input_as_handled()
+
+var _shown_level := -1
 
 func _process(delta: float) -> void:
 	_animate_cursor()
-	var forward := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
-	var right := Vector3(cos(_yaw), 0.0, -sin(_yaw))
+	if original_view and _map and _map.get_visible_level() != _shown_level: # a level chosen anywhere: follow it
+		_shown_level = _map.get_visible_level()
+		_update_camera_transform()
+	var yaw := ORIGINAL_YAW if original_view else _yaw
+	var forward := Vector3(-sin(yaw), 0.0, -cos(yaw))
+	var right := Vector3(cos(yaw), 0.0, -sin(yaw))
+	if original_view: # up the screen is farther up a slope of 30 degrees: as fast on screen both ways
+		forward *= 2.0
 	var move := Vector3.ZERO
 
 	if Input.is_key_pressed(KEY_W): move += forward
@@ -173,7 +212,7 @@ func _process(delta: float) -> void:
 	if move.length_squared() > 0.0 or edge != Vector2.ZERO:
 		var way := move.normalized() if move.length_squared() > 0.0 else Vector3.ZERO
 		way += right * edge.x - forward * edge.y
-		var speed := pan_speed * (2.0 if Input.is_key_pressed(KEY_SHIFT) else 1.0) * clampf(_distance / 24.0, 0.6, 2.0)
+		var speed := pan_speed * (2.0 if Input.is_key_pressed(KEY_SHIFT) else 1.0) * (1.0 if original_view else clampf(_distance / 24.0, 0.6, 2.0))
 		want = way.limit_length(1.0) * speed
 	# Starts and stops in a fifth of a second rather than at once.
 	_velocity = _velocity.lerp(want, 1.0 - exp(-delta * 14.0))
@@ -197,7 +236,7 @@ func _process(delta: float) -> void:
 func _edge_push() -> Vector2:
 	if not edge_scroll or not _mouse_seen or not DisplayServer.window_is_focused():
 		return Vector2.ZERO
-	if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT): # orbiting
+	if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and not original_view: # orbiting
 		return Vector2.ZERO
 	var vp := get_viewport()
 	var size := vp.get_visible_rect().size
@@ -218,6 +257,10 @@ func _input(event: InputEvent) -> void:
 		_confine()
 
 func _update_camera_transform() -> void:
+	if original_view:
+		_update_original_view()
+		return
+	projection = PROJECTION_PERSPECTIVE
 	var offset := Vector3(
 		sin(_yaw) * cos(_pitch),
 		sin(_pitch),
@@ -225,6 +268,27 @@ func _update_camera_transform() -> void:
 	) * _distance
 	global_position = _pivot + offset
 	look_at(_pivot, Vector3.UP)
+
+# The game's screen fitted to the window: all of its 320x200 pixels show, and a little more on the longer side.
+func _update_original_view() -> void:
+	var win := get_viewport().get_visible_rect().size
+	if win.x <= 0.0 or win.y <= 0.0:
+		return
+	projection = PROJECTION_ORTHOGONAL
+	if win.x / win.y >= ORIGINAL_SCREEN.x / ORIGINAL_SCREEN.y:
+		keep_aspect = KEEP_HEIGHT
+		size = ORIGINAL_SCREEN.y * ORIGINAL_UNITS_PER_PIXEL
+	else:
+		keep_aspect = KEEP_WIDTH
+		size = ORIGINAL_SCREEN.x * ORIGINAL_UNITS_PER_PIXEL
+	# As in the game, the level being viewed stays where it is on the screen when it changes.
+	var level := _map.get_visible_level() if _map else 0
+	var target := _pivot + Vector3(0.0, level * LEVEL_HEIGHT, 0.0)
+	var back := 200.0 # beyond the largest map, so nothing between is cut off
+	global_position = target + Vector3(sin(ORIGINAL_YAW) * cos(ORIGINAL_PITCH), sin(ORIGINAL_PITCH), cos(ORIGINAL_YAW) * cos(ORIGINAL_PITCH)) * back
+	look_at(target, Vector3.UP)
+	near = 0.5
+	far = 600.0
 
 func _update_tile_hover(screen_pos: Vector2) -> void:
 	if not _map or not _cursor or not _cursor.is_inside_tree():

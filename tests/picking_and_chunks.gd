@@ -28,6 +28,7 @@ func _initialize() -> void:
 		root.add_child(s)
 		for i in 4: await process_frame
 		var cam: Camera3D = s.get_node("Camera3D")
+		if cam.has_method("set_original_view"): cam.set_original_view(false) # turned four ways below: the free view
 		var same := 0; var seen := 0; var edge := 0; var leaks := 0; var unseen := 0; var us := 0; var picks := 0
 		var tris := []
 		for c in chunks(map):

@@ -48,6 +48,7 @@ var _panel_built := false
 var _hud_root: Control
 var _show_way := false # dots along the way under the mouse (the game shows none)
 var _show_way_item := -1
+var _view_item := -1
 var _reserve := 0 # time units kept back: 0 none, 1 for a snap shot, 2 for an aimed one
 var _reserve_kneel := false
 var _reserve_btns: Array[Button] = []
@@ -332,6 +333,11 @@ func _build_hud() -> void:
 	menu.add_check_item("Show the way before walking")
 	_show_way_item = menu.item_count - 1
 	menu.set_item_checked(_show_way_item, _show_way)
+	if _cam and _cam.has_method("set_original_view"):
+		menu.add_check_item("The game's own view (V)")
+		_view_item = menu.item_count - 1
+		menu.set_item_checked(_view_item, _cam.is_original_view())
+		_cam.view_mode_changed.connect(func(on: bool): menu.set_item_checked(_view_item, on))
 	menu.index_pressed.connect(_on_option.bind(menu))
 	_build_result_panel(canvas)
 	_use_panel = _panel != null
@@ -348,6 +354,8 @@ func _on_option(i: int, menu: PopupMenu) -> void:
 		2: _map.set_sound_enhanced(on)
 		3: _map.set_textures_enhanced(on)
 		4: _set_original_panel(on)
+	if i == _view_item:
+		_cam.set_original_view(on)
 	if i == _show_way_item:
 		_show_way = on
 		_clear_preview()
