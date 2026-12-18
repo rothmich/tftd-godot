@@ -523,8 +523,8 @@ func _process(_delta: float) -> void:
 
 func _set_fire_mode(mode: int) -> void:
 	_fire_mode = mode
-	if _cam and _cam.has_method("set_cursor_colour"): # red while a click shoots
-		_cam.set_cursor_colour(Color(1.0, 0.92, 0.25) if mode == 0 else Color(1.0, 0.25, 0.2))
+	if _cam and _cam.has_method("set_cursor_mode"): # the game's crosshair while a click shoots
+		_cam.set_cursor_mode(mode > 0)
 	_waypoints.clear()
 	_clear_preview()
 	if _launch_btn:
@@ -690,8 +690,8 @@ func _on_end_turn_pressed() -> void:
 		_map.end_turn()
 
 func _on_unit_selected(_unit: TftdUnitNode) -> void:
-	_waypoints.clear()
-	_refresh_hud()
+	_set_fire_mode(0) # another aquanaut starts with the weapon down: the next click walks
+	_last_hover_tile = Vector3i(-1, -1, -1)
 
 func _on_unit_moved(_unit: TftdUnitNode, _new_tile: Vector3i) -> void:
 	_refresh_hud()

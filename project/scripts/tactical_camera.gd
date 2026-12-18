@@ -25,6 +25,7 @@ var _velocity := Vector3.ZERO # of the view's pan, eased in and out
 func _ready() -> void:
 	_map = get_node_or_null(map_node_path) as TftdMapNode
 	_create_tile_cursor()
+	_load_cursor_frames()
 	recenter()
 	get_window().focus_entered.connect(_confine)
 	get_window().focus_exited.connect(func(): Input.mouse_mode = Input.MOUSE_MODE_VISIBLE)
@@ -53,13 +54,80 @@ func focus(world_pos: Vector3) -> void:
 	_update_camera_transform()
 
 func _create_tile_cursor() -> void:
-	_cursor = WireBox.new(Color(1.0, 0.92, 0.25), 0.04) # a wire box on the tile under the mouse, as in the game
+	_cursor = WireBox.new(RED, 0.04) # a wire box on the tile under the mouse, as in the game
 	_cursor.set_box(Vector3(2.0, 2.4, 2.0))
 	_cursor.visible = false
 	get_parent().call_deferred("add_child", _cursor)
 
 func set_cursor_colour(colour: Color) -> void:
 	_cursor.set_colour(colour)
+
+# The game's own cursor (UFOGRAPH/CURSOR.PCK, read as the battle starts, never stored): a red box that flashes
+# yellow over somebody; while aiming, a red crosshair over nobody, a turning yellow one over somebody.
+const RED := Color(1.0, 0.18, 0.12)
+const YELLOW := Color(1.0, 0.92, 0.25)
+const PURPLE := Color(0.78, 0.5, 0.95) # a tile above the level on show, as the game's dotted cursor
+var _aiming := false
+var _over_unit := false
+var _aim_sprite: Sprite3D
+var _aim_frames: Array[ImageTexture] = [] # 6 red, 7..10 yellow turning
+
+func set_cursor_mode(aiming: bool) -> void:
+	_aiming = aiming
+
+func _load_cursor_frames() -> void:
+	if not _map or str(_map.tftd_root).is_empty():
+		return
+	var dir := str(_map.tftd_root).path_join("UFOGRAPH")
+	var tab := FileAccess.get_file_as_bytes(dir.path_join("CURSOR.TAB"))
+	var pck := FileAccess.get_file_as_bytes(dir.path_join("CURSOR.PCK"))
+	var lbm := FileAccess.get_file_as_bytes(dir.path_join("D%d.LBM" % int(_map.depth)))
+	var cmap := -1
+	for i in lbm.size() - 4:
+		if lbm[i] == 0x43 and lbm[i + 1] == 0x4D and lbm[i + 2] == 0x41 and lbm[i + 3] == 0x50:
+			cmap = i + 8
+			break
+	if tab.size() < 44 or pck.is_empty() or cmap < 0:
+		return
+	for f in range(6, 11):
+		var start := tab.decode_u32(f * 4)
+		var end := tab.decode_u32((f + 1) * 4) if (f + 1) * 4 < tab.size() else pck.size()
+		# Rows of 32: the first byte skips whole rows, 0xFE n skips n pixels, 0xFF ends, anything else is a colour.
+		var img := Image.create(32, 30, false, Image.FORMAT_RGBA8) # the crosshair without its floor diamond
+		var pos := pck[start] * 32
+		var p := start + 1
+		while p < end:
+			var b := pck[p]
+			p += 1
+			if b == 0xFF:
+				break
+			if b == 0xFE:
+				pos += pck[p]
+				p += 1
+				continue
+			if pos < 32 * 30:
+				img.set_pixel(pos % 32, pos / 32, Color8(lbm[cmap + b * 3], lbm[cmap + b * 3 + 1], lbm[cmap + b * 3 + 2]))
+			pos += 1
+		_aim_frames.append(ImageTexture.create_from_image(img))
+	_aim_sprite = Sprite3D.new()
+	_aim_sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_aim_sprite.pixel_size = 2.0 / 32.0 # as wide as a tile
+	_aim_sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	_aim_sprite.no_depth_test = true
+	_aim_sprite.shaded = false
+	_aim_sprite.position = Vector3(0.0, 1.3, 0.0)
+	_aim_sprite.visible = false
+	_cursor.add_child(_aim_sprite)
+
+func _animate_cursor() -> void:
+	var t := Time.get_ticks_msec()
+	var flash := _over_unit and (t / 150) % 2 == 1
+	var above := _map != null and _hovered_tile.x >= 0 and _hovered_tile.z > _map.get_visible_level()
+	_cursor.set_colour(YELLOW if (_aiming and _over_unit) or (not _aiming and flash) else (PURPLE if above else RED))
+	if _aim_sprite:
+		_aim_sprite.visible = _aiming and _cursor.visible
+		if _aim_sprite.visible and _aim_frames.size() == 5:
+			_aim_sprite.texture = _aim_frames[1 + (t / 90) % 4] if _over_unit else _aim_frames[0]
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
@@ -89,6 +157,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			print("Visible level: ", _map.get_visible_level())
 
 func _process(delta: float) -> void:
+	_animate_cursor()
 	var forward := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
 	var right := Vector3(cos(_yaw), 0.0, -sin(_yaw))
 	var move := Vector3.ZERO
@@ -161,7 +230,10 @@ func _update_tile_hover(screen_pos: Vector2) -> void:
 		return
 	var origin := project_ray_origin(screen_pos)
 	var dir := project_ray_normal(screen_pos)
-	_hovered_tile = _map.pick_tile(origin, dir)
+	var on_unit := _map.pick_unit(origin, dir)
+	_hovered_tile = on_unit if on_unit.x >= 0 else _map.pick_tile(origin, dir)
+	var who: Node3D = _map.unit_at(_hovered_tile) if _hovered_tile.x >= 0 else null
+	_over_unit = who != null and who.visible and who.is_alive()
 	if _hovered_tile.x >= 0:
 		_cursor.global_position = _map.unit_world_pos(_hovered_tile) + Vector3(0.0, 0.03, 0.0) # where one would stand on it
 		_cursor.visible = true

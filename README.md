@@ -80,12 +80,14 @@ recordings: the choir voice, the glass pad and the piano. The recordings are in 
 
 | Control | Action |
 |---|---|
-| Left-click | Select a soldier or walk to a tile, as in the game (no path is drawn; Options can show it) |
+| Left-click | Select a soldier or walk to a tile, as in the game (no path is drawn; Options can show it). Choosing another soldier puts the weapon down. An aquanaut stops on the tile where an alien comes into view, also when it is turning to the next tile |
 | Click on the weapon hand | Choose a shot (with its accuracy and TUs); a left-click on somebody seen fires it, and it stays chosen for the next one until a right-click |
 | Ctrl + left-click while aiming | Fire at a tile with nobody seen on it (the ground, a wall) |
 | Red numbered boxes, right edge | One for each alien the selected aquanaut sees; a click looks at it |
 | Left-click after choosing Launch (Displacer with torpedoes) | Set the next waypoint, with Shift one level higher; the Launch button at the top right (or a second click on the last waypoint) sends it |
 | Right-click | Turn the selected soldier; while aiming put the weapon down; in Launch mode take back the last waypoint |
+| Cursor | The game's own: a red box, flashing yellow over somebody, purple on a tile above the level shown; while aiming its crosshair (from `UFOGRAPH/CURSOR.PCK`, read at run time), red over nobody, a turning yellow one over somebody |
+| Climbing | Show the level above (E or the panel) and click the top of the ledge; a click on the top of anything as tall as a level means the tile above it, as in OpenXcom |
 | Right-drag, mouse wheel | Orbit, zoom |
 | W A S D (Shift: faster) | Pan |
 | Q / E or Page Down / Page Up | Hide / show upper levels |

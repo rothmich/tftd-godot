@@ -774,7 +774,29 @@ void TftdMapNode::_on_unit_step(const Vector3i &tile, TftdUnitNode *unit) {
         if (other && other != unit) unit->cancel_path(); // walked up to a unit nobody had seen
     }
     if (check_reaction_fire(unit)) unit->cancel_path(); // being shot at stops the walk
+    if (unit->get_faction() == 0 && spotted == 0 && unit->next_tile(next) && look_before_step(unit, next)) {
+        unit->cancel_path(); // stops on this tile, the step just finished
+        return;
+    }
     open_doors_ahead(unit);
+}
+
+// An aquanaut turns to the next tile before stepping on, and what comes into view on turning stops the walk
+// there, as in the game, rather than a tile later.
+// Turns `unit` to face `next` and says whether that showed an alien nobody had seen; the caller stops the walk.
+bool TftdMapNode::look_before_step(TftdUnitNode *unit, const Vector3i &next) {
+    if (unit->get_faction() != 0 || !unit->is_alive()) return false;
+    const Vector3i at = unit->get_grid_pos();
+    const int dx = next.x - at.x, dy = next.y - at.y;
+    if (dx == 0 && dy == 0) return false; // up or down: no turn
+    static constexpr int lut[3][3] = {{7, 0, 1}, {6, -1, 2}, {5, 4, 3}};
+    const int dir = lut[std::clamp(dy, -1, 1) + 1][std::clamp(dx, -1, 1) + 1];
+    if (dir < 0 || dir == unit->get_facing()) return false;
+    unit->set_facing(dir);
+    const int spotted = update_visibility();
+    if (spotted == 0) return false;
+    emit_signal("enemy_spotted", unit, spotted);
+    return true;
 }
 
 void TftdMapNode::open_doors_ahead(TftdUnitNode *unit) {

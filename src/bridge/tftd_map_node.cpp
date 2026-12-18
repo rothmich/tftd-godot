@@ -522,15 +522,9 @@ Vector3i TftdMapNode::pick_tile(const Vector3 &ray_origin, const Vector3 &ray_di
         const int ly = vy % 16;
         const int lz = vz % 24;
 
-        const size_t v_idx = (static_cast<size_t>(tz) * _map_data.rows + ty) * _map_data.cols + tx;
-        const bool unseen = _fog[v_idx] == 0;
-
-        if (unseen) {
-            // Do not reveal unseen terrain: pick ground floor plane only
-            if (tz == 0 && lz == 0) {
-                return Vector3i(tx, ty, 0);
-            }
-        } else {
+        // Unseen terrain is drawn black but in its shape, so a click lands on it as on anything else: the top of a
+        // ledge nobody has looked down on must still be a place to climb to.
+        {
             const tftd::MapTile &tile = _map_data.at(tx, ty, tz);
             const uint16_t parts[4] = { tile.floor, tile.west_wall, tile.north_wall, tile.object };
 
@@ -538,7 +532,12 @@ Vector3i TftdMapNode::pick_tile(const Vector3 &ray_origin, const Vector3 &ray_di
                 const uint16_t mcd_idx = parts[p];
                 if (mcd_idx == 0 || mcd_idx >= _tile_shapes.size()) continue;
                 if (_tile_shapes[mcd_idx].at(lx, ly, lz / 2) != tftd::TileShape::EMPTY) {
-                    return Vector3i(tx, ty, tz);
+                    // The top of something as tall as the level (a rock, a crate) is stood on from the level above:
+                    // that is the tile meant, even while the view shows only this level (as OpenXcom does).
+                    const Vector3i hit(tx, ty, tz);
+                    const Vector3i above(tx, ty, tz + 1);
+                    if (tz + 1 < _map_data.levels && !is_standable(hit) && is_standable(above)) return above;
+                    return hit;
                 }
             }
         }
@@ -760,6 +759,7 @@ bool TftdMapNode::unit_move(TftdUnitNode *unit, const Vector3i &dest) {
         world_pts.push_back(world_pos_of(unit, t));
     }
     _mover_saw_enemy = sees_any_enemy(unit);
+    if (res.tiles.size() > 1 && look_before_step(unit, res.tiles[1])) return true; // turning to set off shows an alien: no step at all
     unit->start_path(res.tiles, world_pts, res.costs);
     open_doors_ahead(unit);
     return true;

@@ -1,6 +1,7 @@
 extends SceneTree
-# Compares pick_tile with ray-triangle hits on the real meshes, checks that unseen terrain
-# does not leak through picking, and that no chunk is stale after terrain was destroyed.
+# Compares pick_tile with ray-triangle hits on the real meshes, and that no chunk is stale after terrain was destroyed.
+# Unseen terrain above the ground may be picked (it is drawn black in its shape, and the top of a ledge nobody has
+# looked down on must be a place to climb to, as in OpenXcom); "leaks" counts how often that happens.
 # godot --path project --script ../tests/picking_and_chunks.gd
 
 func chunks(map) -> Array:
@@ -63,7 +64,7 @@ func _initialize() -> void:
 			map.rebuild_chunk(int(xy[1]), int(xy[2]), int(str(c.get_parent().name).split("_")[1]))
 			var after: Array = c.mesh.surface_get_arrays(0) if c.mesh.get_surface_count() > 0 else []
 			if before != after: stale += 1
-		fails += int(wrong > 0) + int(leaks > 0) + int(stale > 0) + int(seen == 0)
+		fails += int(wrong > 0) + int(stale > 0) + int(seen == 0)
 		print(nm, " seen rays ", seen, " exact ", same, " on an edge ", edge, " WRONG ", wrong, " | unseen rays ", unseen, " leaks ", leaks, " | destroyed ", changed, " stale chunks ", stale, " | pick us ", us / maxi(picks, 1))
 		s.queue_free(); await process_frame
 	print("FAILS=", fails)

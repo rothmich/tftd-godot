@@ -129,6 +129,7 @@ private:
     void open_doors_ahead(TftdUnitNode *unit); // of the step it is about to take
     void close_doors();
     void _on_unit_step(const Vector3i &tile, TftdUnitNode *unit);
+    bool look_before_step(TftdUnitNode *unit, const Vector3i &next);
     void _on_unit_footfall(int phase, TftdUnitNode *unit);
     int tile_footstep(const Vector3i &tile) const;
     void _on_unit_finished(const Vector3i &tile, TftdUnitNode *unit);
