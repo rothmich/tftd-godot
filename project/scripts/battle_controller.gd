@@ -113,6 +113,7 @@ func _ready() -> void:
 		add_child(_ai)
 		_refresh_hud()
 		ItemPictures.make_renders(_map, get_tree()) # the inventory pictures, once, in the background
+		ItemPictures.render_corpses(_map, self) # and the corpses' from the units' own models
 
 func _build_preview_assets() -> void:
 	_preview_root = Node3D.new()

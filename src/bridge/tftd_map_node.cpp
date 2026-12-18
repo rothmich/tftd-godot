@@ -50,6 +50,7 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_unit_items", "unit"), &TftdMapNode::get_unit_items);
     ClassDB::bind_method(D_METHOD("get_ground_items", "tile"), &TftdMapNode::get_ground_items);
     ClassDB::bind_method(D_METHOD("inventory_move", "unit", "item", "container", "x", "y"), &TftdMapNode::inventory_move);
+    ClassDB::bind_method(D_METHOD("spawn_item", "type", "tile"), &TftdMapNode::spawn_item);
     ClassDB::bind_method(D_METHOD("inventory_unload", "unit", "item"), &TftdMapNode::inventory_unload);
     ClassDB::bind_method(D_METHOD("unit_reload", "unit"), &TftdMapNode::unit_reload);
     ClassDB::bind_method(D_METHOD("get_move_cost", "from", "to"), &TftdMapNode::get_move_cost);

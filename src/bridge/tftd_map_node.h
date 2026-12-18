@@ -227,6 +227,7 @@ public:
     Array get_item_types() const;
     Array get_unit_items(TftdUnitNode *unit) const;
     Array get_ground_items(const Vector3i &tile) const;
+    int spawn_item(int type, const Vector3i &tile); // an item lying on a tile (tests, the craft's stores)
     Dictionary inventory_move(TftdUnitNode *unit, int item, int container, int x, int y);
     Dictionary inventory_unload(TftdUnitNode *unit, int item);
     bool unit_reload(TftdUnitNode *unit);

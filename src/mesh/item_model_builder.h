@@ -5,6 +5,8 @@
 #include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/variant/vector3.hpp>
+#include <godot_cpp/variant/vector2.hpp>
+#include <godot_cpp/variant/string.hpp>
 #include <string>
 #include <vector>
 
@@ -23,6 +25,7 @@ struct ItemModel {
     godot::Vector3 grip;   // Local grip origin (0, 0, 0)
     godot::Vector3 muzzle; // Local muzzle tip (pointing along -Z forward)
     godot::Vector3 support; // Where the second hand goes
+    godot::Vector2 grip_picture; // the grip in the picture's own pixels (x right, y down)
     godot::Ref<godot::ShaderMaterial> material;
     float length = 0.0f;
     bool two_handed = false;
@@ -47,5 +50,8 @@ const ItemModel &get_cached_item_model(
 );
 
 void clear_item_model_cache();
+
+// Where the items modelled in Blender are (item_NN.glb); they replace the models made from the pictures.
+void set_item_model_dir(const godot::String &dir);
 
 } // namespace tftd

@@ -8,6 +8,12 @@
 #include <limits>
 #include <unordered_map>
 
+#include <godot_cpp/classes/file_access.hpp>
+#include <godot_cpp/classes/project_settings.hpp>
+#include <godot_cpp/classes/gltf_document.hpp>
+#include <godot_cpp/classes/gltf_state.hpp>
+#include <godot_cpp/classes/mesh_instance3d.hpp>
+#include <godot_cpp/classes/surface_tool.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
 #include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/variant/array.hpp>
@@ -591,6 +597,7 @@ ItemModel build_item_model(const BigPicture &pic, bool two_handed, float metres_
     const float muzzle_px = (muzzle_x_cnt > 0) ? (float(muzzle_x_sum) / muzzle_x_cnt) : grip_px;
 
     model.grip = Vector3(0.0f, 0.0f, 0.0f);
+    model.grip_picture = Vector2(grip_px / float(UP_SCALE), grip_py / float(UP_SCALE));
     model.muzzle = Vector3(0.0f, (grip_px - muzzle_px) * px_m, (float(min_y) - grip_py) * px_m);
     model.length = static_cast<float>(max_y - min_y) * px_m;
     model.support = Vector3(0.0f, 0.0f, model.muzzle.z * 0.45f);
@@ -678,6 +685,61 @@ ItemModel build_item_model(const BigPicture &pic, bool two_handed, float metres_
     return model;
 }
 
+namespace {
+String &model_dir() { // made on first use: a String may not be built while the library loads
+    static String dir;
+    return dir;
+}
+
+void collect_meshes(Node *node, const Transform3D &parent, std::vector<std::pair<Ref<Mesh>, Transform3D>> &out) {
+    Transform3D here = parent;
+    if (Node3D *n3 = Object::cast_to<Node3D>(node)) here = parent * n3->get_transform();
+    if (MeshInstance3D *mi = Object::cast_to<MeshInstance3D>(node)) {
+        if (mi->get_mesh().is_valid()) out.emplace_back(mi->get_mesh(), here);
+    }
+    for (int i = 0; i < node->get_child_count(); ++i) collect_meshes(node->get_child(i), here, out);
+}
+
+// The item modelled in Blender (tools/blender/items), rendered into the cache as item_NN.glb, in the picture's
+// pixels: glTF x = picture x, y = toward the viewer, z = picture y - 48. Placed as build_item_model places the
+// picture: grip at the origin, muzzle toward -Z, the item's top (the picture's left) toward +Y.
+Ref<ArrayMesh> load_blender_item(int bigobs_index, float gx, float gy, float metres_per_pixel) {
+    if (model_dir().is_empty()) model_dir() = ProjectSettings::get_singleton()->globalize_path("res://../cache/items/models");
+    const String path = model_dir().path_join(vformat("item_%02d.glb", bigobs_index));
+    if (!FileAccess::file_exists(path)) return Ref<ArrayMesh>();
+    Ref<GLTFDocument> doc;
+    doc.instantiate();
+    Ref<GLTFState> state;
+    state.instantiate();
+    if (doc->append_from_file(path, state) != OK) return Ref<ArrayMesh>();
+    Node *scene = doc->generate_scene(state);
+    if (!scene) return Ref<ArrayMesh>();
+    std::vector<std::pair<Ref<Mesh>, Transform3D>> meshes;
+    collect_meshes(scene, Transform3D(), meshes);
+    const float m = metres_per_pixel;
+    const Transform3D place(Basis(Vector3(0, -m, 0), Vector3(m, 0, 0), Vector3(0, 0, m)),
+        Vector3(0, gx * m, (float(SRC_H) - gy) * m));
+    Ref<ArrayMesh> out;
+    out.instantiate();
+    for (auto &[mesh, xf] : meshes) {
+        for (int s = 0; s < mesh->get_surface_count(); ++s) {
+            Ref<SurfaceTool> st;
+            st.instantiate();
+            st->append_from(mesh, s, place * xf);
+            st->set_material(mesh->surface_get_material(s));
+            st->commit(out);
+        }
+    }
+    scene->queue_free();
+    return out->get_surface_count() > 0 ? out : Ref<ArrayMesh>();
+}
+} // namespace
+
+void set_item_model_dir(const String &dir) {
+    model_dir() = dir;
+    g_item_cache.clear();
+}
+
 const ItemModel &get_cached_item_model(
     int bigobs_index,
     const std::vector<BigPicture> &bigobs,
@@ -691,9 +753,23 @@ const ItemModel &get_cached_item_model(
     static const BigPicture empty_pic{};
     const BigPicture &pic = (bigobs_index >= 0 && bigobs_index < static_cast<int>(bigobs.size()))
         ? bigobs[bigobs_index] : empty_pic;
-    ItemModel model = bigobs_index == 0 ? build_sculpted_weapon(UnitKind::GaussRifle)
-        : bigobs_index == 31 ? build_sculpted_weapon(UnitKind::SonicBlasta)
-        : build_item_model(pic, two_handed, metres_per_pixel);
+    ItemModel model;
+    // Modelled in Blender: that model, held where the picture says the grip and muzzle are.
+    ItemModel anchors = build_item_model(pic, two_handed, metres_per_pixel);
+    const float px_m = metres_per_pixel / float(UP_SCALE);
+    // build_item_model's grip in the picture's pixels, from where it put the muzzle and the length it found
+    Ref<ArrayMesh> blender = load_blender_item(bigobs_index, anchors.grip_picture.x, anchors.grip_picture.y, metres_per_pixel);
+    if (blender.is_valid()) {
+        model = anchors;
+        model.near_mesh = blender;
+        model.far_mesh = blender;
+        model.material = Ref<ShaderMaterial>(); // its own materials
+    } else {
+        model = bigobs_index == 0 ? build_sculpted_weapon(UnitKind::GaussRifle)
+            : bigobs_index == 31 ? build_sculpted_weapon(UnitKind::SonicBlasta)
+            : anchors;
+    }
+    (void)px_m;
     auto [ins, _] = g_item_cache.emplace(bigobs_index, model);
     return ins->second;
 }

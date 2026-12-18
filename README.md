@@ -96,10 +96,14 @@ onto or next to it where it lies) and throwing (a quarter of the time units; the
 may go astray, and the item sinks to the floor where it comes down). Items on the ground are drawn lying there, the one
 with the game's highest drawing priority on each tile, where the squad has seen.
 
-The item pictures are renders of the items' 3D models: the first time the game runs it exports the models and starts
-Blender in the background (`tools/blender/item_icons.py`), which renders each from the side the game's picture shows,
-in the same place in its frame, into `cache/items` (made from the player's files, so never part of the project). Until
-then, or without Blender, the game's own pictures are shown.
+The items are modelled in Blender, each by a script of its own (`tools/blender/items/models/NN_name.py`, NN the
+number of its picture in `UNITS/BIGOBS.PCK`, built from the small kit in `kit.py`), in the coordinates of the game's
+32x48 picture so that a render lies where the picture lies. The first time the game runs with Blender installed it
+starts `tools/blender/items/render_items.py` in the background, which renders each item's inventory picture and writes
+its model into `cache/items`; a new `RENDER_STAMP` in `scripts/item_pictures.gd` renders them again. The same models are
+held in the soldiers' and aliens' hands, fired from (the muzzle and grip where the picture has them) and lie on the
+ground. Until they are rendered, or without Blender, the game's own pictures and models made from them are used. The
+corpses' pictures are the units' own models lying where they fell, rendered by the game as a battle starts.
 
 ## Controls
 

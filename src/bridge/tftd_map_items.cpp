@@ -172,6 +172,13 @@ bool TftdMapNode::ensure_bigobs() {
     return !_bigobs.empty();
 }
 
+int TftdMapNode::spawn_item(int type, const Vector3i &tile) {
+    if (!load_items() || type < 0 || type >= static_cast<int>(_item_types.size())) return -1;
+    const int id = new_item(type, nullptr, tftd::GROUND, 0, 0, tile);
+    refresh_ground_items();
+    return id;
+}
+
 int TftdMapNode::new_item(int type, TftdUnitNode *owner, int container, int x, int y, const Vector3i &tile) {
     tftd::Item it;
     it.type = type;
