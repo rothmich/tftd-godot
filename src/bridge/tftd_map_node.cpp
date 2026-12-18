@@ -53,6 +53,13 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("inventory_unload", "unit", "item"), &TftdMapNode::inventory_unload);
     ClassDB::bind_method(D_METHOD("unit_reload", "unit"), &TftdMapNode::unit_reload);
     ClassDB::bind_method(D_METHOD("get_move_cost", "from", "to"), &TftdMapNode::get_move_cost);
+    ClassDB::bind_method(D_METHOD("prime_item", "unit", "item", "turns"), &TftdMapNode::prime_item);
+    ClassDB::bind_method(D_METHOD("throw_item", "unit", "item", "target"), &TftdMapNode::throw_item);
+    ClassDB::bind_method(D_METHOD("get_throw_range", "unit", "item"), &TftdMapNode::get_throw_range);
+    ClassDB::bind_method(D_METHOD("refresh_ground_items"), &TftdMapNode::refresh_ground_items);
+    ClassDB::bind_method(D_METHOD("get_item_type_mesh", "type"), &TftdMapNode::get_item_type_mesh);
+    ADD_SIGNAL(MethodInfo("item_thrown", PropertyInfo(Variant::OBJECT, "unit"), PropertyInfo(Variant::DICTIONARY, "result")));
+    ADD_SIGNAL(MethodInfo("item_exploded", PropertyInfo(Variant::DICTIONARY, "result")));
     ClassDB::bind_method(D_METHOD("get_item_material", "name"), &TftdMapNode::get_item_material);
     ClassDB::bind_method(D_METHOD("is_standable", "tile"), &TftdMapNode::is_standable);
     ClassDB::bind_method(D_METHOD("get_unit_count"), &TftdMapNode::get_unit_count);
@@ -164,6 +171,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
     _level_roots.clear();
     _units.clear();
     _items.clear();
+    _ground_item_nodes.clear(); // their level roots are gone
     _chunk_meshes.clear();
     _bubble_columns.clear();
     _selected_unit = nullptr;
@@ -859,6 +867,7 @@ bool TftdMapNode::is_craft_tile(const Vector3i &t) const {
 
 void TftdMapNode::end_turn() {
     if (any_unit_moving()) return;
+    grenades_at_turn_end(_active_faction == 1);
     close_doors();
     _active_faction = (_active_faction == 0) ? 1 : 0;
     if (_active_faction == 0) {

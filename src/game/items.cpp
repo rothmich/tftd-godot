@@ -62,6 +62,7 @@ std::vector<ItemType> load_item_types(const std::string &obdata_path, const std:
         if (t.name.empty()) t.name = "Item " + std::to_string(t.index);
         t.bigobs = r[0x14];
         t.floorob = r[0x15];
+        t.priority = r[0x17];
         t.power = r[0x16];
         t.width = std::max<int>(1, r[0x18]);
         t.height = std::max<int>(1, r[0x19]);

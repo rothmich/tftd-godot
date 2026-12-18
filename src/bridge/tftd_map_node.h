@@ -65,6 +65,16 @@ private:
     bool reload(TftdUnitNode *unit, bool pay);
     void _on_unit_died(TftdUnitNode *unit);
     Dictionary item_info(int item) const;
+    std::unordered_map<Vector3i, MeshInstance3D *, tftd::Vec3iHash> _ground_item_nodes; // what is drawn lying on each tile
+public:
+    void refresh_ground_items();
+    Ref<ArrayMesh> get_item_type_mesh(int type);
+private:
+    void show_ground_items(); // by the fog
+    void grenade_goes_off(int item);
+    void grenades_at_turn_end(bool round_over);
+    void proximity_check(const Vector3i &tile);
+    Vector3i landing_tile(Vector3i tile) const;
     tftd::MapData _map_data;
     std::vector<tftd::ResolvedMcd> _mcd_table;
     std::vector<Node3D *> _level_roots;
@@ -221,6 +231,9 @@ public:
     Dictionary inventory_unload(TftdUnitNode *unit, int item);
     bool unit_reload(TftdUnitNode *unit);
     int get_move_cost(int from, int to) const;
+    Dictionary prime_item(TftdUnitNode *unit, int item, int turns);
+    Dictionary throw_item(TftdUnitNode *unit, int item, const Vector3i &target);
+    int get_throw_range(TftdUnitNode *unit, int item) const;
     Ref<ShaderMaterial> get_item_material(const String &name);
     const tftd::ItemModel *item_model(const std::string &name);
     bool is_standable(const Vector3i &tile) const;

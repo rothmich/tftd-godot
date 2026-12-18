@@ -2,6 +2,7 @@
 // inventory pictures (tools/blender/item_icons.py). They come from the player's own game files and are written only
 // to the cache the caller names, never into the project.
 #include "bridge/tftd_map_node.h"
+#include "game/dice.h"
 #include "mesh/item_model_builder.h"
 
 #include <algorithm>
@@ -13,6 +14,14 @@
 using namespace godot;
 
 namespace {
+
+using tftd::roll;
+
+// From one tile toward another, as the facing numbers count (0 north, clockwise).
+int facing_to(const Vector3i &from, const Vector3i &to) {
+    const double ang = std::atan2(static_cast<double>(to.x - from.x), static_cast<double>(from.y - to.y));
+    return (static_cast<int>(std::llround(ang / (3.14159265358979323846 / 4.0))) % 8 + 8) % 8;
+}
 
 // Paint as the inventory should show it, in sRGB: the picture's own colours for models made from the picture,
 // the shader's colour of the strongest material for sculpted ones (which carry no paint of their own).
@@ -378,6 +387,7 @@ Dictionary TftdMapNode::item_info(int item) const {
     d["rounds"] = it.rounds;
     d["clip_type"] = it.clip >= 0 ? _items[it.clip].type : -1;
     d["clip_rounds"] = it.clip >= 0 ? _items[it.clip].rounds : 0;
+    d["fuse"] = it.fuse;
     return d;
 }
 
@@ -484,6 +494,7 @@ Dictionary TftdMapNode::inventory_move(TftdUnitNode *unit, int item, int contain
     if (container == tftd::GROUND) set_item_place(item, nullptr, tftd::GROUND, 0, 0, at);
     else set_item_place(item, unit, container, x, y, at);
     sync_unit_weapon(unit);
+    if (from == tftd::GROUND || container == tftd::GROUND) refresh_ground_items();
     return res;
 }
 
@@ -512,4 +523,182 @@ Dictionary TftdMapNode::inventory_unload(TftdUnitNode *unit, int item) {
     sync_unit_weapon(unit);
     res["ok"] = true;
     return res;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Items lying on the map, grenades.
+
+// On each tile the item that matters most (the game's draw priority), lying on its side, turned at random; not the
+// bodies, which lie there themselves, and nothing where somebody is still falling.
+void TftdMapNode::refresh_ground_items() {
+    for (auto &[tile, node] : _ground_item_nodes) {
+        if (node) node->queue_free();
+    }
+    _ground_item_nodes.clear();
+    if (_item_types.empty() || _level_roots.empty() || !ensure_bigobs()) return;
+    std::unordered_map<Vector3i, int, tftd::Vec3iHash> top;
+    for (int i = 0; i < static_cast<int>(_items.size()); ++i) {
+        const tftd::Item &it = _items[i];
+        if (it.type < 0 || it.owner || it.loaded_in >= 0) continue;
+        const tftd::ItemType &t = _item_types[it.type];
+        if (t.corpse || it.tile.z < 0 || it.tile.z >= static_cast<int>(_level_roots.size())) continue;
+        auto found = top.find(it.tile);
+        if (found == top.end() || _item_types[_items[found->second].type].priority < t.priority) top[it.tile] = i;
+    }
+    for (const auto &[tile, i] : top) {
+        bool falling = false;
+        for (const TftdUnitNode *u : _units) falling |= u->is_dying() && u->covers(tile);
+        if (falling) continue;
+        const tftd::ItemType &t = _item_types[_items[i].type];
+        const tftd::ItemModel &model = tftd::get_cached_item_model(t.bigobs, _bigobs, t.two_handed);
+        if (model.near_mesh.is_null()) continue;
+        auto *mi = memnew(MeshInstance3D);
+        mi->set_mesh(model.near_mesh);
+        if (model.material.is_valid()) mi->set_material_override(model.material);
+        const uint32_t h = static_cast<uint32_t>(tile.x * 73856093) ^ static_cast<uint32_t>(tile.y * 19349663) ^ static_cast<uint32_t>(tile.z * 83492791);
+        const float yaw = static_cast<float>(h % 628u) / 100.0f;
+        const Basis lying = Basis(Vector3(0, 1, 0), yaw) * Basis(Vector3(0, 0, 1), 1.5707963f); // thickness up
+        Transform3D xf(lying, unit_world_pos(tile) + Vector3(0.0f, 0.04f, 0.0f));
+        // Centred on the tile: the model's middle, not its grip.
+        const AABB box = model.near_mesh->get_aabb();
+        xf.origin -= lying.xform(box.get_center()) - Vector3(0.0f, lying.xform(box.get_center()).y, 0.0f);
+        xf.origin.y += box.size.x * 0.5f;
+        mi->set_transform(xf);
+        _level_roots[tile.z]->add_child(mi);
+        _ground_item_nodes[tile] = mi;
+    }
+    show_ground_items();
+}
+
+void TftdMapNode::show_ground_items() {
+    for (auto &[tile, node] : _ground_item_nodes) {
+        if (node) node->set_visible(get_tile_fog(tile) != 0);
+    }
+}
+
+Vector3i TftdMapNode::landing_tile(Vector3i t) const {
+    t.x = std::clamp(t.x, 0, _map_data.cols - 1);
+    t.y = std::clamp(t.y, 0, _map_data.rows - 1);
+    t.z = std::clamp(t.z, 0, _map_data.levels - 1);
+    const tftd::Pathfinder pf(_map_data, _mcd_table);
+    while (t.z > 0 && !pf.has_support(t)) --t.z; // it sinks to the floor
+    return t;
+}
+
+int TftdMapNode::get_throw_range(TftdUnitNode *unit, int item) const {
+    if (!unit || item < 0 || item >= static_cast<int>(_items.size()) || _items[item].type < 0) return 0;
+    const tftd::UnitType *type = tftd::find_unit_type(unit->get_type_key().utf8().get_data());
+    const int strength = type && type->strength > 0 ? type->strength : 35; // aquanauts have none in the table yet
+    return std::clamp((strength + 20) / std::max(1, _item_types[_items[item].type].weight), 1, 20);
+}
+
+Dictionary TftdMapNode::prime_item(TftdUnitNode *unit, int item, int turns) {
+    Dictionary res;
+    res["ok"] = false;
+    res["message"] = "";
+    if (!unit || !unit->is_alive() || item < 0 || item >= static_cast<int>(_items.size())) return res;
+    tftd::Item &it = _items[item];
+    if (it.type < 0 || it.owner != unit || !tftd::is_hand(it.container) || it.fuse >= 0) return res;
+    const tftd::ItemType &t = _item_types[it.type];
+    if (t.grenade <= 0) return res;
+    const int cost = unit->get_max_tu() * tftd::PRIME_TU_PCT / 100;
+    if (unit->get_tu() < cost) {
+        res["message"] = "Not Enough Time Units!";
+        return res;
+    }
+    unit->spend_tu(cost);
+    it.fuse = t.grenade == 2 ? 0 : std::clamp(turns, 0, 23); // a proximity grenade is armed; it goes off when it is passed
+    res["ok"] = true;
+    return res;
+}
+
+// Throws what is in a hand toward a tile within reach; it may go astray, and lands on the floor where it comes down.
+Dictionary TftdMapNode::throw_item(TftdUnitNode *unit, int item, const Vector3i &target) {
+    Dictionary res;
+    res["ok"] = false;
+    res["message"] = "";
+    if (!unit || !unit->is_alive() || any_unit_moving() || unit->get_faction() != _active_faction || item < 0 ||
+        item >= static_cast<int>(_items.size())) return res;
+    tftd::Item &it = _items[item];
+    if (it.type < 0 || it.owner != unit || !tftd::is_hand(it.container)) return res;
+    const Vector3i from = unit->get_grid_pos();
+    const float far = Vector2(target.x - from.x, target.y - from.y).length();
+    if (far > get_throw_range(unit, item) + 0.5f) {
+        res["message"] = "Out of range";
+        return res;
+    }
+    const int cost = unit->get_max_tu() * tftd::THROW_TU_PCT / 100;
+    if (unit->get_tu() < cost) {
+        res["message"] = "Not Enough Time Units!";
+        return res;
+    }
+    unit->spend_tu(cost);
+    unit->set_facing(facing_to(from, target));
+    Vector3i lands = target;
+    if (roll(0, 99) >= unit->get_firing_accuracy()) { // astray, the more the farther
+        const int spread = 1 + static_cast<int>(far / 4.0f);
+        lands.x += roll(-spread, spread);
+        lands.y += roll(-spread, spread);
+    }
+    lands = landing_tile(lands);
+    set_item_place(item, nullptr, tftd::GROUND, 0, 0, lands);
+    sync_unit_weapon(unit);
+    res["ok"] = true;
+    res["type"] = it.type;
+    res["tile"] = lands;
+    res["from"] = unit->get_global_position() + Vector3(0.0f, unit->get_stand_height() * 0.8f, 0.0f);
+    res["to"] = unit_world_pos(lands) + Vector3(0.0f, 0.05f, 0.0f);
+    emit_signal("item_thrown", unit, res); // it is drawn lying there once it has landed (refresh_ground_items)
+    return res;
+}
+
+// A grenade goes off where it is: on the ground, or in the hand of whoever holds it.
+void TftdMapNode::grenade_goes_off(int item) {
+    tftd::Item &it = _items[item];
+    if (it.type < 0) return;
+    const tftd::ItemType &t = _item_types[it.type];
+    auto *holder = static_cast<TftdUnitNode *>(it.owner);
+    const Vector3i center = holder ? holder->get_grid_pos() : it.tile;
+    tftd::WeaponType blast{};
+    blast.key = "grenade";
+    blast.power = t.power;
+    blast.blast_radius = std::clamp(t.power / 12, 2, 8);
+    blast.shot = tftd::Shot::Torpedo;
+    it.type = -1; // gone before the blast, which may kill its holder
+    it.owner = nullptr;
+    Dictionary res;
+    res["center"] = center;
+    res["world"] = unit_world_pos(center);
+    explode(center, blast, nullptr, 0.0f, res);
+    if (holder) sync_unit_weapon(holder);
+    update_visibility();
+    refresh_ground_items();
+    emit_signal("item_exploded", res);
+}
+
+// Timed grenades whose time has come go off at the end of a turn; after the aliens' turn the others count down.
+void TftdMapNode::grenades_at_turn_end(bool round_over) {
+    std::vector<int> now;
+    for (int i = 0; i < static_cast<int>(_items.size()); ++i) {
+        tftd::Item &it = _items[i];
+        if (it.type < 0 || it.fuse < 0 || _item_types[it.type].grenade == 2) continue;
+        if (it.fuse == 0) now.push_back(i);
+        else if (round_over) --it.fuse;
+    }
+    for (const int i : now) grenade_goes_off(i);
+}
+
+// An armed proximity grenade on the floor goes off when somebody comes onto it or next to it.
+void TftdMapNode::proximity_check(const Vector3i &tile) {
+    for (int i = 0; i < static_cast<int>(_items.size()); ++i) {
+        const tftd::Item &it = _items[i];
+        if (it.type < 0 || it.owner || it.fuse < 0 || _item_types[it.type].grenade != 2) continue;
+        if (it.tile.z == tile.z && std::abs(it.tile.x - tile.x) <= 1 && std::abs(it.tile.y - tile.y) <= 1) grenade_goes_off(i);
+    }
+}
+
+Ref<ArrayMesh> TftdMapNode::get_item_type_mesh(int type) {
+    if (type < 0 || type >= static_cast<int>(_item_types.size()) || !ensure_bigobs()) return Ref<ArrayMesh>();
+    const tftd::ItemType &t = _item_types[type];
+    return tftd::get_cached_item_model(t.bigobs, _bigobs, t.two_handed).near_mesh;
 }

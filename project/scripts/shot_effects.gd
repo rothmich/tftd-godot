@@ -56,6 +56,11 @@ func play(result: Dictionary) -> void:
 	_launch(kind, result.get("path", PackedVector3Array([from, to])), result.get("flight_time", 0.2), struck, result.get("underwater", true))
 
 
+# A grenade or a charge going off where it lies.
+func explosion(at: Vector3) -> void:
+	_explode(at, true)
+
+
 func is_busy() -> bool:
 	return not _flights.is_empty() or not _bursts.is_empty()
 

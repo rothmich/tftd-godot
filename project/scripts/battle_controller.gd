@@ -53,6 +53,9 @@ var _reserve_kneel := false
 var _reserve_btns: Array[Button] = []
 var _reserve_kneel_btn: Button
 var _layers_btn: Button
+var _menu_item := -1 # the item the hand menu is about
+var _throw_item := -1 # the item a click throws (mode 3)
+var _fuse_menu: PopupMenu
 var _launch_btn: Button
 # The aliens the selected aquanaut sees, as numbered red boxes at the right of the screen; a click looks at one.
 var _spotted_root: Control
@@ -101,6 +104,8 @@ func _ready() -> void:
 		_map.unit_moved.connect(_on_unit_moved)
 		_map.enemy_spotted.connect(_on_enemy_spotted)
 		_map.shot_fired.connect(_on_shot_fired)
+		_map.item_thrown.connect(_on_item_thrown)
+		_map.item_exploded.connect(_on_item_exploded)
 		_ai = AlienAI.new()
 		_ai.setup(_map)
 		_ai.alien_turn_finished.connect(_on_alien_turn_finished)
@@ -499,6 +504,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _steering():
 			_add_waypoint(tile + Vector3i(0, 0, 1) if event.shift_pressed else tile)
 			return
+		if _fire_mode == 3 and _map.get_selected_unit() != null:
+			var thrown: Dictionary = _map.throw_item(_map.get_selected_unit(), _throw_item, tile)
+			if thrown.ok:
+				_set_fire_mode(0) # as in the game, back to walking
+			elif str(thrown.message) != "":
+				_cost_label.text = str(thrown.message)
+			return
 		if _fire_mode > 0 and _map.get_selected_unit() != null:
 			if not _has_target(tile) and not event.ctrl_pressed:
 				_cost_label.text = "No target: hold Ctrl to fire at it anyway"
@@ -640,6 +652,13 @@ func _show_waypoints() -> void:
 	_show_launch_button()
 
 func _update_hover(tile: Vector3i) -> void:
+	if _fire_mode == 3:
+		var u: TftdUnitNode = _map.get_selected_unit()
+		if u and tile.x >= 0:
+			var reach: int = _map.get_throw_range(u, _throw_item)
+			var far := Vector2(tile.x - u.get_grid_pos().x, tile.y - u.get_grid_pos().y).length()
+			_cost_label.text = "Throw: %d of %d tiles" % [roundi(far), reach] if far <= reach + 0.5 else "Out of range (%d tiles)" % reach
+		return
 	if _fire_mode == 0:
 		if _show_way:
 			_update_path_preview(tile)
@@ -1062,8 +1081,8 @@ func _build_original_panel(root: Control) -> void:
 	spend.button_mask = MOUSE_BUTTON_MASK_RIGHT
 	spend.pressed.connect(_spend_all)
 	# The hands: walking on the left, the weapon's shots on the right.
-	_panel_spot(8, 4, 32, 48, "Left hand: empty", func(): pass)
-	_panel_spot(280, 4, 32, 48, "Weapon: choose a shot", _show_shots)
+	_panel_spot(8, 4, 32, 48, "Left hand", _show_hand_menu.bind(3))
+	_panel_spot(280, 4, 32, 48, "Right hand: shots, priming, throwing", _show_hand_menu.bind(2))
 	var stats := _panel_spot(106, 34, 158, 18, "The aquanaut's sheet", _toggle_sheet) # name and bars, as in the game
 	stats.add_theme_stylebox_override("hover", StyleBoxEmpty.new())
 	stats.add_theme_stylebox_override("pressed", StyleBoxEmpty.new())
@@ -1111,7 +1130,16 @@ func _build_original_panel(root: Control) -> void:
 		_shots_menu = PopupMenu.new()
 		_shots_menu.id_pressed.connect(func(id: int):
 			if id == 2: _on_aimed_pressed()
+			elif id == 10: _prime()
+			elif id == 11:
+				_set_fire_mode(3)
+				_throw_item = _menu_item
 			else: _set_fire_mode(id))
+		_fuse_menu = PopupMenu.new()
+		for n in 24:
+			_fuse_menu.add_item("Goes off at the end of this turn" if n == 0 else "In %d turn%s" % [n, "" if n == 1 else "s"], n)
+		_fuse_menu.id_pressed.connect(_prime_with)
+		root.add_child(_fuse_menu)
 		root.add_child(_shots_menu)
 		_abort_ask = ConfirmationDialog.new()
 		_abort_ask.title = "Abort the mission"
@@ -1131,17 +1159,103 @@ func _show_options() -> void:
 	menu.popup()
 
 func _show_shots() -> void:
+	_show_hand_menu(2)
+
+# What can be done with what is in a hand: the weapon's shots, priming a grenade, throwing anything.
+func _show_hand_menu(hand: int) -> void:
 	var u: TftdUnitNode = _map.get_selected_unit()
 	if u == null or not _mine():
 		return
+	var types: Array = _map.get_item_types()
+	var held := {}
+	var right_weapon := false
+	for it in _map.get_unit_items(u):
+		if it.container == hand:
+			held = it
+		if it.container == 2 and not types.is_empty():
+			var rt: Dictionary = types[it.type]
+			right_weapon = rt.firearm or rt.melee or not (rt.ammo as Array).is_empty()
 	_shots_menu.clear()
-	if _map.can_shoot(u, false):
+	if held.is_empty() and not types.is_empty():
+		return
+	var t: Dictionary = types[held.type] if not held.is_empty() else {}
+	var is_weapon: bool = not t.is_empty() and (t.firearm or t.melee or not (t.ammo as Array).is_empty())
+	var shots := types.is_empty() or (is_weapon and (hand == 2 or not right_weapon)) # the engine fights with this one
+	_menu_item = held.get("id", -1)
+	if shots and _map.can_shoot(u, false):
 		_shots_menu.add_item("Snap shot  %d%%  (%d TU)" % [_map.get_hit_chance(u, false), _map.get_shot_tu(u, false)], 1)
 	if _map.can_shoot(u, true):
 		_shots_menu.add_item("%s  %d%%  (%d TU)" % ["Launch" if _map.get_max_waypoints(u) > 0 else "Aimed shot", _map.get_hit_chance(u, true), _map.get_shot_tu(u, true)], 2)
+	if not t.is_empty():
+		if t.grenade > 0 and held.fuse < 0:
+			_shots_menu.add_item("Prime grenade  (%d TU)" % (u.get_max_tu() * 50 / 100), 10)
+		_shots_menu.add_item("Throw  (%d TU)" % (u.get_max_tu() * 25 / 100), 11)
 	_shots_menu.add_item("Cancel", 0)
 	_shots_menu.position = Vector2i(get_viewport().get_mouse_position()) - Vector2i(120, 110)
 	_shots_menu.popup()
+
+# Priming: a timed grenade asks when; a proximity grenade is armed at once.
+func _prime() -> void:
+	var u: TftdUnitNode = _map.get_selected_unit()
+	if u == null or _menu_item < 0:
+		return
+	var types: Array = _map.get_item_types()
+	for it in _map.get_unit_items(u):
+		if it.id == _menu_item:
+			if types[it.type].grenade == 2:
+				_prime_with(0)
+			else:
+				_fuse_menu.position = Vector2i(get_viewport().get_mouse_position()) - Vector2i(140, 300)
+				_fuse_menu.popup()
+			return
+
+func _prime_with(turns: int) -> void:
+	var u: TftdUnitNode = _map.get_selected_unit()
+	if u == null:
+		return
+	var res: Dictionary = _map.prime_item(u, _menu_item, turns)
+	_cost_label.text = "Primed" if res.ok else str(res.message)
+	_refresh_hud()
+
+# A thrown item flies in an arc, turning over, and lies where it lands.
+func _on_item_thrown(_unit: TftdUnitNode, res: Dictionary) -> void:
+	_refresh_hud()
+	var mesh: Mesh = _map.get_item_type_mesh(res.type)
+	var from: Vector3 = res.from
+	var to: Vector3 = res.to
+	if mesh == null:
+		_map.refresh_ground_items()
+		return
+	var flying := MeshInstance3D.new()
+	flying.mesh = mesh
+	add_child(flying)
+	var time := 0.45 + from.distance_to(to) * 0.035
+	var top := maxf(from.y, to.y) + 1.0 + from.distance_to(to) * 0.12
+	var spin := randf_range(6.0, 10.0)
+	var step := func(t: float) -> void:
+		if not is_instance_valid(flying):
+			return
+		var p := from.lerp(to, t)
+		p.y = lerpf(lerpf(from.y, top, t), lerpf(top, to.y, t), t) # a bow over the way
+		flying.global_position = p
+		flying.rotation = Vector3(t * spin, t * spin * 0.6, 0.0)
+	var tween := create_tween()
+	tween.tween_method(step, 0.0, 1.0, time)
+	tween.tween_callback(func():
+		flying.queue_free()
+		_map.refresh_ground_items()
+		_cost_label.text = "Thrown")
+
+func _on_item_exploded(res: Dictionary) -> void:
+	var at: Vector3 = res.world
+	_effects.explosion(at + Vector3.UP * 0.4)
+	_map.play_sound(29, at)
+	var victims: Array = res.get("victims", [])
+	var seen := victims.filter(func(u: Variant) -> bool: return is_instance_valid(u) and u.visible)
+	var killed := seen.filter(func(u: TftdUnitNode) -> bool: return not u.is_alive()).size()
+	_cost_label.text = "Grenade: %d caught, %d killed" % [seen.size(), killed]
+	_refresh_hud()
+	_check_win_loss()
 
 # Up or down a level: by whatever way the rules give the aquanaut from where they stand.
 func _unit_level(step: int) -> void:
@@ -1430,7 +1544,7 @@ func _refresh_panel() -> void:
 	_panel_hp.text = str(u.get_health()) if u else ""
 	_panel_bars.queue_redraw()
 	_panel_move.text = ""
-	_panel_hand.text = ["", "\n\n\nSNAP", "\n\n\nLAUNCH" if u and _map.get_max_waypoints(u) > 0 else "\n\n\nAIMED"][_fire_mode]
+	_panel_hand.text = ["", "\n\n\nSNAP", "\n\n\nLAUNCH" if u and _map.get_max_waypoints(u) > 0 else "\n\n\nAIMED", "\n\n\nTHROW"][_fire_mode]
 	var types: Array = _map.get_item_types()
 	var in_hand := {}
 	if u:

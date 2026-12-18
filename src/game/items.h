@@ -18,6 +18,7 @@ struct ItemType {
     std::string name;     // in English, from GEODATA/ENGLISH2.DAT
     int bigobs = 0;       // picture in UNITS/BIGOBS.PCK
     int floorob = 0;
+    int priority = 0;     // the item with the most is the one drawn on its tile
     int power = 0;        // of ammo, grenades and self-powered weapons
     int width = 1, height = 1; // in inventory cells
     int ammo[3] = {-1, -1, -1};
@@ -56,6 +57,8 @@ const char *container_name(int container);
 int move_cost(int from, int to);
 inline constexpr int LOAD_TU = 15;   // a clip into a weapon in hand
 inline constexpr int UNLOAD_TU = 8;
+inline constexpr int PRIME_TU_PCT = 50; // of the full time units, as the game
+inline constexpr int THROW_TU_PCT = 25;
 
 struct Item {
     int type = -1;         // -1: gone (fired away, destroyed)
@@ -66,6 +69,7 @@ struct Item {
     int clip = -1;         // a weapon: the item loaded in it
     int loaded_in = -1;    // a clip: the weapon it is in
     int rounds = 0;        // a clip: what is left in it
+    int fuse = -1;         // a primed grenade: turns left (0: goes off at the end of this turn); -1: not primed
 };
 
 } // namespace tftd

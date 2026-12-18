@@ -125,11 +125,16 @@ int TftdMapNode::update_visibility() {
     _fog_image->set_data(_map_data.cols, _map_data.rows * _map_data.levels, false, Image::FORMAT_R8, bytes);
     _fog_texture->update(_fog_image);
     for (const auto &[tile, node] : _bubble_columns) node->set_visible(_fog[fog_idx(tile)] != FOG_UNSEEN);
+    show_ground_items();
     return newly_spotted;
 }
 
 void TftdMapNode::_on_unit_fallen() {
+    for (TftdUnitNode *u : _units) {
+        if (u && !u->is_alive() && !u->is_dying() && u->uses_items()) u->clear_held_item(); // its weapon lies on the floor as an item now
+    }
     update_visibility();
+    refresh_ground_items();
 }
 
 int TftdMapNode::get_tile_fog(const Vector3i &t) const {
@@ -765,6 +770,8 @@ bool TftdMapNode::check_reaction_fire(TftdUnitNode *mover) {
 
 void TftdMapNode::_on_unit_step(const Vector3i &tile, TftdUnitNode *unit) {
     if (unit->get_parent() != _level_roots[tile.z]) unit->reparent(_level_roots[tile.z]);
+    proximity_check(tile);
+    if (!unit->is_alive()) return;
     const int spotted = update_visibility();
     if (unit->get_faction() == 0) {
         if (spotted > 0) {
