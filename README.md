@@ -80,7 +80,7 @@ recordings: the choir voice, the glass pad and the piano. The recordings are in 
 
 | Control | Action |
 |---|---|
-| Left-click | Select a soldier or walk to a tile, as in the game (no path is drawn; Options can show it). Choosing another soldier puts the weapon down. An aquanaut stops on the tile where an alien comes into view, also when it is turning to the next tile |
+| Left-click | Select a soldier or walk to a tile, as in the game (no path is drawn; Options can show it). A tile out of reach is walked toward until the time units (less those reserved) run out; with no way there at all the soldier goes to the reachable tile nearest to it. Choosing another soldier puts the weapon down. An aquanaut stops on the tile where an alien comes into view, also when it is turning to the next tile |
 | Click on the weapon hand | Choose a shot (with its accuracy and TUs); a left-click on somebody seen fires it, and it stays chosen for the next one until a right-click |
 | Ctrl + left-click while aiming | Fire at a tile with nobody seen on it (the ground, a wall) |
 | Red numbered boxes, right edge | One for each alien the selected aquanaut sees; a click looks at it |

@@ -503,12 +503,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			_clear_preview()
 			_refresh_hud()
 		elif _map.get_selected_unit() != null:
-			if _move_allowed(_map.get_selected_unit(), tile):
-				if _map.order_move(tile):
-					_clear_preview()
-					_refresh_hud()
-				elif not _map.is_standable(tile):
-					_cost_label.text = "Nowhere to stand there"
+			# As far toward the click as the rules allow, keeping back the reserved time units.
+			var u: TftdUnitNode = _map.get_selected_unit()
+			var went: int = _map.order_move_toward(tile, _reserved(u))
+			_clear_preview()
+			match went:
+				0: _cost_label.text = "Time units reserved (%d)" % _reserved(u) if _reserved(u) > 0 else "Cannot move"
+				2: _cost_label.text = "Not enough time units to get there"
+				3: _cost_label.text = "No way there: as close as possible"
+			_refresh_hud()
 
 func _process(_delta: float) -> void:
 	_spotted_clock -= _delta

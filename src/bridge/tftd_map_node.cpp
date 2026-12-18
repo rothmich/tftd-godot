@@ -53,6 +53,7 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_reachable_tiles"), &TftdMapNode::get_reachable_tiles);
     ClassDB::bind_method(D_METHOD("preview_path", "dest"), &TftdMapNode::preview_path);
     ClassDB::bind_method(D_METHOD("order_move", "dest"), &TftdMapNode::order_move);
+    ClassDB::bind_method(D_METHOD("order_move_toward", "dest", "keep_tu"), &TftdMapNode::order_move_toward);
     ClassDB::bind_method(D_METHOD("end_turn"), &TftdMapNode::end_turn);
     ClassDB::bind_method(D_METHOD("get_turn_number"), &TftdMapNode::get_turn_number);
     ClassDB::bind_method(D_METHOD("get_active_faction"), &TftdMapNode::get_active_faction);
@@ -753,6 +754,10 @@ bool TftdMapNode::unit_move(TftdUnitNode *unit, const Vector3i &dest) {
     auto res = pf.find_path(
         unit->get_grid_pos(), unit->get_facing(), dest, unit->get_tu() - rise, collect_occupied(_units, unit));
     if (!res.valid || res.tiles.size() < 2) return false;
+    return start_walk(unit, res, rise);
+}
+
+bool TftdMapNode::start_walk(TftdUnitNode *unit, const tftd::PathResult &res, int rise) {
     if (rise) {
         unit->spend_tu(rise);
         unit->set_kneeling(false);
@@ -768,6 +773,49 @@ bool TftdMapNode::unit_move(TftdUnitNode *unit, const Vector3i &dest) {
     unit->start_path(res.tiles, world_pts, res.costs);
     open_doors_ahead(unit);
     return true;
+}
+
+int TftdMapNode::order_move_toward(const Vector3i &dest, int keep_tu) {
+    TftdUnitNode *unit = _selected_unit;
+    if (!unit || !unit->is_alive() || any_unit_moving() || _map_data.tiles.empty()) return 0;
+    if (unit->get_faction() != _active_faction) return 0;
+    const int rise = unit->is_kneeling() ? STAND_UP_TU : 0;
+    const int budget = unit->get_tu() - rise - std::max(0, keep_tu);
+    if (budget <= 0) return 0;
+    constexpr int ANY_TU = 1 << 20; // the way itself, whatever it costs
+    const auto pf = pathfinder_for(unit);
+    const auto occupied = collect_occupied(_units, unit);
+    const Vector3i from = unit->get_grid_pos();
+    auto res = pf.find_path(from, unit->get_facing(), dest, ANY_TU, occupied);
+    int outcome = 1;
+    if (!res.valid) { // no way at all: the nearest place one can get to, on the same level first
+        float best = 1e30f;
+        Vector3i goal(-1, -1, -1);
+        for (const Vector3i &t : pf.get_reachable_tiles(from, unit->get_facing(), ANY_TU, occupied)) {
+            const Vector3 d(t.x - dest.x, t.y - dest.y, (t.z - dest.z) * 1.5f);
+            const float far = d.length_squared() + 0.01f * Vector3(t - from).length_squared(); // ties: the nearer to the unit
+            if (far < best) {
+                best = far;
+                goal = t;
+            }
+        }
+        if (goal.x < 0 || goal == from) return 0;
+        res = pf.find_path(from, unit->get_facing(), goal, ANY_TU, occupied);
+        if (!res.valid) return 0;
+        outcome = 3;
+    }
+    // As far along it as the time units go.
+    size_t keep = 1;
+    int spent = 0;
+    while (keep < res.tiles.size() && spent + res.costs[keep - 1] <= budget) spent += res.costs[keep++ - 1];
+    if (keep < 2) return 0;
+    if (keep < res.tiles.size()) {
+        res.tiles.resize(keep);
+        res.costs.resize(keep - 1);
+        res.total_tu = spent;
+        if (outcome == 1) outcome = 2;
+    }
+    return start_walk(unit, res, rise) ? outcome : 0;
 }
 
 bool TftdMapNode::order_kneel() {

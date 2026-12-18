@@ -197,6 +197,10 @@ public:
     Array get_reachable_tiles() const;
     Dictionary preview_path(const Vector3i &dest) const;
     bool order_move(const Vector3i &dest);
+    // The player's walk: as far toward `dest` as the rules allow. Out of reach, the unit stops where its time units
+    // (less `keep_tu`) run out; with no way there at all it heads for the reachable tile nearest to it.
+    // 0 = no step possible, 1 = all the way, 2 = part of the way, 3 = toward the nearest place it can reach.
+    int order_move_toward(const Vector3i &dest, int keep_tu);
     void end_turn();
     int get_turn_number() const { return _turn_number; }
     int get_active_faction() const { return _active_faction; }
@@ -227,6 +231,7 @@ public:
     Array reachable_tiles_for(TftdUnitNode *unit, int max_tu) const;
     int path_cost_for(TftdUnitNode *unit, const Vector3i &dest) const;
     bool unit_move(TftdUnitNode *unit, const Vector3i &dest);
+    bool start_walk(TftdUnitNode *unit, const tftd::PathResult &res, int rise);
 
     bool any_unit_moving() const;
     bool any_unit_dying() const;
