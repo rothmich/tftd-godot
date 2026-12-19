@@ -170,6 +170,13 @@ aquanaut lights the tiles around, one shade darker for each tile away out to 15,
 and chemical flares lying on the ground. Aliens carry no light. Darkness hides: an aquanaut does not see anybody more
 than about 9 tiles away on a tile darker than shade 9; the aliens see in the dark. The battle's local time follows
 its seed, or `battle_hour` and `battle_minute` on the map; the turn line shows it.
+Alien gear shines (`src/bridge/tftd_map_glow.cpp`, a table of the sets' records and why; `scripts/terrain_glow.gd`):
+consoles, screens, power sources and lamps in the alien subs, colonies and ship glow where their pictures are lit,
+screens flickering and power sources slowly pulsing, and the brighter ones throw a soft, short coloured light on the
+floor and walls of their own level, by day a little and at night strongly; at most 24 lights, nearby ones sharing one,
+the rest glowing in the shader alone. A light shows once its tile has been seen and goes out when the part is
+destroyed. This is for the eye only: what lights tiles for sight is the original's rule above (an MCD light source on
+a floor or an object, whatever its strength).
 
 ## Controls
 

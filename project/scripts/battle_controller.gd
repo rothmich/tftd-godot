@@ -106,6 +106,10 @@ func _ready() -> void:
 
 	if _map:
 		add_child(preload("res://scripts/selection_marker.gd").new(_map))
+		var glow := preload("res://scripts/terrain_glow.gd").new() # alien gear that shines
+		glow.name = "TerrainGlow"
+		add_child(glow)
+		glow.setup(_map)
 		_map.unit_selected.connect(_on_unit_selected)
 		_map.turn_changed.connect(_on_turn_changed)
 		_map.unit_moved.connect(_on_unit_moved)

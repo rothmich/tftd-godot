@@ -115,6 +115,8 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_tile_shade", "tile"), &TftdMapNode::get_tile_shade);
     ClassDB::bind_method(D_METHOD("update_light"), &TftdMapNode::update_light);
     ClassDB::bind_method(D_METHOD("get_flare_tiles"), &TftdMapNode::get_flare_tiles);
+    ClassDB::bind_method(D_METHOD("get_glow_sources"), &TftdMapNode::get_glow_sources);
+    ClassDB::bind_method(D_METHOD("get_part_glow_materials", "part"), &TftdMapNode::get_part_glow_materials);
     ClassDB::bind_method(D_METHOD("has_clear_shot", "shooter", "tile"), &TftdMapNode::has_clear_shot);
     ClassDB::bind_method(D_METHOD("can_shoot", "shooter", "aimed"), &TftdMapNode::can_shoot);
     ClassDB::bind_method(D_METHOD("get_max_waypoints", "shooter"), &TftdMapNode::get_max_waypoints);
@@ -266,6 +268,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
         _terrain_mat->set_shader_parameter("map_rows", static_cast<int>(_map_data.rows));
         _terrain_mat->set_shader_parameter("map_levels", static_cast<int>(_map_data.levels));
         make_tile_art(all_sprites, set_of_sprite);
+        make_glow(all_sprites); // what shines (tftd_map_glow.cpp; its lights: scripts/terrain_glow.gd)
         apply_terrain_shader();
 
         _chunks_x = built.chunks_x;
@@ -305,16 +308,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
             }
         }
 
-        for (const auto &l : built.lights) {
-            if (l.level < 0 || l.level >= static_cast<int>(_level_roots.size())) continue;
-            auto *light = memnew(OmniLight3D);
-            light->set_position(l.position);
-            light->set_color(Color(0.35f, 0.85f, 1.0f));
-            light->set_param(Light3D::PARAM_ENERGY, l.energy);
-            light->set_param(Light3D::PARAM_RANGE, l.range);
-            light->set_shadow(true);
-            _level_roots[l.level]->add_child(light);
-        }
+        // The MCD light sources (built.lights) shine through make_glow and scripts/terrain_glow.gd.
 
         add_bubble_columns();
         add_craft();

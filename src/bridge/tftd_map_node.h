@@ -54,6 +54,14 @@ private:
     std::vector<uint8_t> _unit_light;
     void stamp_light(std::vector<uint8_t> &layer, int cx, int cy) const;
     bool hidden_by_dark(const TftdUnitNode *viewer, const TftdUnitNode *target) const;
+    // Glow (tftd_map_glow.cpp): alien gear, screens and lamps that shine, by MCD index; for the eye only.
+    struct PartGlow { Color colour; float strength = 0.0f; int kind = 0; bool light = false; };
+    std::vector<PartGlow> _part_glow;
+    void make_glow(const std::vector<tftd::Sprite32x40> &sprites);
+public:
+    Array get_glow_sources() const;
+    Array get_part_glow_materials(int part) const;
+private:
     std::deque<tftd::WeaponType> _item_weapons;
     std::deque<std::string> _item_weapon_names;
     std::unordered_map<int, const tftd::WeaponType *> _item_weapon_of; // weapon type * 256 + ammo type
