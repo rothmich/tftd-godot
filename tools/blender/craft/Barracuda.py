@@ -295,6 +295,23 @@ def canopies(k):
     k.box(-0.9, 5.4, bot - 0.02, 0.9, 5.45, bot + 0.02, "recess", name="nose_seam")
 
 
+HARDPOINT_X, HARDPOINT_Y = 3.1, -4.0
+
+
+def mounts(k):
+    """Empties only, the hull is untouched: the two weapon hardpoints (the rules give the Barracuda 2 weapon slots)
+    under the wings, Hardpoint_1 starboard and Hardpoint_2 port, at the wing's underside about a third of the chord
+    back from its leading edge, where a launcher's pylon (its origin) bolts on and hangs below; and the propulsion:
+    Engine_1 the exhaust grille in the stern, Engine_2 and Engine_3 the green propulsor vanes starboard and port."""
+    le, te, z, th = wing_at(HARDPOINT_X)
+    under = z - th * 0.5 + 0.003          # the foil is th thick at 30% of its chord, about where the pylon sits
+    for i, side in enumerate((1, -1)):
+        k.marker("Hardpoint_%d" % (i + 1), (side * HARDPOINT_X, HARDPOINT_Y, under))
+    k.marker("Engine_1", (0.0, STERN - 0.05, 1.8))
+    k.marker("Engine_2", (1.8, -3.55, 0.8))
+    k.marker("Engine_3", (-1.8, -3.55, 0.8))
+
+
 def build(k):
     materials(k)
     forebody(k)
@@ -303,4 +320,5 @@ def build(k):
     stubs(k)
     keels(k)
     canopies(k)
+    mounts(k)
     k.waterline(0.1 + (2.58 - 0.1) * 2.0 / 3.0)   # a third of the hull out of the water
