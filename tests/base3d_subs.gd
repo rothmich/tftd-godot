@@ -4,8 +4,8 @@ extends SceneTree
 # and a Manta by theirs (cache/base/models/Craft_<TYPE>.glb, tools/blender/craft/build_craft.py), shrunk alike on
 # every axis and by the same scale for all five, along the pool, inside the pool's water with a little room to spare,
 # its keel under the water line and its top above, clear of the pen's fittings; the pen model's own Craft_Triton
-# hidden; the model drawn only while its pen is looked into. With an interceptor's file missing, the stand-in, smaller
-# than a transport. The Hammerhead, the Leviathan and the interceptors cannot be had in play yet: they are put in the
+# hidden; the model drawn while its pen is seen into (the roofs open, or flown in to), not under its closed roof. With
+# an interceptor's file missing, the stand-in, smaller than a transport. The Hammerhead, the Leviathan and the interceptors cannot be had in play yet: they are put in the
 # state here. Needs the game's files, cache/terrain/models (tools/blender/terrain) and cache/base/models (Sub_Pen.glb,
 # Craft_BARRACUDA.glb, Craft_MANTA.glb).
 # godot --path project --headless --script ../tests/base3d_subs.gd
@@ -163,15 +163,27 @@ func _check_craft(w, s: Dictionary) -> float:
 			if hull.mesh.surface_get_material(i) != null:
 				mats += 1
 		_check(mats == hull.mesh.get_surface_count(), "%s: its file's paint on every part (%d)" % [type, mats])
-	# drawn only while its pen is looked into
+	# drawn while its pen is seen into: with the roofs open (from the start), or flown in to with them on
+	_check(w.roofs_open and node.visible, "%s: drawn with the roofs open, as from the start" % type)
+	w.set_roofs_open(false)
+	for i in 240:
+		await process_frame
+		if not node.visible:
+			break
 	_check(not node.visible, "%s: not drawn under the pen's closed roof" % type)
 	w.select(pen.f)
 	for i in 120:
 		await process_frame
 		if node.visible:
 			break
-	_check(node.visible, "%s: drawn once its pen is looked into" % type)
+	_check(node.visible, "%s: drawn once its pen is flown in to, the roofs on" % type)
 	w.deselect()
+	w.set_roofs_open(true)
+	for i in 240: # the roofs fade off again (the next craft's check starts from all of them open)
+		await process_frame
+		if w.rooms.all(func(r): return r.roof_a <= 0.0):
+			break
+	_check(node.visible, "%s: drawn again with the roofs open" % type)
 	return sc.x
 
 func _run() -> void:

@@ -29,7 +29,7 @@ original game (as OpenXcom gives them for Terror from the Deep: its `interfaces.
 
 | Button | Screen | What works |
 |---|---|---|
-| (the base) | the base in 3D (below), name, area, funds, the other bases | hover names a facility; click flies in to it (its panel: what it does, BACK, DISMANTLE if allowed); right click goes to what it is for; right drag turns the view, the wheel zooms; the small bases switch base |
+| (the base) | the base in 3D (below), name, area, funds, the other bases | hover names a facility; click flies in to it (its panel: what it does, BACK, DISMANTLE if allowed); right click goes to what it is for; right drag turns the view, the wheel zooms, R puts the tops of the modules on or off; the small bases switch base |
 | Build New Base | | a message: choosing the site on the Geoscape is still to come |
 | Base Information | people, room, defence, sonar, as numbers and bars | Transfers, Stores and Monthly Costs open their screens |
 | Aquanauts | the list; each one's sheet (stats as bars, rank badge, armour, sack); memorial | armour from the stores, sack |
@@ -66,8 +66,10 @@ stopped otherwise).
   (its -Y in Blender); `Light_<n>` get a warm light; `Vent_<n>` let out bubbles now and then; `Spin_<n>` turn slowly
   about their up axis; `Blink_<n>` blink. A model without spots or vents gets a ring of spots and a vent on top.
   `Water_<n>` sheets (the Air Lock's shaft, the Sub Pen's moon pool) get the moving pool water (`pool.gdshader`) and
-  the sand is cut away under them; `Door_<side>` leaves are hidden where a tunnel joins; `Craft_Dock` is where a
-  craft floats (its extras: the pool's length and width; without a dock, a pool of 12.9 x 5.9 m);
+  the sand is cut away under them; `Door_<side>` leaves are hidden where a tunnel joins (the 2 x 2 Sub Pen has a
+  doorway at each cell's edge, ±5 m along each side, its leaves `Door_<side>_1` and `_2`, so every one-cell
+  neighbour's tunnel meets one; `shell(doors_at=...)` in `kit_base.py`); `Craft_Dock` is where a craft floats (its
+  extras: the pool's length and width; without a dock, a pool of 12.9 x 5.9 m);
   `Captive_<n>` show while n aliens are held (`base.aliens`), `Trainee_<n>` by the number in M.C. training
   (`base.in_training`); both are 0 until those rules exist. Staff walk on a 0.2 m grid made from each room's own
   triangles, round the furniture.
@@ -99,7 +101,8 @@ stopped otherwise).
   own coordinates, so they shrink with it and stay put as it rides, and each vertex keeps its height in its own
   piece (UV2.x) for the darker foot of upright faces, as the battle shades them; the interceptors keep their files'
   own paint. Only the joined meshes are kept between builds, no nodes, so nothing is left at exit. A craft is drawn
-  only while its pen is looked into (under the closed roof it cannot be seen, and it would cost a few milliseconds
+  while its pen is seen into: with the roofs open (as from the start), or its own roof faded when flown in to with
+  them on; under the pen's closed roof it is hidden (it cannot be seen there, and it would cost a few milliseconds
   a frame). A craft with no model (the game's files or `cache/terrain/models` missing for the battle's three, a
   `Craft_<TYPE>.glb` missing for an interceptor) gets a stand-in sub drawn in `base3d.gd`, smaller for the
   interceptors. The Hammerhead, the Leviathan and the interceptors cannot be had in play yet (only the Triton can be
@@ -115,8 +118,11 @@ stopped otherwise).
   sun) coming in; the water up to the base is taken lightly so the base reads from above, and beyond what the
   camera looks at it closes in to the dark of the deep. Lamp masts at the base's corners and Godot's volumetric fog
   give the lit water round the base.
-- **Camera**: from the south-east, 3/4 from above; a right drag turns it (and tilts it), the wheel zooms (40 to
-  150 m out). A click on a room flies in to it (its roof fades, a frame lights round it, its staff come out as
+- **Camera**: as the game's base view: straight down, north up, the 6 x 6 cells filling the square where the game
+  draws its grid, through a long lens (24 degrees) so that it looks nearly flat; the tops of all the modules are off
+  (`roofs_open`, R puts them back on and takes them off again), the lamps under them dimmed, so every room is seen
+  into from above. A right drag turns and tilts it (the lens widening as it tilts away from straight down), the
+  wheel zooms (40 to 240 m out). A click on a room flies in to it (its roof fades, a frame lights round it, its staff come out as
   figures at its spots: one for every three of its people, idling, looking round, now and then walking to another
   spot); the page shows its panel (name, what it does: scientists or engineers at work, people living there, the
   stores' use, the craft in the pen, the sonar's range, the defence's strength, days left if building; its upkeep)
@@ -175,8 +181,7 @@ Kept in the saved game (`geo_state.gd`), added by `base_ops.gd ensure` to a base
 ## Still to do
 
 - Research and manufacture (screens are there, nothing works them); transfers between bases; building a new base.
-- The 3D base: all 17 rooms are modelled (`tools/blender/base`, built into the git-ignored `cache/base`); the Sub Pen
-  model's doors should be at each cell's side (at +-5 m), where the tunnels of one-cell neighbours meet it; aliens
+- The 3D base: all 17 rooms are modelled (`tools/blender/base`, built into the git-ignored `cache/base`); aliens
   held and M.C. training are not counted yet.
 - The battle placing the crew by name, armour and stats, and with the loaded equipment.
 - Craft weapons, fuel and repair; HWPs on a craft.
