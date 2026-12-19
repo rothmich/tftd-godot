@@ -75,23 +75,23 @@ class BaseView extends "res://basescape/page.gd":
 		Kit.text(px, 0, 0, 192, 9, _hover, 1)
 		Kit.text(px, 193, 0, 127, 17, str(base.get("name", "")), 244, true)
 		Kit.text(px, 194, 16, 126, 9, _area(), 244)
-		Kit.text(px, 194, 24, 126, 9, "Funds> " + Kit.money(state.funds), 164)
+		Kit.text(px, 194, 24, 126, 9, Text.label(56, "FUNDS> $", Kit.money(state.funds).replace("$", "")), 164)
 		Draw.draw_mini(px, self, state, base, 192, 41)
 		var buttons := []
 		if state.bases.size() < Rules.MAX_BASES:
-			buttons.append(["BUILD NEW BASE", _new_base])
+			buttons.append([Text.line(57, "BUILD NEW BASE"), _new_base])
 		else:
 			buttons.append(["", Callable()])
-		buttons.append_array([["BASE INFORMATION", func(): go(Info.BaseInfo.new(host))],
-			["AQUANAUTS", func(): go(Crew.SoldierList.new(host))],
-			["EQUIP CRAFT", func(): go(Crew.CraftList.new(host))],
-			["BUILD FACILITIES", func(): leave_room(); go(BuildFacilities.new(host))],
-			["RESEARCH", func(): go(Work.CurrentResearch.new(host))],
-			["MANUFACTURE", func(): go(Work.CurrentProduction.new(host))],
-			["TRANSFER", func(): go(Trade.TransferBase.new(host))],
-			["PURCHASE/RECRUIT", func(): go(Trade.Purchase.new(host))],
-			["SELL/SACK", func(): go(Trade.Sell.new(host))],
-			["GEOSCAPE", func(): host.to_geoscape()]])
+		buttons.append_array([[Text.line(58, "BASE INFORMATION"), func(): go(Info.BaseInfo.new(host))],
+			[Text.line(820, "AQUANAUTS"), func(): go(Crew.SoldierList.new(host))],
+			[Text.line(59, "EQUIP SUBMARINE"), func(): go(Crew.CraftList.new(host))],
+			[Text.line(60, "BUILD FACILITIES"), func(): leave_room(); go(BuildFacilities.new(host))],
+			[Text.line(61, "RESEARCH"), func(): go(Work.CurrentResearch.new(host))],
+			[Text.line(62, "MANUFACTURE"), func(): go(Work.CurrentProduction.new(host))],
+			[Text.line(63, "TRANSFER"), func(): go(Trade.TransferBase.new(host))],
+			[Text.line(64, "PURCHASE/RECRUIT"), func(): go(Trade.Purchase.new(host))],
+			[Text.line(65, "SELL/SACK"), func(): go(Trade.Sell.new(host))],
+			[Text.line(66, "GEOSCAPE"), func(): host.to_geoscape()]])
 		for i in buttons.size():
 			if buttons[i][0] != "":
 				btn(px, 192, 58 + i * 13, 128, 12, buttons[i][0], buttons[i][1])
@@ -107,7 +107,7 @@ class BaseView extends "res://basescape/page.gd":
 		return w.selected.f if w and not w.selected.is_empty() else {}
 
 	func _area() -> String:
-		return Ops.region_at(float(base.get("lat", 0.0)), float(base.get("lon", 0.0)))
+		return Text.name(Ops.region_at(float(base.get("lat", 0.0)), float(base.get("lon", 0.0))))
 
 	## The chosen room's panel: its name, what it is doing, BACK and DISMANTLE.
 	func _panel(px, f: Dictionary) -> void:
@@ -119,7 +119,7 @@ class BaseView extends "res://basescape/page.gd":
 		for i in mini(3, info.lines.size()):
 			Kit.text(px, 8, 167 + i * 9, 120, 9, _fit(info.lines[i], 120), 164 if i < info.lines.size() - 1 else 1)
 		btn(px, 132, 168, 54, 13, "BACK", leave_room)
-		btn(px, 132, 183, 54, 13, "DISMANTLE", _dismantle_chosen)
+		btn(px, 132, 183, 54, 13, Text.line(848, "Dismantle"), _dismantle_chosen)
 
 	## A facility's name; a sub pen's with the craft that belongs in it.
 	func _title(f: Dictionary) -> String:
@@ -128,8 +128,8 @@ class BaseView extends "res://basescape/page.gd":
 		if f.type == "Sub Pen":
 			var cr: Dictionary = host.world.craft_in_pen(state, base, f)
 			if not cr.is_empty():
-				return "Sub Pen> " + str(cr.name)
-		return f.type
+				return Text.name(f.type) + "> " + str(cr.name)
+		return Text.name(f.type)
 
 	## A line cut at a word to fit w of the game's pixels.
 	static func _fit(s: String, w: float) -> String:
@@ -268,10 +268,10 @@ class BuildFacilities extends "res://basescape/page.gd":
 
 	func paint(px) -> void:
 		Kit.window(px, 192, 40, 128, 160, 1, "BACK05.SCR")
-		Kit.text(px, 197, 48, 118, 17, "INSTALLATION", 1, true, 1)
+		Kit.text(px, 197, 48, 118, 17, Text.line(77, "Installation"), 1, true, 1)
 		var names := _names()
-		list(px, 200, 64, 104, 104, [[200, 104, 0]], names.map(func(n): return [n]), 1, _pick)
-		btn(px, 200, 176, 112, 16, "OK", back)
+		list(px, 200, 64, 104, 104, [[200, 104, 0]], names.map(func(n): return [Text.name(n)]), 1, _pick)
+		btn(px, 200, 176, 112, 16, Text.line(76, "OK"), back)
 
 	func _pick(i: int) -> void:
 		var names := _names()
@@ -295,17 +295,17 @@ class PlaceFacility extends "res://basescape/page.gd":
 			h.world.set_ghost(type, Vector2i(-1, -1), false)
 
 	func paint(px) -> void:
-		Kit.text(px, 0, 0, 192, 9, "PLACE> " + type.to_upper(), 1)
+		Kit.text(px, 0, 0, 192, 9, "PLACE> " + Text.name(type).to_upper(), 1)
 		Kit.window(px, 192, 40, 128, 160, 1, "BACK01.SCR")
 		var r := Rules.facility(type)
-		Kit.text(px, 202, 50, 110, 9, type, 1)
-		Kit.text(px, 202, 62, 110, 9, "COST>", 1)
+		Kit.text(px, 202, 50, 110, 9, Text.name(type), 1)
+		Kit.text(px, 202, 62, 110, 9, Text.line(72, "COST>"), 1)
 		Kit.text(px, 202, 70, 110, 17, Kit.money(int(r.cost)), 244, true)
-		Kit.text(px, 202, 90, 110, 9, "CONSTRUCTION TIME>", 1)
-		Kit.text(px, 202, 98, 110, 17, "%d days" % int(r.days), 244, true)
-		Kit.text(px, 202, 118, 110, 9, "MAINTENANCE>", 1)
+		Kit.text(px, 202, 90, 110, 9, Text.line(73, "CONSTRUCTION TIME>"), 1)
+		Kit.text(px, 202, 98, 110, 17, str(int(r.days)) + Text.s(74, " days"), 244, true)
+		Kit.text(px, 202, 118, 110, 9, Text.line(75, "MAINTENANCE>"), 1)
 		Kit.text(px, 202, 126, 110, 17, Kit.money(int(r.monthly)), 244, true)
-		btn(px, 200, 176, 112, 16, "CANCEL", back)
+		btn(px, 200, 176, 112, 16, Text.line(49, "CANCEL"), back)
 		add_hot(GRID_X, GRID_Y, 192, 192, _place)
 
 	func hover(p: Vector2i) -> void:
@@ -349,9 +349,9 @@ class PlaceLift extends PlaceFacility:
 		super(h, "Air Lock")
 
 	func paint(px) -> void:
-		Kit.text(px, 0, 0, 192, 9, "SELECT POSITION FOR AIR LOCK", 1)
+		Kit.text(px, 0, 0, 192, 9, Text.line(146, "SELECT POSITION FOR AIR-LOCK"), 1)
 		Kit.window(px, 192, 40, 128, 160, 1, "BACK01.SCR")
-		Kit.text(px, 202, 50, 110, 9, "Air Lock", 1)
+		Kit.text(px, 202, 50, 110, 9, Text.name("Air Lock"), 1)
 		Kit.text_wrapped(px, 202, 66, 110, "The new base's way in. Click a cell of the base for it.", 1)
 		add_hot(GRID_X, GRID_Y, 192, 192, _place)
 
@@ -380,10 +380,10 @@ class NameBase extends "res://basescape/page.gd":
 
 	func paint(px) -> void:
 		Kit.window(px, 32, 60, 192, 80, 1, "BACK13.SCR")
-		Kit.text(px, 37, 70, 182, 17, "BASE NAME?", 1, true, 1)
+		Kit.text(px, 37, 70, 182, 17, Text.line(145, "Base Name?"), 1, true, 1)
 		Kit.fill(px, 52, 92, 152, 14, 0)
 		Kit.text(px, 56, 94, 144, 9, text + "_", 244)
-		btn(px, 88, 114, 80, 16, "OK", _ok)
+		btn(px, 88, 114, 80, 16, Text.line(76, "OK"), _ok)
 
 	func escape() -> bool:
 		return true
@@ -421,10 +421,10 @@ class Dismantle extends "res://basescape/page.gd":
 
 	func paint(px) -> void:
 		Kit.window(px, 20, 60, 152, 80, 1, "BACK13.SCR")
-		Kit.text(px, 25, 75, 142, 9, "DISMANTLE", 1, false, 1)
-		Kit.text(px, 25, 85, 142, 9, f.type, 1, false, 1)
-		btn(px, 36, 115, 44, 16, "OK", _ok)
-		btn(px, 112, 115, 44, 16, "CANCEL", back)
+		Kit.text(px, 25, 75, 142, 9, Text.line(848, "Dismantle"), 1, false, 1)
+		Kit.text(px, 25, 85, 142, 9, Text.name(f.type), 1, false, 1)
+		btn(px, 36, 115, 44, 16, Text.line(76, "OK"), _ok)
+		btn(px, 112, 115, 44, 16, Text.line(49, "CANCEL"), back)
 
 	func _ok() -> void:
 		var why := Ops.dismantle(state, base, f)
