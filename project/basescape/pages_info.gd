@@ -137,11 +137,47 @@ class Research extends "res://basescape/page.gd":
 		Kit.text_wrapped(px, 10, 44, 110, "RESEARCH PROJECT", 1)
 		Kit.text_wrapped(px, 120, 44, 106, "SCIENTISTS ALLOCATED", 1)
 		Kit.text(px, 226, 44, 84, 9, "PROGRESS", 1)
-		var rows: Array = state.research.map(func(r): return [r.get("topic", "?"), str(r.get("scientists", 0)),
+		var rows: Array = _mine().map(func(r): return [r.get("topic", "?"), str(r.get("scientists", 0)),
 			"Good" if int(r.get("scientists", 0)) > 0 else "-"])
-		list(px, 8, 62, 288, 112, [[16, 158, 0], [174, 58, 0], [232, 70, 0]], rows, 239)
-		btn(px, 8, 176, 148, 16, "NEW PROJECT", func(): message = "No new projects yet: research is still to come.")
+		list(px, 8, 62, 288, 112, [[16, 158, 0], [174, 58, 0], [232, 70, 0]], rows, 239, _more, _less)
+		Kit.text(px, 10, 166, 300, 9, "Click a project: one more scientist; right click: one fewer.", 1)
+		btn(px, 8, 176, 148, 16, "NEW PROJECT", _new_project)
 		btn(px, 164, 176, 148, 16, "OK", back)
+
+	## Projects to start for now, until research is worked out: the first things the game offers.
+	const TOPICS := ["Aquatoid Corpse", "Gillman Corpse", "Sonic Pistol", "Alien Sub Construction", "Zrbite",
+		"Aqua Plastics", "Alien Origins"]
+
+	func _mine() -> Array:
+		return state.research.filter(func(r): return int(r.get("base", base.id)) == int(base.id))
+
+	func _free() -> int:
+		var on := 0
+		for r in _mine():
+			on += int(r.get("scientists", 0))
+		return mini(int(base.scientists), Ops.capacity(base, "labs")) - on
+
+	func _new_project() -> void:
+		var taken := _mine().map(func(r): return r.topic)
+		for t in TOPICS:
+			if not t in taken:
+				state.research.append({"topic": t, "scientists": 0, "base": int(base.id)})
+				return
+		message = "Nothing more to research for now."
+
+	func _more(i: int) -> void:
+		var r: Dictionary = _mine()[i] if i < _mine().size() else {}
+		if r.is_empty():
+			return
+		if _free() <= 0:
+			message = "No more scientists or laboratory space free."
+			return
+		r.scientists = int(r.scientists) + 1
+
+	func _less(i: int) -> void:
+		var r: Dictionary = _mine()[i] if i < _mine().size() else {}
+		if not r.is_empty() and int(r.scientists) > 0:
+			r.scientists = int(r.scientists) - 1
 
 ## Current production: the engineers, the room in the workshops, what is being made.
 class Manufacture extends "res://basescape/page.gd":
@@ -167,8 +203,44 @@ class Manufacture extends "res://basescape/page.gd":
 		Kit.text_wrapped(px, 168, 44, 56, "UNITS PRODUCED", 1)
 		Kit.text_wrapped(px, 222, 44, 44, "COST PER UNIT", 1)
 		Kit.text_wrapped(px, 260, 44, 60, "DAYS/ HOURS LEFT", 1)
-		var rows: Array = state.manufacture.map(func(m): return [m.get("item", "?"), str(m.get("engineers", 0)),
+		var rows: Array = _mine().map(func(m): return [m.get("item", "?"), str(m.get("engineers", 0)),
 			"0/%d" % int(m.get("count", 1)), "-", "-"])
-		list(px, 8, 80, 288, 88, [[16, 115, 0], [131, 15, 0], [146, 52, 0], [198, 56, 0], [254, 48, 0]], rows, 244)
-		btn(px, 8, 176, 148, 16, "NEW PRODUCTION", func(): message = "Nothing can be made yet: manufacture is still to come.")
+		list(px, 8, 80, 288, 88, [[16, 115, 0], [131, 15, 0], [146, 52, 0], [198, 56, 0], [254, 48, 0]], rows, 244,
+			_more, _less)
+		Kit.text(px, 10, 166, 300, 9, "Click an item: one more engineer; right click: one fewer.", 1)
+		btn(px, 8, 176, 148, 16, "NEW PRODUCTION", _new_item)
 		btn(px, 164, 176, 148, 16, "OK", back)
+
+	## Things to make for now, until production is worked out: what the stores can take.
+	const MAKE := ["Dart Gun", "Jet Harpoon", "Gas Cannon", "Torpedo Launcher", "Magna-Blast Grenade", "Chemical Flare"]
+
+	func _mine() -> Array:
+		return state.manufacture.filter(func(m): return int(m.get("base", base.id)) == int(base.id))
+
+	func _free() -> int:
+		var on := 0
+		for m in _mine():
+			on += int(m.get("engineers", 0))
+		return mini(int(base.engineers), Ops.capacity(base, "workshops")) - on
+
+	func _new_item() -> void:
+		var taken := _mine().map(func(m): return m.item)
+		for t in MAKE:
+			if not t in taken:
+				state.manufacture.append({"item": t, "engineers": 0, "count": 1, "base": int(base.id)})
+				return
+		message = "Nothing more to make for now."
+
+	func _more(i: int) -> void:
+		var m: Dictionary = _mine()[i] if i < _mine().size() else {}
+		if m.is_empty():
+			return
+		if _free() <= 0:
+			message = "No more engineers or workshop space free."
+			return
+		m.engineers = int(m.engineers) + 1
+
+	func _less(i: int) -> void:
+		var m: Dictionary = _mine()[i] if i < _mine().size() else {}
+		if not m.is_empty() and int(m.engineers) > 0:
+			m.engineers = int(m.engineers) - 1

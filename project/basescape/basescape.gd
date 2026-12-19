@@ -21,6 +21,11 @@ var stack: Array = []
 var _view: TextureRect
 var _tex: ImageTexture
 var _dirty := true
+var _pal_key := ""
+var _still := PackedByteArray() # the base view without its life, while only the life moves
+var clock := 0.0 # seconds the screens have been open, for whatever moves on them
+var _frame := 0.0
+const FRAME := 0.1 # the rooms' life is drawn ten times a second
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -79,7 +84,15 @@ func to_geoscape() -> void:
 func redraw() -> void:
 	_dirty = true
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	clock += delta
+	_frame += delta
+	if _frame >= FRAME and not stack.is_empty() and stack.back().get("animated") == true:
+		_frame = 0.0
+		if not _dirty and not _still.is_empty(): # only what moves: the rest is kept from the last full paint
+			var px := _still.duplicate()
+			stack.back().paint_life(px)
+			_show(px, stack.back())
 	if _dirty and not stack.is_empty():
 		_dirty = false
 		_paint()
@@ -94,13 +107,31 @@ func _paint() -> void:
 		stack[i].paint(px)
 	var top = stack.back()
 	top.paint_message(px)
-	var img := Kit.to_image(px, Kit.palette(top.pal, top.backpal))
+	_still = PackedByteArray()
+	if top.has_method("paint_life") and top.message == "":
+		_still = px.duplicate()
+		top.paint_life(px)
+	_show(px, top)
+
+func _show(px: PackedByteArray, top) -> void:
+	# The colour numbers go to the card as they are; the shader colours them from the palette (scale4x.gdshader).
+	var img := Image.create_from_data(Kit.W, Kit.H, false, Image.FORMAT_R8, px)
 	if _tex == null:
 		_tex = ImageTexture.create_from_image(img)
 	else:
 		_tex.update(img)
+	var key := "%d/%d" % [top.pal, top.backpal]
+	var mat := _view.material as ShaderMaterial
+	if key != _pal_key:
+		_pal_key = key
+		var colours := Kit.palette(top.pal, top.backpal)
+		var strip := Image.create(256, 1, false, Image.FORMAT_RGBA8)
+		for i in 256:
+			strip.set_pixel(i, 0, colours[i])
+		mat.set_shader_parameter("palette_tex", ImageTexture.create_from_image(strip))
 	_view.texture = _tex
-	(_view.material as ShaderMaterial).set_shader_parameter("screen_tex", _tex)
+	mat.set_shader_parameter("indexed", true)
+	mat.set_shader_parameter("screen_tex", _tex)
 
 ## The screen at the game's shape (8:5), as large as the window allows, in the middle.
 func _layout() -> void:

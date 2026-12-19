@@ -4,6 +4,10 @@ shader_type canvas_item;
 // block. Diagonal lines and round letters come out smooth instead of as squares.
 
 uniform sampler2D screen_tex : filter_nearest;
+// With `indexed`, the screen holds colour numbers (in its red) and the palette is looked up at the end: the screen
+// can then be handed over as it is drawn, with no colouring pass in script.
+uniform bool indexed = false;
+uniform sampler2D palette_tex : filter_nearest;
 uniform vec2 src_size = vec2(320.0, 200.0);
 
 vec4 px(ivec2 p) {
@@ -47,6 +51,9 @@ void fragment() {
 		vec4 v = q.y == 0 ? b : h;
 		vec4 s = q.x == 0 ? d : f;
 		c = same(v, s) ? v : e;
+	}
+	if (indexed) {
+		c = texelFetch(palette_tex, ivec2(int(c.r * 255.0 + 0.5), 0), 0);
 	}
 	COLOR = vec4(c.rgb, 1.0);
 }

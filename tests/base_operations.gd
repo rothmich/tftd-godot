@@ -26,9 +26,23 @@ func _initialize() -> void:
 	print("FAILS=", _fails)
 	quit(_fails)
 
+## A base as the first saves had it (a small grid of names, the stores under their old names): these checks were
+## written for it, and it also tries how an old base is brought up to date. A new game now starts with the game's
+## own starting base (tests/geoscape.gd).
 func _new() -> Array:
 	var s = GeoState.new_game()
 	var b: Dictionary = s.bases[0]
+	var grid := []
+	for r in 6:
+		grid.append(["", "", "", "", "", ""])
+	grid[2][2] = "Access Lift"
+	grid[2][3] = "Living Quarters"
+	grid[3][2] = "General Stores"
+	grid[3][3] = "Sub Pen"
+	b.facilities = grid
+	b.stores = {"GAUSS_RIFLE": 4, "DART_GUN": 8, "MAGNA_BLAST_GRENADE": 10}
+	for key in ["fac", "scientists", "engineers"]:
+		b.erase(key)
 	Ops.ensure(s, b)
 	return [s, b]
 

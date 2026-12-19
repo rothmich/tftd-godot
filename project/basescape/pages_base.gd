@@ -6,6 +6,7 @@ const Info := preload("res://basescape/pages_info.gd")
 const Crew := preload("res://basescape/pages_crew.gd")
 const Trade := preload("res://basescape/pages_trade.gd")
 const Draw := preload("res://basescape/base_draw.gd")
+const Life := preload("res://basescape/base_life.gd")
 
 const CELL := 32 # a facility cell on the screen (base_draw.gd)
 const GRID_X := 0
@@ -13,6 +14,7 @@ const GRID_Y := 8
 
 ## The base: its facilities on the left, its name, place and funds, the other bases, and the game's eleven buttons.
 class BaseView extends "res://basescape/page.gd":
+	var animated := true # redrawn a few times a second: the rooms' life (base_life.gd)
 	var _hover := ""
 	var _hover_cell := Vector2i(-1, -1)
 
@@ -47,6 +49,10 @@ class BaseView extends "res://basescape/page.gd":
 				btn(px, 192, 58 + i * 13, 128, 12, buttons[i][0], buttons[i][1])
 		# the grid: a click on a facility takes it down, a right click goes to what it is for
 		add_hot(GRID_X, GRID_Y, 192, 192, _grid_click, "", _grid_right)
+
+	## What moves over the base: drawn on top of the rest, ten times a second (basescape.gd keeps the rest).
+	func paint_life(px: PackedByteArray) -> void:
+		Life.draw(px, state, base, host.clock, GRID_X, GRID_Y)
 
 	func _area() -> String:
 		var lat: float = base.get("lat", 0.0)
