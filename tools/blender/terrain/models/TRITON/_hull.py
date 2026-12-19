@@ -62,23 +62,39 @@ def materials(k):
 
 # --- shapes in craft coordinates -----------------------------------------------------------------------------------
 
-def loft(k, rings, mat, bevel=0.0, name="loft", caps=True, banded=False):
+def loft(k, rings, mat, bevel=0.0, name="loft", caps=True, banded=False, fold=None):
     """A solid through rings of craft points (each a closed outline, all the same count), capped at both ends.
-    banded: each flat facet painted one whole step of its ramp (see banded), not walked by the game."""
+    banded: each flat facet painted one whole step of its ramp (see banded), not walked by the game.
+    fold(r, j): the diagonal to fold the quad between rings r and r + 1 on outline edge j along (0: a[j] to b[j + 1],
+    1: a[j + 1] to b[j]; None leaves it to the exporter), so what lies on a twisted quad can follow its two halves
+    (see band_plate). The quad keeps its one colour."""
     bm = bmesh.new()
     vs = [[bm.verts.new(k.to3(*p)) for p in ring] for ring in rings]
     if caps:
         bm.faces.new(vs[0])
         bm.faces.new(list(reversed(vs[-1])))
-    for a, b in zip(vs, vs[1:]):
+    diags = []
+    for r, (a, b) in enumerate(zip(vs, vs[1:])):
         n = len(a)
         for j in range(n):
             jj = (j + 1) % n
             bm.faces.new((a[j], a[jj], b[jj], b[j]))
+            d = fold(r, j) if fold else None
+            if d is not None:
+                diags.append((a[j], b[jj]) if d == 0 else (a[jj], b[j]))
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+
+    def split(bm):
+        for va, vb in diags:
+            if not (va.is_valid and vb.is_valid):
+                continue
+            faces = [f for f in va.link_faces if vb in f.verts and len(f.verts) == 4]
+            if faces:
+                bmesh.utils.face_split(faces[0], va, vb)
     if banded:
-        return banded_obj(k, bm, mat, name)
+        return banded_obj(k, bm, mat, name, split)
+    split(bm)
     return k._obj(name, bm, mat, True, bevel, 2)
 
 
@@ -87,7 +103,7 @@ def _smooth(a, b, x):
     return t * t * (3 - 2 * t)
 
 
-def banded_obj(k, bm, mat, name):
+def banded_obj(k, bm, mat, name, after=None):
     """Splits a faceted solid by the step the game's walk gives each facet (at the facet's middle) and paints each
     part that whole step with no walk of its own: every facet one solid colour, as the game's art has its plates,
     never a facet half checked beside a solid one. Flat shaded, so a facet never shades across into the next."""
@@ -111,6 +127,8 @@ def banded_obj(k, bm, mat, name):
         names.append(bname)
     for f, st in zip(bm.faces, steps):
         f.material_index = order.index(st)
+    if after: # e.g. folding twisted quads: each half keeps the quad's step
+        after(bm)
     obj = k._obj(name, bm, names[0], False, 0.0)
     for bname in names[1:]:
         obj.data.materials.append(k.mat(bname))
@@ -511,8 +529,137 @@ def skin_plate(k, pts, h, mat, name="plate"):
     return k._obj(name, bm, mat, False, 0.0)
 
 
+def nose_fold(k, r, i):
+    """How the nose's quad between sections r and r + 1 on edge i is folded (as loft's fold): along the diagonal that
+    bulges it out, or None when it is flat."""
+    if i >= len(NOSE[r][1]) - 1:
+        return None
+    (ya, a), (yb, b) = NOSE[r], NOSE[r + 1]
+    p00, p10, p01, p11 = (k.to3(a[i][0], ya, a[i][1]), k.to3(a[i + 1][0], ya, a[i + 1][1]),
+                          k.to3(b[i][0], yb, b[i][1]), k.to3(b[i + 1][0], yb, b[i + 1][1]))
+    m0, m1 = (p00 + p11) / 2, (p10 + p01) / 2
+    if (m0 - m1).length < 1e-5:
+        return None
+    core = k.to3(NOSE_MID[0], (ya + yb) / 2, NOSE_MID[1])
+    return 0 if (m0 - core).length >= (m1 - core).length else 1
+
+
+def nose_surface(k, i, t, Y, out=0.0):
+    """The point t along edge i at Y on the hull's own (folded) facets, lifted out (map units) off them: a Blender
+    point."""
+    for r in range(len(NOSE) - 1):
+        (ya, a), (yb, b) = NOSE[r], NOSE[r + 1]
+        if ya <= Y <= yb:
+            break
+    p00, p10, p01, p11 = (k.to3(a[i][0], ya, a[i][1]), k.to3(a[i + 1][0], ya, a[i + 1][1]),
+                          k.to3(b[i][0], yb, b[i][1]), k.to3(b[i + 1][0], yb, b[i + 1][1]))
+    sv = (Y - ya) / (yb - ya)
+    if (nose_fold(k, r, i) or 0) == 0:
+        tri = (p00, p10, p11) if t >= sv else (p00, p11, p01)
+        p = p00 + (p10 - p00) * t + (p11 - p10) * sv if t >= sv else p00 + (p01 - p00) * sv + (p11 - p01) * t
+    else:
+        tri = (p00, p10, p01) if t + sv <= 1 else (p10, p11, p01)
+        p = (p00 + (p10 - p00) * t + (p01 - p00) * sv if t + sv <= 1 else
+             p11 + (p01 - p11) * (1 - t) + (p10 - p11) * (1 - sv))
+    n = (tri[1] - tri[0]).cross(tri[2] - tri[0]).normalized()
+    if n.dot(p - k.to3(NOSE_MID[0], Y, NOSE_MID[1])) < 0:
+        n = -n
+    return p + n * out
+
+
+def _clip(poly, f):
+    """The part of a convex polygon (2D points) where f >= 0 (f linear)."""
+    out = []
+    for p, q in zip(poly, poly[1:] + poly[:1]):
+        fp, fq = f(p), f(q)
+        if fp >= 0:
+            out.append(p)
+        if (fp >= 0) != (fq >= 0):
+            w = fp / (fp - fq)
+            out.append((p[0] + (q[0] - p[0]) * w, p[1] + (q[1] - p[1]) * w))
+    return out
+
+
+def band_plate(k, parts, h, mat, name="plate"):
+    """A thin plate on the nose, h (map units) proud of it, over parts: (i, poly) pairs, each the convex outline poly
+    of (t, Y) points (t along edge i as nose_pt has it). It lies on the hull's own facets, each section's quad folded
+    as the loft folds it (nose_fold), so the hull never shows through nor stands off it; over a fold, or from one
+    edge's part onto the next's, it bends as one piece, its top meeting there."""
+    faces = [] # (craft-space triangles' pieces as Blender points, outward normal)
+    for i, poly, r in ((i, poly, r) for i, poly in parts for r in range(len(NOSE) - 1)):
+        (ya, a), (yb, b) = NOSE[r], NOSE[r + 1]
+        part = _clip(_clip(poly, lambda p: p[1] - ya), lambda p: yb - p[1])
+        if len(part) < 3:
+            continue
+        p00, p10, p01, p11 = (k.to3(a[i][0], ya, a[i][1]), k.to3(a[i + 1][0], ya, a[i + 1][1]),
+                              k.to3(b[i][0], yb, b[i][1]), k.to3(b[i + 1][0], yb, b[i + 1][1]))
+        ts = [(t, (y - ya) / (yb - ya)) for t, y in part]
+        d = nose_fold(k, r, i) or 0
+        if d == 0: # halves t >= s (p00 p10 p11) and t <= s (p00 p11 p01)
+            halves = ((lambda q: q[0] - q[1], lambda t, s: p00 + (p10 - p00) * t + (p11 - p10) * s),
+                      (lambda q: q[1] - q[0], lambda t, s: p00 + (p01 - p00) * s + (p11 - p01) * t))
+        else: # halves t + s <= 1 (p00 p10 p01) and t + s >= 1 (p10 p11 p01)
+            halves = ((lambda q: 1 - q[0] - q[1], lambda t, s: p00 + (p10 - p00) * t + (p01 - p00) * s),
+                      (lambda q: q[0] + q[1] - 1, lambda t, s: p11 + (p01 - p11) * (1 - t) + (p10 - p11) * (1 - s)))
+        for side, at in halves:
+            piece_ = _clip(ts, side)
+            if len(piece_) < 3:
+                continue
+            pts = [at(t, s) for t, s in piece_]
+            n = Vector((0.0, 0.0, 0.0))
+            for p, q in zip(pts, pts[1:] + pts[:1]):
+                n += p.cross(q)
+            if n.length < 1e-9:
+                continue
+            n.normalize()
+            c = sum(pts, Vector()) / len(pts)
+            if n.dot(c - k.to3(NOSE_MID[0], (ya + yb) / 2, NOSE_MID[1])) < 0:
+                n = -n
+            faces.append((pts, n))
+    # one surface, its points shared; each lifted so the plate's top stands h off every facet under it
+    keys, verts, normals = {}, [], []
+    loops = []
+    for pts, n in faces:
+        loop = []
+        for p in pts:
+            key = tuple(round(c, 5) for c in p)
+            if key not in keys:
+                keys[key] = len(verts)
+                verts.append(p.copy())
+                normals.append([])
+            vi = keys[key]
+            if not loop or loop[-1] != vi:
+                loop.append(vi)
+            if all((n - m).length > 1e-6 for m in normals[vi]):
+                normals[vi].append(n)
+        if len(loop) > 1 and loop[0] == loop[-1]:
+            loop.pop()
+        if len(loop) >= 3:
+            loops.append(loop)
+    lift = []
+    for ns in normals:
+        avg = sum(ns, Vector()) / max(len(ns), 1)
+        lift.append(avg / max(avg.length_squared, 1e-6))
+    edges = {}
+    for loop in loops:
+        for x, y in zip(loop, loop[1:] + loop[:1]):
+            edges[(min(x, y), max(x, y))] = edges.get((min(x, y), max(x, y)), 0) + 1
+    bm = bmesh.new()
+    lo = [bm.verts.new(p - m * 0.004) for p, m in zip(verts, lift)]
+    hi = [bm.verts.new(p + m * h) for p, m in zip(verts, lift)]
+    for loop in loops:
+        bm.faces.new([hi[v] for v in loop])
+        bm.faces.new([lo[v] for v in reversed(loop)])
+        for x, y in zip(loop, loop[1:] + loop[:1]):
+            if edges[(min(x, y), max(x, y))] == 1:
+                bm.faces.new((lo[x], lo[y], hi[y], hi[x]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return k._obj(name, bm, mat, False, 0.0)
+
+
 def nose(k):
-    loft(k, [[(x, Y, u) for x, u in sec] for Y, sec in NOSE], "hull", 0.0, "nose", banded=True)
+    loft(k, [[(x, Y, u) for x, u in sec] for Y, sec in NOSE], "hull", 0.0, "nose", banded=True,
+         fold=lambda r, j: nose_fold(k, r, j))
     base = []
     for Y, sec in NOSE:
         w, e = sec[0][0] + 0.03, sec[-1][0] - 0.03
@@ -521,20 +668,18 @@ def nose(k):
     loft(k, base, "under", 0.0, "nose_under")
     # seams round it between its plates, riveted along the top
     for Ys in (9.32, 10.05, 10.68):
-        rings = []
-        for Y in (Ys, Ys + 0.016):
-            sec = nose_section(Y)
-            rings.append([nose_pt(Y, min(i, 6), 1.0 if i == 7 else 0.0, 0.004) for i in range(8)])
-        loft(k, rings, "seam", 0.0, "seam")
+        band_plate(k, [(i, [(0.0, Ys), (1.0, Ys), (1.0, Ys + 0.016), (0.0, Ys + 0.016)]) for i in range(7)], 0.008,
+                   "seam", "seam")
         for i in (2, 3, 4):
             for t in (0.2, 0.5, 0.8):
-                p = nose_pt(Ys + 0.04, i, t, 0.002)
-                k.ball(p[0], p[1], p[2], 0.006, "rivet", 0.5, "rivet")
+                p = nose_surface(k, i, t, Ys + 0.04, 0.004)
+                k.ball(p.x / k.to3(1, 0, 0).x, -p.y / k.to3(1, 0, 0).x, p.z / k.to3(0, 0, 1).z, 0.006, "rivet", 0.5,
+                       "rivet")
     # a seam along each side of the spine
     # (the west one catches the light: painted pale, as the game has a bright streak along that ridge)
     for i, t, mat in ((2, 0.97, "hull_light"), (4, 0.03, "seam")):
-        skin_plate(k, [nose_pt(9.35, i, t - 0.012), nose_pt(9.35, i, t + 0.012), nose_pt(10.66, i, t + 0.012),
-                       nose_pt(10.66, i, t - 0.012)], 0.003, mat, "seam")
+        band_plate(k, [(i, [(t - 0.012, 9.35), (t + 0.012, 9.35), (t + 0.012, 10.66), (t - 0.012, 10.66)])], 0.003,
+                   mat, "seam")
     # on the spine's top, as the game paints it: a pale oval outline, and behind it a small dark mark
     oc, ot, ry, rt, nseg = 9.52, 0.4, 0.15, 0.2, 24
     for i in range(nseg):
@@ -546,20 +691,15 @@ def nose(k):
     skin_plate(k, [nose_pt(9.74, 3, 0.5), nose_pt(9.74, 3, 0.66), nose_pt(9.94, 3, 0.58)], 0.004, "glass_frame",
                "mark")
     # the windscreen on the spine's falling front: two panes leaning to a pillar that widens downward, in a raised
-    # frame (the plates stand well clear of the hull, whose twisted face would otherwise show through the glass)
-    skin_plate(k, [nose_pt(10.72, 3, 0.0), nose_pt(10.72, 3, 1.0), nose_pt(11.28, 3, 1.0),
-                   nose_pt(11.28, 3, 0.0)], 0.018, "glass_frame", "screen_frame")
-    for (a0, a1), (b0, b1) in (((0.06, 0.46), (0.06, 0.40)), ((0.54, 0.94), (0.60, 0.94))):
-        skin_plate(k, [nose_pt(10.76, 3, a0), nose_pt(10.76, 3, a1), nose_pt(11.24, 3, b1), nose_pt(11.24, 3, b0)],
-                   0.026, "glass", "pane")
-    # the canopy goes on round the corners as a bay window: a pane on each slope beside the windscreen, in the same
-    # band and joined to it by the frame, tapering down and back
-    for i, (f0, f1), (a0, a1), (b0, b1) in ((2, (0.3, 1.0), (0.42, 0.95), (0.66, 0.95)),
-                                            (4, (0.0, 0.7), (0.05, 0.58), (0.05, 0.34))):
-        skin_plate(k, [nose_pt(10.72, i, f0), nose_pt(10.72, i, f1), nose_pt(11.28, i, f1), nose_pt(11.28, i, f0)],
-                   0.018, "glass_frame", "bay_frame")
-        skin_plate(k, [nose_pt(10.76, i, a0), nose_pt(10.76, i, a1), nose_pt(11.24, i, b1), nose_pt(11.24, i, b0)],
-                   0.026, "glass", "bay_pane")
+    # frame; round the corners it goes on as a bay window on each slope, in the same band and joined to it by the
+    # frame, tapering down and back. Each plate lies on the hull's own facets (band_plate): over the twisted slopes
+    # a flat plate would have the hull cut through its glass. The frame is one plate, bent round both corners.
+    band = lambda t0, t1, y0, y1: [(t0, y0), (t1, y0), (t1, y1), (t0, y1)]
+    band_plate(k, [(2, band(0.3, 1.0, 10.72, 11.28)), (3, band(0.0, 1.0, 10.72, 11.28)),
+                   (4, band(0.0, 0.7, 10.72, 11.28))], 0.018, "glass_frame", "screen_frame")
+    for i, (a0, a1), (b0, b1) in ((3, (0.06, 0.46), (0.06, 0.40)), (3, (0.54, 0.94), (0.60, 0.94)),
+                                  (2, (0.42, 0.95), (0.66, 0.95)), (4, (0.05, 0.58), (0.05, 0.34))):
+        band_plate(k, [(i, [(a0, 10.76), (a1, 10.76), (b1, 11.24), (b0, 11.24)])], 0.026, "glass", "pane")
     # cyan marker strips on the nose's front, below the windscreen
     for Y0, Y1 in ((11.45, 11.6), (11.66, 11.83)):
         skin_plate(k, [nose_pt(Y0, 3, 0.36), nose_pt(Y0, 3, 0.42), nose_pt(Y1, 3, 0.42), nose_pt(Y1, 3, 0.36)], 0.006,
