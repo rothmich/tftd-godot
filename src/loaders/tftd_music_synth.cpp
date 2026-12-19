@@ -2493,8 +2493,9 @@ inline void send_cc_gain(ChannelState &ch, uint8_t cc, uint8_t val) {
             ch.mod01 = v;
             for (auto &kv : ch.slots) kv.second->set_modulation(v);
             break;
-        case 7: // Channel volume. Gentler than the MIDI curve (v * v): quiet passages must stay audible in a battle
-            ch.vol.target = std::pow(v, 1.4f);
+        case 7: // Channel volume, on the General MIDI curve (v * v) of the synthesizers the tunes were written for: the
+                // instruments the tunes keep quiet stay as far behind the others as they were
+            ch.vol.target = v * v;
             break;
         case 10: // Pan overrides default orchestral placement
             ch.has_pan_cc = true;
@@ -2630,8 +2631,9 @@ float default_instrument_pan(InstrumentId id) {
 }
 
 // The glass pad holds one very high note for most of a minute under water, at nearly full volume in the file: piercing with
-// this sound. It belongs far behind the others, as do the highest notes of the choir that go with it.
-static float balance_of(InstrumentId id) { return id == InstrumentId::BowedGlass ? 0.12f : 1.0f; }
+// this sound. It belongs far behind the others, as do the highest notes of the choir that go with it. (The driver's own
+// level for it and the volume curve already take it 4 dB down.)
+static float balance_of(InstrumentId id) { return id == InstrumentId::BowedGlass ? 0.19f : 1.0f; }
 static uint8_t soften(InstrumentId id, uint8_t note, uint8_t velocity) {
     return id == InstrumentId::SynthVoice && note > 78 ? static_cast<uint8_t>((velocity + 1) / 2) : velocity;
 }
@@ -2695,7 +2697,7 @@ MusicPcm render_music(
         ch.expr.set_time_ms(8.0f, static_cast<float>(kRate));
         ch.pan.set_time_ms(10.0f, static_cast<float>(kRate));
         ch.rev_send.set_time_ms(15.0f, static_cast<float>(kRate));
-        ch.vol.snap(std::pow(100.0f / 127.0f, 1.4f)); // GM default CC7 = 100
+        ch.vol.snap((100.0f / 127.0f) * (100.0f / 127.0f)); // GM default CC7 = 100
         ch.expr.snap(1.0f);
         ch.rev_send.snap(0.08f + 0.36f * (40.0f / 127.0f)); // GM default CC91 = 40
         ch.active_id = gm_program_to_instrument(0, static_cast<uint8_t>(c));
