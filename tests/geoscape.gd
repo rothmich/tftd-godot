@@ -611,4 +611,27 @@ func _news() -> void:
 	await _frames(2)
 	_check(g._dialog.visible and _words(g._dialog).has("Production of Gauss Pistol at %s is complete" % bname), "news: shown back on the Geoscape")
 	await _ok(g._dialog)
+	# at 1 Day the clock stops at the moment of the news, not a tick (or a slow frame's ticks) past it
+	d = g._dialog
+	var open: Array = Research.available(s, base)
+	var r2: Dictionary = Research.start(s, base, String(open[0])) if not open.is_empty() else {}
+	var labs := not r2.is_empty()
+	_check(labs, "news: a topic to research for the 1 Day test (%s)" % [open])
+	if labs:
+		Research.set_scientists(s, base, r2, 10)
+		r2.left = 1
+	s.clock.seconds = 86400 * 3 + 12 * 3600 # noon, 4 January
+	s.clock.speed = 5
+	s.clock.paused = false
+	g._process(GeoClock.TICK * 4.0 + 0.001) # one slow frame: four days owed
+	if labs:
+		_check(d.visible and s.clock.seconds == 86400 * 4, "news: at 1 Day, stopped at midnight on 5 January (%s)" % s.clock.text())
+		while d.visible:
+			await _ok(d)
+	s.clock.paused = false
+	s.clock.seconds = 86400 * 10 + 12 * 3600 + 5 # 12:00:05: with no news, a 1 Hour tick moves its whole hour
+	s.clock.speed = 4
+	g._process(GeoClock.TICK + 0.001)
+	_check(not d.visible and s.clock.seconds == 86400 * 10 + 13 * 3600 + 5, "news: none, the whole tick moved (%s)" % s.clock.text())
+	s.clock.speed = 0
 	Engine.remove_meta("tftd_geo_news")

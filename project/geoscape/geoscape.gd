@@ -180,11 +180,7 @@ func _process(delta: float) -> void:
 		_yaw += keys.x * delta * 60.0
 		_pitch = clampf(_pitch + keys.y * delta * 60.0, -85.0, 85.0)
 		_place_camera()
-	var moved: int = state.clock.advance(delta)
-	if moved > 0:
-		for craft in state.move(moved):
-			_arrive(craft)
-		news(BaseOps.advance(state, moved)) # facilities built, research at midnight, the workshops by the hour
+	var moved := _run_clock(state.clock.ticks(delta))
 	var c: Dictionary = state.clock.now()
 	var sun: Vector2 = GeoMath.subsolar(c.hour * 3600 + c.minute * 60 + c.second, c.day_of_year)
 	_globe_mat.set_shader_parameter("sun_dir", GeoMath.to_vector(sun.x, sun.y))
@@ -198,6 +194,29 @@ func _process(delta: float) -> void:
 	if moved > 0 or _panel_dirty:
 		_panel_dirty = false
 		_panel.redraw()
+
+## Moves the clock on by the ticks owed, never past an hour's end in one piece, so that the news of the hour
+## (the workshops) and of midnight (the labs) come at their moment. As in the game, time stops there: the first
+## piece that brings a craft to its target or news ends the moving, and the rest of the time owed is dropped.
+## Returns the game seconds moved.
+func _run_clock(ticks: int) -> int:
+	var moved := 0
+	for i in ticks:
+		var left: int = GeoClock.SPEEDS[state.clock.speed][1]
+		while left > 0:
+			var piece := mini(left, 3600 - state.clock.seconds % 3600)
+			left -= piece
+			state.clock.seconds += piece
+			moved += piece
+			var arrived: Array = state.move(piece)
+			for craft in arrived:
+				_arrive(craft)
+			var told: Array = BaseOps.advance(state, piece) # facilities built, research at midnight, the workshops by the hour
+			news(told)
+			if not arrived.is_empty() or not told.is_empty() or state.clock.paused:
+				state.clock.drop()
+				return moved
+	return moved
 
 # ---- what is on the globe ----
 
@@ -638,11 +657,12 @@ func _next_news() -> void:
 			_window(["We can now produce", ""] + _list(names), choices)
 		"production":
 			var base_name := String(state.find(state.bases, base_id).get("name", ""))
-			var text := "Production of %s at %s is complete" % [n.item, base_name]
+			var at := " at %s" % base_name if base_name != "" else "" # no base of that id: the item alone
+			var text := "Production of %s%s is complete" % [n.item, at]
 			if n.why == "money":
-				text = "Not enough money to produce %s at %s" % [n.item, base_name]
+				text = "Not enough money to produce %s%s" % [n.item, at]
 			elif n.why == "materials":
-				text = "Not enough special materials to produce %s at %s" % [n.item, base_name]
+				text = "Not enough special materials to produce %s%s" % [n.item, at]
 			_window(_wrap(text), [ok])
 
 ## Names one to a line (each wrapped to the window), no more than will fit: past NEWS_LIST_MAX, "and N more".
