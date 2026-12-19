@@ -43,9 +43,24 @@ private:
     Transform3D _weapon_fall_from;
     bool _two_handed = false;
     float _aim_timer = 0.0f;
-    float _lunge_timer = 0.0f;
+    // A blow by hand (see tftd_unit_strike.cpp): which, how far into it, how long it takes, when it lands.
+    enum class Strike : uint8_t { None, Slash, Thrust, Ram, Punch, Claw, Grab, Lash, Slam, Lunge };
+    struct StrikePose {
+        Vector3 right, left, dir;            // hand targets from each shoulder, in arm lengths; where the blade points
+        float lean = 0.0f, twist = 0.0f, roll = 0.0f, step = 0.0f, drop = 0.0f, tentacles = 0.0f;
+    };
+    Strike _strike = Strike::None;
+    float _strike_clock = 0.0f, _strike_time = 0.0f, _strike_impact = 0.0f, _strike_hold = 0.0f, _strike_yaw = 0.0f;
+    float _strike_extra = 0.0f; // a farther step, to reach a target that stands farther off
+    Strike choose_strike() const;
+    bool striking() const { return _strike != Strike::None && _strike_clock < _strike_time; }
+    StrikePose strike_pose() const;
     float _flinch_timer = 0.0f, _flinch_delay = 0.0f, _flinch_side = 1.0f; // wincing at a shot that passed close by; side: +1 it passed on his right
     float flinch_amount() const; // 0..1, quick in and slow out
+    // The pulse glove: the free hand held out toward a throw's target, then the kick of the water jet from its palm.
+    float _present_timer = 0.0f, _present_in = 0.0f, _kick_timer = 0.0f, _present_pitch = 0.0f;
+    static constexpr float KICK_TIME = 0.35f;
+    bool present_left() const { return _weapon != nullptr; } // the hand that holds no weapon
     float _aim_yaw = 0.0f;
     float _aim_pitch = 0.0f;
     float _bob = 0.0f;
@@ -182,9 +197,20 @@ public:
     int get_melee_skill() const { return _melee_skill; }
     int get_strength() const { return _strength; }
     void set_look(int number); // skin and hair of an aquanaut: 0 to 3
-    void play_lunge();
+    // A blow by hand at what stands there: the kind is chosen from what he holds or what he is. Returns the seconds
+    // until it lands.
+    float play_strike(const Vector3 &world_target);
+    String get_strike_name() const;
+    float get_strike_time() const { return _strike_time; }
+    float get_strike_hold() const { return _strike_hold; } // how long the point stays in after it lands
+    bool is_striking() const { return striking(); }
+    Vector3 get_weapon_tip() const;  // in the world: the blade's point, or the striking hand
+    Vector3 get_weapon_grip() const; // where the hand holds it
     // A shot passed by: 'offset' from him to where it came closest, in the world; he winces when it gets there.
     void flinch_from(const Vector3 &offset, float delay);
+    void present_hand(const Vector3 &world_target, float seconds); // holds the free hand out toward it
+    void kick_hand();                                                // the jet fires: the hand and body give back
+    Vector3 get_present_palm() const;                                // where the palm is now, in the world
     // For trying things out: the squad pays no time units, takes no damage.
     static inline bool debug_free_tu = false, debug_invincible = false;
     uint8_t get_loft_id() const { return _loft_id; }

@@ -656,15 +656,8 @@ Dictionary TftdMapNode::execute_strike(TftdUnitNode *attacker, const Vector3i &t
     TftdUnitNode *victim = unit_at(target_tile);
     const bool hit = victim && roll(0, 99) < get_hit_chance(attacker, false);
     const int damage = hit ? roll(0, attacker->get_strength() * 2) : 0;
-    attacker->play_lunge();
 
     const Vector3 chest(0.0f, 1.2f, 0.0f);
-    res["fired"] = true;
-    res["melee"] = true;
-    res["shot"] = static_cast<int>(attacker->get_weapon_type().shot);
-    res["flight_time"] = 0.12f; // until the arms have swung
-    res["underwater"] = _depth > 0;
-    res["arc"] = false;
     const Vector3 from = world_pos_of(attacker, attacker->get_grid_pos()) + chest;
     Vector3 at = (victim ? world_pos_of(victim, victim->get_grid_pos()) : unit_world_pos(target_tile)) + chest;
     if (victim) { // on the side that faces the attacker, not inside the body
@@ -673,6 +666,18 @@ Dictionary TftdMapNode::execute_strike(TftdUnitNode *attacker, const Vector3i &t
         const float gap = d.length(), out = std::min(victim->get_size() > 1 ? 1.5f : 0.55f, gap * 0.6f);
         if (gap > 0.01f) at += d / gap * out;
     }
+    // Each weapon and each creature has its own blow (tftd_unit_strike.cpp); what it does lands when the blade does.
+    const float impact = attacker->play_strike(at);
+    res["fired"] = true;
+    res["melee"] = true;
+    res["shot"] = static_cast<int>(attacker->get_weapon_type().shot);
+    res["strike"] = attacker->get_strike_name();
+    res["strike_time"] = attacker->get_strike_time();
+    res["hold"] = attacker->get_strike_hold();
+    res["attacker"] = attacker;
+    res["flight_time"] = impact; // until the blow lands
+    res["underwater"] = _depth > 0;
+    res["arc"] = false;
     res["start_world"] = from;
     res["end_world"] = at;
     res["hit_type"] = static_cast<int>(hit ? tftd::VoxelHitType::UNIT : tftd::VoxelHitType::NONE);
@@ -680,9 +685,10 @@ Dictionary TftdMapNode::execute_strike(TftdUnitNode *attacker, const Vector3i &t
     res["damage"] = damage;
     res["unit"] = Variant();
     if (hit) {
-        victim->set_death_delay(0.12f);
+        victim->set_death_delay(impact);
         hurt(victim, damage, attacker, true);
         res["unit"] = victim;
+        if (victim->is_alive()) victim->flinch_from(from - at, impact); // he reels from it as it lands
     }
     update_visibility();
     emit_signal("shot_fired", attacker, res);
