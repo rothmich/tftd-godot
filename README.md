@@ -152,6 +152,10 @@ wounded part (`scripts/blood_cloud.gd`). There is no medi-kit yet.
 A unit winces when a shot passes close by (not at thrown things or blasts), and one that dies on one knee tips over
 from there. A door opening plays the game's sound (46 sliding, 47 hinged). **Options** has two switches for trying
 things out: unlimited time units and a squad that takes no damage.
+A walk stops on the tile where an alien first comes into view, as in the game: it looks round after every step and,
+while turning to set off, after every eighth of the turn; an alien the squad already has in view stops nobody. An
+aquanaut who sees an alien for the first time shakes a raised fist at it about one time in four
+(`src/bridge/tftd_unit_gesture.cpp`); it costs nothing, moves nothing and gives way to any order.
 
 ## Light
 
@@ -197,6 +201,7 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 | `mesh_performance.gd -- <screenshot-prefix>` | Vertex count, rebuild time, reference pictures |
 | `unit_models.gd -- <screenshot-prefix>` | The aquanaut and aquatoid models from the original viewing angle |
 | `battlefield.gd` | Twelve battlefields: same seed, same field; places, ways to the enemy, the doors of the Triton, a battle |
+| `spotting.gd` | A walk stops where an alien comes into view: straight, diagonal, on turning to set off, through a door just opened, an alien seen again; the fist-shaking gesture |
 | `craft_model.gd` | Each craft model against the rules, tile by tile: room where one can stand, a top under the feet, a hull where the way is blocked |
 | `weapons_and_melee.gd` | Weapon values per race, melee reach and walls, strikes in battle |
 | `terror_units.gd` | Large and swimming units, zombies, battles of every terror unit |

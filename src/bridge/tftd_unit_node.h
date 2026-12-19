@@ -63,6 +63,16 @@ private:
     float _present_timer = 0.0f, _present_in = 0.0f, _kick_timer = 0.0f, _present_pitch = 0.0f;
     static constexpr float KICK_TIME = 0.35f;
     bool present_left() const { return _weapon != nullptr; } // the hand that holds no weapon
+    // A rude gesture at an alien just seen (tftd_unit_gesture.cpp): the free fist raised and shaken.
+    float _gesture_clock = -1.0f, _gesture_wait = 0.0f, _gesture_yaw = 0.0f;
+    std::vector<uint64_t> _sighted; // the aliens he has had in view (instance ids): one gesture at most for each
+    bool gesturing() const { return _gesture_clock >= 0.0f; }
+    bool gesture_allowed() const;
+    bool gesture_left() const { return _weapon != nullptr; } // the hand without the weapon's grip
+    Vector3 gesture_hand(const Vector3 &shoulder, float arm, bool left) const;
+    float gesture_yaw(float yaw) const;
+    void tick_gesture(float dt);
+    static void bind_gesture_methods();
     float _aim_yaw = 0.0f;
     float _aim_pitch = 0.0f;
     float _bob = 0.0f;
@@ -264,6 +274,15 @@ public:
     bool has_vanished() const { return _vanished; }
     void set_rise_delay(float seconds); // it is seen only then
     float get_death_delay() const { return _death_delay; }
+    // The rude gesture: asks for it toward a place in the world; it starts as soon as he stands free (not walking,
+    // aiming, throwing, striking or getting up) and is dropped if that takes too long. Costs nothing, moves nothing.
+    bool play_gesture(const Vector3 &world_target);
+    bool is_gesturing() const { return gesturing() || _gesture_wait > 0.0f; }
+    bool is_human() const; // a person of the squad (or a civilian): one who would make the gesture
+    bool first_sight_of(uint64_t id); // true the first time, and remembers it
+    bool has_sighted(uint64_t id) const;
+    void forget_sightings() { _sighted.clear(); }
+    static constexpr float GESTURE_TIME = 1.3f;
 };
 
 } // namespace godot

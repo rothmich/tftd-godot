@@ -20,6 +20,7 @@ static float wrap_angle(float a) {
 }
 
 void TftdUnitNode::_bind_methods() {
+    bind_gesture_methods();
     ClassDB::bind_method(D_METHOD("set_facing", "dir"), &TftdUnitNode::set_facing);
     ClassDB::bind_method(D_METHOD("set_look", "number"), &TftdUnitNode::set_look);
     ClassDB::bind_method(D_METHOD("get_look"), &TftdUnitNode::get_look);
@@ -389,6 +390,11 @@ void TftdUnitNode::pose_arms(float swing, float blend) {
         else reach(0, sh_l, _elbow_l, palm_l, sh_l + p.left * arm_l, -1.0f);
         blend = std::max(blend, std::min(1.0f, _strike_clock / 0.06f));
     }
+    if (gesturing() && !_dying && !_dead) { // the rude gesture: the free fist up and shaken (tftd_unit_gesture.cpp)
+        const bool left = gesture_left();
+        const Vector3 sh = left ? sh_l : sh_r, el = left ? _elbow_l : _elbow_r, pm = left ? palm_l : _palm_r;
+        reach(left ? 0 : 2, sh, el, pm, gesture_hand(sh, (el - sh).length() + (pm - el).length(), left), left ? -1.0f : 1.0f);
+    }
     for (int i = 0; i < 4; ++i) _arm_rot[i] = _arm_rot[i].slerp(want[i], blend).normalized();
     if (const float e = flinch_amount(); e > 0.0f && !_dying) { // the free arm comes up before the face
         const int a = _weapon || _flinch_side < 0.0f ? 0 : 2;
@@ -480,6 +486,7 @@ void TftdUnitNode::animate(float dt) {
     _present_timer = std::max(0.0f, _present_timer - dt);
     _present_in += dt;
     _kick_timer = std::max(0.0f, _kick_timer - dt);
+    tick_gesture(dt);
     if (_flinch_delay > 0.0f) {
         _flinch_delay -= dt;
         if (_flinch_delay <= 0.0f) _flinch_timer = FLINCH_TIME;
@@ -489,6 +496,7 @@ void TftdUnitNode::animate(float dt) {
     const bool turret = tftd::gait_has_turret(_type->gait); // only its turret turns to aim
     float target_yaw = _aim_timer > 0.0f && !turret ? _aim_yaw - (_two_handed ? AIM_TWIST : 0.0f) : -static_cast<float>(_facing) * (PI_F / 4.0f);
     if (_present_timer > 0.0f) target_yaw = _aim_yaw + (present_left() ? -0.35f : 0.35f); // the free shoulder leads
+    if (gesturing()) target_yaw = gesture_yaw(target_yaw);
     const bool blow = striking() && !turret;
     if (blow) target_yaw = _strike_yaw;
     _current_yaw = wrap_angle(_current_yaw + wrap_angle(target_yaw - _current_yaw) * std::min(1.0f, dt * (blow ? 20.0f : 14.0f)));

@@ -18,6 +18,7 @@
 using namespace godot;
 
 void TftdMapNode::_bind_methods() {
+    bind_gesture_methods();
     ClassDB::bind_method(
         D_METHOD("load_map_block", "tftd_root", "mcd_names", "map_name", "depth"),
         &TftdMapNode::load_map_block
@@ -168,6 +169,7 @@ void TftdMapNode::load_battlefield(
     int blocks_y,
     int depth
 ) {
+    _battle_seed = seed;
     try {
         std::vector<std::string> sets;
         for (int i = 0; i < mcd_names.size(); ++i) sets.push_back(mcd_names[i].utf8().get_data());
