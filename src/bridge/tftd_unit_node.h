@@ -14,6 +14,7 @@
 #include <godot_cpp/variant/transform3d.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 #include <godot_cpp/variant/vector3i.hpp>
+#include <godot_cpp/variant/vector2.hpp>
 #include <godot_cpp/variant/vector4.hpp>
 #include <vector>
 
@@ -67,13 +68,24 @@ private:
     float _present_timer = 0.0f, _present_in = 0.0f, _kick_timer = 0.0f, _present_pitch = 0.0f;
     static constexpr float KICK_TIME = 0.35f;
     bool present_left() const { return _weapon != nullptr; } // the hand that holds no weapon
-    // A rude gesture at an alien just seen (tftd_unit_gesture.cpp): the free fist raised and shaken.
+    // A rude gesture at an alien just seen (tftd_unit_gesture.cpp): the free hand raised toward it showing the middle
+    // finger (a hand of its own, hung on the forearm, while the body's hand is hidden), jabbed twice and held; with a
+    // two-handed weapon the weapon is pumped over the head instead; without a rude hand (civilians) the fist is shaken.
     float _gesture_clock = -1.0f, _gesture_wait = 0.0f, _gesture_yaw = 0.0f;
     std::vector<uint64_t> _sighted; // the aliens he has had in view (instance ids): one gesture at most for each
+    MeshInstance3D *_rude_hand[2] = {nullptr, nullptr}; // left, right
+    Vector3 _rude_wrist, _rude_axis;                     // the right wrist at rest, the arm's way there
+    Vector2 _rude_hide;
+    bool _rude_shown = false;
     bool gesturing() const { return _gesture_clock >= 0.0f; }
     bool gesture_allowed() const;
     bool gesture_left() const { return _weapon != nullptr; } // the hand without the weapon's grip
+    bool gesture_finger() const { return !_two_handed && _rude_hand[0] != nullptr; }
+    Vector3 gesture_toward() const; // level, in the body's space: the way to the alien
     Vector3 gesture_hand(const Vector3 &shoulder, float arm, bool left) const;
+    void gesture_weapon(Vector3 &grip, Vector3 &dir, float arm) const; // two-handed: the weapon pumped
+    void pose_rude_hand(); // after the arms: the rude hand or the body's own
+    void end_gesture();    // cut short at once: the arm is left to the death fall, the body's own hand back
     float gesture_yaw(float yaw) const;
     void tick_gesture(float dt);
     static void bind_gesture_methods();

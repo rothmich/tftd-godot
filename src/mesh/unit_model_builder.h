@@ -38,6 +38,12 @@ struct UnitModel {
     godot::Ref<godot::Skin> skin;
     godot::Ref<godot::ShaderMaterial> skin_material; // for the skinned mesh, if it differs from `material`
     godot::Vector3 skin_joint[3]; // left knee, right knee, neck: bones 7 to 9
+    // Aquanauts: the hand making the rude sign (tftd_unit_gesture.cpp), left and right, each hung on its forearm (pivot:
+    // that elbow). It stands in for the body's own hand: what lies beyond the right wrist (rude_wrist, at rest) along
+    // rude_axis, less far than rude_hide.x and nearer the axis than rude_hide.y; the left side mirrors it.
+    UnitPartMesh rude_hand[2];
+    godot::Vector3 rude_wrist, rude_axis;
+    godot::Vector2 rude_hide;
     UnitRig rig;
     float back_depth = 0.0f; // how far the body reaches behind its centre, for lying on the floor
     float height = 0.0f;

@@ -4,9 +4,12 @@
 # land: the same suit without its helmet, for battles above water (tdxcom_*l.py), as the inventory pictures show them:
 # the whole head with its hair out in the open, the neck coming out of the suit's collar. The game itself keeps the
 # helmets on in battle everywhere; this look is ours.
+# build_rude_hands(): the same suit once more with the rude hand (a fist with the middle finger up), of which only the two
+# hands are kept, for the gesture at an alien (tools/blender/rude_hands.py; tftd_unit_gesture.cpp).
 from creature_lib import *
 
 CELL, FAR = 0.0066, 2.9
+RUDE = False  # build_rude_hands(): the fingers make the rude sign instead of curling round a grip
 
 
 class Suit:
@@ -19,7 +22,7 @@ class Suit:
         if not woman:
             H.trunk([1.3, 1.6, 1.9, 2.05, 2.2, 2.6], [1.0, 1.0, 1.06, 1.06, 1.0, 1.0], [1.0, 1.0, 1.05, 1.03, 1.0, 1.0])
         H.arms([0, 0.2, 0.5, 0.8, 1.0, 1.3], [1.08, 1.12, 1.12, 1.12, 1.08, 1.06] if not woman else [1.02, 1.06, 1.06, 1.06, 1.04, 1.02])
-        curl_fingers(H, 95)
+        rude_fingers(H) if RUDE else curl_fingers(H, 95)
         spread_arms(H, 9)
         H.spread_legs(2.5 if woman else 1.5)
         y, at = H.V0[:, 1], H.arm_t
@@ -31,6 +34,20 @@ class Suit:
         H.V = H.V + H.normals() * (puff * cloth + 0.003 * hand)[:, None]
         self.F = F = Field((-0.85, -0.02, -0.60), (0.85, 2.80, 0.52), cell)
         F.add_mesh(*H.mesh(), color="#888888", mat=CLOTH)
+        if RUDE:  # the inside of the fist filled, so that it shows no hole between the bent fingers and the palm
+            sh, wr = H.J["shoulder"], H.J["wrist"]
+            ax = (wr - sh) / np.linalg.norm(wr - sh)
+            n = V3(-1, 0, 0) + ax[0] * ax
+            n /= np.linalg.norm(n)
+            M = np.stack([ax, n, np.cross(ax, n)])
+            lo, hi = V3(H.rude_fill[0]), V3(H.rude_fill[1])
+            c, half = (lo + hi) / 2, (hi - lo) / 2 - 0.020
+
+            def room(P):
+                q = np.abs((P - wr) @ M.T - c) - half
+                return np.linalg.norm(np.maximum(q, 0), axis=1) + np.minimum(q.max(1), 0) - 0.020
+            corners = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]) @ M + wr
+            F.add(custom(room, corners.min(0), corners.max(0)), 0.010, "#888888", CLOTH, both=True, tag="body")
         F.cut(box((0, 2.46, 0), (0.30, 0.24, 0.35)), 0.004)  # the head comes later, finer
         F.cut(box((0, -0.11, 0), (2, 0.20, 2)), 0.004)        # nor the feet: the boots have their own
         self.body = F.d.copy()
@@ -161,6 +178,85 @@ def curl_fingers(H, degrees):
         dv = np.where(u > 0, mid + (1 - np.cos(a)) / k + w * np.cos(a), v)
         q = q + (du - u)[:, None] * ax + (dv - v)[:, None] * n
         return q * np.stack([s, np.ones(len(P)), np.ones(len(P))], 1)
+    H._all(f)
+
+
+def rude_fingers(H, fist=(90, 110, 80), thumb=(55, 80), longer=1.15, thicker=1.30):
+    """The rude sign: a fist with the middle finger straight (and `longer`, `thicker`). The fingers are found on the plain hand (where they part,
+    their tips, the thumb's tip); index, ring and little finger then bend at their three joints toward the palm, and the
+    thumb swings in front of them. In the hand's frame: u from the wrist toward the finger tips, v toward the palm,
+    w across, the thumb's side negative."""
+    sh, wr = H.J["shoulder"].copy(), H.J["wrist"].copy()
+    ax = (wr - sh) / np.linalg.norm(wr - sh)
+    n = V3(-1, 0, 0) + ax[0] * ax
+    n /= np.linalg.norm(n)
+    b = np.cross(ax, n)
+    L = np.linalg.norm(wr - sh)
+    R = (H.arm > 0.5) & (H.V0[:, 0] > 0)
+    q = H.V0[R] - sh
+    u, v, w = q @ ax - L, q @ n, q @ b
+    lines = []
+    for u0 in (0.19, 0.25):  # where the fingers part, at two places along them
+        ws = np.sort(w[(u > u0) & (u < u0 + 0.025)])
+        lines.append((u0 + 0.0125, [(ws[i] + ws[i + 1]) / 2 for i in range(len(ws) - 1) if ws[i + 1] - ws[i] > 0.003][-3:]))
+    (ua, ga), (ub, gb) = lines
+    gaps = [(ga[k], (gb[k] - ga[k]) / (ub - ua), ua) for k in range(3)]
+
+    def shares(u0, w0, k=0.004):
+        e = [g[0] + g[1] * (u0 - g[2]) for g in gaps]
+        return [step(e[0] + k, e[0] - k, w0), step(e[0] - k, e[0] + k, w0) * step(e[1] + k, e[1] - k, w0),
+                step(e[1] - k, e[1] + k, w0) * step(e[2] + k, e[2] - k, w0), step(e[2] - k, e[2] + k, w0)]
+    zone = shares(u, w, 0.0)
+    tips = [float(u[(z > 0.5) & (u > 0.15)].max()) for z in zone]
+    mids = [float(np.median(v[(z > 0.5) & (u > 0.15)])) for z in zone]
+    base = (u < 0.17) & (u > -0.05)
+    i = np.flatnonzero(base)[np.argmin(w[base])]  # the thumb's tip
+    A, B = V3(0.025, w[i] + 0.095), V3(u[i] - 0.003, w[i] + 0.013)  # its line, root to tip, in (u, w)
+    root = V3(A[0], v[i] - 0.026, A[1] + 0.002)
+    knuckle = (0.130, 0.130, 0.128, 0.118)
+    slope = [gaps[0][1], (gaps[0][1] + gaps[1][1]) / 2, (gaps[1][1] + gaps[2][1]) / 2, gaps[2][1]]
+    mv = float(np.mean(mids))  # the room inside the fist, from the palm to the bent fingers: lo and hi in (u, v, w)
+    H.rude_fill = ((knuckle[0] - 0.035, mv + 0.012, gaps[0][0] - 0.030), (knuckle[0] + 0.070, mv + 0.088, gaps[2][0] + 0.018))
+
+    def turn(X, axis, deg, wgt):
+        axis = V3(axis) / np.linalg.norm(axis)
+        a = np.radians(deg) * wgt
+        c, s = np.cos(a)[:, None], np.sin(a)[:, None]
+        return X * c + np.cross(axis, X) * s + axis * (X @ axis)[:, None] * (1 - c)
+
+    def f(P, p0, arm, leg, at):
+        s = np.where(p0[:, 0] < 0, -1.0, 1.0)[:, None]
+        flip = np.hstack([s, np.ones_like(s), np.ones_like(s)])
+        q, q0 = P * flip - sh, p0 * flip - sh
+        u, v, w = q @ ax - L, q @ n, q @ b
+        u0, v0, w0 = q0 @ ax - L, q0 @ n, q0 @ b
+        hand = (arm > 0.5) & (u0 > -0.05)
+        share = shares(u0, w0)
+        d = (B - A) / np.linalg.norm(B - A)
+        rel = np.stack([u0 - A[0], w0 - A[1]], 1)
+        t = rel @ d / np.linalg.norm(B - A)
+        th = hand * step(0.05, 0.30, t) * step(0.026, 0.012, rel @ V3(-d[1], d[0], 0)[:2]) * step(-0.012, 0.004, v0)
+        curl = hand * (1 - th) * (1 - share[1])
+        for k in range(4):  # each finger first straightened along the hand (they fan out), so that it bends in one plane
+            w = w - hand * (1 - th) * share[k] * slope[k] * np.clip(u0 - knuckle[k], 0, None)
+        # the middle finger a little longer and thicker than life, so that it reads from the game's high camera
+        mm = hand * (1 - th) * share[1] * step(knuckle[1] - 0.010, knuckle[1] + 0.020, u0)
+        mw = sum(g[0] + g[1] * (u0 - g[2]) for g in gaps[:2]) / 2
+        u = u + mm * np.clip(u0 - knuckle[1], 0, None) * (longer - 1)
+        v = v + mm * (v - mids[1]) * (thicker - 1)
+        w = w + mm * (w - mw) * (thicker - 1)
+        for j in (2, 1, 0):  # tip joint, middle joint, knuckle: each turns all beyond it
+            uj = sum(share[k] * (knuckle[k] + (0.0, 0.47, 0.76)[j] * (tips[k] - knuckle[k])) for k in range(4))
+            vj = sum(share[k] * mids[k] for k in range(4)) + 0.012
+            a = np.radians(fist[j]) * curl * step(uj - 0.010, uj + 0.010, u0)
+            du, dv = u - uj, v - vj
+            u, v = uj + du * np.cos(a) - dv * np.sin(a), vj + du * np.sin(a) + dv * np.cos(a)
+        X = np.stack([u, v, w], 1) - root
+        X = turn(X, (1, 0, 0), thumb[0], th)   # about the hand's length: in front of the palm
+        X = turn(X, (0, 1, 0), -thumb[1], th)  # about the palm's normal: across the fingers
+        u, v, w = (X + root).T
+        out = sh + (u + L)[:, None] * ax + v[:, None] * n + w[:, None] * b
+        return np.where((arm > 0.5)[:, None], out * flip, P)
     H._all(f)
 
 
@@ -675,3 +771,40 @@ def build_with(cell, armour, woman, land=False):
         m[key] = [v * k for v in m[key]]
     m["height"] *= k
     return ([body, pane] if pane else [body]), m
+
+
+def build_rude_hands(cell, armour, woman, land=False, past=0.010, overlap=0.003):
+    """The suit with the rude hands; of it only the hands, from just past the wrist, each a piece of its own
+    (rude_hand_r, rude_hand_l), in the same place as the hands of build_with(). meta: wrist (right; `past` the wrist,
+    beyond the cuffs and rings of the suits), the arm's axis there (toward the finger tips) and hide: the body hides what
+    lies beyond that place along the axis, less far than hide[0] and nearer the axis than hide[1] (the hand reaches 0.20
+    from it, the thigh comes no nearer than 0.28); the hand piece starts `overlap` before it."""
+    global RUDE
+    RUDE = True
+    try:
+        S, p, *_ = BUILD[armour](cell, woman, land)
+    finally:
+        RUDE = False
+    H = S.H
+    finish(S, p)
+    sh = H.J["shoulder"]
+    ax = (H.J["wrist"] - sh) / np.linalg.norm(H.J["wrist"] - sh)
+    wr = H.J["wrist"] + ax * past
+    pieces = []
+    for side, slot in ((1, "rude_hand_r"), (-1, "rude_hand_l")):
+        m = V3(side, 1, 1)
+        u = (p.P - wr * m) @ (ax * m)
+        fore = p.W[:, FORE_R if side > 0 else FORE_L] > 0.5
+        keep = (u > -overlap) & (np.linalg.norm(p.P - wr * m, axis=1) < 0.36) & fore
+        tri = p.T[keep[p.T].all(1)]
+        idx = np.unique(tri)
+        back = -np.ones(len(p.P), int)
+        back[idx] = np.arange(len(idx))
+        h = Piece(slot, p.P[idx], back[tri], p.h)
+        h.rgb, h.mats, h.W = p.rgb[idx], p.mats[idx], p.W[idx]
+        h.shade(reach=0.12)
+        pieces.append(h)
+    k = H.tall
+    for h in pieces:
+        h.P = h.P * k
+    return pieces, {"height": 2.69 * k, "wrist": [float(v) * k for v in wr], "axis": [float(v) for v in ax], "hide": [0.40 * k, 0.24 * k]}
