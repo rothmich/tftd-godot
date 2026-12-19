@@ -1,4 +1,5 @@
 #include "register_types.h"
+#include "bridge/tftd_geo_world.h"
 #include "bridge/tftd_map_node.h"
 #include "bridge/tftd_music_bank.h"
 #include "bridge/tftd_sound_bank.h"
@@ -18,6 +19,7 @@ void initialize_tftd_module(ModuleInitializationLevel p_level) {
     }
     ClassDB::register_class<TftdMapNode>();
     ClassDB::register_class<TftdUnitNode>();
+    ClassDB::register_class<TftdGeoWorld>();
 }
 
 void uninitialize_tftd_module(ModuleInitializationLevel p_level) {

@@ -18,6 +18,14 @@ It reads the original game files from your own installation. No game assets are 
 3. Open `project/project.godot` in Godot 4.6, open `scenes/main.tscn`, and set **Tftd Root** on `TftdMapNode`
    to the folder that contains `GEODATA/`, `MAPS/` and `TERRAIN/`.
 
+## Geoscape
+
+Started without arguments the game opens on a main menu: a new game or a saved one on the Geoscape, or a battle on
+its own as before (started with battle arguments it goes straight into the battle). The Geoscape shows the globe
+painted from the game's own world map and textures, day and night, the clock at the game's six speeds, a base, a
+craft that can be sent to an alien crash site, and the battle that follows and the way back. It is a framework: much
+is a stand-in for now. See `docs/geoscape.md`.
+
 ## Battlefields
 
 The game starts `scenes/battle.tscn`: 4 x 4 map blocks of 10 x 10 tiles, put together by `src/game/battlefield.cpp` from a
@@ -188,6 +196,7 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 | `sounds_enhanced.gd` | Format, length and ends of the cleaned-up sounds |
 | `model_viewer.gd` | Opens a window to look at every unit model by hand |
 | `unit_gallery.gd -- <screenshot-prefix> [type ...]` | All unit types side by side, front and back |
+| `geoscape.gd` | The Geoscape's clock and calendar, saves to JSON and back, great-circle movement, the world map from the game, a craft into a battle's settings and back |
 
 ## Credits
 

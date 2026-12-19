@@ -56,6 +56,18 @@ func start() -> void:
 			var hm := arg.trim_prefix("--hour=").split(":")
 			battle_hour = clampi(int(hm[0]), 0, 23)
 			battle_minute = clampi(int(hm[1]), 0, 59) if hm.size() > 1 else 0
+	if Engine.has_meta("tftd_mission"): # sent from the Geoscape (geoscape/geo_state.gd mission_for)
+		var m: Dictionary = Engine.get_meta("tftd_mission")
+		var t: String = str(m.get("terrain", terrain)).to_upper()
+		if TERRAIN_SETS.has(t):
+			terrain = t
+			mcd_names = PackedStringArray(TERRAIN_SETS[t])
+		ship = str(m.get("ship", ship))
+		battle_seed = maxi(1, int(m.get("seed", battle_seed)))
+		battle_hour = clampi(int(m.get("hour", battle_hour)), 0, 23)
+		battle_minute = 0
+		depth = int(m.get("depth", depth))
+		squad_size = clampi(int(m.get("squad", squad_size)), 1, 12)
 	if battle_hour < 0:
 		var t := (battle_seed * 421 + 780) % 1440 # minutes after midnight
 		battle_hour = t / 60
