@@ -49,9 +49,7 @@ func _ready() -> void:
 		Engine.remove_meta("tftd_mission_result")
 		state.apply_result(result)
 	state.clock.paused = false
-	_music = GeoMusic.new()
-	_music.world = world
-	add_child(_music)
+	_music = GeoMusic.shared(get_tree()) # the one player, going on from the base screens and into them
 	_geo_music()
 	var b: Dictionary = state.bases[0] if not state.bases.is_empty() else {"lat": 0.0, "lon": 0.0}
 	_look_at(b.lat, b.lon)

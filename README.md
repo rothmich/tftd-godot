@@ -224,6 +224,7 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 | `model_viewer.gd` | Opens a window to look at every unit model by hand |
 | `unit_gallery.gd -- <screenshot-prefix> [type ...]` | All unit types side by side, front and back |
 | `geoscape.gd` | The Geoscape's clock and calendar, saves to JSON and back, great-circle movement, the world map from the game, a craft into a battle's settings and back |
+| `music_screens.gd` | One tune across the screens: the Geoscape's music going on, begun once, into the base screens, a room and back (its position checked when run in a window, the sound muted); a battle silencing it |
 | `base_operations.gd` | The base screens: facilities placed by the game's rule, taken down only when nothing is cut off, built a day at a time; buying with its limits and arriving; selling; crew and load of a craft into the battle's settings; a saved game keeping it all; every screen drawn and reached by its button; the base in 3D built without rendering (rooms, tunnels, scaffolds, craft), what is under the mouse, flying in to a room, placing by its ghost |
 
 ## Credits

@@ -17,6 +17,7 @@ const Ops := preload("res://basescape/base_ops.gd")
 const GeoState := preload("res://geoscape/geo_state.gd")
 const Pages := preload("res://basescape/pages_base.gd")
 const Base3D := preload("res://basescape/base3d.gd")
+const GeoMusic := preload("res://geoscape/geo_music.gd")
 const GEOSCAPE := "res://geoscape/geoscape.tscn"
 const VIEW_3D := Rect2(0, 8, 192, 192) # where the base is, on the 320 x 200 screen
 
@@ -92,6 +93,9 @@ func _start() -> void:
 	var id: int = Engine.get_meta("tftd_base_id") if Engine.has_meta("tftd_base_id") else -1
 	set_base(id)
 	push(Pages.BaseView.new(self))
+	# the Geoscape's music goes on in the base screens, the same tune without a break (or begins, opened alone)
+	var month := 30 * 86400
+	GeoMusic.shared(get_tree()).play_set(GeoMusic.FIRST_MONTH if float(state.clock.seconds) < month else GeoMusic.GEOSCAPE)
 
 func set_base(id: int) -> void:
 	base = state.find(state.bases, id)
