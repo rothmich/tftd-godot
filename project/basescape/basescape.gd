@@ -98,9 +98,17 @@ func _start() -> void:
 	var id: int = Engine.get_meta("tftd_base_id") if Engine.has_meta("tftd_base_id") else -1
 	set_base(id)
 	push(Pages.BaseView.new(self))
+	_new_base_steps()
 	# the Geoscape's music goes on in the base screens, the same tune without a break (or begins, opened alone)
 	var month := 30 * 86400
 	GeoMusic.shared(get_tree()).play_set(GeoMusic.FIRST_MONTH if float(state.clock.seconds) < month else GeoMusic.GEOSCAPE)
+
+## A base just founded on the Geoscape: its air lock to place, and first its name if it has none yet.
+func _new_base_steps() -> void:
+	if base.get("fac", []).is_empty():
+		push(Pages.PlaceLift.new(self))
+	if base.get("unnamed", false):
+		push(Pages.NameBase.new(self))
 
 func set_base(id: int) -> void:
 	base = state.find(state.bases, id)
@@ -184,7 +192,12 @@ func toggle_roofs() -> void:
 ## The keys reach the screen whether or not anything has the keyboard's focus (the screen itself never takes it):
 ## R shows or hides the roofs; Escape backs out one step.
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not (event is InputEventKey and event.pressed and not event.echo):
+	if not (event is InputEventKey and event.pressed):
+		return
+	if not stack.is_empty() and stack.back().has_method("typed") and stack.back().typed(event):
+		get_viewport().set_input_as_handled() # typing a name
+		return
+	if event.echo:
 		return
 	match event.keycode:
 		KEY_R:

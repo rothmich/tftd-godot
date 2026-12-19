@@ -12,6 +12,7 @@ const Ops := preload("res://basescape/base_ops.gd")
 const Rules := preload("res://basescape/base_rules.gd")
 const Kit := preload("res://basescape/ui_kit.gd")
 const Trade := preload("res://basescape/pages_trade.gd")
+const Pages := preload("res://basescape/pages_base.gd")
 
 var _fails := 0
 
@@ -41,10 +42,38 @@ func _initialize() -> void:
 	_trade()
 	_crew()
 	_saved()
+	_new_base()
 	await _base3d()
 	await _screens()
 	print("FAILS=", _fails)
 	quit(_fails)
+
+## A new base: priced by its region, refused on land, beyond eight bases and without the money; founded empty, its air
+## lock placed anywhere first, free and ready at once.
+func _new_base() -> void:
+	var s = GeoState.new_game()
+	_check(Ops.region_at(38.0, 332.0) == "North Atlantic" and Ops.base_cost(38.0, 332.0) == 800000,
+		"the first base's site: the North Atlantic, $800,000")
+	_check(Ops.region_at(35.0, 18.0) == "Mediterranean" and Ops.base_cost(35.0, 18.0) == 1000000, "the Mediterranean")
+	_check(Ops.region_at(10.0, 120.0) == "South China Sea", "the South China Sea")
+	_check(Ops.base_cost(45.0, 80.0) == -1 and Ops.why_not_found(s, 45.0, 80.0) != "", "no base on land")
+	var funds: int = s.funds
+	var b := Ops.found_base(s, "", 35.0, 18.0)
+	_check(not b.is_empty() and s.funds == funds - 1000000 and s.bases.size() == 2, "a base founded, paid for")
+	_check(b.get("unnamed", false) and b.fac.is_empty() and int(b.scientists) == 0, "empty, no one in it, its name to ask")
+	Ops.ensure(s, b)
+	_check(int(b.scientists) == 0 and b.fac.is_empty(), "and kept so when brought up to date")
+	_check(not Ops.can_place(b, "Living Quarters", 0, 0) and Ops.can_place(b, "Air Lock", 5, 5),
+		"its air lock first, anywhere")
+	_check(Ops.place_lift(s, b, 5, 5) == "" and s.funds == funds - 1000000 and int(Ops.at(b, 5, 5).days) == 0,
+		"the air lock free and ready at once")
+	_check(Ops.place_lift(s, b, 0, 0) != "" and Ops.can_place(b, "Living Quarters", 4, 5), "only one; then building on")
+	s.funds = 100000
+	_check(Ops.found_base(s, "Poor", 38.0, 332.0).is_empty(), "not without the money")
+	s.funds = 100000000
+	while s.bases.size() < Rules.MAX_BASES:
+		Ops.found_base(s, "B", 38.0, 332.0)
+	_check(Ops.found_base(s, "Ninth", 38.0, 332.0).is_empty(), "no more than eight bases")
 
 ## A base as the first saves had it (a small grid of names, the stores under their old names): these checks were
 ## written for it, and it also tries how an old base is brought up to date. A new game now starts with the game's
@@ -345,7 +374,33 @@ func _screens() -> void:
 	_check(host.world.frames.size() == 1, "and its scaffold in the 3D base")
 	await _keys(host)
 	await _presses(host)
+	_new_base_screens(host)
 	host.queue_free()
+
+## A base founded on the Geoscape, opened: its name asked (typed), then its air lock placed, nothing else first.
+func _new_base_screens(host) -> void:
+	while host.stack.size() > 1:
+		host.pop()
+	var b := Ops.found_base(host.state, "", 35.0, 18.0)
+	host.set_base(int(b.id))
+	host._new_base_steps()
+	var ask = host.stack.back()
+	_check(ask.has_method("typed"), "a new base: its name asked first")
+	for ch in "Nemo":
+		var ev := InputEventKey.new()
+		ev.pressed = true
+		ev.unicode = ch.unicode_at(0)
+		ask.typed(ev)
+	host.click_at(128, 122) # OK
+	_check(b.name == "Nemo" and not b.has("unnamed"), "named as typed")
+	var lift = host.stack.back()
+	_check(lift is Pages.PlaceLift, "then its air lock to place")
+	lift.escape()
+	lift.back() # not until it is placed
+	_check(host.stack.back() == lift, "and no way round it")
+	lift._cell = Vector2i(1, 4)
+	lift._place()
+	_check(host.stack.size() == 1 and not Ops.at(b, 1, 4).is_empty(), "placed: the new base's view")
 
 ## The mouse at a point of the 320 x 200 screen, through the screen's own input: pressed, let go, or moved.
 func _mouse(host, p: Vector2, how: String) -> void:
