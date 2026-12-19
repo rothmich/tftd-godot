@@ -50,7 +50,7 @@ sculpted in Blender to what the rules block and carry on each tile (`tools/blend
 `scenes/main.tscn` is the same with a single map block (**Map Name**); most tests use it.
 
 Doors (`src/game/doors.cpp`) open when somebody walks through, for the TU in their record, and let sight and shots through.
-Sliding doors close when a side ends its turn, unless somebody stands in them; hinged ones stay open.
+Sliding doors close when a side ends its turn, unless somebody stands in them; hinged ones stay open. The rules switch at once; for the eye the leaf moves (`src/bridge/tftd_map_door_anim.cpp`): the part of the shut record's model the open one lacks slides into the wall or jamb, drops into the deck, rolls up into its header, parts on its seam (the sub's inner door) or swings on the hinge the open model shows, cut where it goes into the wall, with a puff of bubbles under water. `set_door_motion_hold(f)` holds every moving door at `f` of its way, for pictures.
 
 ## Map textures
 
@@ -58,6 +58,17 @@ The 32 x 40 pixel tile pictures are enlarged eight times in memory when a map lo
 is smoothed, edges are followed. `shaders/terrain.gdshader` cuts the painted light and shade in as relief, adds fine grain
 and lets natural ground run on across tile borders. How rough or shiny a surface is depends on its terrain set
 (`surface_of`). **Enhanced textures** in the battle panel switches back to the original pixels (`tftd_fog.gdshader`).
+
+The alien subs' parts modelled in Blender (`UEXT*`, `UINT*`) are worn as the game's pictures of them are
+(`shaders/terrain_worn.gdshader`, set up in `src/bridge/tftd_map_terrain_models.cpp`): not one spotless colour per
+material, but mottled a palette step darker or lighter in voxel-sized checks (the pictures' pixel), each tile's plate a
+little off in tone, brown runs down the hull, grime at the foot, in seams and at plate ends, rims and rivets lit
+unevenly, the deck polished where it is walked and dark at its edges, the roof's pale plates dithered khaki-grey, and
+silt on the hull's foot under water. Every change is a step along the colour's own hue (gold to brown, teal to navy,
+grey to khaki): no rust, no photographs. Far off the checks blend to their average, so nothing shimmers. Glowing paint,
+glass, screens and lamps are left as they are. One strength for all: **Wear** on `TftdMapNode` (0 plain .. 1, default
+0.65), or `-- --wear=A` (subtle, 0.35), `B` (medium, 0.65), `C` (strong, 1.0), `0` or a number on the command line
+(`scripts/map_loader.gd`). With **Enhanced textures** off the models are plain too.
 
 ## Battle controls
 
@@ -79,12 +90,16 @@ and a killed zombie releases a Tentaculat. Civilians (`CIVIL_1`, `CIVIL_1T`, `CI
 Weapon strength, accuracy and TU costs are in `src/game/weapon_types.h`. The Calcinite only fights hand to hand; the Deep One has a built-in arcing shot (drawn curved, but still tested as a straight line).
 Every blow by hand has its own animation, keyed in `src/bridge/tftd_unit_strike.cpp`, and its effect lands when the blade does (`shot_effects.gd`, the hurt and the wince timed to it): the vibro blade is a drill, its point driven in and held there juddering while it bores (sparks and a churn of bubbles and silt, or sparks and smoke in air; a miss skids off), the thermic lance is driven in and held while its point burns (the water boils off it; sparks in air), the heavy lance is rammed in with both hands; the tazer is jabbed on and held while arcs crackle from its electrode over the victim, who shudders; the Calcinite snaps both claws down, the zombie lurches and grabs, the Tentaculat rears and lashes, the Hallucinoid slams down with its weight. The drill's motor (whining up, grinding under load, whining out), the tazer's crackle and the burning are made in code (`strike_sound.gd`).
 The Displacer's torpedo is steered over up to nine waypoints and explodes (`src/game/blast.h`): the blast gets weaker with
-every tile and in every wall, hurts friend and foe, and breaks terrain. Ammunition is not counted, and weapons that only
+every tile and in every wall, hurts friend and foe, and breaks terrain. Terrain is as hard as in the original
+(`src/game/terrain_damage.h`, [docs/original_terrain_damage.md](docs/original_terrain_damage.md)): a part breaks at twice its
+armour, a shot does 50 to 150 % of its power to it, high explosive shells, bolts and grenades burst with radius power / 20
+and the blast stays on its level; an exploding part goes off when a shot breaks it, not a blast. Ammunition is not counted, and weapons that only
 work underwater also work on land so far.
 The other weapons and items get their models from your own game files at load time.
 
 Sound effects are read from `SOUND/SAMPLE.CAT` in your own game folder when the game runs. Which number belongs to which
-weapon and unit is in `weapon_types.h` and `unit_types.h`.
+weapon and unit is in `weapon_types.h` and `unit_types.h`. In the inventory a clip loaded plays the game's sound 45 and
+any other item put down 44; unloading is silent, as are the aliens loading their own weapons (`docs/original_sounds.md`).
 The 8-bit, 11 kHz originals are cleaned up in memory (`tftd_sound_enhance.cpp`: clicks, clipping, hiss, missing highs);
 **Enhanced sound** in the battle panel switches back to the untouched originals.
 
@@ -94,6 +109,7 @@ does nothing) and a window opening with the zoom plays 98; the Geoscape's side m
 and arrows, the base map and the whole battle (panel, its windows, the inventory) stay silent, as in the game.
 `scripts/ui_click.gd` does it for any screen: `UiClick.hook(button)`, `UiClick.hook_all(screen)`, or
 `UiClick.click(self)` / `UiClick.window_open(self)` for buttons drawn by hand.
+
 ## Music
 
 The battle tunes are the original ones, note for note: they are read from `SOUND/GM.CAT` in your own game folder
@@ -166,6 +182,28 @@ while turning to set off, after every eighth of the turn; an alien the squad alr
 aquanaut who sees an alien for the first time shakes a raised fist at it about one time in four
 (`src/bridge/tftd_unit_gesture.cpp`); it costs nothing, moves nothing and gives way to any order.
 
+With the view on a level nothing above it is drawn, so, as in the game, nothing of the map covers a unit from above
+(`src/bridge/tftd_map_unit_front.cpp`). A unit stands on a rock or weed, and on a part drawn by its Blender model, at the height the rules give it (the part's
+terrain level), not on the seabed under a rock whose picture is drawn higher; the game draws a unit after its own
+tile's object, so the parts of a bush, weed or rock on its own tile in front of it are set back behind it in depth
+(`shaders/unit_front.gdshaderinc`; not yet for parts drawn by their Blender models); a model that reaches above its level's top (a wall stretched up to the roof of
+the level above, the Triton's aerial) is cut there while its level is on show; and a unit one sees stepping up or
+down a level takes the view with it, as in the game, so it is never hidden with its level.
+
+## Sight
+
+What the squad sees of the map follows the game's own rules (`src/game/line_of_sight.cpp`, `look_round`; the rules
+and where they were found in `docs/original_sight.md`): each aquanaut looks along lines across the 90 degrees about
+his facing, 21 tiles straight on and 14 on the slant, until a wall or an object marked to stop sight; fences, windows,
+crates and coral that do not stop it hide nothing. Other levels are seen through gaps in the floors and open water,
+out ahead; moving the view a level up or down has the selected aquanaut look that way, as in the game. The light plays
+no part (the dark only hides units). Each tile keeps the game's three marks, its west wall, its north wall and its
+floor with the rest, and once seen stays seen, drawn in full however long ago. A part not seen is drawn black
+(`shaders/terrain_seen.gdshaderinc`; a part modelled in Blender too, not left out),
+so a wall seen only from its far side stays black until its tile's floor is
+seen, unless it is a door. The craft's blocks and a tile round them start seen. `tests/sight_probe.gd` sets these
+rules against the rays to each tile's middle that were used before and takes pictures of where they differ most.
+
 ## Light
 
 As in the game (`src/bridge/tftd_map_light.cpp`, worked out from a decompile of the game kept outside the project):
@@ -214,18 +252,21 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 | `movement_and_turns.gd -- <map> <screenshot-prefix>` | Path rules on all maps, then walks and turns by mouse click |
 | `visibility_and_combat.gd -- <screenshot-prefix>` | Fog, line of sight, shooting, destruction |
 | `picking_and_chunks.gd` | Tile picking against real ray hits, stale chunks after destruction |
-| `picking_sub.gd` | In an alien sub: pointing at a closed door picks the tile before it, never the one behind (both views); tiles hidden behind a wall stay reachable; a move behind a closed door walks through it |
+| `picking_sub.gd` | In an alien sub: pointing at a closed door picks the tile before it, never the one behind (both views; doors drawn by their model, the hull's entrance among them, checked against the drawn meshes on four subs and again once shut); tiles hidden behind a wall stay reachable; a move behind a closed door walks through it |
 | `picking_roof.gd` | On the Triton's roof and from its wing: the roof tile under the mouse is picked around the aquanaut (both views, checked against the drawn meshes); the squad in the cabin below is not caught through the roof; a body still picks its unit |
 | `mesh_performance.gd -- <screenshot-prefix>` | Vertex count, rebuild time, reference pictures |
 | `unit_models.gd -- <screenshot-prefix>` | The aquanaut and aquatoid models from the original viewing angle |
 | `battlefield.gd` | Twelve battlefields: same seed, same field; places, ways to the enemy, the doors of the Triton, a battle |
+| `sight_probe.gd -- <picture-prefix> [tag]` | The squad's look round against the game's rules (90 degrees, reach, its own tile, seen stays seen, looking up) on the sea bed and two ports, how it differs from the earlier rays, and pictures of the worst places |
 | `spotting.gd` | A walk stops where an alien comes into view: straight, diagonal, on turning to set off, through a door just opened, an alien seen again; the fist-shaking gesture |
+| `nothing_overhead.gd` | With the view on a unit's level nothing is drawn over it that the game would not draw: on every tile one can stand on, every level, five maps and both craft models, no rock or weed hangs over the body, nothing above the level's top is in front of it, no model of the level reaches above its top; a unit walking up a level (a rock's top, the Triton's wing) takes the view with it |
 | `craft_model.gd` | Each craft model against the rules, tile by tile: room where one can stand, a top under the feet, a hull where the way is blocked |
 | `weapons_and_melee.gd` | Weapon values per race, melee reach and walls, strikes in battle |
 | `terror_units.gd` | Large and swimming units, zombies, battles of every terror unit |
 | `displacer.gd` | Both Displacers: values, swimming, steered torpedoes, explosions on every map, waypoint controls |
+| `terrain_toughness.gd` | Shots and blasts against port walls, doors, the Triton and coral, and which breaks set an exploding part off, checked against the original's rules |
 | `export_models.gd` | Not a test: saves all unit models to `project/models/` (not in git) for the Godot editor |
-| `sounds.gd` | Sound archive and numbering, sounds of every unit, footsteps, loudness of a shot |
+| `sounds.gd` | Sound archive and numbering, sounds of every unit, footsteps, loudness of a shot, the inventory's load and move sounds |
 | `textures.gd` | Enlarged tile pictures: colours kept, seams after terrain breaks, the switch |
 | `music.gd` | Both battle tunes: recorded in the background, length, level, loop, the switch |
 | `button_clicks.gd` | The strategy screens' click and window sounds load from the game's files; a hooked button clicks on a left press only, its action on release; silenced buttons and the battle stay silent |

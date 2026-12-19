@@ -19,6 +19,7 @@ using namespace godot;
 
 void TftdMapNode::_bind_methods() {
     bind_gesture_methods();
+    bind_door_motion_methods();
     ClassDB::bind_method(
         D_METHOD("load_map_block", "tftd_root", "mcd_names", "map_name", "depth"),
         &TftdMapNode::load_map_block
@@ -90,6 +91,9 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("set_textures_enhanced", "enhanced"), &TftdMapNode::set_textures_enhanced);
     ClassDB::bind_method(D_METHOD("get_textures_enhanced"), &TftdMapNode::get_textures_enhanced);
     ADD_PROPERTY(PropertyInfo(Variant::BOOL, "textures_enhanced"), "set_textures_enhanced", "get_textures_enhanced");
+    ClassDB::bind_method(D_METHOD("set_wear", "wear"), &TftdMapNode::set_wear);
+    ClassDB::bind_method(D_METHOD("get_wear"), &TftdMapNode::get_wear);
+    ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "wear", PROPERTY_HINT_RANGE, "0,1,0.05"), "set_wear", "get_wear");
     ClassDB::bind_method(D_METHOD("get_battle_music"), &TftdMapNode::get_battle_music);
     ClassDB::bind_method(D_METHOD("set_sound_enhanced", "enhanced"), &TftdMapNode::set_sound_enhanced);
     ClassDB::bind_method(D_METHOD("set_debug_free_tu", "on"), &TftdMapNode::set_debug_free_tu);
@@ -102,6 +106,10 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("path_cost_for", "unit", "dest"), &TftdMapNode::path_cost_for);
     ClassDB::bind_method(D_METHOD("update_visibility"), &TftdMapNode::update_visibility);
     ClassDB::bind_method(D_METHOD("get_tile_fog", "tile"), &TftdMapNode::get_tile_fog);
+    ClassDB::bind_method(D_METHOD("compare_sight", "tile", "facing"), &TftdMapNode::compare_sight);
+    ClassDB::bind_method(D_METHOD("get_tile_seen", "tile"), &TftdMapNode::get_tile_seen);
+    ClassDB::bind_method(D_METHOD("look_up_or_down", "unit", "up"), &TftdMapNode::look_up_or_down);
+    ClassDB::bind_method(D_METHOD("show_seen", "bits"), &TftdMapNode::show_seen);
     ClassDB::bind_method(D_METHOD("reveal_map"), &TftdMapNode::reveal_map);
     ClassDB::bind_method(D_METHOD("get_part_info", "part"), &TftdMapNode::get_part_info);
     ClassDB::bind_method(D_METHOD("load_battlefield", "tftd_root", "mcd_names", "terrain", "seed", "blocks_x", "blocks_y", "depth"), &TftdMapNode::load_battlefield);
@@ -128,6 +136,10 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("fire_shot", "target_tile", "aimed"), &TftdMapNode::fire_shot);
     ClassDB::bind_method(D_METHOD("unit_fire", "shooter", "target_tile", "aimed"), &TftdMapNode::unit_fire);
     ClassDB::bind_method(D_METHOD("apply_terrain_damage", "tile", "part", "damage"), &TftdMapNode::apply_terrain_damage);
+    ClassDB::bind_method(D_METHOD("terrain_hit_damage", "power", "damage_type", "tile", "part"), &TftdMapNode::terrain_hit_damage);
+    ClassDB::bind_method(D_METHOD("explode_at", "center", "power", "damage_type"), &TftdMapNode::explode_at);
+    ClassDB::bind_method(D_METHOD("set_tile_part", "tile", "part", "mcd"), &TftdMapNode::set_tile_part);
+    ClassDB::bind_method(D_METHOD("terrain_modifier", "damage_type", "tile", "part"), &TftdMapNode::terrain_modifier);
     ClassDB::bind_method(D_METHOD("order_turn", "toward"), &TftdMapNode::order_turn);
     ClassDB::bind_method(D_METHOD("order_kneel"), &TftdMapNode::order_kneel);
     ClassDB::bind_method(D_METHOD("order_spend_all"), &TftdMapNode::order_spend_all);
@@ -201,6 +213,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
     _doors.clear();
 
     _tftd_root = tftd_root.utf8().get_data();
+    _damage_modifiers = tftd::load_damage_modifiers(_tftd_root + "/UFO2EXE/TACTICAL.EXE");
     get_sound_count(); // starts cleaning up the sounds
     const int clamped_depth = std::clamp(depth, 0, 3);
     _depth = clamped_depth;
@@ -254,6 +267,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
         _sprite_count = static_cast<int>(all_sprites.size());
 
         _fog.assign(static_cast<size_t>(_map_data.cols) * _map_data.rows * _map_data.levels, 0);
+        _seen.assign(_fog.size(), 0);
         PackedByteArray fog_bytes;
         fog_bytes.resize(static_cast<int64_t>(_fog.size()));
         fog_bytes.fill(0);
@@ -483,6 +497,7 @@ void TftdMapNode::set_visible_level(int max_level) {
             _level_roots[z]->set_visible(z <= _visible_level);
         }
     }
+    show_ceiling_cuts(); // the models of the level on show end at its top
 }
 
 Vector3i TftdMapNode::pick_tile(const Vector3 &ray_origin, const Vector3 &ray_dir) const {
@@ -560,10 +575,20 @@ Vector3i TftdMapNode::pick_tile(const Vector3 &ray_origin, const Vector3 &ray_di
 
     const int max_steps = max_vx + max_vy + max_vz + 8;
 
+    // A closed door drawn by its own model (drawn_door_front), on any level on show, met before the voxels: its near side.
+    float t_door = 1e9f;
+    Vector3i door_front(-1, -1, -1);
+    for (int z = 0; z <= _visible_level && z < _map_data.levels; ++z) {
+        const Vector3i f = drawn_door_front(ray_origin, ray_dir, z, t_door);
+        if (f.x >= 0) door_front = f;
+    }
+    const float t_entry = t_min + 1e-4f;
+    float t_here = 0.0f; // where along the ray (from the entry) the voxel walked into begins
     int px = vx, py = vy; // the voxel the ray was in before this one
     int fx_ = vx, fy_ = vy; // the last voxel of the tile the ray was in before this tile
     bool from_side = false; // the last step was across, not down: the ray meets the side of what it hits
     for (int step = 0; step < max_steps; ++step) {
+        if (door_front.x >= 0 && t_entry + t_here > t_door) return door_front;
         if (vz < 0 && vx >= 0 && vx < max_vx && vy >= 0 && vy < max_vy) {
             return Vector3i(vx / 16, vy / 16, 0); // fell through a gap in the ground floor
         }
@@ -614,6 +639,7 @@ Vector3i TftdMapNode::pick_tile(const Vector3 &ray_origin, const Vector3 &ray_di
         px = vx;
         py = vy;
         const int was_x = vx / 16, was_y = vy / 16;
+        t_here = std::min(t_max_x, std::min(t_max_y, t_max_z));
         if (t_max_x < t_max_y) {
             if (t_max_x < t_max_z) {
                 vx += step_x;
@@ -638,7 +664,7 @@ Vector3i TftdMapNode::pick_tile(const Vector3 &ray_origin, const Vector3 &ray_di
         }
     }
 
-    return Vector3i(-1, -1, -1);
+    return door_front; // a drawn door, or nothing
 }
 
 // A wall, a door, or an object that stands as a wall (a big wall): what the cursor does not land behind.
@@ -661,6 +687,95 @@ bool TftdMapNode::solid_for_pick(uint16_t part, int slot, int lx, int ly, int lz
 // The game's own view: is a closed door of the level on show the first wall between the eye and that level's floor,
 // under this point of the screen? Then the tile on the eye's side of it (the original's cursor lies on the floor plane alone,
 // and so jumps behind walls and doors: see docs/original_movement.md, "The cursor"). (-1, -1, -1) when there is none.
+// Where a ray first meets the triangles of a model (local space), or a negative number. The models' triangles are kept
+// by mesh: a door of an alien sub is a few thousand of them.
+static float ray_hits_model(const Ref<Mesh> &mesh, const Vector3 &o, const Vector3 &d) {
+    static std::unordered_map<uint64_t, PackedVector3Array> faces_of;
+    const AABB box = mesh->get_aabb().grow(0.01f);
+    float lo = 0.0f, hi = 1e9f; // the ray's stretch inside the model's box
+    for (int a = 0; a < 3; ++a) {
+        if (std::abs(d[a]) < 1e-9f) {
+            if (o[a] < box.position[a] || o[a] > box.position[a] + box.size[a]) return -1.0f;
+            continue;
+        }
+        float ta = (box.position[a] - o[a]) / d[a], tb = (box.position[a] + box.size[a] - o[a]) / d[a];
+        if (ta > tb) std::swap(ta, tb);
+        lo = std::max(lo, ta);
+        hi = std::min(hi, tb);
+        if (lo > hi) return -1.0f;
+    }
+    auto it = faces_of.find(mesh->get_instance_id());
+    if (it == faces_of.end()) it = faces_of.emplace(mesh->get_instance_id(), mesh->get_faces()).first;
+    const PackedVector3Array &f = it->second;
+    float best = -1.0f;
+    for (int64_t i = 0; i + 2 < f.size(); i += 3) { // Moller-Trumbore, both faces
+        const Vector3 e1 = f[i + 1] - f[i], e2 = f[i + 2] - f[i];
+        const Vector3 pv = d.cross(e2);
+        const float det = e1.dot(pv);
+        if (std::abs(det) < 1e-12f) continue;
+        const Vector3 tv = o - f[i];
+        const float u = tv.dot(pv) / det;
+        if (u < 0.0f || u > 1.0f) continue;
+        const Vector3 qv = tv.cross(e1);
+        const float v = d.dot(qv) / det;
+        if (v < 0.0f || u + v > 1.0f) continue;
+        const float t = e2.dot(qv) / det;
+        if (t > 0.0f && (best < 0.0f || t < best)) best = t;
+    }
+    return best;
+}
+
+// A closed door drawn by its own model is where it is drawn, not only where its voxels are: an alien sub's hull door
+// (UEXT2 01 and 07, the entrance) stands well before its voxels on the eye's side, and its top reaches over the level.
+// Where the ray first meets the model shown for a closed door of this level: the tile on the eye's side of that door, and
+// in t_door how far along the ray (left as it is, and (-1, -1, -1) returned, when it meets none).
+Vector3i TftdMapNode::drawn_door_front(const Vector3 &ray_origin, const Vector3 &ray_dir, int level, float &t_door) const {
+    Vector3i door_front(-1, -1, -1);
+    if (_map_data.tiles.empty() || ray_dir.y > -1e-5f || level < 0 || level >= _map_data.levels) return door_front;
+    const float top = (level + 1) * tftd::TILE_Z, bottom = level * tftd::TILE_Z;
+    const float t_up = std::max(0.0f, (top + 0.5f * tftd::TILE_Z - ray_origin.y) / ray_dir.y); // a model's top over the level
+    const float t1 = (bottom - ray_origin.y) / ray_dir.y;
+    if (t1 <= 0.0f) return door_front;
+    const Vector3 a = ray_origin + ray_dir * t_up, b = ray_origin + ray_dir * t1;
+    const int x_lo = std::max(0, static_cast<int>(std::floor(std::min(a.x, b.x) / tftd::TILE_XY)) - 1);
+    const int x_hi = std::min(_map_data.cols - 1, static_cast<int>(std::floor(std::max(a.x, b.x) / tftd::TILE_XY)) + 1);
+    const int y_lo = std::max(0, static_cast<int>(std::floor(std::min(a.z, b.z) / tftd::TILE_XY)) - 1);
+    const int y_hi = std::min(_map_data.rows - 1, static_cast<int>(std::floor(std::max(a.z, b.z) / tftd::TILE_XY)) + 1);
+    for (int ty = y_lo; ty <= y_hi; ++ty) {
+        for (int tx = x_lo; tx <= x_hi; ++tx) {
+            const tftd::MapTile &tile = _map_data.at(tx, ty, level);
+            const uint16_t parts[4] = { tile.floor, tile.west_wall, tile.north_wall, tile.object };
+            for (int s = 1; s < 4; ++s) {
+                const uint16_t part = parts[s];
+                if (!part || part >= _mcd_table.size() || part >= _part_models.size() || _part_models[part].is_null()) continue;
+                if (!(_mcd_table[part].rec.door || _mcd_table[part].rec.ufo_door)) continue; // an open door is another record
+                MeshInstance3D *mi = door_model_instance(Vector3i(tx, ty, level), s);
+                if (!mi || !mi->is_visible_in_tree() || mi->get_mesh().is_null()) continue;
+                const Transform3D to_model = mi->get_global_transform().affine_inverse();
+                const float t = ray_hits_model(mi->get_mesh(), to_model.xform(ray_origin), to_model.basis.xform(ray_dir));
+                if (t < 0.0f || t >= t_door) continue;
+                t_door = t;
+                // The eye's side of the wall line: also where the ray meets the door's top, or a part of it that stands
+                // out beyond the line.
+                if (s == 1) door_front = Vector3i(ray_origin.x >= tx * tftd::TILE_XY ? tx : tx - 1, ty, level);
+                else if (s == 2) door_front = Vector3i(tx, ray_origin.z >= ty * tftd::TILE_XY ? ty : ty - 1, level);
+                else { // fills its tile: the tile the eye looks into it from
+                    door_front = Vector3i(tx, ty, level);
+                    for (float back = t; back > 0.0f && back > t - 3.0f; back -= 0.03f) {
+                        const Vector3 q = ray_origin + ray_dir * back;
+                        const int qx = static_cast<int>(std::floor(q.x / tftd::TILE_XY)), qy = static_cast<int>(std::floor(q.z / tftd::TILE_XY));
+                        if (qx == tx && qy == ty) continue;
+                        if (qx >= 0 && qy >= 0 && qx < _map_data.cols && qy < _map_data.rows) door_front = Vector3i(qx, qy, level);
+                        break;
+                    }
+                }
+                if (door_front.x < 0 || door_front.y < 0) door_front = Vector3i(tx, ty, level);
+            }
+        }
+    }
+    return door_front;
+}
+
 Vector3i TftdMapNode::pick_wall_front(const Vector3 &ray_origin, const Vector3 &ray_dir) const {
     const Vector3i none(-1, -1, -1);
     if (_map_data.tiles.empty() || ray_dir.y > -1e-5f) return none;
@@ -668,11 +783,22 @@ Vector3i TftdMapNode::pick_wall_front(const Vector3 &ray_origin, const Vector3 &
     const float top = (level + 1) * tftd::TILE_Z, bottom = level * tftd::TILE_Z;
     const float t0 = std::max(0.0f, (top - ray_origin.y) / ray_dir.y), t1 = (bottom - ray_origin.y) / ray_dir.y;
     if (t1 <= t0) return none;
+    // A closed door drawn by its own model is where it is drawn, not only where its voxels are (drawn_door_front).
+    float t_door = 1e9f;
+    const Vector3i door_front = drawn_door_front(ray_origin, ray_dir, level, t_door);
+    // Where the ray meets the model drawn for a part of a tile of this level: -2 when no model of it is shown (drawn from
+    // its picture, or not seen), -1 when the ray misses it.
+    auto model_hit = [&](const Vector3i &at, int s) -> float {
+        MeshInstance3D *mi = door_model_instance(at, s);
+        if (!mi || !mi->is_inside_tree() || !mi->is_visible() || mi->get_mesh().is_null()) return -2.0f;
+        const Transform3D to_model = mi->get_global_transform().affine_inverse();
+        return ray_hits_model(mi->get_mesh(), to_model.xform(ray_origin), to_model.basis.xform(ray_dir));
+    };
     // Small steps through the level's slab: fine enough for the thinnest wall (a voxel is 1/8 of a unit across).
     const float step = 0.03f;
     int prev_x = -1, prev_y = -1, prev_z = -1; // the voxel before
     int from_x = -1, from_y = -1; // the last voxel of the tile before this one
-    for (float t = t0; t <= t1; t += step) {
+    for (float t = t0; t <= t1 && t < t_door; t += step) {
         const Vector3 p = ray_origin + ray_dir * t;
         const int vx = static_cast<int>(std::floor(p.x * 16.0f / tftd::TILE_XY));
         const int vy = static_cast<int>(std::floor(p.z * 16.0f / tftd::TILE_XY));
@@ -692,7 +818,17 @@ Vector3i TftdMapNode::pick_wall_front(const Vector3 &ray_origin, const Vector3 &
             // floor behind a wall that faces the eye is hidden whole by it, and pointing at the wall is the only way
             // to reach that tile (a corridor along a room's wall would be out of reach). An open door is no longer
             // solid here, so the tile behind it is reached through the doorway.
-            if (part >= _mcd_table.size() || !(_mcd_table[part].rec.door || _mcd_table[part].rec.ufo_door)) return none;
+            if (part >= _mcd_table.size() || !(_mcd_table[part].rec.door || _mcd_table[part].rec.ufo_door)) {
+                // A wall drawn by its model stands where that is drawn: thinner than its voxels at a drawn door's end,
+                // it does not hide the door the eye meets first; nor does a piece of a sub that is not drawn at all
+                // (solid only by the game's collision layers).
+                if (t_door < 1e9f) {
+                    const float w = model_hit(Vector3i(vx / 16, vy / 16, level), s);
+                    if (w == -1.0f || w > t_door) continue;
+                    if (w == -2.0f && _tile_shapes[part].voxels.empty() && !is_craft_part(part)) continue;
+                }
+                return none;
+            }
             // Its top, seen from above: a wall's own tile; the top of a big wall keeps the floor rule, as objects do.
             if (prev_x < 0 || (prev_x == vx && prev_y == vy && prev_z != vz)) return s == 3 ? none : Vector3i(vx / 16, vy / 16, level);
             if (s == 3) { // fills its tile as a wall: the tile it was seen from
@@ -704,7 +840,7 @@ Vector3i TftdMapNode::pick_wall_front(const Vector3 &ray_origin, const Vector3 &
         prev_y = vy;
         prev_z = vz;
     }
-    return none;
+    return door_front; // the drawn door, met before any wall; or none
 }
 
 Vector3 TftdMapNode::tile_to_world(const Vector3i &tile) const {
@@ -746,17 +882,26 @@ Ref<ShaderMaterial> TftdMapNode::get_item_material(const String &name) {
 Vector3 TftdMapNode::unit_world_pos(const Vector3i &t) const {
     Vector3 pos = tile_to_world(t);
     const auto &tile = _map_data.at(t.x, t.y, t.z);
+    // A part of the craft, or one drawn by its Blender model (sculpted to what the rules carry), stands one where the
+    // rules do; its picture's shape is not what is drawn.
+    auto by_rules = [&](uint16_t part) { return is_craft_part(part) || (part < _tile_shapes.size() && _tile_shapes[part].modelled); };
     // On what is drawn: the floor, or the rock and slopes set into it.
     float layers = 0.0f;
     for (const uint16_t part : {tile.floor, tile.object}) {
-        if (part == tile.object && is_craft_part(part)) continue; // see below
+        if (part == tile.object && by_rules(part)) continue; // see below
         if (part && part < _tile_shapes.size() && (_tile_shapes[part].ground || _tile_shapes[part].firm)) layers = std::max(layers, _tile_shapes[part].middle_height());
     }
     pos.y += layers * tftd::VOXEL_Z;
-    // On the craft the game's own number counts (the part's terrain level, in 24ths of a level), as in the rules: its
-    // wings and the slope of its bow carry units, whatever their pictures suggest.
+    // A rock or weed the rules raise one onto but whose shape does not carry (drawn from a picture set higher, because
+    // it stands on something: tile_shape.cpp): the rules' height, as the game draws the unit, not the seabed under it.
+    if (tile.object && !by_rules(tile.object) && tile.object < _tile_shapes.size() && tile.object < _mcd_table.size() &&
+            !_tile_shapes[tile.object].ground && !_tile_shapes[tile.object].firm && _mcd_table[tile.object].rec.t_level <= -4) {
+        pos.y = std::max(pos.y, tile_to_world(t).y + static_cast<float>(-_mcd_table[tile.object].rec.t_level) * (tftd::TILE_Z / 24.0f));
+    }
+    // On the craft and on modelled parts the game's own number counts (the part's terrain level, in 24ths of a level),
+    // as in the rules: the craft's wings and the slope of its bow carry units, whatever their pictures suggest.
     for (const uint16_t part : {tile.floor, tile.object}) {
-        if (is_craft_part(part) && part < _mcd_table.size()) {
+        if (part && by_rules(part) && part < _mcd_table.size()) {
             pos.y = std::max(pos.y, tile_to_world(t).y + static_cast<float>(-_mcd_table[part].rec.t_level) * (tftd::TILE_Z / 24.0f));
         }
     }

@@ -86,15 +86,15 @@ func _initialize() -> void:
 				cnt += 1
 				ck(not map.apply_terrain_damage(t, 3, 0), "0 damage destroys")
 				var q0 := Time.get_ticks_usec()
-				var r: bool = map.apply_terrain_damage(t, 3, 60)
+				var r: bool = map.apply_terrain_damage(t, 3, 120) # twice the armour breaks it
 				t_ms += (Time.get_ticks_usec() - q0) / 1000.0
 				var p1: Vector3i = map.get_tile_parts_xyz(t)
 				ck(r == (p1.y != p0.y) or p1.y == p0.y, "object state")
 				if r: changed += 1
 	print("objects shot=", cnt, " destroyed/changed=", changed, " avg ms=", t_ms / maxi(cnt, 1))
-	ck(map.apply_terrain_damage(Vector3i(10, 10, 0), 0, 60), "floor destroyed")
+	ck(map.apply_terrain_damage(Vector3i(10, 10, 0), 0, 120), "floor destroyed")
 	print("floor after 1: ", map.get_tile_parts_xyz(Vector3i(10, 10, 0)))
-	for i in 4: map.apply_terrain_damage(Vector3i(10, 10, 0), 0, 60)
+	for i in 4: map.apply_terrain_damage(Vector3i(10, 10, 0), 0, 120)
 	ck(map.get_tile_parts_xyz(Vector3i(10, 10, 0)).x != 0, "ground floor never void")
 	await shot(a[0] + "_destroyed.png")
 	s.queue_free(); await process_frame

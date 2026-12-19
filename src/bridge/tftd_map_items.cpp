@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <godot_cpp/classes/camera3d.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
+#include <godot_cpp/classes/viewport.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 using namespace godot;
@@ -298,12 +300,15 @@ const tftd::WeaponType *TftdMapNode::item_weapon(int weapon, int ammo) {
             case tftd::DamageType::Melee: made.shot = tftd::Shot::Claw, made.fire_sound = 16; break;
             default: made.shot = tftd::Shot::Harpoon, made.fire_sound = 24, made.hit_sound = 21; break;
         }
-        if (!made.melee && (dmg == tftd::DamageType::HE || dmg == tftd::DamageType::Phosphor)) {
-            made.blast_radius = std::clamp(made.power / 20, 1, 6); // shells and torpedoes burst
-            if (weapon == 12) made.shot = tftd::Shot::Torpedo, made.fire_sound = 26, made.hit_sound = 29;
+        if (!made.melee && (dmg == tftd::DamageType::HE || dmg == tftd::DamageType::Phosphor) && weapon == 12) {
+            made.shot = tftd::Shot::Torpedo, made.fire_sound = 26, made.hit_sound = 29;
         }
     } else if (a) {
         made.power = a->power; // the clip's (the same as the table's for the clips these weapons came with)
+    }
+    if (dmg != tftd::DamageType::None) made.damage_type = static_cast<int>(dmg);
+    if (!made.melee && (dmg == tftd::DamageType::HE || dmg == tftd::DamageType::Phosphor)) {
+        made.blast_radius = made.power / (dmg == tftd::DamageType::HE ? 20 : 30); // shells, bolts and torpedoes burst
     }
     _item_weapon_names.push_back(w.name);
     made.key = _item_weapon_names.back().c_str();
@@ -447,6 +452,15 @@ int TftdMapNode::get_move_cost(int from, int to) const {
     return tftd::move_cost(from, to);
 }
 
+// The inventory's sounds are heard where the camera is (the game pans them by the pointer, about the middle).
+static int inventory_sound(TftdMapNode *map, TftdUnitNode *unit, int sound) {
+    Vector3 at = unit->get_global_position();
+    if (Viewport *vp = map->get_viewport()) {
+        if (Camera3D *cam = vp->get_camera_3d()) at = cam->get_global_position();
+    }
+    return map->play_sound(sound, at);
+}
+
 // Moves an item of the unit, or from the ground under it, as the game's inventory does. A clip dropped on the weapon
 // in a hand loads it. Answers ok, and what went wrong ("message"), and the time units it took ("tu").
 Dictionary TftdMapNode::inventory_move(TftdUnitNode *unit, int item, int container, int x, int y) {
@@ -490,6 +504,7 @@ Dictionary TftdMapNode::inventory_move(TftdUnitNode *unit, int item, int contain
             it.loaded_in = there;
             _items[there].clip = item;
             sync_unit_weapon(unit);
+            res["sound"] = inventory_sound(this, unit, tftd::ITEM_LOAD_SOUND);
             return res;
         }
     }
@@ -502,6 +517,7 @@ Dictionary TftdMapNode::inventory_move(TftdUnitNode *unit, int item, int contain
     else set_item_place(item, unit, container, x, y, at);
     sync_unit_weapon(unit);
     if (from == tftd::GROUND || container == tftd::GROUND) refresh_ground_items();
+    res["sound"] = inventory_sound(this, unit, tftd::ITEM_MOVE_SOUND);
     return res;
 }
 
@@ -669,7 +685,8 @@ void TftdMapNode::grenade_goes_off(int item) {
     tftd::WeaponType blast{};
     blast.key = "grenade";
     blast.power = t.power;
-    blast.blast_radius = std::clamp(t.power / 12, 2, 8);
+    blast.damage_type = t.damage == tftd::DamageType::None ? 2 : static_cast<int>(t.damage);
+    blast.blast_radius = t.power / (blast.damage_type == 1 ? 30 : 20); // the game's radius (docs/original_terrain_damage.md)
     blast.shot = tftd::Shot::Torpedo;
     it.type = -1; // gone before the blast, which may kill its holder
     it.owner = nullptr;

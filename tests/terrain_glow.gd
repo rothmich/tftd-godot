@@ -41,6 +41,19 @@ func _initialize() -> void:
 		await create_timer(2.6).timeout
 		print("lights noticed the break: sources ", before, " -> ", glow.sources)
 		if glow.sources != after.size(): fails += 1
+	# The sub's other parts are worn (shaders/terrain_worn.gdshader); glowing paint stays a plain glowing material.
+	var worn := 0
+	for mi in s.find_children("Models_*", "Node3D", true, false):
+		for c in mi.get_children():
+			if not (c is MeshInstance3D) or c.mesh == null: continue
+			for k in c.mesh.get_surface_count():
+				var mat = c.mesh.surface_get_material(k)
+				if mat is ShaderMaterial and mat.shader and mat.shader.resource_path.ends_with("terrain_worn.gdshader"): worn += 1
+	print("worn surfaces ", worn, " wear ", map.wear)
+	if worn == 0 or absf(map.wear - 0.65) > 0.01: fails += 1
+	for g in all:
+		for gm in map.get_part_glow_materials(g.part):
+			if not (gm is BaseMaterial3D): fails += 1
 	# Pulses stay within bounds.
 	for k in 5:
 		for t in [0.0, 1.3, 7.7]:

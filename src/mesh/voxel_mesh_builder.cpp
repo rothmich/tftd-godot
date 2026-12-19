@@ -7,6 +7,7 @@
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
+#include <godot_cpp/variant/packed_color_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
@@ -96,6 +97,9 @@ Ref<ArrayMesh> build_chunk_mesh(
     const int gz_origin = level * 12 - 1;
 
     std::vector<uint16_t> grid(static_cast<size_t>(px_size) * py_size * pz_size, EMPTY_VOXEL);
+    // Which part of its tile each voxel is of (0 floor, 1 west wall, 2 north wall, 3 object; + 4 a door): the faces
+    // carry it, so that each part shows by what has been seen of it (shaders/terrain_seen.gdshaderinc).
+    std::vector<uint8_t> part_grid(grid.size(), 0);
 
     auto pad_idx = [&](int lx, int ly, int lz) -> size_t {
         return (static_cast<size_t>(lz) * py_size + ly) * px_size + lx;
@@ -140,8 +144,12 @@ Ref<ArrayMesh> build_chunk_mesh(
                             const int ly = (ty * 16 + vy) - gy_origin;
                             for (int vx = vx_min; vx <= vx_max; ++vx) {
                                 if (shape.at(vx, vy, vz) == TileShape::EMPTY) continue;
-                                uint16_t &cell = grid[pad_idx((tx * 16 + vx) - gx_origin, ly, lz)];
-                                if (cell == EMPTY_VOXEL || replaces) cell = mcd_idx;
+                                const size_t gi = pad_idx((tx * 16 + vx) - gx_origin, ly, lz);
+                                uint16_t &cell = grid[gi];
+                                if (cell == EMPTY_VOXEL || replaces) {
+                                    cell = mcd_idx;
+                                    part_grid[gi] = static_cast<uint8_t>(p | (mcd_table[mcd_idx].rec.door || mcd_table[mcd_idx].rec.ufo_door ? 4 : 0));
+                                }
                             }
                         }
                     }
@@ -165,6 +173,7 @@ Ref<ArrayMesh> build_chunk_mesh(
         return Vector2((cell_x + u_px) / atlas_w, (cell_y + v_px) / atlas_h);
     };
     uint16_t texel = TileShape::PAINTED; // of the rectangle being emitted
+    uint8_t face_part = 0;               // and the part it is of
     auto project_uv = [&](float vx, float vy, float vz, uint16_t part) -> Vector2 {
         if (texel < TileShape::PAINTED) {
             return atlas_uv(part, texel % Sprite32x40::WIDTH + 0.5f, texel / Sprite32x40::WIDTH + 0.5f);
@@ -176,6 +185,7 @@ Ref<ArrayMesh> build_chunk_mesh(
     PackedVector3Array vertices;
     PackedVector3Array normals;
     PackedVector2Array uvs;
+    PackedColorArray colors; // r: the part, as part_grid
     PackedInt32Array indices;
 
     auto emit_quad = [&](const Vector3 &v0, const Vector3 &v1, const Vector3 &v2, const Vector3 &v3,
@@ -191,6 +201,11 @@ Ref<ArrayMesh> build_chunk_mesh(
         uvs.push_back(uv1);
         uvs.push_back(uv2);
         uvs.push_back(uv3);
+
+        const Color part_code(face_part / 255.0f, 0.0f, 0.0f, 1.0f);
+        for (int i = 0; i < 4; ++i) {
+            colors.push_back(part_code);
+        }
 
         for (int i = 0; i < 4; ++i) {
             normals.push_back(normal);
@@ -209,6 +224,7 @@ Ref<ArrayMesh> build_chunk_mesh(
         uint16_t spr = EMPTY_VOXEL;
         bool mergeable = false;
         uint16_t tex = TileShape::PAINTED;
+        uint8_t part = 0;
     };
 
     // Generic 2D greedy sweep over a W x H mask (max 16x16)
@@ -224,7 +240,7 @@ Ref<ArrayMesh> build_chunk_mesh(
                 if (cell.mergeable) {
                     while (a + w < W) {
                         const MaskCell &nb = mask[b * W + (a + w)];
-                        if (nb.spr == cell.spr && nb.mergeable) {
+                        if (nb.spr == cell.spr && nb.mergeable && nb.part == cell.part) {
                             ++w;
                         } else {
                             break;
@@ -235,7 +251,7 @@ Ref<ArrayMesh> build_chunk_mesh(
                     while (b + h < H && can_grow) {
                         for (int k = 0; k < w; ++k) {
                             const MaskCell &nb = mask[(b + h) * W + (a + k)];
-                            if (nb.spr != cell.spr || !nb.mergeable) {
+                            if (nb.spr != cell.spr || !nb.mergeable || nb.part != cell.part) {
                                 can_grow = false;
                                 break;
                             }
@@ -245,6 +261,7 @@ Ref<ArrayMesh> build_chunk_mesh(
                 }
 
                 texel = cell.tex;
+                face_part = cell.part;
                 emit_rect(a, b, a + w, b + h, cell.spr);
 
                 for (int y = b; y < b + h; ++y) {
@@ -290,7 +307,7 @@ Ref<ArrayMesh> build_chunk_mesh(
                                         uv_in_linear_range(shapes[spr], lvx + 1, lvy, fz) &&
                                         uv_in_linear_range(shapes[spr], lvx, lvy + 1, fz) &&
                                         uv_in_linear_range(shapes[spr], lvx + 1, lvy + 1, fz);
-                        mask[lvy * 16 + lvx] = {spr, ok, tex};
+                        mask[lvy * 16 + lvx] = {spr, ok, tex, part_grid[pad_idx(px_base + lvx, py_base + lvy, pz)]};
                     }
                 }
                 greedy_sweep(mask, 16, 16, [&](int a0, int b0, int a1, int b1, uint16_t spr) {
@@ -323,7 +340,7 @@ Ref<ArrayMesh> build_chunk_mesh(
                                         uv_in_linear_range(shapes[spr], lvx + 1, lvy, fz) &&
                                         uv_in_linear_range(shapes[spr], lvx, lvy + 1, fz) &&
                                         uv_in_linear_range(shapes[spr], lvx + 1, lvy + 1, fz);
-                        mask[lvy * 16 + lvx] = {spr, ok, tex};
+                        mask[lvy * 16 + lvx] = {spr, ok, tex, part_grid[pad_idx(px_base + lvx, py_base + lvy, pz)]};
                     }
                 }
                 greedy_sweep(mask, 16, 16, [&](int a0, int b0, int a1, int b1, uint16_t spr) {
@@ -360,7 +377,7 @@ Ref<ArrayMesh> build_chunk_mesh(
                                         uv_in_linear_range(shapes[spr], fx, lvy + 1, lvz) &&
                                         uv_in_linear_range(shapes[spr], fx, lvy, lvz + 1) &&
                                         uv_in_linear_range(shapes[spr], fx, lvy + 1, lvz + 1);
-                        mask[lvz * 16 + lvy] = {spr, ok, tex};
+                        mask[lvz * 16 + lvy] = {spr, ok, tex, part_grid[pad_idx(px, py_base + lvy, lvz + 1)]};
                     }
                 }
                 greedy_sweep(mask, 16, 12, [&](int a0, int b0, int a1, int b1, uint16_t spr) {
@@ -392,7 +409,7 @@ Ref<ArrayMesh> build_chunk_mesh(
                                         uv_in_linear_range(shapes[spr], fx, lvy + 1, lvz) &&
                                         uv_in_linear_range(shapes[spr], fx, lvy, lvz + 1) &&
                                         uv_in_linear_range(shapes[spr], fx, lvy + 1, lvz + 1);
-                        mask[lvz * 16 + lvy] = {spr, ok, tex};
+                        mask[lvz * 16 + lvy] = {spr, ok, tex, part_grid[pad_idx(px, py_base + lvy, lvz + 1)]};
                     }
                 }
                 greedy_sweep(mask, 16, 12, [&](int a0, int b0, int a1, int b1, uint16_t spr) {
@@ -429,7 +446,7 @@ Ref<ArrayMesh> build_chunk_mesh(
                                         uv_in_linear_range(shapes[spr], lvx + 1, fy, lvz) &&
                                         uv_in_linear_range(shapes[spr], lvx, fy, lvz + 1) &&
                                         uv_in_linear_range(shapes[spr], lvx + 1, fy, lvz + 1);
-                        mask[lvz * 16 + lvx] = {spr, ok, tex};
+                        mask[lvz * 16 + lvx] = {spr, ok, tex, part_grid[pad_idx(px_base + lvx, py, lvz + 1)]};
                     }
                 }
                 greedy_sweep(mask, 16, 12, [&](int a0, int b0, int a1, int b1, uint16_t spr) {
@@ -461,7 +478,7 @@ Ref<ArrayMesh> build_chunk_mesh(
                                         uv_in_linear_range(shapes[spr], lvx + 1, fy, lvz) &&
                                         uv_in_linear_range(shapes[spr], lvx, fy, lvz + 1) &&
                                         uv_in_linear_range(shapes[spr], lvx + 1, fy, lvz + 1);
-                        mask[lvz * 16 + lvx] = {spr, ok, tex};
+                        mask[lvz * 16 + lvx] = {spr, ok, tex, part_grid[pad_idx(px_base + lvx, py, lvz + 1)]};
                     }
                 }
                 greedy_sweep(mask, 16, 12, [&](int a0, int b0, int a1, int b1, uint16_t spr) {
@@ -488,6 +505,7 @@ Ref<ArrayMesh> build_chunk_mesh(
         arrays[Mesh::ARRAY_VERTEX] = vertices;
         arrays[Mesh::ARRAY_NORMAL] = normals;
         arrays[Mesh::ARRAY_TEX_UV] = uvs;
+        arrays[Mesh::ARRAY_COLOR] = colors;
         arrays[Mesh::ARRAY_INDEX]  = indices;
         mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
     }

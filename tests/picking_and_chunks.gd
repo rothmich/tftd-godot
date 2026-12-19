@@ -72,7 +72,7 @@ func _initialize() -> void:
 		var changed := 0
 		for i in 250:
 			var t := Vector3i(randi() % map.get_map_cols(), randi() % map.get_map_rows(), randi() % map.get_level_count())
-			if map.apply_terrain_damage(t, randi() % 4, 200): changed += 1
+			if map.apply_terrain_damage(t, randi() % 4, 400): changed += 1
 		var stale := 0
 		for c in chunks(map):
 			var before: Array = c.mesh.surface_get_arrays(0) if c.mesh.get_surface_count() > 0 else []

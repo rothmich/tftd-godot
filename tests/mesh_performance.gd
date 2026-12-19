@@ -39,7 +39,7 @@ func _initialize() -> void:
 				if map.get_tile_parts_xyz(t).y == 0 or n >= 20: continue
 				n += 1
 				var q0 := Time.get_ticks_usec()
-				if map.apply_terrain_damage(t, 3, 60):
+				if map.apply_terrain_damage(t, 3, 120): # twice the armour breaks it
 					var ms := (Time.get_ticks_usec() - q0) / 1000.0
 					hits += 1; sum += ms; worst = maxf(worst, ms)
 		print(nm, " load ms=", load_ms, " vertices=", verts, " rebuild avg ms=", snappedf(sum / maxi(hits, 1), 0.1), " worst=", snappedf(worst, 0.1), " (", hits, " rebuilds)")

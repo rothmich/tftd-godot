@@ -30,7 +30,14 @@ func _ready() -> void:
 		return
 	start()
 
+## How worn the alien subs look (shaders/terrain_worn.gdshader), by the presets: A subtle, B medium, C strong
+const WEAR_PRESETS := {"0": 0.0, "A": 0.35, "B": 0.65, "C": 1.0}
+
 func start() -> void:
+	for arg in OS.get_cmdline_user_args(): # godot --path project -- --wear=A (A, B, C, 0 or a number 0..1)
+		if arg.begins_with("--wear="):
+			var w := arg.trim_prefix("--wear=").to_upper()
+			wear = WEAR_PRESETS[w] if WEAR_PRESETS.has(w) else clampf(float(w), 0.0, 1.0)
 	if not battlefield:
 		load_map_block(tftd_root, mcd_names, map_name, depth)
 		spawn_demo_units(map_name)

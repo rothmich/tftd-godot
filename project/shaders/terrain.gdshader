@@ -8,11 +8,12 @@ uniform sampler2DArray art_tex : source_color, filter_linear_mipmap_anisotropic,
 uniform sampler2D info_tex : filter_nearest, repeat_disable;
 uniform sampler2D tops_tex : filter_nearest, repeat_disable;
 uniform sampler2D grain_tex : filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D fog_tex : filter_nearest;
 uniform int map_cols = 20;
 uniform int map_rows = 20;
 uniform int map_levels = 3;
 #include "res://shaders/terrain_glow.gdshaderinc"
+#include "res://shaders/terrain_seen.gdshaderinc"
+#include "res://shaders/unit_front.gdshaderinc"
 
 const vec2 CELL = vec2(32.0, 40.0);
 const vec3 VOXEL = vec3(0.125, 0.2, 0.125);
@@ -23,10 +24,12 @@ varying vec3 v_world_normal;
 varying flat int v_sprite;
 varying flat vec2 v_corner;
 varying vec2 v_px;
+varying flat int v_part; // terrain_seen.gdshaderinc
 
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = MODEL_NORMAL_MATRIX * NORMAL;
+	v_part = int(round(COLOR.r * 255.0));
 	// All corners of a face lie well inside one picture.
 	vec2 px = UV * vec2(textureSize(albedo_tex, 0));
 	vec2 cell = floor(px / CELL);
@@ -54,8 +57,9 @@ void fragment() {
 	int tx = clamp(int(floor(p.x / 2.0)), 0, map_cols - 1);
 	int ty = clamp(int(floor(p.z / 2.0)), 0, map_rows - 1);
 	int tz = clamp(int(floor(p.y / 2.4)), 0, map_levels - 1);
-	float fog_val = texelFetch(fog_tex, ivec2(tx, tz * map_rows + ty), 0).r;
-	float vis = fog_val > 0.75 ? 1.0 : (fog_val > 0.25 ? 0.35 : 0.0); // visible, explored, unseen
+	// The game draws a unit over its own tile's object (unit_front.gdshaderinc).
+	DEPTH = unit_front_depth(p, v_part, ivec3(tx, ty, tz), CAMERA_POSITION_WORLD, -INV_VIEW_MATRIX[2].xyz, PROJECTION_MATRIX[3][3] == 1.0, VIEW_MATRIX, PROJECTION_MATRIX, FRAGCOORD.z);
+	float vis = tile_part_seen(ivec2(tx, ty), tz, map_rows, v_part); // seen: in its colours; not: black
 
 	vec4 info = texelFetch(info_tex, ivec2(0, v_sprite), 0);
 	vec2 uv = (v_px - v_corner) / CELL;

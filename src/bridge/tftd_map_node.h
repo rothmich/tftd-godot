@@ -2,6 +2,7 @@
 
 #include "game/items.h"
 #include <deque>
+#include <memory>
 #include <unordered_map>
 
 #include "bridge/tftd_unit_node.h"
@@ -9,6 +10,7 @@
 #include "game/doors.h"
 #include "game/line_of_sight.h"
 #include "game/pathfinder.h"
+#include "game/terrain_damage.h"
 #include "loaders/tftd_formats.h"
 #include "mesh/item_model_builder.h"
 #include "mesh/tile_shape.h"
@@ -25,6 +27,7 @@
 #include <godot_cpp/variant/packed_int32_array.hpp>
 #include <godot_cpp/variant/packed_string_array.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
+#include <godot_cpp/variant/packed_vector4_array.hpp>
 #include <godot_cpp/variant/string.hpp>
 #include <godot_cpp/variant/vector3.hpp>
 #include <godot_cpp/variant/vector3i.hpp>
@@ -91,6 +94,7 @@ private:
     Vector3i landing_tile(Vector3i tile) const;
     tftd::MapData _map_data;
     std::vector<tftd::ResolvedMcd> _mcd_table;
+    tftd::DamageModifiers _damage_modifiers; // read with the terrain
     std::vector<Node3D *> _level_roots;
     tftd::Battlefield _field; // where the units start, empty for a single map block
     void show_map(const String &tftd_root, const std::vector<std::string> &sets, tftd::MapData &&map, int depth, const String &map_name);
@@ -125,6 +129,8 @@ private:
     void show_terrain_models(); // a model shows once its tile has been seen
     Ref<ShaderMaterial> _terrain_mat;
     bool _textures_enhanced = true;
+    float _wear = 0.65f; // how worn the alien subs' models look (shaders/terrain_worn.gdshader): 0 plain .. 1
+    void apply_wear() const; // the shader's global strength: _wear, or none with the original pictures
     Ref<Image> _tops_image; // per tile: the picture on its level top, see show_tops
     Ref<ImageTexture> _tops_texture;
     void make_tile_art(const std::vector<tftd::Sprite32x40> &sprites, const std::vector<std::string> &set_of_sprite);
@@ -147,7 +153,10 @@ private:
     void hide_craft_tiles();
     void add_craft();
     void show_craft_doors(bool at_once);
-    std::vector<uint8_t> _fog; // what X-COM knows: 0 unseen, 128 explored, 255 visible
+    std::vector<uint8_t> _fog; // what X-COM knows of each tile's floor: 0 unseen, 128 seen before, 255 seen in the last look
+    std::vector<uint8_t> _seen; // the original's seen bits of each tile (tftd::SEEN_*), which fog_tex shows
+    void upload_fog();
+    bool part_seen(const Vector3i &tile, int slot, uint16_t part) const; // slot 0 floor, 1 west, 2 north, 3 object
 
     std::vector<tftd::UnitVoxelBox> unit_boxes() const;
     int ground_height(const Vector3i &tile, int size) const;
@@ -163,10 +172,11 @@ private:
     void prepare_death(TftdUnitNode *victim);
     float bush_height(const Vector3i &tile) const;
     bool drawn_solid(const Vector3 &at) const;
-    bool damage_terrain(const Vector3i &tile, int part, int damage, float delay); // delay: until it is seen
-    bool blast_part(const Vector3i &tile, int part, int power);
-    bool break_part(const Vector3i &tile, int part, int damage);
+    // A direct hit of `damage` (after the modifier) on one part; delay: until it is seen. Its blasts go off too.
+    bool damage_terrain(const Vector3i &tile, int part, int damage, int modifier_pct, float delay, const TftdUnitNode *attacker = nullptr);
+    int terrain_modifier(int damage_type, const Vector3i &tile, int part) const;
     void explode(const Vector3i &center, const tftd::WeaponType &weapon, const TftdUnitNode *attacker, float delay, Dictionary &res);
+    void blasts(std::vector<tftd::SecondaryBlast> queue, int radius, int damage_type, const TftdUnitNode *attacker, float delay, Dictionary &res);
     Vector3 drawn_hit(const tftd::VoxelHit &hit, const std::vector<tftd::UnitVoxelBox> &boxes, const Vector3i &from) const;
     void _on_unit_fallen();
     int unit_index(const TftdUnitNode *unit) const;
@@ -195,11 +205,43 @@ private:
     bool open_doors_between(TftdUnitNode *unit, const Vector3i &from, const Vector3i &to);
     bool open_door_faced(TftdUnitNode *unit);
     void close_doors();
+    // Doors moving for the eye (tftd_map_door_anim.cpp); the rules change at once.
+    struct DoorMotion;
+    std::shared_ptr<DoorMotion> _door_motion;
+    std::vector<uint32_t> _walls_before; // every tile's west << 16 | north wall, before doors move
+    static void bind_door_motion_methods();
+    void doors_before_move();
+    void doors_moved(bool opening);
+    const void *door_rig(uint16_t closed, uint16_t open, int slot);
+    void start_door_motion(const Vector3i &tile, int slot, uint16_t closed, uint16_t open, bool opening);
+    void end_door_motion(size_t i);
+    void door_motion_tick();
+    float door_leaf_stretch(const Vector3i &tile, uint16_t part) const;
+    MeshInstance3D *door_model_instance(const Vector3i &tile, int slot) const;
+    Ref<Mesh> _door_puff_mesh;
+    void door_puff(const Vector3 &origin, const AABB &box, bool opening);
+public:
+    int get_door_motion_count() const;
+    void set_door_motion_hold(float fraction); // tests, pictures: every moving door held there (0..1); -1 runs
+    Dictionary get_door_rig(int part, int slot);
+private:
     void _on_unit_step(const Vector3i &tile, TftdUnitNode *unit);
     bool look_before_step(TftdUnitNode *unit, const Vector3i &next);
     void _on_unit_footfall(int phase, TftdUnitNode *unit);
     int tile_footstep(const Vector3i &tile) const;
     void _on_unit_finished(const Vector3i &tile, TftdUnitNode *unit);
+    // Nothing over a unit that the game would not draw over it (tftd_map_unit_front.cpp): its own tile's object is left
+    // out in front of it (shaders/unit_front.gdshaderinc), and a model that reaches above its level is cut at the
+    // level's top while that level is the one on show.
+    PackedVector4Array _front_feet, _front_tiles;
+    int _front_count = -1;
+    void update_unit_front();
+    std::vector<ObjectID> _ceiling_cuts;
+    void cut_at_ceiling(MeshInstance3D *mi, int level);
+    void show_ceiling_cuts();
+public:
+    void _process(double delta) override;
+private:
 
 protected:
     static void _bind_methods();
@@ -209,6 +251,8 @@ public:
     int get_sound_count() const;
     void set_textures_enhanced(bool v);
     bool get_textures_enhanced() const;
+    void set_wear(float v);
+    float get_wear() const { return _wear; }
     Ref<AudioStreamWAV> get_battle_music() const; // empty while it is being recorded: ask again
     void set_sound_enhanced(bool v);
     void set_debug_free_tu(bool on) { TftdUnitNode::debug_free_tu = on; }
@@ -243,6 +287,7 @@ public:
     void rebuild_chunk(int cx, int cy, int level);
     Vector3i pick_tile(const Vector3 &ray_origin, const Vector3 &ray_dir) const;
     Vector3i pick_wall_front(const Vector3 &ray_origin, const Vector3 &ray_dir) const;
+    Vector3i drawn_door_front(const Vector3 &ray_origin, const Vector3 &ray_dir, int level, float &t_door) const;
     bool is_wall_like(uint16_t part, int slot) const;
     bool solid_for_pick(uint16_t part, int slot, int lx, int ly, int lz) const;
     Vector3 tile_to_world(const Vector3i &tile) const;
@@ -304,6 +349,10 @@ public:
     void update_light();
     TypedArray<Vector3i> get_flare_tiles() const; // chemical flares lying on the ground (they give light)
     int get_tile_fog(const Vector3i &tile) const;
+    PackedByteArray compare_sight(const Vector3i &tile, int facing) const; // the original's look round against the rays (probe)
+    int get_tile_seen(const Vector3i &tile) const; // the original's seen bits: 1 west wall, 2 north wall, 4 floor and object
+    void look_up_or_down(TftdUnitNode *unit, int up); // as the game, when the view goes a level up (+1) or down (-1)
+    void show_seen(const PackedByteArray &bits); // draws the map as if these seen bits were all X-COM knows (probe pictures)
     Vector3i get_tile_parts_xyz(const Vector3i &tile) const; // (floor, object, west * 65536 + north), for tests
     TftdUnitNode *unit_at(const Vector3i &tile) const;
     bool can_see(TftdUnitNode *viewer, TftdUnitNode *target) const;
@@ -317,6 +366,9 @@ public:
     Dictionary unit_launch(TftdUnitNode *shooter, const Array &waypoints);
     Dictionary unit_fire(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed);
     bool apply_terrain_damage(const Vector3i &tile, int part, int damage);
+    int terrain_hit_damage(int power, int damage_type, const Vector3i &tile, int part) const; // a rolled direct hit; -1: none
+    Dictionary explode_at(const Vector3i &center, int power, int damage_type); // a blast as a grenade's of that power
+    void set_tile_part(const Vector3i &tile, int part, int mcd);
     bool order_turn(const Vector3i &toward);
     // The selected unit kneels down (4 TUs) or stands up (8 TUs), as in the game.
     bool order_kneel();

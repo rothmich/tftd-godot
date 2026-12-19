@@ -57,6 +57,9 @@ const char *container_name(int container);
 int move_cost(int from, int to);
 inline constexpr int LOAD_TU = 15;   // a clip into a weapon in hand
 inline constexpr int UNLOAD_TU = 8;
+// Sounds of the inventory, as the game's (TACTICAL 00032aa0): an item put down, a clip loaded. Unloading is silent.
+inline constexpr int ITEM_MOVE_SOUND = 44;
+inline constexpr int ITEM_LOAD_SOUND = 45;
 inline constexpr int PRIME_TU_PCT = 50; // of the full time units, as the game
 inline constexpr int THROW_TU_PCT = 25;
 

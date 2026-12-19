@@ -121,6 +121,7 @@ void TftdMapNode::apply_terrain_shader() {
 void TftdMapNode::set_textures_enhanced(bool v) {
     _textures_enhanced = v;
     apply_terrain_shader();
+    apply_wear(); // the original pictures: the models plain too
 }
 
 bool TftdMapNode::get_textures_enhanced() const { return _textures_enhanced; }

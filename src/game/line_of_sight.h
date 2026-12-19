@@ -71,4 +71,35 @@ bool unit_sees_unit(
     const UnitVoxelBox &target
 );
 
+// What the original marks seen of a tile, one byte a tile (its SEEMAP): the west wall, the north wall, and the floor
+// with the object and all that lies there. Once set, never cleared.
+enum : uint8_t { SEEN_WEST = 1, SEEN_NORTH = 2, SEEN_GROUND = 4, SEEN_ALL = 7 };
+
+// One unit's look round over the tiles, as the original takes it (TACTICAL 0004c9c0, see docs/original_sight.md): lines
+// from its tile across the two eighths either side of its facing, along each until a wall or object that stops sight;
+// up and down only through gaps in the floors. Sets bits in `seen` (one byte a tile, (z * rows + y) * cols + x). The
+// light plays no part. `range` 20 (the game's): 21 tiles straight on, 14 on the slant.
+void look_round(
+    const MapData &map,
+    const std::vector<ResolvedMcd> &mcd_table,
+    const godot::Vector3i &from,
+    int facing,
+    int range,
+    std::vector<uint8_t> &seen
+);
+
+// A look up or down (`up` +1 or -1), which the original takes when the player moves the view a level up or down with
+// an aquanaut selected (TACTICAL 00029bb0, 0004e3e0): lines across the one eighth of the round clockwise of the
+// facing's left edge (as `fan` 0 for north: north to north-west), from straight up or down to shallow, through gaps in
+// the floors.
+void look_vertically(
+    const MapData &map,
+    const std::vector<ResolvedMcd> &mcd_table,
+    const godot::Vector3i &from,
+    int facing,
+    int up,
+    int range,
+    std::vector<uint8_t> &seen
+);
+
 } // namespace tftd

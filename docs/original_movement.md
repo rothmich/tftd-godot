@@ -69,3 +69,7 @@ From the decompile (TACTICAL), for behaviour only.
   over the wall beside the door, or through the doorway once it is open. In the free view `pick_tile` catches the
   cursor on the eye's side of any wall or door, from whichever side it is seen (the view turns, so every tile can be
   reached). As in the game, a click on a tile behind a closed door walks there through the door.
+  A door drawn by its Blender model is taken where it is drawn, not only by its voxels: the alien subs' hull doors
+  (the entrance, `UEXT2` 07 and 01) stand some 0.6 to 0.75 of a unit before their voxels on the eye's side and reach
+  over the level's top, so a ray through their face used to miss the door's voxels and fall on the floor behind. The
+  ray is met with the shown door's own mesh; a wall then hides it only where that wall is drawn in front of it.

@@ -15,12 +15,14 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include <godot_cpp/classes/project_settings.hpp>
+#include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/base_material3d.hpp>
 #include <godot_cpp/classes/fast_noise_lite.hpp>
 #include <godot_cpp/classes/noise_texture2d.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
 #include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
+#include <godot_cpp/classes/standard_material3d.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
 
 #include <algorithm>
@@ -28,6 +30,28 @@
 using namespace godot;
 
 namespace {
+
+// A part not seen is drawn black, as the game draws it (shaders/terrain_seen.gdshaderinc), not left out: it still hides
+// what lies behind it (the far side of a sub's hull seen from inside is a black wall, not a hole onto the sea).
+void show_as_seen(Object *owner, GeometryInstance3D *mi, bool seen) {
+    mi->set_visible(true);
+    if (seen) {
+        if (mi->get_material_override().is_valid()) mi->set_material_override(Ref<Material>());
+        return;
+    }
+    Ref<StandardMaterial3D> black; // a nil default still counts as none: ask first, so no error is printed
+    if (owner->has_meta("unseen_black")) black = owner->get_meta("unseen_black");
+    if (black.is_null()) {
+        black.instantiate();
+        black->set_albedo(Color(0.0f, 0.0f, 0.0f));
+        black->set_metallic(0.0f);
+        black->set_specular(0.0f);
+        black->set_roughness(1.0f);
+        owner->set_meta("unseen_black", black);
+    }
+    if (mi->get_material_override().ptr() != black.ptr()) mi->set_material_override(black);
+}
+
 // The grain of worked metal, shared by every terrain model: a fine bump and a little uneven shine, laid on by
 // position (triplanar), so the panels are not glass smooth. Blender's renders draw theirs with Cycles' own nodes,
 // which do not go into the models.
@@ -132,7 +156,62 @@ bool painted_set(const std::string &part) {
     }
     return false;
 }
+
+// The alien subs' sets, worn as the game's pictures of them are (shaders/terrain_worn.gdshader).
+bool worn_set(const std::string &part) { return part.rfind("UEXT", 0) == 0 || part.rfind("UINT", 0) == 0; }
+
+// How a worn material wears, from its name: -1 not at all (glass, screens, lamps), 0 a panel, 1 raised trim
+// (rims, rivets, ribs, beams: lit unevenly), 2 a seam or recess (dirt gathers).
+int wear_role(const String &name) {
+    for (const char *k : {"glass", "crystal", "screen", "lamp", "glow", "core", "light_off", "light_orange"}) {
+        if (name.contains(k)) return -1;
+    }
+    for (const char *k : {"seam", "groove", "dark", "slot", "shadow", "deep", "crack", "scorch", "navy", "back", "track"}) {
+        if (name.contains(k)) return 2;
+    }
+    for (const char *k : {"rivet", "rib", "beam", "stud", "rim", "edge", "lip", "light", "bright", "trim", "post", "ring", "jamb", "sill"}) {
+        if (name.contains(k)) return 1;
+    }
+    return 0;
+}
+
+// A palette step darker and lighter along a colour's own hue, as the game's pictures mottle it: gold goes brown,
+// teal and blue go navy, greys go khaki; the roof's pale plates ("hull") go khaki-grey, as in the pictures.
+std::pair<Color, Color> wear_steps(const Color &c, const String &name) {
+    float h = c.get_h(), s = c.get_s(), v = c.get_v();
+    // (Its step darker stays close in value, so the plates read as dithered, not peppered with dirt.)
+    if (name == "hull") return {Color(164 / 255.0f, 190 / 255.0f, 176 / 255.0f), Color(208 / 255.0f, 242 / 255.0f, 242 / 255.0f)};
+    const bool warm = h < 0.2f || h > 0.92f, cool = h > 0.4f && h < 0.75f;
+    float hd = h + (warm ? -0.012f : (cool ? 0.018f : 0.0f));
+    float sd = s * 0.9f;
+    if (s < 0.15f) { // a grey: its dirt is khaki
+        hd = 0.12f;
+        sd = std::max(s, 0.14f);
+    }
+    hd = hd - std::floor(hd);
+    const Color dark = Color::from_hsv(hd, std::clamp(sd, 0.0f, 1.0f), v * 0.8f);
+    const Color light = Color::from_hsv(h + (warm ? 0.006f : 0.0f) - std::floor(h + (warm ? 0.006f : 0.0f)), s * 0.92f, std::min(1.0f, v * 1.08f + 0.02f));
+    return {dark, light};
+}
 } // namespace
+
+void TftdMapNode::apply_wear() const {
+    RenderingServer *rs = RenderingServer::get_singleton();
+    if (!rs) return;
+    const float value = _textures_enhanced ? _wear : 0.0f; // the original pictures: the models plain
+    static bool added = false; // the server keeps it for the run (its list may only be read in the editor)
+    if (!added) {
+        rs->global_shader_parameter_add("terrain_wear", RenderingServer::GLOBAL_VAR_TYPE_FLOAT, value);
+        added = true;
+    } else {
+        rs->global_shader_parameter_set("terrain_wear", value);
+    }
+}
+
+void TftdMapNode::set_wear(float v) {
+    _wear = std::clamp(v, 0.0f, 1.0f);
+    apply_wear();
+}
 
 void TftdMapNode::load_terrain_models() {
     if (_grain_bumps.is_null()) {
@@ -142,6 +221,8 @@ void TftdMapNode::load_terrain_models() {
     const Ref<Texture2D> &bumps = _grain_bumps, &shine = _grain_shine;
     // The craft are painted as the game's tiles (shaders/terrain_model.gdshader); other sets keep the worked grain.
     const Ref<Shader> paint_shader = ResourceLoader::get_singleton()->load("res://shaders/terrain_model.gdshader");
+    apply_wear(); // the worn shader's strength must be there before it compiles
+    const Ref<Shader> worn_shader = ResourceLoader::get_singleton()->load("res://shaders/terrain_worn.gdshader");
     PackedVector3Array ramps;
     for (int k = 0; k < RAMP_COUNT; ++k) {
         for (int i = 0; i < 16; ++i) ramps.push_back(Vector3(RAMPS[k][i][0], RAMPS[k][i][1], RAMPS[k][i][2]) / 255.0f);
@@ -170,6 +251,8 @@ void TftdMapNode::load_terrain_models() {
         // Under water there is nothing bright for metal to mirror, so a metal surface goes black where the game's
         // painted tiles are bright and flat: the terrain takes its colour from the light instead, as the rest of the map.
         const bool painted = paint_shader.is_valid() && painted_set(_mcd_names[i]);
+        const bool worn = worn_shader.is_valid() && worn_set(_mcd_names[i]);
+        const bool sub_outside = _mcd_names[i].rfind("UEXT", 0) == 0;
         for (int s = 0; s < mesh->get_surface_count(); ++s) {
             Ref<BaseMaterial3D> m = mesh->surface_get_material(s);
             if (m.is_null()) continue;
@@ -195,6 +278,35 @@ void TftdMapNode::load_terrain_models() {
                 p->set_shader_parameter("metal", std::min(m->get_metallic(), 0.12f));
                 mesh->surface_set_material(s, p);
                 continue;
+            }
+            if (worn && !glows) {
+                // Worn: the alien sub's paint mottled, dirtied and scuffed in the game's own steps (terrain_worn).
+                String plain = name.get_slice("@", 0).get_slice(".", 0);
+                const int role = wear_role(plain);
+                if (role >= 0) {
+                    const Color c = m->get_albedo();
+                    const auto [dark, light] = wear_steps(Color(c.r, c.g, c.b), plain);
+                    const bool walked = plain.contains("deck") || plain.contains("tread") || plain.contains("floor");
+                    const bool inner = plain.begins_with("wall") || walked || plain.contains("casing") || plain.contains("stair");
+                    const bool outside = sub_outside && !inner;
+                    Ref<ShaderMaterial> p;
+                    p.instantiate();
+                    p->set_shader(worn_shader);
+                    p->set_shader_parameter("base", Color(c.r, c.g, c.b));
+                    p->set_shader_parameter("dark", dark);
+                    p->set_shader_parameter("light", light);
+                    p->set_shader_parameter("role", role);
+                    p->set_shader_parameter("mottle", outside ? 1.0f : (walked ? 0.6f : 0.35f));
+                    p->set_shader_parameter("outside", outside ? 1.0f : 0.0f);
+                    p->set_shader_parameter("deck", walked ? 1.0f : 0.0f);
+                    p->set_shader_parameter("wet", _depth > 0 ? 1.0f : 0.0f);
+                    p->set_shader_parameter("bumps", bumps);
+                    p->set_shader_parameter("shine", shine);
+                    p->set_shader_parameter("rough", std::max(m->get_roughness(), 0.5f));
+                    p->set_shader_parameter("metal", std::min(m->get_metallic(), 0.12f));
+                    mesh->surface_set_material(s, p);
+                    continue;
+                }
             }
             m = m->duplicate();
             m->set_metallic(std::min(m->get_metallic(), 0.12f));
@@ -251,7 +363,9 @@ void TftdMapNode::place_chunk_models(int cx, int cy, int level) {
     for (int ty = cy * tftd::CHUNK_TILES; ty < std::min<int>(_map_data.rows, (cy + 1) * tftd::CHUNK_TILES); ++ty) {
         for (int tx = cx * tftd::CHUNK_TILES; tx < std::min<int>(_map_data.cols, (cx + 1) * tftd::CHUNK_TILES); ++tx) {
             const tftd::MapTile &t = _map_data.at(tx, ty, level);
+            int slot = -1; // 0 floor, 1 west wall, 2 north wall, 3 object
             for (const uint16_t part : {t.floor, t.west_wall, t.north_wall, t.object}) {
+                ++slot;
                 if (part == 0 || part >= _part_models.size() || _part_models[part].is_null()) continue;
                 auto *mi = memnew(MeshInstance3D);
                 mi->set_mesh(_part_models[part]);
@@ -274,8 +388,11 @@ void TftdMapNode::place_chunk_models(int cx, int cy, int level) {
                     if (lift > 0.0f) mi->set_scale(Vector3(1.0f, (tftd::TILE_Z + lift - 0.01f) / top, 1.0f));
                 }
                 mi->set_meta("tile", Vector3i(tx, ty, level));
-                mi->set_visible(get_tile_fog(Vector3i(tx, ty, level)) != 0);
+                mi->set_meta("slot", slot);
+                mi->set_meta("part", part);
+                show_as_seen(this, mi, part_seen(Vector3i(tx, ty, level), slot, part));
                 root->add_child(mi);
+                cut_at_ceiling(mi, level); // nothing above the level on show
             }
         }
     }
@@ -285,8 +402,8 @@ void TftdMapNode::show_terrain_models() {
     for (Node3D *root : _chunk_models) {
         if (!root) continue;
         for (int i = 0; i < root->get_child_count(); ++i) {
-            auto *mi = Object::cast_to<Node3D>(root->get_child(i));
-            if (mi) mi->set_visible(get_tile_fog(mi->get_meta("tile")) != 0);
+            auto *gi = Object::cast_to<GeometryInstance3D>(root->get_child(i));
+            if (gi) show_as_seen(this, gi, part_seen(gi->get_meta("tile"), int(gi->get_meta("slot", 3)), static_cast<uint16_t>(int(gi->get_meta("part", 0)))));
         }
     }
 }

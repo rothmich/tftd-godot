@@ -280,6 +280,20 @@ void TftdMapNode::add_craft() {
             }
         }
     }
+    // As in the game (Mapsetup 0041d150), the craft's map blocks and a tile round them start seen, on its levels.
+    int top = -1;
+    for (const size_t cell : _craft_fog) top = std::max(top, static_cast<int>(cell / (static_cast<size_t>(_map_data.cols) * _map_data.rows)));
+    if (_seen.size() == _map_data.tiles.size()) {
+        for (int z = 0; z <= top; ++z) {
+            for (int y = std::max(0, _field.triton.y - 1); y <= std::min(_map_data.rows - 1, _field.triton.y + _field.craft_rows); ++y) {
+                for (int x = std::max(0, _field.triton.x - 1); x <= std::min(_map_data.cols - 1, _field.triton.x + _field.craft_cols); ++x) {
+                    const size_t i = (static_cast<size_t>(z) * _map_data.rows + y) * _map_data.cols + x;
+                    _seen[i] = tftd::SEEN_ALL;
+                    if (_fog[i] == 0) _fog[i] = 128;
+                }
+            }
+        }
+    }
 
     _craft_levels[0] = _craft_levels[1] = nullptr;
     _craft_fit_told = false;
@@ -359,6 +373,7 @@ void TftdMapNode::add_craft() {
         node->set_material_override(mat);
         node->set_position(at);
         _level_roots[level]->add_child(node);
+        cut_at_ceiling(node, level); // the roof's top, above its level
         return node;
     };
     add(tftd::TritonPart::HULL, 0, "Triton");

@@ -21,6 +21,7 @@ struct WeaponType {
     Shot shot = Shot::None;
     int blast_radius = 0; // tiles; power is then the middle of the explosion, 50..150 % of what is left of it hurts
     int waypoints = 0;    // steered from tile to tile over up to this many
+    int damage_type = -1; // items.h's DamageType; -1: by the look of the shot (terrain_damage_type)
 };
 
 // Steered shots drift the same whoever sends them off (OpenXcom's Projectile).
@@ -38,7 +39,7 @@ inline constexpr WeaponType WEAPON_TYPES[] = {
     {"xarquid",            130, 75,  30, 100, 60, false, false, 37, 31, Shot::Sonic},
     {"gas cannon",         60,  60,  30, 90,  80, false, false, 24, 21, Shot::Harpoon}, // solid harpoon bolts
     {"displacer sonic",    110, 86,  30, 100, 60, false, false, 36, 31, Shot::Sonic},
-    {"displacer torpedo",  140, 0,   0,  60,  66, false, false, 26, 29, Shot::Torpedo, 11, 9}, // pulse wave torpedo
+    {"displacer torpedo",  140, 0,   0,  60,  66, false, false, 26, 29, Shot::Torpedo, 7, 9, 2}, // pulse wave torpedo: HE, radius power / 20
     {"unarmed",            0,   0,   100, 0, 100, false, false},
 };
 
@@ -47,6 +48,19 @@ inline constexpr const WeaponType *find_weapon_type(std::string_view key) {
         if (key == w.key) return &w;
     }
     return nullptr;
+}
+
+// The damage type of a weapon, as the game's damage tables count them (0 AP, 1 phosphor, 2 HE, 3 gauss, 4 sonic, 5 stun,
+// 6 melee).
+inline constexpr int terrain_damage_type(const WeaponType &w) {
+    if (w.damage_type >= 0) return w.damage_type;
+    switch (w.shot) {
+        case Shot::Gauss: return 3;
+        case Shot::Sonic: return 4;
+        case Shot::Claw: return 6;
+        case Shot::Torpedo: return 2;
+        default: return 0;
+    }
 }
 
 } // namespace tftd

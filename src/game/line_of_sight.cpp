@@ -224,4 +224,233 @@ bool unit_sees_unit(
     return false;
 }
 
+// ---- The original's look round over the tiles (TACTICAL 0004c9c0, 0004d190, 0004d2e0, 00030000) ----
+
+namespace {
+
+// The eighths of the round (table 0004c8c0): the straight step and the slanting one that bound each.
+constexpr int8_t STRAIGHT[8][2] = {{0, -1}, {0, -1}, {1, 0}, {1, 0}, {0, 1}, {0, 1}, {-1, 0}, {-1, 0}};
+constexpr int8_t SLANT[8][2] = {{-1, -1}, {1, -1}, {1, -1}, {1, 1}, {1, 1}, {-1, 1}, {-1, 1}, {-1, -1}};
+
+// One step along a line of an eighth (00030000): `err` starts at range, `dist` at 0; a straight step adds 2 to dist, a
+// slanting one 3.
+inline void line_step(int octant, int slope, int range, int &x, int &y, int &err, int &dist) {
+    err -= slope;
+    if (err > 0) {
+        x += STRAIGHT[octant][0];
+        y += STRAIGHT[octant][1];
+        dist += 2;
+    } else {
+        err += range * 2;
+        x += SLANT[octant][0];
+        y += SLANT[octant][1];
+        dist += 3;
+    }
+}
+
+struct SightMap {
+    const MapData &map;
+    const std::vector<ResolvedMcd> &mcd;
+    std::vector<uint8_t> &seen;
+
+    const McdRecord *rec(uint16_t part) const { return part != 0 && part < mcd.size() ? &mcd[part].rec : nullptr; }
+    // Nothing (0) is the game's blank: no floor, and sight goes through.
+    bool stops(uint16_t part) const { const McdRecord *r = rec(part); return r && r->stop_los; }
+    bool big_stop(uint16_t part) const { const McdRecord *r = rec(part); return r && r->big_wall && r->stop_los; }
+    bool no_floor(uint16_t part) const { const McdRecord *r = rec(part); return !r || r->no_floor; }
+    const MapTile &at(int x, int y, int z) const { return map.at(x, y, z); }
+    uint8_t &bits(int x, int y, int z) const { return seen[(static_cast<size_t>(z) * map.rows + y) * map.cols + x]; }
+
+    // One step of a line from (fx, fy) to the next tile (x, y), on level z (0004d2e0). A wall faced across is seen
+    // even if it stops the line; the tile is seen if the line gets into it, and an object there that stops sight
+    // ends the line after it. On the slant the line gets through by either way round the corner. `mark` false: only
+    // whether it gets through.
+    bool step(int x, int y, int z, int fx, int fy, bool mark) const {
+        const int dx = x - fx, dy = y - fy;
+        const MapTile &t = at(x, y, z), &f = at(fx, fy, z);
+        uint8_t &s = bits(x, y, z);
+        bool open;
+        if (dx == 0 && dy == -1) { // north
+            open = !stops(f.north_wall);
+        } else if (dx == 1 && dy == -1) { // north-east: by the tile north, or by the tile east
+            const MapTile &n = at(fx, fy - 1, z), &e = at(fx + 1, fy, z);
+            bool a = !stops(f.north_wall) && !big_stop(n.object);
+            const bool b = !stops(e.west_wall) && !stops(e.north_wall) && !big_stop(e.object);
+            if (mark && a) s |= SEEN_WEST;
+            if (stops(t.west_wall)) a = false;
+            open = a || b;
+        } else if (dx == 1 && dy == 0) { // east
+            if (mark) s |= SEEN_WEST;
+            open = !stops(t.west_wall);
+        } else if (dx == 1 && dy == 1) { // south-east: by the tile east, or by the tile south
+            const MapTile &e = at(fx + 1, fy, z), &so = at(fx, fy + 1, z);
+            bool a = !stops(e.west_wall) && !big_stop(e.object);
+            bool b = !stops(so.north_wall) && !big_stop(so.object);
+            if (mark && a) s |= SEEN_NORTH;
+            if (mark && b) s |= SEEN_WEST;
+            if (stops(t.north_wall)) a = false;
+            if (stops(t.west_wall)) b = false;
+            open = a || b;
+        } else if (dx == 0 && dy == 1) { // south
+            if (mark) s |= SEEN_NORTH;
+            open = !stops(t.north_wall);
+        } else if (dx == -1 && dy == 1) { // south-west: by the tile west, or by the tile south
+            const MapTile &w = at(fx - 1, fy, z), &so = at(fx, fy + 1, z);
+            bool a = !stops(f.west_wall) && !big_stop(w.object);
+            const bool b = !stops(so.north_wall) && !stops(so.west_wall) && !big_stop(so.object);
+            if (mark && a) s |= SEEN_NORTH;
+            if (stops(t.north_wall)) a = false;
+            open = a || b;
+        } else if (dx == -1 && dy == 0) { // west
+            open = !stops(f.west_wall);
+        } else { // north-west: by the tile north, or by the tile west
+            const MapTile &n = at(fx, fy - 1, z), &w = at(fx - 1, fy, z);
+            const bool a = !stops(f.north_wall) && !stops(n.west_wall) && !big_stop(n.object);
+            const bool b = !stops(f.west_wall) && !stops(w.north_wall) && !big_stop(w.object);
+            open = a || b;
+        }
+        if (mark && open) {
+            s |= SEEN_ALL;
+            if (stops(t.object)) open = false;
+        }
+        return open;
+    }
+
+    // Lines across one eighth of the round (0004d190): from straight along `octant`'s side (0 north-north-west, 1
+    // north-north-east, 2 east-north-east, ... clockwise) to its diagonal, 21 of them, each a step of 2 straight or 3
+    // on the slant until 2 * range + 1 is reached (00030000).
+    // The floor between levels z and nz (one apart) lets sight through.
+    bool floor_gap(int x, int y, int z, int nz) const {
+        return no_floor(at(x, y, std::max(z, nz)).floor);
+    }
+
+    void fan(int x0, int y0, int z, int octant, int range) const {
+        const int o = ((octant % 8) + 8) % 8;
+        const int whole = range * 2;
+        for (int slope = 0; slope < whole + 1; slope += 2) {
+            int x = x0, y = y0, err = range, dist = 0;
+            bool open = true;
+            while (dist < whole + 1 && open) {
+                const int px = x, py = y;
+                line_step(o, slope, range, x, y, err, dist);
+                if (x < 0 || y < 0 || x >= map.cols || y >= map.rows) break;
+                open = step(x, y, z, px, py, true);
+            }
+        }
+    }
+};
+
+} // namespace
+
+void look_round(
+    const MapData &map,
+    const std::vector<ResolvedMcd> &mcd_table,
+    const Vector3i &from,
+    int facing,
+    int range,
+    std::vector<uint8_t> &seen
+) {
+    if (from.x < 0 || from.y < 0 || from.z < 0 || from.x >= map.cols || from.y >= map.rows || from.z >= map.levels) return;
+    if (seen.size() != map.tiles.size()) seen.assign(map.tiles.size(), 0);
+    const SightMap sm{map, mcd_table, seen};
+    const int f = ((facing % 8) + 8) % 8;
+    sm.bits(from.x, from.y, from.z) |= SEEN_ALL;
+    sm.fan(from.x, from.y, from.z, f, range);
+    sm.fan(from.x, from.y, from.z, f + 1, range);
+
+    // Up and down: one tile on in the facing a level, to where a gap in the floor lets it through, then round there.
+    static constexpr int8_t DIR[8][2] = {{0, -1}, {1, -1}, {1, 0}, {1, 1}, {0, 1}, {-1, 1}, {-1, 0}, {-1, -1}};
+    const int dx = DIR[f][0], dy = DIR[f][1];
+    // Up: the level moves on with every tile, through a floor or not; the floor looked through is the one above.
+    int x = from.x, y = from.y, z = from.z;
+    for (int n = from.z + 1; n < map.levels; ++n) {
+        x += dx;
+        y += dy;
+        if (x < 0 || y < 0 || x >= map.cols || y >= map.rows) continue;
+        if (!sm.step(x, y, z, x - dx, y - dy, false)) break;
+        ++z;
+        if (!sm.no_floor(map.at(x, y, z).floor)) continue;
+        sm.bits(x, y, z) |= SEEN_ALL;
+        sm.fan(x, y, z, f, range);
+        sm.fan(x, y, z, f + 1, range);
+    }
+    // Down: the level moves on only through a gap in the floor of the tile reached (as the game has it).
+    x = from.x;
+    y = from.y;
+    z = from.z;
+    for (int n = from.z - 1; n >= 0; --n) {
+        x += dx;
+        y += dy;
+        if (x < 0 || y < 0 || x >= map.cols || y >= map.rows) continue;
+        if (!sm.step(x, y, z, x - dx, y - dy, false)) break;
+        if (!sm.no_floor(map.at(x, y, z).floor)) continue;
+        --z;
+        sm.bits(x, y, z) |= SEEN_ALL;
+        sm.fan(x, y, z, f, range);
+        sm.fan(x, y, z, f + 1, range);
+    }
+}
+
+void look_vertically(
+    const MapData &map,
+    const std::vector<ResolvedMcd> &mcd_table,
+    const Vector3i &from,
+    int facing,
+    int up,
+    int range,
+    std::vector<uint8_t> &seen
+) {
+    if (from.x < 0 || from.y < 0 || from.z < 0 || from.x >= map.cols || from.y >= map.rows || from.z >= map.levels) return;
+    if (up == 0) return;
+    up = up > 0 ? 1 : -1;
+    if (seen.size() != map.tiles.size()) seen.assign(map.tiles.size(), 0);
+    const SightMap sm{map, mcd_table, seen};
+    const int o = ((facing % 8) + 8) % 8;
+    const int whole = range * 2;
+    auto inside = [&](int x, int y) { return x >= 0 && y >= 0 && x < map.cols && y < map.rows; };
+    // Steep: a level every step, and a step across every 10 / rise levels (rise 0: straight up or down).
+    for (int rise = 0; rise < 11; rise += 2) {
+        for (int slope = 0; slope < whole + 1; slope += 2) {
+            int x = from.x, y = from.y, z = from.z, err = range, dist = 0, zerr = 5;
+            bool open = true;
+            while (dist < whole + 1 && open) {
+                zerr -= rise;
+                const bool across = zerr <= 0;
+                if (across) zerr += 10;
+                const int nz = z + up;
+                if (nz < 0 || nz >= map.levels || !sm.floor_gap(x, y, z, nz)) break;
+                z = nz;
+                if (!across) {
+                    sm.bits(x, y, z) |= SEEN_ALL;
+                    continue;
+                }
+                const int px = x, py = y;
+                line_step(o, slope, range, x, y, err, dist);
+                if (!inside(x, y)) break;
+                open = sm.step(x, y, z, px, py, true);
+            }
+        }
+    }
+    // Shallow: a step across every time, and a level every run / 10 steps (run 12 to 60).
+    for (int run = 12; run < 61; run += 2) {
+        for (int slope = 0; slope < whole + 1; slope += 2) {
+            int x = from.x, y = from.y, z = from.z, err = range, dist = 0, zerr = run / 2;
+            bool open = true;
+            while (dist < whole + 1 && open) {
+                zerr -= 10;
+                if (zerr <= 0) {
+                    zerr += run;
+                    const int nz = z + up;
+                    if (nz < 0 || nz >= map.levels || !sm.floor_gap(x, y, z, nz)) break;
+                    z = nz;
+                }
+                const int px = x, py = y;
+                line_step(o, slope, range, x, y, err, dist);
+                if (!inside(x, y)) break;
+                open = sm.step(x, y, z, px, py, true);
+            }
+        }
+    }
+}
+
 } // namespace tftd

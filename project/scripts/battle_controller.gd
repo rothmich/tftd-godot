@@ -476,7 +476,11 @@ func _centre_on_selected() -> void:
 		_refresh_hud()
 
 func _change_level(step: int) -> void:
+	var was: int = _map.get_visible_level()
 	_map.set_visible_level(posmod(_map.get_visible_level() + step, _map.get_level_count())) # round past the top and bottom, as in the game
+	var now: int = _map.get_visible_level()
+	if now != was and _map.get_selected_unit(): # as in the game, the aquanaut looks that way (docs/original_sight.md)
+		_map.look_up_or_down(_map.get_selected_unit(), 1 if now > was else -1)
 	_refresh_hud()
 
 func _unhandled_key_input(event: InputEvent) -> void:
