@@ -209,9 +209,11 @@ CHAMFER = (1.86, 5.96) # the chamfer's ends
 # the east chamfer runs on behind the cabin's rear wall over tile (6, 1): the game's TRITON 31 there is the chamfer's rear
 # end, stood on 18 voxels up (from the roof one steps down onto it, and back up)
 CHAMFER_E = (1.06, 5.96)
-# the rear end's top is cut flat where units stand on it (d 1.8 to 2.2, from its north end to the rear wall's line), at
-# their feet: into the slope behind the middle, standing proud of it in front
-CHAMFER_PAD = (1.8, 2.2, 0.755, 1.86)
+# the rear end's top is cut flat where units stand on it (d 1.8 to 2.1, from its north end to the rear wall's line), at
+# their feet: into the slope behind the middle, standing proud of it in front. From d 2.1 it slopes down to the wing's
+# root, under the boots of a unit stepping up from the wing (7, 2) on the slant: a step the game refuses, we allow (see
+# EXTRA_CLIMBS in src/game/pathfinder.cpp); with the pad flat to 2.2 its front edge stood over their feet mid-step.
+CHAMFER_PAD = (1.8, 2.1, 0.755, 1.86)
 SLAT = 4.0 / 24 # levels: the west wing's leading-edge slat on tile (0, 1) (TRITON 11, T -4)
 D_IN = 1.505 # the hull's inner faces, a hair inside the cabin's tile line
 D_SLAB = 1.56 # the chamfer's own inner face, behind the cabin's lining

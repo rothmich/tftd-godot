@@ -3,6 +3,7 @@
 #include "loaders/tftd_formats.h"
 
 #include <godot_cpp/variant/vector3i.hpp>
+#include <string>
 #include <unordered_set>
 #include <vector>
 
@@ -24,6 +25,10 @@ struct PathResult {
     int total_tu = 0;
     bool valid = false;
 };
+
+// Our departures from the original's step rules, as data (EXTRA_CLIMBS in pathfinder.cpp): marks the parts of the MCD
+// set `set`, whose first record is `first` in the combined table, that a step it names may now reach.
+void mark_extra_climbs(std::vector<ResolvedMcd> &table, const std::string &set, uint32_t first);
 
 int direction_from_delta(int dx, int dy);
 int turn_tu_cost(int from_dir, int to_dir);
@@ -65,6 +70,7 @@ private:
 
     const McdRecord *get_mcd(uint16_t idx) const;
     bool in_bounds(int x, int y, int z) const;
+    bool climbs_past(uint16_t from, uint16_t onto, uint16_t corner) const; // see EXTRA_CLIMBS in pathfinder.cpp
     bool is_wall_blocked(int x, int y, int z, int dx, int dy, int doors_too) const; // doors_too: closed doors count
     bool is_tile_passable(int x, int y, int z) const;
     bool tile_has_support(const godot::Vector3i &pos) const;

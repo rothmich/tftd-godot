@@ -5,8 +5,10 @@ extends SceneTree
 # The wings (TRITON 5-11, 32-37) are walked from the seabed. The east chamfer's rear end (31, tile (6, 1), 18 voxels up)
 # is a step down from the roof and a step back up onto it: the hull's corner pieces beside that slanting step are in
 # the way on its own level, but from 16 voxels up the game tests the step's walls again one level up (TACTICAL.elf
-# 0x3fbbd), corners and all. From the wing the step onto it is refused: the hull's corner (29, 255 TU) stands beside
-# that slanting step, and from 10 voxels up there is no second test. Off it onto the wing one may go.
+# 0x3fbbd), corners and all. Off it onto the wing one may go. From the wing the game refuses the step onto it (the
+# hull's corner, 29 at 255 TU, stands beside that slanting step, and from 10 voxels up there is no second test); we
+# allow it, our one departure from the game's steps (EXTRA_CLIMBS in src/game/pathfinder.cpp), so the roof is reached
+# from the seabed up the east wing. Nothing else changes: the west wing still leads nowhere higher.
 # The raised block on the roof (12, the "antenna tower") is cover: a unit kneeling behind it is out of sight and shots
 # at it hit the block.
 # godot --headless --path project --script ../tests/climbing.gd
@@ -63,9 +65,9 @@ func _initialize() -> void:
 	var p := _path(map, u, Vector3i(4, 12, 0), Vector3i(4, 11, 0))
 	_check(p.valid and p.tiles.size() == 2, "from the seabed onto the ramp's low piece: one step")
 	p = _path(map, u, Vector3i(4, 11, 0), Vector3i(4, 10, 0))
-	_check(not p.valid, "the low piece to the middle one is too high a step (and there is no other way)")
+	_check(not p.valid or (p.tiles.size() > 2 and O + Vector3i(6, 1, 0) in p.tiles), "the low piece to the middle one is too high a step (the only way round is over the roof)")
 	p = _path(map, u, Vector3i(4, 12, 0), Vector3i(4, 5, 1))
-	_check(not p.valid, "so the roof is out of reach from the seabed")
+	_check(p.valid and not O + Vector3i(4, 10, 0) in p.tiles and O + Vector3i(6, 1, 0) in p.tiles, "so the roof is not reached from the seabed by the ramp, only up the east wing (%s)" % [p])
 	p = _path(map, u, Vector3i(1, 0, 0), Vector3i(1, 1, 0))
 	_check(p.valid and p.tiles.size() > 2, "the wing's high plate is not one step from the seabed, but by its low edge")
 
@@ -122,16 +124,38 @@ func _wings(map: TftdMapNode, u: TftdUnitNode) -> void:
 	_step(map, u, Vector3i(1, 2, 0), Vector3i(1, 1, 0), 4, "west wing root, forward")
 	p = _path(map, u, Vector3i(0, 5, 0), Vector3i(1, 1, 0))
 	_check(p.valid and p.cost == 18, "seabed to the west wing's front root piece: 18 TU, %s" % [p])
-	# Neither wing leads on up: the east wing's root to the chamfer's end is past the hull's corner, the west wing
-	# ends at the cabin's side (255 TU, under 16 voxels).
-	p = _path(map, u, Vector3i(7, 2, 0), Vector3i(6, 1, 0))
-	_check(not p.valid, "the east wing's root to the chamfer's rear end: refused, as in the game (%s)" % [p])
+	# Up the east wing onto the roof (our departure from the game, see the top): the wing's root onto the chamfer's rear
+	# end on the slant, 6 TU, as the step back down; the seabed straight onto it is still too high a step. The west wing
+	# ends at the cabin's side (255 TU, under 16 voxels): no way up there.
+	_step(map, u, Vector3i(7, 2, 0), Vector3i(6, 1, 0), 6, "the east wing's root up onto the chamfer's rear end (not in the game)")
 	p = _path(map, u, Vector3i(7, 1, 0), Vector3i(6, 1, 0))
-	_check(not p.valid, "the seabed to the chamfer's rear end: 16 voxels, too high a step")
+	_check(p.valid and p.tiles.size() > 2 and p.tiles[-2] == O + Vector3i(7, 2, 0), "the seabed beside the chamfer's rear end: 16 voxels, too high a step; by the wing's root (%s)" % [p])
+	p = _path(map, u, Vector3i(9, 2, 0), Vector3i(5, 2, 1))
+	_check(p.valid and p.cost == 20 and p.costs == [4, 4, 6, 6] and p.tiles == [O + Vector3i(9, 2, 0), O + Vector3i(8, 2, 0), O + Vector3i(7, 2, 0), O + Vector3i(6, 1, 0), O + Vector3i(5, 2, 1)],
+			"seabed, east wing, chamfer's end, roof: 4 + 4 + 6 + 6 TU, %s" % [p])
 	p = _path(map, u, Vector3i(7, 2, 0), Vector3i(4, 5, 1))
-	_check(not p.valid, "the roof is out of reach from the east wing")
-	p = _path(map, u, Vector3i(1, 1, 0), Vector3i(3, 3, 1))
-	_check(not p.valid, "the roof is out of reach from the west wing")
+	_check(p.valid and O + Vector3i(6, 1, 0) in p.tiles, "the roof is reached from the east wing, by the chamfer's end")
+	for t in [Vector3i(1, 1, 0), Vector3i(0, 1, 0), Vector3i(0, 2, 0), Vector3i(0, 3, 0), Vector3i(1, 2, 0), Vector3i(1, 3, 0), Vector3i(0, 5, 0)]:
+		p = _path(map, u, t, Vector3i(3, 3, 1))
+		_check(p.valid and O + Vector3i(6, 1, 0) in p.tiles, "from the west wing (%s) the roof is reached only round by the east one" % [t])
+	# The walk up, a tile at a time, drawn at the tile's height on each; then down again the same way.
+	var up := [Vector3i(9, 2, 0), Vector3i(8, 2, 0), Vector3i(7, 2, 0), Vector3i(6, 1, 0), Vector3i(5, 2, 1)]
+	map.debug_place_unit(u, O + up[0])
+	map.select_unit_at(u.get_grid_pos())
+	for way in [up.slice(1), [Vector3i(6, 1, 0), Vector3i(7, 2, 0), Vector3i(8, 2, 0), Vector3i(9, 2, 0)]]:
+		for t in way:
+			_check(map.order_move(O + t), "walks on to %s" % [t])
+			await _idle(map)
+			_check(u.get_grid_pos() == O + t, "stands on %s: %s" % [t, u.get_grid_pos() - O])
+			_check(absf(u.global_position.y - feet.call(t)) < 0.01, "drawn at %s's height %.2f: %.2f" % [t, feet.call(t), u.global_position.y])
+	# And in one go: from the seabed up onto the roof (a walk may stop when it shows something new: then on again).
+	map.debug_place_unit(u, O + Vector3i(9, 2, 0))
+	map.select_unit_at(u.get_grid_pos())
+	for tries in 3:
+		if u.get_grid_pos() == O + Vector3i(5, 2, 1) or not map.order_move(O + Vector3i(5, 2, 1)): break
+		await _idle(map)
+	_check(u.get_grid_pos() == O + Vector3i(5, 2, 1), "walked from the seabed onto the roof: %s" % [u.get_grid_pos() - O])
+	_check(absf(u.global_position.y - feet.call(Vector3i(5, 2, 1))) < 0.01, "drawn on the roof")
 	# The roof and the chamfer's rear end: down and back up, one slanting step each way, then on down the wing.
 	_step(map, u, Vector3i(5, 2, 1), Vector3i(6, 1, 0), 6, "roof down onto the chamfer's rear end")
 	_step(map, u, Vector3i(6, 1, 0), Vector3i(5, 2, 1), 6, "chamfer's rear end back up onto the roof")

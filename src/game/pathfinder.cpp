@@ -14,6 +14,30 @@ namespace tftd {
 static constexpr int DIR_DX[8] = { 0,  1, 1, 1, 0, -1, -1, -1 };
 static constexpr int DIR_DY[8] = { -1, -1, 0, 1, 1,  1,  0, -1 };
 
+// Steps the original refuses that we allow: a departure from the game, the only one in the step rules. Each names, in
+// one MCD set, the part a unit stands on, the part it steps onto on the slant, and a big wall on a corner of that step
+// that is then not in the way (nothing else of the step's test changes; its time is the destination's, as any step's).
+//
+// TRITON 34 -> 31 past 29: up the east wing onto the roof. In the game a unit on the roof steps down onto the east
+// chamfer's rear end (31, 18 voxels up) and from there onto the wing root (34, 10 up) or back up to the roof, but not
+// from the wing root onto 31: the hull's corner (29, a 255-TU big wall) stands beside that slanting step, and from 10
+// voxels up the game has no second test one level up (TACTICAL.elf 0x3fbbd), so there the roof cannot be reached from
+// the seabed at all. We let the wing root step onto the chamfer's end (6 TU on the slant, like the step back down), so
+// the roof is reached from the seabed up the east wing. The model's
+// chamfer between them is shaped for it (tools/blender/terrain/models/TRITON). docs/original_movement.md.
+struct ExtraClimb { const char *set; uint16_t from, onto, past; };
+static constexpr ExtraClimb EXTRA_CLIMBS[] = {
+    { "TRITON", 34, 31, 29 },
+};
+
+void mark_extra_climbs(std::vector<ResolvedMcd> &table, const std::string &set, uint32_t first) {
+    for (const ExtraClimb &c : EXTRA_CLIMBS) {
+        if (set != c.set || first + std::max({c.from, c.onto, c.past}) >= table.size()) continue;
+        table[first + c.onto].climb_from = static_cast<uint16_t>(first + c.from);
+        table[first + c.onto].climb_past = static_cast<uint16_t>(first + c.past);
+    }
+}
+
 int direction_from_delta(int dx, int dy) {
     for (int d = 0; d < 8; ++d) {
         if (DIR_DX[d] == dx && DIR_DY[d] == dy) {
@@ -34,6 +58,13 @@ Pathfinder::Pathfinder(const MapData &map, const std::vector<ResolvedMcd> &mcd_t
 const McdRecord *Pathfinder::get_mcd(uint16_t idx) const {
     if (idx == 0 || idx >= _mcd.size()) return nullptr;
     return &_mcd[idx].rec;
+}
+
+// A step from a part onto another past a big wall on its corner that EXTRA_CLIMBS lets through.
+bool Pathfinder::climbs_past(uint16_t from, uint16_t onto, uint16_t corner) const {
+    if (onto == 0 || onto >= _mcd.size()) return false;
+    const ResolvedMcd &m = _mcd[onto];
+    return m.climb_past != 0 && m.climb_from == from && m.climb_past == corner;
 }
 
 bool Pathfinder::in_bounds(int x, int y, int z) const {
@@ -209,8 +240,10 @@ int Pathfinder::tile_step(const Vector3i &from, int dx, int dy, Vector3i &land) 
             if (is_wall_blocked(from.x, from.y, z, dx, 0, doors) || is_wall_blocked(from.x, from.y, z, 0, dy, doors) ||
                 is_wall_blocked(from.x + dx, from.y, zw, 0, dy, doors) || is_wall_blocked(from.x, from.y + dy, z, dx, 0, doors)) return true;
             for (const Vector3i side : {Vector3i(to.x, from.y, zw), Vector3i(from.x, to.y, z)}) {
-                const McdRecord *obj = get_mcd(_map.at(side.x, side.y, side.z).object);
+                const uint16_t corner = _map.at(side.x, side.y, side.z).object;
+                const McdRecord *obj = get_mcd(corner);
                 if (obj == nullptr || obj->big_wall == 0) continue;
+                if (climbs_past(src.object, dst.object, corner)) continue; // our departure, see EXTRA_CLIMBS
                 if (obj->tu_walk == 255) return true;
                 corner_tu += obj->tu_walk;
             }

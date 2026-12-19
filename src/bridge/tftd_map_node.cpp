@@ -236,6 +236,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
                 _mcd_names.emplace_back(nm);
                 mcd_table.push_back({rec, sprite_offset, mcd_offset});
             }
+            tftd::mark_extra_climbs(mcd_table, name, mcd_offset); // our departures from the original's steps
         }
 
         _map_data = std::move(map);
