@@ -6,6 +6,7 @@ extends RefCounted
 ## and the wheel brings it nearer.
 
 const Info := preload("res://basescape/pages_info.gd")
+const Work := preload("res://basescape/pages_work.gd")
 const Crew := preload("res://basescape/pages_crew.gd")
 const Trade := preload("res://basescape/pages_trade.gd")
 const Draw := preload("res://basescape/base_draw.gd")
@@ -85,8 +86,8 @@ class BaseView extends "res://basescape/page.gd":
 			["AQUANAUTS", func(): go(Crew.SoldierList.new(host))],
 			["EQUIP CRAFT", func(): go(Crew.CraftList.new(host))],
 			["BUILD FACILITIES", func(): leave_room(); go(BuildFacilities.new(host))],
-			["RESEARCH", func(): go(Info.Research.new(host))],
-			["MANUFACTURE", func(): go(Info.Manufacture.new(host))],
+			["RESEARCH", func(): go(Work.CurrentResearch.new(host))],
+			["MANUFACTURE", func(): go(Work.CurrentProduction.new(host))],
 			["TRANSFER", func(): go(Trade.TransferBase.new(host))],
 			["PURCHASE/RECRUIT", func(): go(Trade.Purchase.new(host))],
 			["SELL/SACK", func(): go(Trade.Sell.new(host))],
@@ -234,9 +235,9 @@ class BaseView extends "res://basescape/page.gd":
 		elif r.has("personnel"):
 			go(Crew.SoldierList.new(host))
 		elif r.has("labs"):
-			go(Info.Research.new(host))
+			go(Work.CurrentResearch.new(host))
 		elif r.has("workshops"):
-			go(Info.Manufacture.new(host))
+			go(Work.CurrentProduction.new(host))
 		elif r.get("lift", false) or r.has("radar"):
 			host.to_geoscape()
 

@@ -3,6 +3,7 @@ extends RefCounted
 ## OpenXcom's rules for Terror from the Deep (bin/standard/xcom2), which follow the original, as a reference; the
 ## names are written out here in English.
 
+const Tech := preload("res://basescape/tech_rules.gd")
 const GRID := 6 # a base is 6 x 6
 const MAX_BASES := 8
 
@@ -121,8 +122,9 @@ const RANKS := ["Seaman", "Able Seaman", "Ensign", "Lieutenant", "Commander", "C
 static func facility(name: String) -> Dictionary:
 	return FACILITIES.get(name, {})
 
+## An item's numbers: from ITEMS, else from what research and the workshops bring (tech_rules.gd ITEMS_EXTRA).
 static func item(name: String) -> Dictionary:
-	return ITEMS.get(name, {"size": 0.1, "sell": 0, "kind": "other"})
+	return ITEMS.get(name, Tech.ITEMS_EXTRA.get(name, {"size": 0.1, "sell": 0, "kind": "other"}))
 
 ## The regions of the world, as the game divides it, and what a base costs in each: areas as
 ## [lon from, lon to (east, 0 to 360; from > to wraps past 0), lat from, lat to (north positive)]. The land regions
@@ -136,7 +138,7 @@ const REGIONS := {
 	"Mediterranean": {"cost": 1000000, "areas": [[1, 40, 30, 48], [353, 1, 32, 41]]},
 	"South China Sea": {"cost": 650000, "areas": [[101, 142, -30, 24], [96, 101, -30, 3]]},
 	"Indian Ocean": {"cost": 550000, "areas": [[54.5, 78, -40.5, 24], [78, 101, 3, 24], [78, 96, -40, 3]]},
-	"The East Sea": {"cost": 500000, "areas": [[112, 142, 24, 47.5], [133, 142, 47.5, 50]]},
+	"Sea of Japan": {"cost": 500000, "areas": [[112, 142, 24, 47.5], [133, 142, 47.5, 50]]},
 	"North Sea": {"cost": 750000, "areas": [[349, 27, 50, 66], [349, 5, 41, 50]]},
 	"Caribbean": {"cost": 800000, "areas": [[266, 301, -8, 30]]},
 	"Antarctic": {"cost": 750000, "areas": [[292, 142, -80, -40], [96, 142, -40, -30], [142, 212, -80, -64], [212, 292, -80, -64]]},

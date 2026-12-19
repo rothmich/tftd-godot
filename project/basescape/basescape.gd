@@ -18,7 +18,7 @@ const GeoState := preload("res://geoscape/geo_state.gd")
 const Pages := preload("res://basescape/pages_base.gd")
 const Base3D := preload("res://basescape/base3d.gd")
 const GeoMusic := preload("res://geoscape/geo_music.gd")
-const Sound := preload("res://basescape/ui_sound.gd")
+const UiClick := preload("res://scripts/ui_click.gd") # the game's click and window sounds (shared)
 const PRESS_HOLD := 0.05 # a button stays pressed in at least this long, as the game holds it (10 of its 5 ms ticks)
 const REPEAT_FIRST := 0.125 # a held arrow works again after this long (25 ticks)...
 const REPEAT_NEXT := 0.03 # ...and then this often (4 ticks and the screen drawn again)
@@ -99,9 +99,21 @@ func _start() -> void:
 	set_base(id)
 	push(Pages.BaseView.new(self))
 	_new_base_steps()
+	_open_asked()
 	# the Geoscape's music goes on in the base screens, the same tune without a break (or begins, opened alone)
 	var month := 30 * 86400
 	GeoMusic.shared(get_tree()).play_set(GeoMusic.FIRST_MONTH if float(state.clock.seconds) < month else GeoMusic.GEOSCAPE)
+
+## Opened from a Geoscape popup (Allocate Research / Allocate Manufacture): straight on that screen.
+func _open_asked() -> void:
+	var what: String = Engine.get_meta("tftd_open", "") if Engine.has_meta("tftd_open") else ""
+	if Engine.has_meta("tftd_open"):
+		Engine.remove_meta("tftd_open")
+	match what:
+		"research":
+			push(Pages.Work.CurrentResearch.new(self))
+		"manufacture":
+			push(Pages.Work.CurrentProduction.new(self))
 
 ## A base just founded on the Geoscape: its air lock to place, and first its name if it has none yet.
 func _new_base_steps() -> void:
@@ -123,7 +135,7 @@ func set_base(id: int) -> void:
 func push(page) -> void:
 	stack.append(page)
 	if not page.full and is_inside_tree():
-		Sound.play(self, Sound.POPUP) # a window opening over the screen, as the game's sweeps open
+		UiClick.window_open(self) # a window opening over the screen, as the game's zoom open
 	redraw()
 
 func pop() -> void:
@@ -134,7 +146,6 @@ func pop() -> void:
 
 func _exit_tree() -> void:
 	Base3D.forget()
-	Sound.forget()
 
 func to_geoscape() -> void:
 	get_tree().change_scene_to_file(GEOSCAPE)
@@ -293,7 +304,7 @@ func _press(top, p: Vector2i) -> void:
 	var h: Dictionary = top.hot_at(p) if top.message == "" else {"kind": "button", "id": top.MESSAGE_OK}
 	match h.get("kind", ""):
 		"button":
-			Sound.play(self, Sound.BUTTON)
+			UiClick.click(self)
 			top.pressed_id = h.id
 			_held = {"page": top, "p": p, "kind": "button", "since": clock, "up": false}
 		"repeat":

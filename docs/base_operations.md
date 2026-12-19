@@ -28,7 +28,7 @@ original game (as OpenXcom gives them for Terror from the Deep: its `interfaces.
 A press is answered as the game answers it (`basescape.gd` `_press`/`_hold`, `page.gd`, read from the game's own
 handlers in the decompile):
 
-- **A button** clicks (`SOUND/SAMPLE.CAT` entry 120, at half loudness, read by `ui_sound.gd`) and turns its colours
+- **A button** clicks (`SOUND/SAMPLE.CAT` entry 120 at full loudness, through the shared `scripts/ui_click.gd`; see `docs/original_button_sounds.md`) and turns its colours
   over about its face's while it is held: the light rims dark and the dark light, the label in the dark shades, nothing
   moved. It works when let go, after at least 50 ms, wherever the mouse is then (the game does not ask). The error
   box's OK is pressed the same way.
@@ -37,7 +37,7 @@ handlers in the decompile):
 - **A list's row** works at once, with no sound. The row under the mouse of a list that can be chosen from (and of the
   stores, transfers, purchase, sell and equipment lists) is lit as the game lights it: the window's picture behind the
   row ten shades brighter (its colours 224 to 239 run bright to dark; less 10, no brighter than 224), the text as it is.
-- **A window opening** over the screen (a page that is not full-screen) sweeps open with entry 98.
+- **A window opening** over the screen (a page that is not full-screen) plays the zoom-open sound, entry 98 (`UiClick.window_open`); the error box opens silently, as the game's plain message box does.
 
 ## The screens
 
@@ -46,12 +46,12 @@ handlers in the decompile):
 | (the base) | the base in 3D (below), name, area, funds, the other bases | hover names a facility; click flies in to it (its panel: what it does, BACK, DISMANTLE if allowed); right click goes to what it is for; right drag turns the view, the wheel zooms, R puts the tops of the modules on or off; the small bases switch base |
 | Build New Base | the site chosen on the Geoscape's globe (`geoscape.gd`); back here, the base's name asked, then its air lock placed | priced by region (`Ops.base_cost`), founded by `Ops.found_base`, the air lock free and ready at once |
 | Base Information | people, room, defence, sonar, as numbers and bars | Transfers, Stores and Monthly Costs open their screens |
-| Aquanauts | the list; each one's sheet (stats as bars, rank badge, armour, sack); memorial | armour from the stores, sack |
+| Aquanauts | the list; each one's sheet (stats as bars, rank badge, armour, sack); memorial; M.C. training (with an M.C. Lab) | armour from the stores, sack, in or out of training |
 | Equip Craft | the craft; a craft's screen; its crew; its equipment | crew on and off, items loaded and unloaded |
 | Build Facilities | what can be built; placing it on the 3D base (a ghost on its cells, green or red) with its cost, time and upkeep | building |
-| Research | scientists, room, projects | shown only (no projects yet) |
-| Manufacture | engineers, room, funds, production | shown only |
-| Transfer | choosing the base to send to | a message: moving things between bases is still to come |
+| Research | Current Research; New Research Projects; a project's scientists | the game's tree (`tech_rules.gd`), projects begun, staffed, finished at midnight (`base_research.gd`) |
+| Manufacture | Current Production; Production Items; what a unit takes; a project's engineers and units | begun, staffed, made by the hour, stopped (`base_production.gd`) |
+| Transfer | choosing the base to send to; what may go, how many, how many there; the cost | sent and arriving (`base_transfer.gd`) |
 | Purchase/Recruit | aquanauts, scientists, engineers, the Triton, craft weapons and equipment | buying, with the game's checks |
 | Sell/Sack | scientists, engineers, everything in the stores | selling |
 | Geoscape | back | |
@@ -178,6 +178,29 @@ stopped otherwise).
   OpenXcom's `regions.rul`: North Atlantic $800,000, Mediterranean $1,000,000, ...; the land regions refuse it),
   paid when founded. It starts empty, with no one in it; its air lock goes first, anywhere on the grid, free and built
   at once, and everything else is built from it.
+- **Research** (`base_research.gd`, the tree in `tech_rules.gd`, made from OpenXcom's TFTD rules, which agree with
+  the game's own table): a topic is offered when what it needs is known (or a known topic unlocks it), what it
+  requires is known, it is not under way at the base, and its item (a corpse, an artefact, a live alien) is in the
+  stores. Begun, its real cost is drawn, 50% to 150% of the listed one, and a live alien is taken from the stores.
+  Every midnight each scientist on it takes a day off; the day they reach it, it is done and they are free. Done: the
+  topic is known, its UFOpaedia topic too, one unknown topic of its free list at random (an interrogation's), what it
+  unlocks is offered, and topics of no cost follow at once. The progress word is the game's own test on whole
+  numbers (None, Unknown, Poor, Average, Good, Excellent). No more scientists than the base has free and its
+  laboratories hold (50 each). As in the game, a project cannot be cancelled.
+- **Manufacture** (`base_production.gd`): a project may be made once its research is known. The first unit is paid
+  for when it is begun (money and special materials); the project holds its workshop space from then on. Each hour
+  every engineer takes an hour off the unit under way; a unit done goes to the stores (a craft to the base), at most
+  one an hour, and the next is paid for: materials checked first, money last; short of either, or all made, it ends.
+  Workshop space: 50 a workshop, less each project's engineers and space. Stopped, the unit under way is lost.
+- **Transfers** (`base_transfer.gd`, the game's own formulas from the decompile): the distance is the straight line
+  between the bases through a globe of radius 1024; all arrive together after 6 hours and one more for every 200 of
+  it; the cost is distance x weight / 20 (5 an aquanaut, scientist, engineer or live alien, 25 a craft, 20 an alien
+  corpse, 1 any other item). The receiving base must have room (counting what is on its way there): quarters, a sub
+  pen, store space, alien containment. A craft goes with its crew and load; no more than 100 deliveries at once.
+- **Live aliens** are items of the stores (each race and rank), held in Alien Containment; the 3D base shows them.
+- **M.C. training**: up to 10 aquanauts an M.C. Lab; at the end of each month each one in training gains M.C. skill
+  (16 to 24 the first time, which shows the M.C. strength; then 5 to 12 up to 50; then 1 to 3). An M.C. Lab in use,
+  or a containment holding aliens, may not be taken down.
 - **Monthly costs**: upkeep of the finished facilities, pay (aquanaut $20,000, engineer $25,000, scientist $30,000),
   and the Triton's rent.
 
@@ -198,9 +221,10 @@ Kept in the saved game (`geo_state.gd`), added by `base_ops.gd ensure` to a base
 
 ## Still to do
 
-- Research and manufacture (screens are there, nothing works them); transfers between bases.
-- The 3D base: all 17 rooms are modelled (`tools/blender/base`, built into the git-ignored `cache/base`); aliens
-  held and M.C. training are not counted yet.
+- The Geoscape's popups for research and production finished (the news `Ops.advance` returns), and the month's
+  score from research points.
+- Live aliens brought back from a battle into the stores (the battle's side); an alien dying without containment.
+- The 3D base: all 17 rooms are modelled (`tools/blender/base`, built into the git-ignored `cache/base`).
 - The battle placing the crew by name, armour and stats, and with the loaded equipment.
 - Craft weapons, fuel and repair; HWPs on a craft.
 - Text in the game's own language files (`GEODATA/ENGLISH.DAT`); the words are written out here for now.

@@ -29,8 +29,50 @@ class SoldierList extends "res://basescape/page.gd":
 			colours.append(244 if not c.is_empty() else 239)
 		list(px, 8, 40, 288, 128, [[16, 114, 0], [130, 92, 0], [222, 74, 0]], rows, colours,
 			func(i): go(SoldierInfo.new(host, soldiers, i)))
-		btn(px, 8, 176, 148, 16, "MEMORIAL", func(): go(Memorial.new(host)))
-		btn(px, 164, 176, 148, 16, "OK", back)
+		if Ops.capacity(base, "psi") > 0: # the M.C. Lab's training, as the game adds it with a finished M.C. Lab
+			btn(px, 8, 176, 96, 16, "MEMORIAL", func(): go(Memorial.new(host)))
+			btn(px, 112, 176, 96, 16, "M.C. TRAINING", func(): go(MCTraining.new(host)))
+			btn(px, 216, 176, 96, 16, "OK", back)
+		else:
+			btn(px, 8, 176, 148, 16, "MEMORIAL", func(): go(Memorial.new(host)))
+			btn(px, 164, 176, 148, 16, "OK", back)
+
+## MOLECULAR CONTROL TRAINING: the aquanauts at the base, their M.C. strength and skill (Unknown until first trained),
+## and whether each is in training; a click puts one in or takes one out, as the M.C. Labs' places allow.
+class MCTraining extends "res://basescape/page.gd":
+	func _init(h) -> void:
+		super(h)
+		pal = Kit.PAL_GEOSCAPE
+		backpal = 2
+
+	func paint(px) -> void:
+		Kit.window(px, 0, 0, 320, 200, 1, "BACK02.SCR")
+		Kit.text(px, 5, 8, 310, 17, "MOLECULAR CONTROL TRAINING", 1, true, 1)
+		var left: int = Ops.capacity(base, "psi") - int(Ops.used(state, base, "psi"))
+		Kit.text(px, 16, 26, 290, 9, "Remaining M.C. capacity> %d" % left, 1)
+		Kit.text(px, 16, 40, 114, 9, "NAME", 1)
+		Kit.text_wrapped(px, 130, 36, 56, "M.C. Strength", 1)
+		Kit.text_wrapped(px, 186, 36, 56, "M.C. Skill/ Improvement", 1)
+		Kit.text_wrapped(px, 248, 36, 56, "In Training?", 1)
+		var soldiers := Ops.soldiers_of(state, base)
+		var rows := []
+		var colours := []
+		for x in soldiers:
+			var st: Dictionary = x.get("stats", {})
+			var shown := int(st.get("psi_skill", 0)) > 0
+			rows.append([x.name, str(st.get("psi_strength", 0)) if shown else "Unknown",
+				("%d/+%d" % [int(st.psi_skill), int(x.get("psi_gain", 0))]) if shown else "0/+0",
+				"Yes" if x.get("training", false) else "No"])
+			colours.append(239 if x.get("training", false) else 244)
+		list(px, 8, 56, 288, 112, [[16, 114, 0], [130, 50, 0], [186, 56, 0], [248, 50, 0]], rows, colours,
+			func(i): _toggle(soldiers[i]))
+		btn(px, 8, 176, 304, 16, "OK", back)
+
+	func _toggle(x: Dictionary) -> void:
+		var why := Ops.toggle_training(state, base, x)
+		if why != "":
+			message = why
+		host.redraw()
 
 ## One aquanaut's sheet: rank, missions, kills, craft, armour, and his stats as bars.
 class SoldierInfo extends "res://basescape/page.gd":
