@@ -135,6 +135,14 @@ static func load_slot(slot: String) -> RefCounted:
 func move(game_seconds: int) -> Array:
 	var arrived := []
 	var hours := game_seconds / 3600.0
+	# The subs first, so that a craft chasing one closes on where it is now.
+	for u in usos:
+		var p: Vector2 = GeoMath.move_toward(u.lat, u.lon, u.to_lat, u.to_lon, u.speed * hours)
+		u.lat = p.x
+		u.lon = p.y
+		if GeoMath.distance_nm(u.lat, u.lon, u.to_lat, u.to_lon) < 1.0: # on to somewhere else (a stub patrol)
+			u.to_lat = clampf(u.lat + (20.0 if u.lat < 20.0 else -20.0), -60.0, 60.0)
+			u.to_lon = fposmod(u.lon + 25.0, 360.0)
 	for c in crafts:
 		if c.status != "out" and c.status != "back":
 			continue
@@ -154,13 +162,6 @@ func move(game_seconds: int) -> Array:
 			else:
 				c.status = "there"
 				arrived.append(c)
-	for u in usos:
-		var p: Vector2 = GeoMath.move_toward(u.lat, u.lon, u.to_lat, u.to_lon, u.speed * hours)
-		u.lat = p.x
-		u.lon = p.y
-		if GeoMath.distance_nm(u.lat, u.lon, u.to_lat, u.to_lon) < 1.0: # on to somewhere else (a stub patrol)
-			u.to_lat = clampf(u.lat + (20.0 if u.lat < 20.0 else -20.0), -60.0, 60.0)
-			u.to_lon = fposmod(u.lon + 25.0, 360.0)
 	return arrived
 
 ## Where a craft is heading: its target, or its base on the way back. (1000, 0) if the target is gone.

@@ -25,6 +25,7 @@ func _initialize() -> void:
 	_save_round_trip()
 	_world()
 	_mission_round()
+	_chase()
 	print("FAILS=", _fails)
 	quit(_fails)
 
@@ -123,3 +124,17 @@ func _mission_round() -> void:
 		if craft.status == "home":
 			break
 	_check(craft.status == "home", "and is home again")
+
+func _chase() -> void:
+	# A craft sent after a moving alien sub catches it up: the Triton is faster than the sub.
+	var s = GeoState.new_game()
+	var craft: Dictionary = s.crafts[0]
+	var u: Dictionary = s.usos[0]
+	s.send_craft(int(craft.id), "uso", int(u.id))
+	var arrived := []
+	for i in 400:
+		arrived = s.move(600)
+		if not arrived.is_empty():
+			break
+	_check(arrived.size() == 1, "the Triton catches the USO")
+	_check(GeoMath.distance_nm(craft.lat, craft.lon, u.lat, u.lon) < 15.0, "and is beside it")
