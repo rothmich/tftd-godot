@@ -71,6 +71,7 @@ var hovered: Dictionary = {}
 ## The tops of the modules off, so that every room is seen into from above, as the game's base view shows them;
 ## false puts the roofs back on (only the room flown in to is then opened).
 var roofs_open := true
+var cover_selected := false # the roofs put on while flown in to a room: its own too
 
 var _world := false
 var _content: Node3D
@@ -397,6 +398,7 @@ static func load_model(name: String) -> Node3D:
 		var gs := GLTFState.new()
 		var scene: PackedScene = null
 		if doc.append_from_file(path, gs) == OK:
+			mipmapped(gs)
 			var made := doc.generate_scene(gs)
 			if made:
 				scene = PackedScene.new()
@@ -405,6 +407,22 @@ static func load_model(name: String) -> Node3D:
 		_scenes[path] = {"mtime": mtime, "scene": scene}
 	var sc: PackedScene = _scenes[path].scene
 	return sc.instantiate() as Node3D if sc else null
+
+## A model's textures come out of a glTF read at run time without mipmaps, so from afar their fine lines (the floor
+## tiles' grout, gratings, hazard stripes) are point-sampled into a crawling moire: make the mip chain, and filter
+## them anisotropically for floors seen at a slant.
+static func mipmapped(gs: GLTFState) -> void:
+	for t in gs.get_images():
+		var tex := t as ImageTexture
+		if tex == null:
+			continue
+		var im: Image = tex.get_image()
+		if im and not im.has_mipmaps():
+			im.generate_mipmaps()
+			tex.set_image(im)
+	for m in gs.get_materials():
+		if m is BaseMaterial3D:
+			(m as BaseMaterial3D).texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 
 ## A node's transform relative to one of its ancestors (the room's node), whether or not it is in the tree.
 static func _xf_to(n: Node, top: Node) -> Transform3D:
@@ -762,6 +780,7 @@ func select(f: Dictionary) -> void:
 	_clear_workers()
 	_glow(r, false)
 	selected = r
+	cover_selected = false
 	_pan = Vector3.ZERO
 	_goal.target = r.center + Vector3(0, 0.6, 0)
 	_goal.dist = 15.0 * r.size if not r.building else 15.0 * r.size + 9.0
@@ -779,6 +798,7 @@ func deselect() -> void:
 	if selected.is_empty():
 		return
 	selected = {}
+	cover_selected = false
 	_clear_workers()
 	_frame_on(_sel_frame, {}, Color.WHITE, 0.0)
 	overview()
@@ -1458,7 +1478,11 @@ func _process(delta: float) -> void:
 ## How much of a room's roof shows: none with the roofs open or when flown in to it; a little for the rooms between
 ## the camera and the room flown in to; else all of it.
 func roof_goal(r: Dictionary, fronts := {}) -> float:
-	if roofs_open or is_same(r, selected):
+	if roofs_open:
+		return 0.0
+	if cover_selected:
+		return 1.0
+	if is_same(r, selected):
 		return 0.0
 	return 0.18 if fronts.has(r.node) else 1.0
 
@@ -1482,6 +1506,22 @@ func _set_roof(r: Dictionary, a: float) -> void:
 	_dim_lamps(r, a < 0.98)
 
 ## Opens (true) or closes the tops of all the modules.
+## The player's Show/hide roofs (R, or the note at the view's corner), in every view: every roof off, or every
+## roof on, the room flown in to included. Flying in to a room with the roofs on still opens that one, as before.
+func toggle_roofs() -> void:
+	if roofs_open:
+		set_roofs_open(false)
+		cover_selected = not selected.is_empty()
+	elif not selected.is_empty() and not cover_selected:
+		set_roofs_open(true)
+	else:
+		cover_selected = false
+		set_roofs_open(true)
+
+## Whether the roofs are shown, as the player sees it.
+func roofs_shown() -> bool:
+	return not roofs_open and (selected.is_empty() or cover_selected)
+
 func set_roofs_open(on: bool) -> void:
 	if on == roofs_open:
 		return
@@ -2574,6 +2614,7 @@ static func _glb_mesh(type: String) -> Mesh:
 	var gs := GLTFState.new()
 	if doc.append_from_file(path, gs) != OK:
 		return null
+	mipmapped(gs)
 	var made := doc.generate_scene(gs)
 	if made == null:
 		return null

@@ -242,6 +242,19 @@ func _base3d() -> void:
 	w.set_roofs_open(false)
 	_check(await _until(func(): return w.rooms.all(func(r): return r.building or r.roof_a >= 1.0)), "R: the tops back on")
 	w.set_roofs_open(true)
+	# Show/hide roofs (R or the note) in every view: all on, then all off; flown in, the room's own roof too
+	w.toggle_roofs()
+	_check(w.roofs_shown() and await _until(func(): return w.rooms.all(func(r): return r.building or r.roof_a >= 1.0)),
+		"Show/hide roofs from above: every roof on")
+	w.toggle_roofs()
+	_check(not w.roofs_shown() and await _until(func(): return w.rooms.all(func(r): return r.roof_a <= 0.0)),
+		"Show/hide roofs from above: every roof off")
+	w.select(lab.f)
+	w.toggle_roofs()
+	_check(w.roofs_shown() and await _until(func(): return lab.roof_a >= 1.0), "flown in: its own roof on as well")
+	w.toggle_roofs()
+	_check(not w.roofs_shown() and await _until(func(): return lab.roof_a <= 0.0), "flown in: its roof off again")
+	w.deselect()
 	_check(w.selected.is_empty() and w._workers.is_empty(), "back out, the figures gone")
 	_check(B3.room_info(s, b, Ops.at(b, 1, 2)).lines[0] == "SCIENTISTS AT WORK> 10 OF 50", "what the laboratory does")
 	_check(B3.room_info(s, b, Ops.at(b, 3, 3)).lines[0] == "CRAFT> TRITON-1 IN THE PEN", "what the pen holds")
