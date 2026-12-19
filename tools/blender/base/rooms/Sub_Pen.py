@@ -24,8 +24,9 @@ _spec.loader.exec_module(df)
 PX0, PX1, PY0, PY1 = -3.5, 3.5, -4.5, 6.5
 WATER_Z = -0.3
 DEPTH = -4.0
-CRANE_Y = -6.2
+CRANE_Y = -7.0 # parked over the south deck, clear of the doorways at y = -5
 RAIL_X = 6.2
+CRANE_CAB_X = -2.4
 
 
 def pool(k):
@@ -201,24 +202,25 @@ def crane(k):
     y = CRANE_Y
     for s in (-1, 1):
         x = s * RAIL_X
-        k.box(x - 0.3, y - 1.5, 0.05, x + 0.3, y + 1.5, 0.45, "yellow", 0.02, "bogie")
-        k.box(x - 0.31, y - 1.4, 0.1, x + 0.31, y - 1.0, 0.4, "hazard", 0.0, "bogie_band")
-        k.box(x - 0.31, y + 1.0, 0.1, x + 0.31, y + 1.4, 0.4, "hazard", 0.0, "bogie_band")
-        for dy in (-1.1, 1.1):
+        k.box(x - 0.3, y - 1.1, 0.05, x + 0.3, y + 1.1, 0.45, "yellow", 0.02, "bogie")
+        k.box(x - 0.31, y - 1.0, 0.1, x + 0.31, y - 0.7, 0.4, "hazard", 0.0, "bogie_band")
+        k.box(x - 0.31, y + 0.7, 0.1, x + 0.31, y + 1.0, 0.4, "hazard", 0.0, "bogie_band")
+        for dy in (-0.8, 0.8):
             k.cyl((x - 0.32, y + dy, 0.17), (x + 0.32, y + dy, 0.17), 0.15, "steel_dark", 12, "bogie_wheel")
-        for dy in (-1.2, 1.2):
+        for dy in (-0.9, 0.9):
             k.cyl((x, y + dy, 0.45), (x, y + dy * 0.25, 2.3), 0.13, "yellow", 10, "crane_leg")
-        k.cyl((x, y - 0.95, 1.2), (x, y + 0.95, 1.2), 0.07, "yellow", 8, "leg_brace")
+        k.cyl((x, y - 0.7, 1.2), (x, y + 0.7, 1.2), 0.07, "yellow", 8, "leg_brace")
     k.box(-RAIL_X - 0.45, y - 0.4, 2.3, RAIL_X + 0.45, y + 0.4, 2.72, "yellow", 0.03, "girder")
     for s in (-1, 1):
         k.box(s * RAIL_X - 0.46, y - 0.41, 2.35, s * RAIL_X + 0.46, y + 0.41, 2.67, "hazard", 0.0, "girder_end")
     k.box(-RAIL_X, y - 0.42, 2.25, RAIL_X, y - 0.38, 2.3, "steel_dark", 0.0, "girder_track")
-    # the operator's cab under the west end, the trolley and hook
-    cx = -RAIL_X + 1.0
+    # the operator's cab under the girder west of the middle (clear of the lanes from the south doors), the trolley
+    # and hook over the middle of the deck
+    cx = CRANE_CAB_X
     k.box(cx - 0.55, y + 0.4, 1.35, cx + 0.55, y + 1.3, 2.3, "hull_light", 0.02, "cab")
     k.box(cx - 0.5, y + 1.31, 1.7, cx + 0.5, y + 1.32, 2.2, "glass_blue", 0.0, "cab_window")
     k.box(cx - 0.56, y + 0.6, 1.7, cx - 0.55, y + 1.2, 2.2, "glass_blue", 0.0, "cab_window")
-    tx = 2.0
+    tx = 0.0
     k.box(tx - 0.45, y - 0.55, 2.0, tx + 0.45, y + 0.55, 2.3, "hull_dark", 0.02, "trolley")
     k.box(tx - 0.46, y - 0.56, 2.08, tx + 0.46, y - 0.54, 2.2, "hazard", 0.0, "trolley_band")
     for dx in (-0.15, 0.15):
@@ -237,7 +239,7 @@ def crane(k):
 
 def booth(k):
     """The dock master's booth: a low-walled glass cabin with a console looking east over the pool."""
-    x0, y0, x1, y1 = -8.85, 5.2, -6.5, 7.9
+    x0, y0, x1, y1 = -8.85, 6.0, -6.5, 7.9
     k.box(x0, y0, 0.0, x1, y1, 0.12, "hull_dark", 0.0, "booth_floor")
     zt = 2.35
     walls = ((x0, y0, x1, y0 + 0.1), (x0, y1 - 0.1, x1, y1), (x1 - 0.1, y0, x1, y1), (x0, y0, x0 + 0.1, y1))
@@ -373,7 +375,7 @@ def roof(k):
 def build(k):
     df.extra_materials(k)
     n = len(k.parts)
-    I = k.shell(2, floor="floor_cream", lining="liner")
+    I = k.shell(2, floor="floor_cream", lining="liner", doors_at=(-5.0, 5.0)) # a door at each cell's edge
     pad, fl = k.parts[n], k.parts[n + 1]
     assert pad.name.startswith("pad") and fl.name.startswith("floor"), (pad.name, fl.name)
     df.cut_box(k, pad, PX0, PY0, PX1, PY1)
@@ -415,23 +417,22 @@ def build(k):
     railing_run(k, [(0.9, PY1 + e), (PX1 - 0.3, PY1 + e)])
     # the gantry crane over the south deck
     crane(k)
-    k.spot(-RAIL_X + 1.0, CRANE_Y - 0.3, toward=(-RAIL_X + 1.0, CRANE_Y + 0.85))
+    k.spot(CRANE_CAB_X, CRANE_Y + 1.7, toward=(CRANE_CAB_X, CRANE_Y + 0.85))
     # the dock master's booth in the north-west
     booth(k)
-    k.spot(-7.65, 6.55, toward=(-6.9, 6.55))
-    # west wall, south of the door: the workbench; south-west corner: shelves of parts
-    x, y, yaw = k.on_wall("W", -3.0)
+    k.spot(-7.65, 6.95, toward=(-6.9, 6.95))
+    # west wall, between its doors: the workbench; south-west corner (between the south and west doors): shelves
+    x, y, yaw = k.on_wall("W", -2.4)
     with k.at(x + 0.4, y, yaw):
         workbench(k, 2.2)
-    k.spot(-7.85, -3.0, toward=(-8.75, -3.0))
-    x, y, yaw = k.on_wall("S", -6.0)
-    for i in range(2):
-        with k.at(x - 0.7 + i * 1.3, y + 0.25, yaw):
-            kb.shelf(k, 1.2, 0.45, 1.9, 4, True, 11 + i)
-    x, y, yaw = k.on_wall("W", -6.2)
+    k.spot(-7.85, -2.4, toward=(-8.75, -2.4))
+    x, y, yaw = k.on_wall("S", -7.0)
+    with k.at(x, y + 0.25, yaw):
+        kb.shelf(k, 1.2, 0.45, 1.9, 4, True, 11)
+    x, y, yaw = k.on_wall("W", -6.9)
     with k.at(x + 0.25, y, yaw):
         kb.shelf(k, 1.2, 0.45, 1.9, 4, True, 21)
-    k.spot(-6.0, -7.7, yaw=0.0)
+    k.spot(-7.3, -7.3, toward=(-8.2, -8.2))
     # the south deck: pallets of torpedoes and stores for the craft either side of the lane
     with k.at(-2.4, -8.0, 0.0):
         k.box(-1.1, -0.6, 0.0, 1.1, 0.6, 0.12, "wood", 0.0, "pallet")
@@ -447,21 +448,21 @@ def build(k):
                 kb.crate(k, w, 1.0, 0.6, "hull_dark" if cz < 0.5 else "navy")
     k.spot(2.6, -6.95, toward=(2.6, -8.0))
     # south-east: the fuel bowser; east wall north of the door: the air and fuel tanks
-    with k.at(7.4, -4.0, 90.0):
+    with k.at(7.4, -1.9, 90.0):     # between the east doors
         bowser(k)
-    x, y, yaw = k.on_wall("E", 3.6)
+    x, y, yaw = k.on_wall("E", 1.7)
     with k.at(x - 0.45, y, yaw):
         tank_station(k)
-    k.spot(7.4, 3.0, toward=(8.6, 3.0))
+    k.spot(7.4, 1.4, toward=(8.6, 1.4))
     # north-east: shore power cabinets on the north wall; north deck: hose reel by the bow
-    x, y, yaw = k.on_wall("N", 4.6)
+    x, y, yaw = k.on_wall("N", 1.6)     # between the north doors
     with k.at(x, y - 0.3, yaw):
         power_cabinets(k, 3)
-    k.spot(4.6, 7.9, yaw=180.0)
-    x, y, yaw = k.on_wall("N", -3.0)
+    k.spot(1.6, 7.9, yaw=180.0)
+    x, y, yaw = k.on_wall("N", -2.2)
     with k.at(x, y, yaw):
         kb.wall_pipes(k, -1.8, 1.8, 2.1, 2, 0.06, 0.16)
-    x, y, yaw = k.on_wall("S", 6.0)
+    x, y, yaw = k.on_wall("S", 2.0)
     with k.at(x, y, yaw):
         kb.wall_pipes(k, -2.0, 2.0, 2.1, 2, 0.06, 0.16, ("steel_dark", "orange"))
     # lamps: strips over the side decks, light markers

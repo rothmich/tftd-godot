@@ -66,7 +66,7 @@ stopped otherwise).
   (its -Y in Blender); `Light_<n>` get a warm light; `Vent_<n>` let out bubbles now and then; `Spin_<n>` turn slowly
   about their up axis; `Blink_<n>` blink. A model without spots or vents gets a ring of spots and a vent on top.
   `Water_<n>` sheets (the Air Lock's shaft, the Sub Pen's moon pool) get the moving pool water (`pool.gdshader`) and
-  the sand is cut away under them; `Door_<side>` leaves are hidden where a tunnel joins; `Craft_Dock` is where a
+  the sand is cut away under them; `Door_<side>` leaves are hidden where a tunnel joins (the 2 x 2 Sub Pen has a doorway at each cell's edge, ±5 m along each side, its leaves `Door_<side>_1` and `_2`, so every one-cell neighbour's tunnel meets one; `shell(doors_at=...)` in `kit_base.py`); `Craft_Dock` is where a
   craft floats, and a pen model's own `Craft_<type>` sub is shown there while a craft is home (else a stand-in sub);
   `Captive_<n>` show while n aliens are held (`base.aliens`), `Trainee_<n>` by the number in M.C. training
   (`base.in_training`); both are 0 until those rules exist. Staff walk on a 0.2 m grid made from each room's own
@@ -144,8 +144,7 @@ Kept in the saved game (`geo_state.gd`), added by `base_ops.gd ensure` to a base
 ## Still to do
 
 - Research and manufacture (screens are there, nothing works them); transfers between bases; building a new base.
-- The 3D base: all 17 rooms are modelled (`tools/blender/base`, built into the git-ignored `cache/base`); the Sub Pen
-  model's doors should be at each cell's side (at +-5 m), where the tunnels of one-cell neighbours meet it; the other
+- The 3D base: all 17 rooms are modelled (`tools/blender/base`, built into the git-ignored `cache/base`); the other
   craft types have no model of their own yet; aliens held and M.C. training are not counted yet.
 - The battle placing the crew by name, armour and stats, and with the loaded equipment.
 - Craft weapons, fuel and repair; HWPs on a craft.
