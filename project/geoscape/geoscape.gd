@@ -44,6 +44,8 @@ var _site := Vector2(NAN, NAN) # the site clicked, its cost being asked
 var _site_mark: Node3D # where the base would go, under the mouse while picking
 var _hover_at := Vector2(NAN, NAN) # the mouse and the camera when the mark was last placed
 var _hover_cam := Transform3D()
+var _leaving := false # a scene change asked for
+var _news: Array = [] # the popups waiting their turn (research and production news), kept in Engine's "tftd_geo_news"
 
 func _ready() -> void:
 	state = Engine.get_meta("tftd_geo_state") if Engine.has_meta("tftd_geo_state") else GeoState.new_game()
@@ -61,6 +63,12 @@ func _ready() -> void:
 	_look_at(b.lat, b.lon)
 	if Engine.has_meta("tftd_new_base") and Engine.get_meta("tftd_new_base"): # Build New Base, from the base screens
 		_begin_new_base()
+	# news not yet shown when the Geoscape was left (Allocate Research, a battle) go on being shown on coming back
+	var kept: Dictionary = Engine.get_meta("tftd_geo_news", {})
+	if kept.get("of") == state:
+		_news = kept.queue
+	Engine.set_meta("tftd_geo_news", {"of": state, "queue": _news})
+	_next_news.call_deferred()
 
 # ---- the globe ----
 
@@ -176,7 +184,7 @@ func _process(delta: float) -> void:
 	if moved > 0:
 		for craft in state.move(moved):
 			_arrive(craft)
-		BaseOps.advance(state, moved) # facilities built a day at a time, orders arriving
+		news(BaseOps.advance(state, moved)) # facilities built, research at midnight, the workshops by the hour
 	var c: Dictionary = state.clock.now()
 	var sun: Vector2 = GeoMath.subsolar(c.hour * 3600 + c.minute * 60 + c.second, c.day_of_year)
 	_globe_mat.set_shader_parameter("sun_dir", GeoMath.to_vector(sun.x, sun.y))
@@ -263,7 +271,7 @@ func _begin_battle() -> void:
 		return
 	Engine.set_meta("tftd_geo_state", state)
 	Engine.set_meta("tftd_mission", state.mission_for(_arrived))
-	get_tree().change_scene_to_file(BATTLE_SCENE)
+	_go(BATTLE_SCENE)
 
 func _not_now() -> void: # the craft waits over the site; Intercept sends it home
 	state.clock.paused = false
@@ -376,12 +384,12 @@ func confirm_new_base() -> void:
 	_end_new_base()
 	Engine.set_meta("tftd_base_id", int(base.id))
 	Engine.set_meta("tftd_geo_state", state)
-	get_tree().change_scene_to_file(BASE_SCENE)
+	_go(BASE_SCENE)
 
 ## Cancel: back to the base screens, to the base they showed.
 func cancel_new_base() -> void:
 	_end_new_base()
-	get_tree().change_scene_to_file(BASE_SCENE)
+	_go(BASE_SCENE)
 
 func _end_new_base() -> void:
 	picking = false
@@ -580,6 +588,93 @@ func _on_dialog(id: String) -> void:
 	_panel_dirty = true
 	if _dialog_actions.has(id):
 		_dialog_actions[id].call()
+	_next_news() # the next waiting popup, if the choice opened no window of its own
+
+# ---- research and production news ----
+
+const NEWS_LIST_MAX := 8 # names in a "We can now research" list before "and N more"
+const NEWS_PRODUCE_MAX := 4 # productions in a "We can now produce" list, as the game's (and one facility)
+const NEWS_TEXT_W := 232.0 # a line's width in the window, inside its frame
+
+## The news Ops.advance tells (base_ops.gd), queued as the game's popups: for a research done, "Research Completed",
+## then what may now be researched, then what may now be made; for a production ended, its message. They show one at
+## a time, the clock stopped while one is open, and wait while another window is open or a site is being picked.
+func news(items: Array) -> void:
+	for e in items:
+		match String(e.get("kind", "")):
+			"research":
+				_news.append({"what": "done", "topic": e.topic})
+				if not (e.get("can_research", []) as Array).is_empty():
+					_news.append({"what": "research", "base": int(e.base), "names": e.can_research.duplicate()})
+				var produce: Array = (e.get("can_produce", []) as Array).slice(0, NEWS_PRODUCE_MAX)
+				var facilities: Array = e.get("facilities", [])
+				if not produce.is_empty() or not facilities.is_empty():
+					_news.append({"what": "produce", "base": int(e.base), "names": produce,
+						"facility": facilities[0] if not facilities.is_empty() else ""})
+			"production":
+				_news.append({"what": "production", "base": int(e.base), "item": e.item, "why": e.get("why", "done")})
+	_next_news()
+
+## The first waiting popup, if no window is open and no site is being picked.
+func _next_news() -> void:
+	if _news.is_empty() or _dialog.visible or picking or _leaving or not is_inside_tree():
+		return
+	var n: Dictionary = _news.pop_front()
+	var base_id := int(n.get("base", -1))
+	var ok := ["OK", func(): pass]
+	match n.what:
+		"done":
+			_window(["Research Completed", ""] + _wrap(n.topic), [ok])
+		"research":
+			_window(["We can now research", ""] + _list(n.names),
+				[ok, ["Allocate Research", func(): _allocate(base_id, "research")]])
+		"produce":
+			var names: Array = n.names.duplicate()
+			if n.facility != "":
+				names.append(n.facility)
+			var choices := [ok]
+			if not (n.names as Array).is_empty():
+				choices.append(["Allocate Manufacture", func(): _allocate(base_id, "manufacture")])
+			_window(["We can now produce", ""] + _list(names), choices)
+		"production":
+			var base_name := String(state.find(state.bases, base_id).get("name", ""))
+			var text := "Production of %s at %s is complete" % [n.item, base_name]
+			if n.why == "money":
+				text = "Not enough money to produce %s at %s" % [n.item, base_name]
+			elif n.why == "materials":
+				text = "Not enough special materials to produce %s at %s" % [n.item, base_name]
+			_window(_wrap(text), [ok])
+
+## Names one to a line (each wrapped to the window), no more than will fit: past NEWS_LIST_MAX, "and N more".
+func _list(names: Array) -> Array:
+	var out := []
+	for i in mini(names.size(), NEWS_LIST_MAX):
+		out.append_array(_wrap(String(names[i])))
+	if names.size() > NEWS_LIST_MAX:
+		out.append("and %d more" % (names.size() - NEWS_LIST_MAX))
+	return out
+
+## A text broken at its spaces into lines that fit the window.
+func _wrap(s: String) -> Array:
+	var out := []
+	var line := ""
+	for word in s.split(" "):
+		var t := word if line == "" else line + " " + word
+		if line != "" and Kit.text_width(t) > NEWS_TEXT_W:
+			out.append(line)
+			line = word
+		else:
+			line = t
+	out.append(line)
+	return out
+
+## Allocate Research / Allocate Manufacture: that base's Current Research or Current Production on the base screens;
+## the news still waiting are shown on coming back.
+func _allocate(base_id: int, page: String) -> void:
+	Engine.set_meta("tftd_base_id", base_id)
+	Engine.set_meta("tftd_open", page)
+	Engine.set_meta("tftd_geo_state", state)
+	_go(BASE_SCENE)
 
 func _save() -> void:
 	var ok: bool = state.save("slot1")
@@ -592,6 +687,8 @@ func _load() -> void:
 		return
 	state = s
 	Engine.set_meta("tftd_geo_state", state)
+	_news.clear() # the news were the game left behind
+	Engine.set_meta("tftd_geo_news", {"of": state, "queue": _news})
 	_panel_dirty = true
 
 ## The base screens (basescape/), for the first base; their buttons lead back here.
@@ -600,7 +697,12 @@ func _to_base() -> void:
 		return
 	if not Engine.has_meta("tftd_base_id"):
 		Engine.set_meta("tftd_base_id", int(state.bases[0].id))
-	get_tree().change_scene_to_file(BASE_SCENE)
+	_go(BASE_SCENE)
+
+## Leaves the Geoscape for another scene; no more popups are opened on the way out (they wait in "tftd_geo_news").
+func _go(path: String) -> void:
+	_leaving = true
+	get_tree().change_scene_to_file(path)
 
 func _to_menu() -> void:
-	get_tree().change_scene_to_file(MENU_SCENE)
+	_go(MENU_SCENE)

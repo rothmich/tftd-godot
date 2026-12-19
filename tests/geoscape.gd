@@ -30,6 +30,7 @@ func _initialize() -> void:
 	_base_life()
 	await _panel()
 	await _new_base()
+	await _news()
 	print("FAILS=", _fails)
 	quit(_fails)
 
@@ -460,3 +461,154 @@ func _new_base() -> void:
 	await _frames(10)
 	g = current_scene
 	_check(g != null and not g.picking and g._marks.has("base:%d" % int(nb.id)), "the globe marks the new base")
+
+## Research and production news: Ops.advance's news shown as the game's popups, one at a time, the clock stopped while
+## one is open; Allocate Research / Manufacture to that base's screens; news waiting while another window is open.
+func _open_geo(s) -> Object:
+	Engine.set_meta("tftd_geo_state", s)
+	if Engine.has_meta("tftd_new_base"):
+		Engine.remove_meta("tftd_new_base")
+	change_scene_to_file(GEO_SCENE)
+	await _frames(10)
+	return current_scene
+
+func _ok(d) -> void:
+	_press(d, d.button_ids()[0])
+	await _frames(1)
+
+func _news() -> void:
+	var Kit = load("res://basescape/ui_kit.gd")
+	if not Kit.load_files():
+		print("SKIP: no game files for the news")
+		return
+	var Ops = load("res://basescape/base_ops.gd")
+	var Research = load("res://basescape/base_research.gd")
+	var Work = load("res://basescape/pages_work.gd")
+	var s = GeoState.new_game()
+	var base: Dictionary = s.bases[0]
+	Ops.ensure(s, base)
+	var r: Dictionary = Research.start(s, base, "Gauss Technology")
+	Research.set_scientists(s, base, r, 10)
+	r.left = 1
+	s.clock.seconds = 86400 - 3600 # 23:00
+	var g = await _open_geo(s)
+	var d = g._dialog
+	_check(not d.visible, "news: nothing shown before midnight")
+	s.clock.seconds = 86400 - 3 # 23:59:57: the next tick of 5 seconds crosses midnight
+	s.clock.speed = 0
+	for i in 60:
+		await _frames(1)
+		if d.visible:
+			break
+	_check(Research.known(s, "Gauss Technology"), "news: the research done across midnight")
+	var w := _words(d)
+	_check(d.visible and w.has("Research Completed") and w.has("Gauss Technology") and d.button_ids().size() == 1
+		and d.snapshot().cmds.any(func(c): return c[0] == "button" and c[3] == false), "news: Research Completed, the topic, OK (%s)" % [w])
+	_check(s.clock.paused, "news: the clock stops while it is open")
+	var t: int = s.clock.seconds
+	await _frames(5)
+	_check(s.clock.seconds == t, "news: and stands")
+	await _ok(d)
+	w = _words(d)
+	_check(d.visible and w.has("We can now research") and w.has("Gauss Pistol") and w.has("OK")
+		and w.has("Allocate Research") and d.button_ids().size() == 2, "news: We can now research, OK and Allocate Research (%s)" % [w])
+	_check(s.clock.paused, "news: the clock still stopped for the next")
+	# Allocate Research: that base's Current Research
+	_press(d, d.button_ids()[1])
+	await _frames(10)
+	_check(_in_scene(BASE_SCENE) and int(Engine.get_meta("tftd_base_id", -1)) == int(base.id), "news: Allocate Research opens that base")
+	_check(_in_scene(BASE_SCENE) and current_scene.stack.back().get_script() == Work.CurrentResearch,
+		"news: on its Current Research")
+	# what is left of the news waits for the Geoscape again (a produce list, if the research gave one)
+	var left: Array = Engine.get_meta("tftd_geo_news", {}).get("queue", [])
+	g = await _open_geo(s)
+	d = g._dialog
+	await _frames(2)
+	if not left.is_empty():
+		_check(d.visible and _words(d).has("We can now produce"), "news: the rest shown on coming back (%s)" % [_words(d)])
+		while d.visible:
+			await _ok(d)
+	_check(not d.visible and not s.clock.paused, "news: all seen, the clock goes on")
+	# We can now produce: four productions and a facility in one list; Allocate Manufacture with productions only
+	var bid := int(base.id)
+	g.news([{"kind": "research", "topic": "Test Topic", "base": bid, "learnt": [], "can_research": [],
+		"can_produce": ["Item A", "Item B", "Item C", "Item D", "Item E"], "facilities": ["Facility F", "Facility G"]}])
+	_check(_words(d).has("Research Completed") and _words(d).has("Test Topic"), "news: Research Completed first")
+	await _ok(d)
+	w = _words(d)
+	_check(w.has("We can now produce") and w.has("Item D") and not w.has("Item E") and w.has("Facility F")
+		and not w.has("Facility G") and w.has("Allocate Manufacture") and d.button_ids().size() == 2,
+		"news: four productions and a facility, Allocate Manufacture (%s)" % [w])
+	_check(not w.has("We can now research"), "news: no research list when nothing new to research")
+	_press(d, d.button_ids()[1])
+	await _frames(10)
+	_check(_in_scene(BASE_SCENE) and current_scene.stack.back().get_script() == Work.CurrentProduction,
+		"news: Allocate Manufacture opens Current Production")
+	g = await _open_geo(s)
+	d = g._dialog
+	g.news([{"kind": "research", "topic": "Test Topic", "base": bid, "learnt": [], "can_research": [], "can_produce": [],
+		"facilities": ["Facility F"]}])
+	await _ok(d)
+	w = _words(d)
+	_check(w.has("We can now produce") and w.has("Facility F") and not w.has("Allocate Manufacture")
+		and d.button_ids().size() == 1, "news: a facility alone, OK only (%s)" % [w])
+	await _ok(d)
+	# a long list fits the window
+	var many := []
+	for i in 30:
+		many.append("Topic Number %d" % i)
+	g.news([{"kind": "research", "topic": "A Very Long Research Topic Name That Goes On And On Past The Window", "base": bid,
+		"learnt": [], "can_research": many, "can_produce": [], "facilities": []}])
+	w = _words(d)
+	_check(w.size() >= 3 and w.all(func(x): return Kit.text_width(x) <= 240.0), "news: a long topic wrapped (%s)" % [w])
+	await _ok(d)
+	w = _words(d)
+	var lines: int = w.size() - d.button_ids().size()
+	_check(w.has("We can now research") and lines * 10 + d.button_ids().size() * 18 + 24 <= 200 and w.has("and 22 more"),
+		"news: a long list cut to fit (%s)" % [w])
+	await _ok(d)
+	# production: done, money, materials; two at once, one after the other
+	var bname: String = base.name
+	g.news([{"kind": "production", "item": "Gauss Pistol", "base": bid, "why": "done"},
+		{"kind": "production", "item": "Gauss Rifle", "base": bid, "why": "money"},
+		{"kind": "production", "item": "Sonic Pistol", "base": bid, "why": "materials"}])
+	var seen := []
+	while d.visible:
+		seen.append(" ".join(_words(d).slice(0, _words(d).size() - 1)))
+		_check(s.clock.paused, "news: the clock stopped for each")
+		await _ok(d)
+	_check(seen.size() == 3, "news: three news, three popups (%s)" % [seen])
+	if seen.size() == 3:
+		_check(seen[0] == "Production of Gauss Pistol at %s is complete" % bname, "news: production done (%s)" % seen[0])
+		_check(seen[1] == "Not enough money to produce Gauss Rifle at %s" % bname, "news: no money (%s)" % seen[1])
+		_check(seen[2] == "Not enough special materials to produce Sonic Pistol at %s" % bname, "news: no materials (%s)" % seen[2])
+	_check(not s.clock.paused, "news: the clock going on after the last")
+	# a paused clock stays paused after the news
+	s.clock.paused = true
+	g.news([{"kind": "production", "item": "Gauss Pistol", "base": bid, "why": "done"}])
+	await _ok(d)
+	_check(not d.visible and s.clock.paused, "news: a stopped clock left stopped")
+	s.clock.paused = false
+	# news while Intercept's window is open waits for it to close
+	_press(g._panel, "intercept")
+	_check(d.visible and _words(d).has("Launch Interception"), "news: Intercept open")
+	g.news([{"kind": "production", "item": "Gauss Pistol", "base": bid, "why": "done"}])
+	_check(_words(d).has("Launch Interception"), "news: Intercept's window not replaced by news")
+	_press(d, d.button_ids().back()) # Cancel
+	await _frames(1)
+	_check(d.visible and _words(d).has("Production of Gauss Pistol at %s is complete" % bname), "news: shown once Intercept is closed (%s)" % [_words(d)])
+	_check(s.clock.paused, "news: the clock stopped for it")
+	await _ok(d)
+	_check(not d.visible and not s.clock.paused, "news: and going on after")
+	# news while a site is picked for a new base waits until the picking is over
+	g = await _open_picking(s)
+	d = g._dialog
+	g.news([{"kind": "production", "item": "Gauss Pistol", "base": bid, "why": "done"}])
+	_check(not d.visible and g.picking, "news: none while a site is picked")
+	_press(g._bar, "cancel")
+	await _frames(10)
+	g = await _open_geo(s)
+	await _frames(2)
+	_check(g._dialog.visible and _words(g._dialog).has("Production of Gauss Pistol at %s is complete" % bname), "news: shown back on the Geoscape")
+	await _ok(g._dialog)
+	Engine.remove_meta("tftd_geo_news")
