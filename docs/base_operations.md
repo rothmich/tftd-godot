@@ -29,12 +29,12 @@ original game (as OpenXcom gives them for Terror from the Deep: its `interfaces.
 
 | Button | Screen | What works |
 |---|---|---|
-| (the base) | 6 x 6 facilities, name, area, funds, the other bases | hover names a facility; click takes it down (if allowed); right click goes to what it is for; the small bases switch base |
+| (the base) | the base in 3D (below), name, area, funds, the other bases | hover names a facility; click flies in to it (its panel: what it does, BACK, DISMANTLE if allowed); right click goes to what it is for; right drag turns the view, the wheel zooms; the small bases switch base |
 | Build New Base | | a message: choosing the site on the Geoscape is still to come |
 | Base Information | people, room, defence, sonar, as numbers and bars | Transfers, Stores and Monthly Costs open their screens |
 | Aquanauts | the list; each one's sheet (stats as bars, rank badge, armour, sack); memorial | armour from the stores, sack |
 | Equip Craft | the craft; a craft's screen; its crew; its equipment | crew on and off, items loaded and unloaded |
-| Build Facilities | what can be built; placing it on the grid with its cost, time and upkeep | building |
+| Build Facilities | what can be built; placing it on the 3D base (a ghost on its cells, green or red) with its cost, time and upkeep | building |
 | Research | scientists, room, projects | shown only (no projects yet) |
 | Manufacture | engineers, room, funds, production | shown only |
 | Transfer | choosing the base to send to | a message: moving things between bases is still to come |
@@ -43,6 +43,54 @@ original game (as OpenXcom gives them for Terror from the Deep: its `interfaces.
 | Geoscape | back | |
 
 The main menu is drawn the same way (`geoscape/main_menu.gd`).
+
+## The base in 3D
+
+Where the game draws its 6 x 6 grid (x 0..192, y 8..200 of the 320 x 200 screen) the base is shown in 3D:
+`project/basescape/base3d.gd` (a Node3D in a SubViewport that `basescape.gd` puts under the crisp UI, sized to the
+same screen pixels; shown while the base view or the placing screen is the page under the others, its rendering
+stopped otherwise).
+
+- **Layout**: one cell is 10 x 10 m; cell (x, y) covers X 10x..10x+10, Z 10y..10y+10 (+Y up, north is -Z). Each
+  facility of `base.fac` stands on its cells; one still being built is a scaffold (slab, hazard-painted posts and
+  beams, a few hull plates, work lamps, a small crane) with its days left over it; finished neighbours are joined by
+  a tunnel for every pair of touching cells (the 2D joins); a craft at home lies in its pen's moon pool; empty
+  cells are sea floor. `plan()` gives all this as data; `build()` makes the nodes (no rendering needed: the test
+  counts them); `sync()` builds again when the base, its facilities or its craft change, or another base is shown.
+- **Room models**: `cache/base/models/<Name>.glb` (spaces to `_`; for "M.C. Lab" also `M.C._Lab` or `MC_Lab`), made by
+  our own Blender scripts in `tools/blender/base/` and read at run time with GLTFDocument (again when the file
+  changes). Until one exists the room is a stand-in drawn in `base3d.gd`: an octagonal pressure module (a 2 x 2
+  hangar for the sub pen) with the facility's furniture and colours. In a model (or stand-in) the node `Shell_Roof`
+  is all that hides the inside from above (faded out when the camera flies in; it still casts its shadow, so the
+  room is lit by its own lamps); empties `Spot_<n>` are where staff stand, the figure facing the empty's +Z in Godot
+  (its -Y in Blender); `Light_<n>` get a warm light; `Vent_<n>` let out bubbles now and then; `Spin_<n>` turn slowly
+  about their up axis; `Blink_<n>` blink. A model without spots or vents gets a ring of spots and a vent on top.
+  `Water_<n>` sheets (the Air Lock's shaft, the Sub Pen's moon pool) get the moving pool water (`pool.gdshader`) and
+  the sand is cut away under them; `Door_<side>` leaves are hidden where a tunnel joins; `Craft_Dock` is where a
+  craft floats, and a pen model's own `Craft_<type>` sub is shown there while a craft is home (else a stand-in sub);
+  `Captive_<n>` show while n aliens are held (`base.aliens_held`), `Trainee_<n>` by the number in M.C. training
+  (`base.in_training`); both are 0 until those rules exist. Staff walk on a 0.2 m grid made from each room's own
+  triangles, round the furniture.
+- **The water** (`project/basescape/shaders/`): the sea bed is sand in long ripples, dunes and hollows, silt and
+  pebbles, levelled under the base (`seafloor.gdshader`); rocks, kelp and sea grass round it (never on the cells);
+  caustics move on the sea bed and rocks where the light from above falls (gone in shadow) and on the rooms' and
+  tunnels' upper surfaces (`caustic_overlay.gdshader`, the roofs' material overlay); shafts of light slant down from
+  the surface (`shaft.gdshader`); marine snow drifts everywhere and closer round the camera; bubbles rise from the
+  vents. Over everything opaque `water_post.gdshader` lets the water take each colour by distance at its own rate
+  (red first, then green, then blue), the water's own colour (darker below, lighter toward the surface and the
+  sun) coming in; the water up to the base is taken lightly so the base reads from above, and beyond what the
+  camera looks at it closes in to the dark of the deep. Lamp masts at the base's corners and Godot's volumetric fog
+  give the lit water round the base.
+- **Camera**: from the south-east, 3/4 from above; a right drag turns it (and tilts it), the wheel zooms (40 to
+  150 m out). A click on a room flies in to it (its roof fades, a frame lights round it, its staff come out as
+  figures at its spots: one for every three of its people, idling, looking round, now and then walking to another
+  spot); the page shows its panel (name, what it does: scientists or engineers at work, people living there, the
+  stores' use, the craft in the pen, the sonar's range, the defence's strength, days left if building; its upkeep)
+  with BACK (also Escape or a right click) and DISMANTLE (by the same rules as before). The staff figure is
+  `Worker.glb` if made, else a stand-in in the coveralls of its trade.
+- **Placing**: a ghost of the facility follows the mouse over the cells (centred on it; green where `can_place`,
+  red where not) and the cells show as lines on the sea bed; a click builds by `Ops.build`'s rules; a right click
+  cancels.
 
 ## The rules (`project/basescape/base_ops.gd`, numbers in `base_rules.gd`)
 
@@ -80,6 +128,9 @@ Kept in the saved game (`geo_state.gd`), added by `base_ops.gd ensure` to a base
 ## Still to do
 
 - Research and manufacture (screens are there, nothing works them); transfers between bases; building a new base.
+- The 3D base: all 17 rooms are modelled (`tools/blender/base`, built into the git-ignored `cache/base`); the Sub Pen
+  model's doors should be at each cell's side (at +-5 m), where the tunnels of one-cell neighbours meet it; the other
+  craft types have no model of their own yet; aliens held and M.C. training are not counted yet.
 - The battle placing the crew by name, armour and stats, and with the loaded equipment.
 - Craft weapons, fuel and repair; HWPs on a craft.
 - Text in the game's own language files (`GEODATA/ENGLISH.DAT`); the words are written out here for now.

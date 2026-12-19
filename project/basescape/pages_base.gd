@@ -1,6 +1,9 @@
 extends RefCounted
 ## The base view and what is done on it: building, placing and taking down facilities, choosing another base. The
 ## other screens are in pages_*.gd. Positions are the game's, on its 320 x 200 screen (docs/base_operations.md).
+## Where the game has its 6 x 6 grid, the base is shown in 3D (base3d.gd, put there by basescape.gd): the mouse
+## over it names a room, a click flies in to it, a right click goes to what it is for, a right drag turns the view
+## and the wheel brings it nearer.
 
 const Info := preload("res://basescape/pages_info.gd")
 const Crew := preload("res://basescape/pages_crew.gd")
@@ -10,18 +13,64 @@ const Draw := preload("res://basescape/base_draw.gd")
 const CELL := 32 # a facility cell on the screen (base_draw.gd)
 const GRID_X := 0
 const GRID_Y := 8
+const VIEW_3D := Rect2(0, 8, 192, 192)
+
+## The mouse over the 3D base, shared by the base view and placing: a right drag turns the view (a right click
+## without a drag is the page's), the wheel brings it nearer (inside a room, toward the point under the mouse), a
+## middle drag moves the look about the room flown in to. Returns true when the event was taken.
+class View3D extends RefCounted:
+	var dragging := false
+	var panning := false
+	var moved := 0.0
+	var at := Vector2.ZERO
+
+	func input(page, event: InputEvent, p: Vector2, right_click: Callable) -> bool:
+		var world = page.host.world
+		var inside := VIEW_3D.has_point(p)
+		var per_px: float = 320.0 / maxf(1.0, page.host._view.size.x) # screen pixels to the game's
+		if event is InputEventMouseButton:
+			var e := event as InputEventMouseButton
+			if e.button_index == MOUSE_BUTTON_RIGHT:
+				if e.pressed and inside:
+					dragging = true
+					moved = 0.0
+					at = p
+					return true
+				if not e.pressed and dragging:
+					dragging = false
+					if moved < 4.0:
+						right_click.call(p)
+					return true
+			if e.button_index == MOUSE_BUTTON_MIDDLE:
+				panning = e.pressed and inside
+				return inside or not e.pressed
+			if e.pressed and inside and (e.button_index == MOUSE_BUTTON_WHEEL_UP or e.button_index == MOUSE_BUTTON_WHEEL_DOWN):
+				world.zoom(-1.0 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0, page.host.view_uv(p))
+				return true
+		elif event is InputEventMouseMotion and panning:
+			var rel := (event as InputEventMouseMotion).relative * per_px
+			world.pan(rel.x * 4.0, rel.y * 4.0)
+			return true
+		elif event is InputEventMouseMotion and dragging:
+			var rel := (event as InputEventMouseMotion).relative * per_px
+			moved += rel.length()
+			if moved >= 4.0:
+				world.orbit(rel.x * 4.0, rel.y * 4.0)
+			return true
+		return false
 
 ## The base: its facilities on the left, its name, place and funds, the other bases, and the game's eleven buttons.
 class BaseView extends "res://basescape/page.gd":
+	var uses_3d := true
 	var _hover := ""
 	var _hover_cell := Vector2i(-1, -1)
+	var _mouse := View3D.new()
 
 	func _init(h) -> void:
 		super(h)
 		pal = Kit.PAL_BASESCAPE
 
 	func paint(px) -> void:
-		Draw.draw_grid(px, self, base, state)
 		Kit.text(px, 0, 0, 192, 9, _hover, 1)
 		Kit.text(px, 193, 0, 127, 17, str(base.get("name", "")), 244, true)
 		Kit.text(px, 194, 16, 126, 9, _area(), 244)
@@ -35,7 +84,7 @@ class BaseView extends "res://basescape/page.gd":
 		buttons.append_array([["BASE INFORMATION", func(): go(Info.BaseInfo.new(host))],
 			["AQUANAUTS", func(): go(Crew.SoldierList.new(host))],
 			["EQUIP CRAFT", func(): go(Crew.CraftList.new(host))],
-			["BUILD FACILITIES", func(): go(BuildFacilities.new(host))],
+			["BUILD FACILITIES", func(): leave_room(); go(BuildFacilities.new(host))],
 			["RESEARCH", func(): go(Info.Research.new(host))],
 			["MANUFACTURE", func(): go(Info.Manufacture.new(host))],
 			["TRANSFER", func(): go(Trade.TransferBase.new(host))],
@@ -45,33 +94,102 @@ class BaseView extends "res://basescape/page.gd":
 		for i in buttons.size():
 			if buttons[i][0] != "":
 				btn(px, 192, 58 + i * 13, 128, 12, buttons[i][0], buttons[i][1])
-		# the grid: a click on a facility takes it down, a right click goes to what it is for
+		# the base: a click on a facility flies in to it, a right click goes to what it is for
 		add_hot(GRID_X, GRID_Y, 192, 192, _grid_click, "", _grid_right)
+		var room := chosen()
+		if not room.is_empty():
+			_panel(px, room)
 
-	func _area() -> String:
-		var lat: float = base.get("lat", 0.0)
-		return "%s Ocean" % ("North Atlantic" if lat >= 0.0 else "South Atlantic")
+	## The facility flown in to, or {}.
+	func chosen() -> Dictionary:
+		var w = host.world
+		return w.selected.f if w and not w.selected.is_empty() else {}
 
-	func hover(p: Vector2i) -> void:
-		var c := Vector2i((p.x - GRID_X) / CELL, (p.y - GRID_Y) / CELL)
-		if c == _hover_cell:
-			return
+	## The chosen room's panel: its name, what it is doing, BACK and DISMANTLE.
+	func _panel(px, f: Dictionary) -> void:
+		var info: Dictionary = host.world.room_info(state, base, f)
+		Kit.window(px, 0, 146, 192, 54, 1)
+		add_hot(0, 146, 192, 54, func(): pass) # clicks on the panel stay on it
+		# the name across the panel; what it is doing under it, left; BACK and DISMANTLE under it, right
+		Kit.text(px, 8, 150, 176, 17, _title(f), 244, true)
+		for i in mini(3, info.lines.size()):
+			Kit.text(px, 8, 167 + i * 9, 120, 9, _fit(info.lines[i], 120), 164 if i < info.lines.size() - 1 else 1)
+		btn(px, 132, 168, 54, 13, "BACK", leave_room)
+		btn(px, 132, 183, 54, 13, "DISMANTLE", _dismantle_chosen)
+
+	## A facility's name; a sub pen's with the craft that belongs in it.
+	func _title(f: Dictionary) -> String:
+		if f.is_empty():
+			return ""
+		if f.type == "Sub Pen":
+			var cr: Dictionary = host.world.craft_in_pen(state, base, f)
+			if not cr.is_empty():
+				return "Sub Pen> " + str(cr.name)
+		return f.type
+
+	## A line cut at a word to fit w of the game's pixels.
+	static func _fit(s: String, w: float) -> String:
+		if Kit.text_width(s) <= w:
+			return s
+		var words := s.split(" ")
+		while words.size() > 1:
+			words.resize(words.size() - 1)
+			var t := " ".join(words) + ".."
+			if Kit.text_width(t) <= w:
+				return t
+		return s
+
+	func input_3d(event: InputEvent, p: Vector2) -> bool:
+		if _mouse.input(self, event, p, _right_at):
+			return true
+		if event is InputEventMouseMotion:
+			if VIEW_3D.has_point(p):
+				point(host.view_uv(p))
+				return false # the host still hands the move to hover()
+		elif event is InputEventMouseButton and (event as InputEventMouseButton).pressed and VIEW_3D.has_point(p):
+			point(host.view_uv(p)) # what is under the click, before the click is handled
+		return false
+
+	## The mouse at a point of the 3D view (0..1): the facility under it is named, and framed.
+	func point(uv: Vector2) -> void:
+		var hit: Dictionary = host.world.pointer(uv)
+		_set_hover(hit.cell, hit.fac)
+
+	func _set_hover(c: Vector2i, f: Dictionary) -> void:
 		_hover_cell = c
-		var f := Ops.at(base, c.x, c.y) if p.x >= GRID_X and p.y >= GRID_Y and p.x < 192 else {}
-		var t: String = f.type if not f.is_empty() else ""
-		if t == "Sub Pen":
-			for cr in Ops.crafts_of(state, base):
-				t = "Sub Pen> " + str(cr.name)
-				break
+		host.world.hover(f)
+		var t := _title(f)
 		if t != _hover:
 			_hover = t
 			host.redraw()
 
-	func _cell_at_mouse() -> Vector2i:
-		return _hover_cell
+	func _right_at(p: Vector2) -> void:
+		if not chosen().is_empty():
+			leave_room()
+		else:
+			point(host.view_uv(p))
+			_grid_right()
+		host.redraw()
 
-	func _grid_click() -> void:
-		var f := Ops.at(base, _hover_cell.x, _hover_cell.y)
+	## Flies back out to the whole base.
+	func leave_room() -> void:
+		host.world.deselect()
+		host.redraw()
+
+	func escape() -> bool:
+		if chosen().is_empty():
+			return false
+		leave_room()
+		return true
+
+	func resumed() -> void:
+		host.world.set_ghost("", Vector2i(-1, -1), false)
+		var f := chosen()
+		if not f.is_empty() and not base.fac.has(f):
+			leave_room()
+
+	func _dismantle_chosen() -> void:
+		var f := chosen()
 		if f.is_empty():
 			return
 		var why := Ops.why_not_dismantle(state, base, f)
@@ -79,6 +197,30 @@ class BaseView extends "res://basescape/page.gd":
 			message = why
 			return
 		go(Dismantle.new(host, f))
+
+	func _area() -> String:
+		var lat: float = base.get("lat", 0.0)
+		return "%s Ocean" % ("North Atlantic" if lat >= 0.0 else "South Atlantic")
+
+	## The mouse outside the 3D view: nothing named.
+	func hover(p: Vector2i) -> void:
+		if not VIEW_3D.has_point(Vector2(p)):
+			if _hover != "" or _hover_cell.x >= 0:
+				_set_hover(Vector2i(-1, -1), {})
+
+	## A cell of the base chosen as the mouse would (tests, and the 2D way of saying where).
+	func point_cell(c: Vector2i) -> void:
+		_set_hover(c, Ops.at(base, c.x, c.y))
+
+	## A click on the base: on a facility, fly in to it; on the sea floor, back out.
+	func _grid_click() -> void:
+		var f := Ops.at(base, _hover_cell.x, _hover_cell.y)
+		if f.is_empty():
+			leave_room()
+			return
+		host.world.select(f)
+		_set_hover(_hover_cell, f)
+		host.redraw()
 
 	func _grid_right() -> void:
 		var f := Ops.at(base, _hover_cell.x, _hover_cell.y)
@@ -135,17 +277,22 @@ class BuildFacilities extends "res://basescape/page.gd":
 
 ## Placing a facility: the base view with the facility's outline flashing under the mouse, and what it costs.
 class PlaceFacility extends "res://basescape/page.gd":
+	var uses_3d := true
 	var type := ""
 	var _cell := Vector2i(-1, -1)
+	var _mouse := View3D.new()
 
 	func _init(h, t: String) -> void:
 		super(h)
 		type = t
 		pal = Kit.PAL_BASESCAPE
 		backpal = 0
+		if h and h.world:
+			h.world.deselect()
+			h.world.set_ghost(type, Vector2i(-1, -1), false)
 
 	func paint(px) -> void:
-		Draw.draw_grid(px, self, base, state, type, _cell)
+		Kit.text(px, 0, 0, 192, 9, "PLACE> " + type.to_upper(), 1)
 		Kit.window(px, 192, 40, 128, 160, 1, "BACK01.SCR")
 		var r := Rules.facility(type)
 		Kit.text(px, 202, 50, 110, 9, type, 1)
@@ -159,12 +306,34 @@ class PlaceFacility extends "res://basescape/page.gd":
 		add_hot(GRID_X, GRID_Y, 192, 192, _place)
 
 	func hover(p: Vector2i) -> void:
-		var c := Vector2i((p.x - GRID_X) / CELL, (p.y - GRID_Y) / CELL) if p.x < 192 and p.y >= GRID_Y else Vector2i(-1, -1)
-		if c != _cell:
-			_cell = c
-			host.redraw()
+		if not VIEW_3D.has_point(Vector2(p)):
+			set_cell(Vector2i(-1, -1))
+
+	func input_3d(event: InputEvent, p: Vector2) -> bool:
+		if _mouse.input(self, event, p, func(_at): back()):
+			return true
+		if event is InputEventMouse and VIEW_3D.has_point(p):
+			set_cell(host.world.place_cell(host.view_uv(p), int(Rules.facility(type).size)))
+			return event is InputEventMouseMotion
+		return false
+
+	## The cells the facility would take (its top-left one), shown as a ghost: green where it may go, red where not.
+	func set_cell(c: Vector2i) -> void:
+		if c == _cell:
+			return
+		_cell = c
+		if host.world:
+			host.world.set_ghost(type, c, c.x >= 0 and Ops.can_place(base, type, c.x, c.y))
+		host.redraw()
+
+	func back() -> void:
+		if host.world:
+			host.world.set_ghost("", Vector2i(-1, -1), false)
+		super()
 
 	func _place() -> void:
+		if _cell.x < 0:
+			return
 		var why := Ops.build(state, base, type, _cell.x, _cell.y)
 		if why == "":
 			back()

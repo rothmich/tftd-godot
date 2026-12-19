@@ -3,12 +3,15 @@ extends SceneTree
 # paid for), taking them down only when nothing is cut off from the air lock, building a day at a time, buying with
 # its limits (money, quarters, sub pens, stores) and what arrives, selling, choosing a craft's crew and loading it,
 # what goes into the battle, a saved game keeping all of it; and every base screen drawn and reached by its button.
+# The base in 3D (base3d.gd): its rooms, tunnels, scaffolds and craft built from the base without rendering, what is
+# under the mouse, flying in to a room and its staff, placing a facility.
 # godot --path project --headless --script ../tests/base_operations.gd
 
 const GeoState := preload("res://geoscape/geo_state.gd")
 const Ops := preload("res://basescape/base_ops.gd")
 const Rules := preload("res://basescape/base_rules.gd")
 const Kit := preload("res://basescape/ui_kit.gd")
+const Trade := preload("res://basescape/pages_trade.gd")
 
 var _fails := 0
 
@@ -22,6 +25,7 @@ func _initialize() -> void:
 	_trade()
 	_crew()
 	_saved()
+	await _base3d()
 	await _screens()
 	print("FAILS=", _fails)
 	quit(_fails)
@@ -145,6 +149,55 @@ func _saved() -> void:
 	_check(b2.transfers.size() == 1 and b2.transfers[0].what == "Jet Harpoon", "the order on its way")
 	_check(int(again.crafts[0].items["Magna-Blast Grenade"]) == 4, "the craft's load")
 
+func _base3d() -> void:
+	var B3 = load("res://basescape/base3d.gd")
+	var sb := _new()
+	var s = sb[0]
+	var b: Dictionary = sb[1]
+	var p: Dictionary = B3.plan(s, b)
+	_check(p.rooms.size() == 4, "four rooms at the start")
+	_check(p.tunnels.size() == 4, "tunnels: air lock to quarters and stores, both of them to the pen (%d)" % p.tunnels.size())
+	_check(p.subs.size() == 1 and p.subs[0].pen.type == "Sub Pen", "the Triton at home in its pen")
+	Ops.build(s, b, "Laboratory", 1, 2)
+	var w = B3.new()
+	root.add_child(w)
+	w.build(s, b)
+	_check(w.rooms.size() == 5 and w.frames.size() == 1 and w.tunnels.size() == 4,
+		"five rooms, one of them a scaffold with no tunnel yet (%d, %d, %d)" % [w.rooms.size(), w.frames.size(), w.tunnels.size()])
+	_check(w.subs.size() == 1, "the craft shown")
+	var ok := true
+	for r in w.rooms:
+		if not r.building and (r.roof.is_empty() or r.spots.size() < 2):
+			ok = false
+	_check(ok, "every finished room has a roof to fade and places for its staff")
+	_check(w.frames[0].node.find_child("DaysLeft", true, false).text == "26", "the days left over the scaffold")
+	_check(w.pick(Vector3(25, 60, 25), Vector3.DOWN).fac.get("type", "") == "Air Lock", "looking straight down on the air lock")
+	var empty: Dictionary = w.pick(Vector3(5, 60, 55), Vector3.DOWN)
+	_check(empty.fac.is_empty() and empty.cell == Vector2i(0, 5), "an empty cell of sea floor")
+	_check(w.pick(Vector3(35, 3, -20), Vector3(0, 0, 1)).fac.get("type", "") == "Living Quarters",
+		"a look along the sea bed hits the first room in the way")
+	_check(not w.sync(s, b), "nothing changed, nothing built again")
+	Ops.at(b, 1, 2).days = 0
+	_check(w.sync(s, b) and w.frames.is_empty() and w.tunnels.size() == 5, "the laboratory finished: built again, joined")
+	w.select(Ops.at(b, 1, 2))
+	var lab: Dictionary = w.selected
+	_check(not lab.is_empty() and lab.f.type == "Laboratory", "flown in to the laboratory")
+	_check(w._workers.size() == B3.figures(10, lab.spots.size()) and w._workers.size() > 0,
+		"its ten scientists as figures (%d)" % w._workers.size())
+	for i in 90:
+		await process_frame
+	_check(lab.roof_a < 1.0, "its roof fading")
+	w.deselect()
+	_check(w.selected.is_empty() and w._workers.is_empty(), "back out, the figures gone")
+	_check(B3.room_info(s, b, Ops.at(b, 1, 2)).lines[0] == "SCIENTISTS AT WORK> 10 OF 50", "what the laboratory does")
+	_check(B3.room_info(s, b, Ops.at(b, 3, 3)).lines[0] == "CRAFT> TRITON-1 IN THE PEN", "what the pen holds")
+	w.set_ghost("Workshop", Vector2i(0, 2), true)
+	_check(w._ghost.visible, "a ghost where a facility is being placed")
+	w.set_ghost("", Vector2i(-1, -1), false)
+	_check(not w._ghost.visible, "and gone")
+	w.queue_free()
+	await process_frame
+
 func _screens() -> void:
 	if not Kit.load_files():
 		print("(no game files: the screens are not drawn)")
@@ -167,12 +220,42 @@ func _screens() -> void:
 		var drawn = host.snapshot()
 		_check(drawn.cmds.size() > 10, "%s is drawn" % label)
 		host.pop()
+	# the base in 3D: a click on a room flies in to it, its panel, back out; a right click goes to its screen
+	var view = host.stack.back()
+	_check(host.world.rooms.size() == host.base.fac.size(), "the base view shows the base in 3D")
+	view.point_cell(Vector2i(2, 3))
+	host.click_at(80, 100)
+	_check(view.chosen().get("type", "") == "General Stores", "a click on a room flies in to it")
+	host._paint()
+	var ids := []
+	for h in view.hot:
+		ids.append(h.id)
+	_check("BACK" in ids and "DISMANTLE" in ids, "its panel has BACK and DISMANTLE")
+	for h in view.hot:
+		if h.id == "DISMANTLE":
+			host.click_at(h.r.get_center().x, h.r.get_center().y)
+	_check(view.message == "FACILITY IN USE" and not Ops.at(host.base, 2, 3).is_empty(), "the full stores may not go")
+	host.click_at(10, 10) # the message away
+	_check(view.escape() and view.chosen().is_empty(), "Escape flies back out")
+	view.point_cell(Vector2i(2, 3))
+	host.click_at(80, 100, true)
+	_check(host.stack.size() == 2 and host.stack.back() is Trade.Sell,
+		"a right click on the stores goes to selling")
+	host.pop()
 	# placing a facility by clicks: Build Facilities, the first in the list, a cell next to the air lock
 	host.click_at(256, 116) # BUILD FACILITIES
 	host.click_at(220, 66) # the first line: Living Quarters
 	var page = host.stack.back()
 	_check(page.get("type") == "Living Quarters", "picking a facility goes to placing it")
-	page._cell = Vector2i(1, 2)
+	page.set_cell(Vector2i(0, 0))
+	_check(host.world._ghost.visible, "its ghost on the cells under the mouse")
+	host.click_at(48, 80)
+	_check(Ops.at(host.base, 0, 0).is_empty() and page.message != "", "not where it may not go")
+	host.click_at(10, 10)
+	page.set_cell(Vector2i(1, 2))
 	host.click_at(48, 80)
 	_check(not Ops.at(host.base, 1, 2).is_empty(), "a click on a free cell beside the air lock builds it")
+	_check(not host.world._ghost.visible, "the ghost gone")
+	host._paint()
+	_check(host.world.frames.size() == 1, "and its scaffold in the 3D base")
 	host.queue_free()
