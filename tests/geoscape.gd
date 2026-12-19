@@ -194,6 +194,7 @@ func _press(screen, id: String) -> void:
 		var ev := InputEventMouseButton.new()
 		ev.button_index = MOUSE_BUTTON_LEFT
 		ev.pressed = down
+		ev.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
 		ev.position = at
 		screen._gui_input(ev)
 
@@ -231,6 +232,25 @@ func _panel() -> void:
 			"Sunday", "1 Jan 2040"]:
 		_check(words.has(w), "the panel says %s (%s)" % [w, words])
 	_check(p.is_lit("speed0") and not p.is_lit("speed3"), "5 Secs is the speed at first")
+	# the game's clicks: the side panel, the speeds, turning and zooming are silent; a window opening plays 98 and
+	# its buttons click (120) on the left press
+	var UiClick = load("res://scripts/ui_click.gd")
+	var played: int = UiClick.played
+	for id in ["speed1", "speed0", "left", "zoom_in", "zoom_out"]:
+		_press(p, id)
+	_check(UiClick.played == played, "the speeds, turning and zooming make no click (%d)" % (UiClick.played - played))
+	_press(p, "options")
+	_check(UiClick.played == played + 1 and UiClick.last_entry == UiClick.WINDOW,
+		"Options: no click for the panel's button, the window's opening sound (%d, %d)" % [UiClick.played - played, UiClick.last_entry])
+	_press(d, d.button_ids().back())
+	_check(UiClick.played == played + 2 and UiClick.last_entry == UiClick.CLICK, "the window's Cancel clicks")
+	var right := InputEventMouseButton.new()
+	right.button_index = MOUSE_BUTTON_RIGHT
+	right.pressed = true
+	right.button_mask = MOUSE_BUTTON_MASK_RIGHT
+	right.position = p.from_screen(Vector2(p.button_rect("speed0").get_center()))
+	p._gui_input(right)
+	_check(UiClick.played == played + 2, "a right click is silent")
 	# the speeds
 	_press(p, "speed3")
 	_check(g.state.clock.speed == 3, "30 Mins sets the clock's speed (%d)" % g.state.clock.speed)

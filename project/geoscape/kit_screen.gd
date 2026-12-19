@@ -9,11 +9,15 @@ extends Control
 signal pressed(id: String)
 
 const Kit := preload("res://basescape/ui_kit.gd")
+const UiClick := preload("res://scripts/ui_click.gd")
 
 var view := Rect2i(0, 0, Kit.W, Kit.H) # the part of the screen shown
 var align_right := false # against the right edge (the Geoscape's panel), else in the middle
 var modal := false # takes every click (a window over the Geoscape), else only those on the part shown
 var colour := 1 # the buttons' colour, as the base screens' and the main menu's
+## The game's click (SAMPLE.CAT 120) when the left button alone goes down on a button: on for the text buttons of the
+## Geoscape's windows, off for its side panel, time, turn and zoom buttons, which the game leaves silent.
+var clicks := false
 ## Draws what is under the buttons: func(cv: Kit.Canvas).
 var paint: Callable
 var _buttons: Array = [] # {id, rect: Rect2i, label, px, lit}
@@ -122,6 +126,8 @@ func _gui_input(event: InputEvent) -> void:
 			_held = _hit(event.position)
 			if _held != "":
 				redraw()
+				if clicks and event.button_mask == MOUSE_BUTTON_MASK_LEFT:
+					UiClick.click(self)
 		else:
 			var was := _held
 			_held = ""

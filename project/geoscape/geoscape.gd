@@ -12,6 +12,7 @@ const GeoArt := preload("res://geoscape/geo_art.gd")
 const KitScreen := preload("res://geoscape/kit_screen.gd")
 const Kit := preload("res://basescape/ui_kit.gd")
 const GeoMusic := preload("res://geoscape/geo_music.gd")
+const UiClick := preload("res://scripts/ui_click.gd")
 const TFTD_ROOT := "C:/Program Files (x86)/Steam/steamapps/common/X-COM Terror from the Deep/TFD" # as main.tscn has it
 const BATTLE_SCENE := "res://scenes/battle.tscn"
 const MENU_SCENE := "res://geoscape/main_menu.tscn"
@@ -486,6 +487,7 @@ func _build_hud() -> void:
 		Kit.window(cv, BAR.position.x, BAR.position.y, BAR.size.x, BAR.size.y, _bar.colour, "BACK13.SCR")
 		Kit.text(cv, 8, 6, 180, 16, "SELECT SITE FOR NEW BASE", _bar.colour, true, 0, 1)
 	_bar.add_button("cancel", Rect2i(186, 8, 54, 12), "CANCEL")
+	_bar.clicks = true # a text button: the game's click
 	_bar.pressed.connect(func(id: String) -> void:
 		if id == "cancel":
 			cancel_new_base())
@@ -494,6 +496,7 @@ func _build_hud() -> void:
 	_place_bar()
 	get_viewport().size_changed.connect(_on_resized)
 	_dialog = KitScreen.new(Rect2i(0, 0, Kit.W, Kit.H), Kit.PAL_GEOSCAPE, 4) # the windows' palette: BACK13's colours
+	_dialog.clicks = true # its OK, Cancel and other text buttons click, as the game's windows' do
 	_dialog.modal = true
 	_dialog.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_dialog.visible = false
@@ -570,6 +573,7 @@ func _window(lines: Array, choices: Array) -> void:
 			act.call()
 	_dialog.visible = true
 	_dialog.redraw()
+	UiClick.window_open(self) # the game's window opening (SAMPLE.CAT 98); its buttons click (_dialog.clicks)
 
 func _on_dialog(id: String) -> void:
 	_dialog.visible = false
