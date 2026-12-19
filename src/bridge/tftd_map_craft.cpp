@@ -18,6 +18,7 @@
 #include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/classes/tween.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
+#include <godot_cpp/core/math.hpp>
 #include <godot_cpp/classes/property_tweener.hpp>
 
 #include <algorithm>
@@ -473,41 +474,65 @@ String TftdMapNode::uso_map(const String &uso_type) {
 }
 
 // An alien sub alone, for the interception: a map of nothing but the sub (its map as the battle sets it down, with the
-// battle's sets), shown as the battle shows it - its Blender pieces with the battle's worn paint and glowing lamps, and
-// the few parts that have no model (UINT3 11 and 12, the hull's slanted corners) from their pictures with the battle's
-// own terrain shader - all joined into one mesh as build_craft_model does. Its bow is the map's north (-Z as the battle
-// lays its maps out, so it is not turned): the Cruiser's long nose, the Hunter's arrowhead and the Survey Ship's spike
-// point there, their fins and the wide hull to the south.
+// battle's sets), shown as the battle shows it at that depth (the depth's palette, D<depth>.LBM, and its silt) - its
+// Blender pieces with the battle's worn paint and glowing lamps, and any part that has no model from its picture with
+// the battle's own terrain shader - all joined into one mesh as build_craft_model does. On these maps the only parts
+// with no model are UINT3 11 to 13, whose pictures hold a single dot each: the battle draws them as nothing, and so does
+// the model. The maps do not all lay their subs out bow north, so each type's bow is turned to -Z (uso_bow): the Hull
+// turned under the node, its mesh and paint kept on the map's own axes, so the paint's checks and tones fall as before.
 namespace {
 struct UsoKept { Ref<Mesh> mesh; Vector3 size; int64_t parts = 0; };
 std::map<std::string, UsoKept> &uso_kept() {
-    static std::map<std::string, UsoKept> kept; // the game's folder and the map -> its model's mesh
+    static std::map<std::string, UsoKept> kept; // the game's folder, the map and the depth -> its model's mesh
     return kept;
+}
+
+// How far each sub is turned about +Y (degrees) to bring its bow, as its map lays it out, to -Z (north on the map).
+// UFO01 Survey Ship, UFO04 Heavy Cruiser and UFO06 Battleship point west: their spike or forked nose to -X, their
+// hulls mirrored about the east-west line, flat to the east. UFO02 Escort is mirrored about its north-west to
+// south-east diagonal, its square north-west corner the prow, its wide chamfer the stern. The Cruiser's nose, the
+// Hunter's arrowhead, the Dreadnought's notched south (its stern) and the Fleet Supply Cruiser's neck: north already.
+float uso_bow(const String &map_name) {
+    if (map_name == "UFO01" || map_name == "UFO04" || map_name == "UFO06") return -90.0f;
+    if (map_name == "UFO02") return -45.0f;
+    return 0.0f;
+}
+
+// The sub's node: its joined mesh as "Hull", turned bow to -Z; meta "size" its box on the node's own axes (as turned),
+// "hull_size" the mesh's own, "bow_turn" the turn in degrees.
+Node3D *uso_node(const String &map_name, const UsoKept &k, bool cached, int depth) {
+    auto *out = memnew(Node3D);
+    out->set_name(map_name);
+    auto *hull = memnew(MeshInstance3D);
+    hull->set_name("Hull");
+    hull->set_mesh(k.mesh);
+    const float turn = uso_bow(map_name);
+    hull->set_rotation_degrees(Vector3(0, turn, 0));
+    out->add_child(hull);
+    const float r = Math::deg_to_rad(turn);
+    const float c = Math::abs(Math::cos(r)), s = Math::abs(Math::sin(r));
+    out->set_meta("size", Vector3(k.size.x * c + k.size.z * s, k.size.y, k.size.x * s + k.size.z * c));
+    out->set_meta("hull_size", k.size);
+    out->set_meta("bow_turn", turn);
+    out->set_meta("parts", k.parts);
+    out->set_meta("map", map_name);
+    out->set_meta("depth", depth);
+    out->set_meta("cached", cached);
+    return out;
 }
 } // namespace
 
 void TftdMapNode::clear_uso_cache() { uso_kept().clear(); }
 
-Node3D *TftdMapNode::build_uso_model(const String &tftd_root, const String &uso_type) {
+Node3D *TftdMapNode::build_uso_model(const String &tftd_root, const String &uso_type, int depth) {
     const String map_name = uso_map(uso_type);
     if (map_name.is_empty()) {
         UtilityFunctions::push_warning("No alien sub of the type '", uso_type, "'");
         return nullptr;
     }
-    const std::string cache_key = std::string((tftd_root + String("|") + map_name).utf8().get_data());
-    if (const auto it = uso_kept().find(cache_key); it != uso_kept().end()) {
-        auto *out = memnew(Node3D);
-        out->set_name(map_name);
-        auto *hull = memnew(MeshInstance3D);
-        hull->set_name("Hull");
-        hull->set_mesh(it->second.mesh);
-        out->add_child(hull);
-        out->set_meta("size", it->second.size);
-        out->set_meta("parts", it->second.parts);
-        out->set_meta("map", map_name);
-        out->set_meta("cached", true);
-        return out;
-    }
+    depth = std::clamp(depth, 0, 3);
+    const std::string cache_key = std::string((tftd_root + String("|") + map_name + String("|") + String::num_int64(depth)).utf8().get_data());
+    if (const auto it = uso_kept().find(cache_key); it != uso_kept().end()) return uso_node(map_name, it->second, true, depth);
     tftd::Battlefield field;
     try {
         field = tftd::uso_alone(tftd_root.utf8().get_data(), map_name.utf8().get_data());
@@ -520,14 +545,15 @@ Node3D *TftdMapNode::build_uso_model(const String &tftd_root, const String &uso_
     map->_field = std::move(field);
     map->_model_only = true;
     map->_model_pictures = true;
-    map->show_map(tftd_root, map->_field.sets, std::move(map->_field.map), 1, map_name);
-    Node3D *out = join_models(map, map_name);
-    if (!out) return nullptr;
-    out->set_meta("map", map_name);
-    out->set_meta("cached", false);
-    auto *hull = Object::cast_to<MeshInstance3D>(out->get_node_or_null(NodePath("Hull")));
-    if (hull) uso_kept()[cache_key] = {hull->get_mesh(), out->get_meta("size"), out->get_meta("parts")};
-    return out;
+    map->show_map(tftd_root, map->_field.sets, std::move(map->_field.map), depth, map_name);
+    Node3D *joined = join_models(map, map_name);
+    if (!joined) return nullptr;
+    auto *hull = Object::cast_to<MeshInstance3D>(joined->get_node_or_null(NodePath("Hull")));
+    const UsoKept k{hull ? hull->get_mesh() : Ref<Mesh>(), joined->get_meta("size"), joined->get_meta("parts")};
+    memdelete(joined);
+    if (k.mesh.is_null()) return nullptr;
+    uso_kept()[cache_key] = k;
+    return uso_node(map_name, k, false, depth);
 }
 
 // The pieces a model-only map placed (and with _model_pictures the tiles' pictures' chunks), where they stand in it,

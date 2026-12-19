@@ -313,10 +313,12 @@ public:
     // Also an alien sub's (a USO type or its map's name: uso_map).
     static Vector2 craft_footprint(const String &tftd_root, const String &craft);
     // An alien sub as the battle draws it on its own map (UFO01..UFO08: docs/interception.md, "The alien subs' battle
-    // maps"), alone: as build_craft_model, the bow (the map's north) along -Z; the parts the battle draws from their
-    // pictures (no Blender model) drawn so here too, in model space. Null if the game's files are missing.
-    // Each built once: a second build is a new node on the same mesh (meta "cached" true).
-    static Node3D *build_uso_model(const String &tftd_root, const String &uso_type);
+    // maps"), alone, in the colours of a battle at `depth` (0..3: its palette and silt): as build_craft_model, but its
+    // "Hull" turned so the sub's bow points along -Z (each type's own turn, meta "bow_turn"; meta "size" its box as
+    // turned, "hull_size" the mesh's own); the parts the battle draws from their pictures (no Blender model) drawn so
+    // here too, in model space. Null if the game's files are missing.
+    // Each built once for each depth: a second build is a new node on the same mesh (meta "cached" true).
+    static Node3D *build_uso_model(const String &tftd_root, const String &uso_type, int depth = 1);
     static void clear_uso_cache(); // the meshes kept (register_types: before the engine goes)
     // The map a USO type ("Survey Ship", "STR_SURVEY_SHIP", "SURVEY_SHIP" or the map's own name "UFO01") is fought
     // on; "" if none.

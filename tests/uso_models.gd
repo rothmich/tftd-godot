@@ -7,6 +7,10 @@ extends SceneTree
 # godot --path project --headless --script ../tests/uso_models.gd
 
 const ROOT := "C:/Program Files (x86)/Steam/steamapps/common/X-COM Terror from the Deep/TFD"
+# Each type's turn bringing its bow to -Z: the Survey Ship, Heavy Cruiser and Battleship point west on their maps, the
+# Escort north-west (along its mirror line), the rest north.
+const BOWS := {"Survey Ship": -90.0, "Escort": -45.0, "Cruiser": 0.0, "Heavy Cruiser": -90.0, "Hunter": 0.0,
+	"Battleship": -90.0, "Dreadnought": 0.0, "Fleet Supply Cruiser": 0.0}
 const TYPES := {"Survey Ship": "UFO01", "Escort": "UFO02", "Cruiser": "UFO03", "Heavy Cruiser": "UFO04",
 	"Hunter": "UFO05", "Battleship": "UFO06", "Dreadnought": "UFO07", "Fleet Supply Cruiser": "UFO08"}
 
@@ -62,13 +66,27 @@ func _initialize() -> void:
 			elif mat is BaseMaterial3D:
 				_check(not mat.get_flag(BaseMaterial3D.FLAG_UV1_USE_WORLD_TRIPLANAR), "%s: surface %d's grain follows the model" % [type, s])
 		_check(worn >= 5, "%s: in the battle's worn paint (%d surfaces)" % [type, worn])
-		# (UINT3 11 and 12, the only parts of the subs with no model, are drawn as nothing by the battle too.)
+		# (UINT3 11 to 13, the only parts of the subs with no model, a single dot each in their pictures, are drawn as
+		# nothing by the battle too.)
 		_check(pictures <= 1, "%s: the parts with no model from their pictures, as the battle (%d)" % [type, pictures])
+		var turn: float = m.get_meta("bow_turn", 999.0)
+		_check(is_equal_approx(turn, BOWS[type]) and is_equal_approx(hull.rotation_degrees.y, turn), "%s: bow to -Z, turned %.0f degrees" % [type, turn])
+		var hs: Vector3 = m.get_meta("hull_size")
+		var turned := Transform3D(Basis(Vector3.UP, deg_to_rad(turn)), Vector3.ZERO) * box
+		_check(hs.is_equal_approx(box.size) and (m.get_meta("size") as Vector3).is_equal_approx(turned.size), "%s: its size as turned (%s)" % [type, m.get_meta("size")])
 		var again: Node3D = TftdMapNode.build_uso_model(ROOT, type)
 		_check(again != null and again.get_meta("cached", false) and (again.get_node("Hull") as MeshInstance3D).mesh == mesh and again.get_meta("size") == m.get_meta("size"), "%s: built again from the cache, the same mesh" % type)
 		if again:
 			again.free()
 		m.free()
+	# Another depth is another palette and silt: its own build, its own mesh, kept apart from depth 1's.
+	var d1: Node3D = TftdMapNode.build_uso_model(ROOT, "Escort")
+	var d3: Node3D = TftdMapNode.build_uso_model(ROOT, "Escort", 3)
+	_check(d1 != null and d3 != null and int(d1.get_meta("depth")) == 1 and int(d3.get_meta("depth")) == 3 and not d3.get_meta("cached") \
+		and (d1.get_node("Hull") as MeshInstance3D).mesh != (d3.get_node("Hull") as MeshInstance3D).mesh, "a sub at depth 3 is built in depth 3's colours, apart from depth 1's")
+	for n in [d1, d3]:
+		if n:
+			n.free()
 	await process_frame
 	var left := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) - orphans
 	_check(left == 0, "no orphan nodes left after building and freeing them (%d)" % left)

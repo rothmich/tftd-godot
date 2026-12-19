@@ -27,7 +27,7 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("spawn_demo_units", "map_name"), &TftdMapNode::spawn_demo_units);
     ClassDB::bind_static_method("TftdMapNode", D_METHOD("build_craft_model", "tftd_root", "craft"), &TftdMapNode::build_craft_model);
     ClassDB::bind_static_method("TftdMapNode", D_METHOD("craft_footprint", "tftd_root", "craft"), &TftdMapNode::craft_footprint);
-    ClassDB::bind_static_method("TftdMapNode", D_METHOD("build_uso_model", "tftd_root", "uso_type"), &TftdMapNode::build_uso_model);
+    ClassDB::bind_static_method("TftdMapNode", D_METHOD("build_uso_model", "tftd_root", "uso_type", "depth"), &TftdMapNode::build_uso_model, DEFVAL(1));
     ClassDB::bind_static_method("TftdMapNode", D_METHOD("uso_map", "uso_type"), &TftdMapNode::uso_map);
     ClassDB::bind_method(D_METHOD("set_visible_level", "max_level"), &TftdMapNode::set_visible_level);
     ClassDB::bind_method(D_METHOD("get_visible_level"), &TftdMapNode::get_visible_level);
