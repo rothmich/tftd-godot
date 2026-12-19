@@ -548,6 +548,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_cost_label.text = str(thrown.message)
 			return
 		if _fire_mode > 0 and _map.get_selected_unit() != null:
+			if _map.get_selected_unit().is_striking():
+				return # still in the last blow: a second click must not cut it off and start it over
 			if not _has_target(tile) and not event.ctrl_pressed:
 				_cost_label.text = "No target: hold Ctrl to fire at it anyway"
 				return

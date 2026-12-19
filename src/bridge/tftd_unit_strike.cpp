@@ -4,6 +4,9 @@
 // and drops. pose_arms() and animate() follow them; the blow lands at the key marked as the impact.
 #include "bridge/tftd_unit_node.h"
 
+#include <godot_cpp/classes/mesh.hpp>
+#include <godot_cpp/classes/mesh_instance3d.hpp>
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -34,7 +37,8 @@ struct StrikeKind {
 // low to the left.
 constexpr StrikeKey SLASH[] = {
     {0.00f, {0.20f, -0.70f, -0.50f}, {-0.10f, -0.85f, -0.15f}, {0.00f, 0.25f, -1.00f}, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.0f},
-    {0.30f, {0.22f, 0.42f, 0.18f}, {-0.25f, -0.55f, -0.45f}, {0.25f, 0.85f, 0.45f}, 0.06f, -0.42f, 0.06f, -0.05f, 0.00f, 0.0f},
+    {0.15f, {0.55f, -0.30f, -0.25f}, {-0.18f, -0.70f, -0.30f}, {0.85f, 0.45f, -0.25f}, 0.03f, -0.20f, 0.04f, -0.02f, 0.00f, 0.0f}, // out to the side first, clear of the helmet
+    {0.30f, {0.48f, 0.30f, 0.16f}, {-0.25f, -0.55f, -0.45f}, {0.72f, 0.62f, 0.30f}, 0.06f, -0.42f, 0.10f, -0.05f, 0.00f, 0.0f},
     {0.44f, {-0.35f, -0.15f, -0.88f}, {-0.30f, -0.75f, 0.05f}, {-0.50f, -0.30f, -0.80f}, -0.16f, 0.20f, -0.06f, 0.20f, 0.04f, 0.0f},
     {0.64f, {-0.70f, -0.72f, -0.40f}, {-0.25f, -0.80f, 0.15f}, {-0.55f, -0.75f, -0.35f}, -0.20f, 0.40f, -0.08f, 0.20f, 0.04f, 0.0f},
     {1.00f, {0.20f, -0.70f, -0.50f}, {-0.10f, -0.85f, -0.15f}, {0.00f, 0.25f, -1.00f}, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.0f},
@@ -42,10 +46,10 @@ constexpr StrikeKey SLASH[] = {
 // Thermic lance: drawn back by the hip, driven straight in at the chest, held there while the point burns, pulled out.
 constexpr StrikeKey THRUST[] = {
     {0.00f, {0.20f, -0.70f, -0.50f}, {-0.10f, -0.85f, -0.15f}, {0.00f, 0.10f, -1.00f}, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.0f},
-    {0.26f, {0.18f, -0.62f, 0.22f}, {-0.20f, -0.50f, -0.60f}, {0.00f, 0.06f, -1.00f}, 0.08f, -0.38f, 0.04f, -0.08f, 0.00f, 0.0f},
+    {0.26f, {0.34f, -0.74f, 0.08f}, {-0.20f, -0.50f, -0.60f}, {0.14f, 0.10f, -1.00f}, 0.08f, -0.38f, 0.04f, -0.08f, 0.00f, 0.0f},
     {0.36f, {-0.12f, -0.20f, -0.97f}, {-0.30f, -0.70f, 0.25f}, {-0.06f, -0.03f, -1.00f}, -0.22f, 0.24f, -0.04f, 0.32f, 0.05f, 0.0f},
     {0.62f, {-0.12f, -0.18f, -0.95f}, {-0.30f, -0.70f, 0.25f}, {-0.06f, -0.03f, -1.00f}, -0.20f, 0.22f, -0.04f, 0.30f, 0.05f, 0.0f},
-    {0.80f, {0.15f, -0.60f, -0.15f}, {-0.15f, -0.80f, -0.05f}, {0.00f, 0.10f, -1.00f}, 0.04f, -0.08f, 0.00f, 0.00f, 0.00f, 0.0f},
+    {0.80f, {0.30f, -0.70f, -0.22f}, {-0.15f, -0.80f, -0.05f}, {0.12f, 0.10f, -1.00f}, 0.04f, -0.08f, 0.00f, 0.00f, 0.00f, 0.0f},
     {1.00f, {0.20f, -0.70f, -0.50f}, {-0.10f, -0.85f, -0.15f}, {0.00f, 0.10f, -1.00f}, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.0f},
 };
 // Heavy thermic lance: both hands on it (the left is put on the shaft), a crouch, a step into it with the body behind
@@ -53,8 +57,8 @@ constexpr StrikeKey THRUST[] = {
 constexpr StrikeKey RAM[] = {
     {0.00f, {0.00f, -0.70f, -0.40f}, {0, 0, 0}, {-0.15f, 0.10f, -1.00f}, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.0f},
     {0.28f, {0.10f, -0.80f, 0.18f}, {0, 0, 0}, {-0.12f, 0.16f, -1.00f}, 0.12f, -0.24f, 0.00f, -0.12f, 0.08f, 0.0f},
-    {0.40f, {-0.22f, -0.55f, -0.70f}, {0, 0, 0}, {-0.05f, 0.12f, -1.00f}, -0.32f, 0.10f, 0.00f, 0.48f, 0.12f, 0.0f},
-    {0.68f, {-0.22f, -0.53f, -0.68f}, {0, 0, 0}, {-0.05f, 0.12f, -1.00f}, -0.30f, 0.10f, 0.00f, 0.46f, 0.12f, 0.0f},
+    {0.40f, {-0.22f, -0.55f, -0.70f}, {0, 0, 0}, {-0.05f, 0.12f, -1.00f}, -0.24f, 0.10f, 0.00f, 0.46f, 0.12f, 0.0f},
+    {0.68f, {-0.22f, -0.53f, -0.68f}, {0, 0, 0}, {-0.05f, 0.12f, -1.00f}, -0.22f, 0.10f, 0.00f, 0.44f, 0.12f, 0.0f},
     {0.82f, {0.05f, -0.75f, -0.05f}, {0, 0, 0}, {-0.12f, 0.16f, -1.00f}, 0.10f, -0.05f, 0.00f, -0.08f, 0.02f, 0.0f},
     {1.00f, {0.00f, -0.70f, -0.40f}, {0, 0, 0}, {-0.15f, 0.10f, -1.00f}, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.0f},
 };
@@ -87,8 +91,8 @@ constexpr StrikeKey GRAB[] = {
 constexpr StrikeKey LASH[] = {
     {0.00f, {0, 0, 0}, {0, 0, 0}, {0, 0, -1}, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.0f},
     {0.32f, {0, 0, 0}, {0, 0, 0}, {0, 0, -1}, 0.35f, 0.00f, 0.00f, -0.18f, -0.28f, -0.6f},
-    {0.48f, {0, 0, 0}, {0, 0, 0}, {0, 0, -1}, -0.50f, 0.00f, 0.00f, 0.55f, 0.05f, 1.3f},
-    {0.68f, {0, 0, 0}, {0, 0, 0}, {0, 0, -1}, -0.30f, 0.00f, 0.00f, 0.45f, 0.00f, 0.7f},
+    {0.48f, {0, 0, 0}, {0, 0, 0}, {0, 0, -1}, -0.18f, 0.00f, 0.00f, 0.55f, -0.10f, 2.0f},
+    {0.68f, {0, 0, 0}, {0, 0, 0}, {0, 0, -1}, -0.12f, 0.00f, 0.00f, 0.45f, -0.05f, 1.1f},
     {1.00f, {0, 0, 0}, {0, 0, 0}, {0, 0, -1}, 0.00f, 0.00f, 0.00f, 0.00f, 0.00f, 0.0f},
 };
 // Hallucinoid: the great bell rises with its stinging tentacles spread, and comes down on the target with its weight.
@@ -117,8 +121,8 @@ constexpr StrikeKind KINDS[] = {
     {"thrust", 0.75f, 0.36f, 0.62f, 2.00f, THRUST, count(THRUST)},
     {"ram", 0.90f, 0.40f, 0.68f, 1.95f, RAM, count(RAM)},
     {"punch", 0.50f, 0.40f, 0.58f, 1.75f, PUNCH, count(PUNCH)},
-    {"claw", 0.60f, 0.42f, 0.42f, 0.0f, CLAW, count(CLAW)},
-    {"grab", 0.65f, 0.46f, 0.70f, 0.0f, GRAB, count(GRAB)},
+    {"claw", 0.60f, 0.42f, 0.42f, 1.40f, CLAW, count(CLAW)},
+    {"grab", 0.65f, 0.46f, 0.70f, 1.80f, GRAB, count(GRAB)},
     {"lash", 0.60f, 0.48f, 0.48f, 0.0f, LASH, count(LASH)},
     {"slam", 0.80f, 0.50f, 0.50f, 0.0f, SLAM, count(SLAM)},
     {"lunge", 0.45f, 0.40f, 0.40f, 0.0f, LUNGE, count(LUNGE)},
@@ -157,15 +161,37 @@ float TftdUnitNode::play_strike(const Vector3 &world_target) {
     _strike_time = k.time;
     _strike_impact = k.time * k.impact;
     _strike_hold = k.time * (k.hold_end - k.impact);
-    _strike_clock = 0.0f;
     _aim_timer = 0.0f;
     const Vector3 d = world_target - get_global_position();
     const float away = Vector2(d.x, d.z).length();
     _strike_yaw = away > 0.01f ? std::atan2(-d.x, -d.z) : _current_yaw;
+    // Facing away from the target: he turns to it first, and only then winds up (animate() turns him at its quick
+    // rate meanwhile), so the blow never starts pointing the wrong way.
+    float off = std::abs(std::remainder(_strike_yaw - _current_yaw, 2.0f * 3.14159265f));
+    _strike_lead = off > 0.35f ? 0.05f + 0.13f * off / 3.14159265f : 0.0f;
+    _strike_clock = -_strike_lead;
     // Farther than the blow reaches as keyed (a neighbour across the corner): he steps that much farther into it.
     const float scale = std::max(0.1f, get_scale().x);
-    _strike_extra = k.reach > 0.0f ? std::clamp((away + 0.1f) / scale - k.reach, 0.0f, 1.0f) : 0.0f;
-    return _strike_impact;
+    _strike_extra = k.reach > 0.0f ? std::clamp((away + 0.1f) / scale - k.reach, 0.0f, 2.5f) : 0.0f;
+    // The whole-body lunges carry the body itself to the target: its step at the impact is scaled so that its front
+    // ends at the target's surface, nearer or farther, never inside him.
+    _strike_gain = 1.0f;
+    if (k.reach <= 0.0f && k.keys) {
+        float step = 0.0f, lean = 0.0f;
+        for (int j = 0; j < k.count; ++j)
+            if (std::abs(k.keys[j].t - k.impact) < 0.001f) step = k.keys[j].step, lean = k.keys[j].lean;
+        // How far its body (and a bell or dome over it) reaches in front of its centre, in its own measure.
+        float front = 0.0f;
+        for (const MeshInstance3D *m : {_torso, _shell}) {
+            if (!m) continue;
+            const Ref<Mesh> mesh = m->get_mesh();
+            if (mesh.is_valid()) front = std::max(front, -(m->get_transform().xform(mesh->get_aabb())).position.z);
+        }
+        if (front <= 0.0f) front = 0.30f * _body_height * static_cast<float>(std::max(1, _type->size));
+        front += std::max(0.0f, std::sin(-lean)) * 0.5f * _body_height; // leaning in carries the top farther
+        if (step > 0.01f) _strike_gain = std::clamp((away / scale - front - 0.05f) / step, 0.0f, 3.0f);
+    }
+    return _strike_impact + _strike_lead;
 }
 
 String TftdUnitNode::get_strike_name() const {
@@ -191,7 +217,7 @@ TftdUnitNode::StrikePose TftdUnitNode::strike_pose() const {
     p.lean = mix(a.lean, b.lean);
     p.twist = mix(a.twist, b.twist);
     p.roll = mix(a.roll, b.roll);
-    p.step = mix(a.step, b.step);
+    p.step = mix(a.step, b.step) * _strike_gain;
     if (_strike_extra > 0.0f) {
         float at_impact = 0.0f; // the step as keyed where the blow lands: the extra comes in the same measure
         for (int j = 0; j < k.count; ++j) if (std::abs(k.keys[j].t - k.impact) < 0.001f) at_impact = k.keys[j].step;

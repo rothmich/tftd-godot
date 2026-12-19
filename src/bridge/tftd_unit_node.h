@@ -52,6 +52,8 @@ private:
     Strike _strike = Strike::None;
     float _strike_clock = 0.0f, _strike_time = 0.0f, _strike_impact = 0.0f, _strike_hold = 0.0f, _strike_yaw = 0.0f;
     float _strike_extra = 0.0f; // a farther step, to reach a target that stands farther off
+    float _strike_lead = 0.0f;  // seconds he turns to face the target before the blow starts (the clock runs from -lead)
+    float _strike_gain = 1.0f;  // the whole-body lunges (reach 0): their step scaled to end at the target, not in it
     Strike choose_strike() const;
     bool striking() const { return _strike != Strike::None && _strike_clock < _strike_time; }
     StrikePose strike_pose() const;
@@ -201,7 +203,7 @@ public:
     // until it lands.
     float play_strike(const Vector3 &world_target);
     String get_strike_name() const;
-    float get_strike_time() const { return _strike_time; }
+    float get_strike_time() const { return _strike_time + _strike_lead; } // from the call: the turn to face, then the blow
     float get_strike_hold() const { return _strike_hold; } // how long the point stays in after it lands
     bool is_striking() const { return striking(); }
     Vector3 get_weapon_tip() const;  // in the world: the blade's point, or the striking hand
