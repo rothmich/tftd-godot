@@ -150,17 +150,20 @@ static func arrow_button(cv: Canvas, x: float, y: float, w: float, h: float, c: 
 
 ## Text, in the small or the big size of the game's two fonts (9 and 16 of its pixels high), in the shades of c.
 ## halign: 0 left, 1 centre, 2 right; valign: 0 top, 1 middle. A line too wide for the big size falls to the small.
+## px, if given, is the letters' size in the game's pixels in place of the small size's (a label in a narrow button).
 static func text(cv: Canvas, x: float, y: float, w: float, h: float, s: String, c: int, big := false, halign := 0,
-		valign := 0, inverted := false) -> void:
+		valign := 0, inverted := false, px := 0.0) -> void:
 	if s == "":
 		return
 	if big and w > 0 and text_width(s, true) > w:
 		big = false
+	if big:
+		px = 0.0
 	var lh := 16.0 if big else 9.0
-	var lw := text_width(s, big)
+	var lw := text_width(s, big) * (px / SMALL_PX if px > 0.0 else 1.0)
 	var tx := x + ((w - lw) / 2.0 if halign == 1 else (w - lw if halign == 2 else 0.0))
 	var ty := y + ((h - lh) / 2.0 if valign == 1 else 0.0)
-	cv.cmds.append(["text", Vector2(tx, ty), s, c, big, inverted])
+	cv.cmds.append(["text", Vector2(tx, ty), s, c, big, inverted, px])
 
 ## Text broken into lines of the box's width at the spaces, in the small size, as the game's column headings.
 static func text_wrapped(cv: Canvas, x: float, y: float, w: float, s: String, c: int, halign := 0) -> void:
@@ -287,7 +290,7 @@ static func draw_canvas(ci: CanvasItem, cv: Canvas, pal: PackedColorArray, pal_k
 			"arrow":
 				_draw_arrow(ci, R.call(cmd[1]), cmd[2], cmd[3], col)
 			"text":
-				_draw_text(ci, origin + cmd[1] * s, cmd[2], cmd[3], cmd[4], cmd[5], col, s)
+				_draw_text(ci, origin + cmd[1] * s, cmd[2], cmd[3], cmd[4], cmd[5], col, s, cmd[6])
 
 ## The game's frame, drawn crisp: five bands of one of its pixels, colour +3 +2 +1 +2 +3 from the outside in.
 static func _draw_window(ci: CanvasItem, r: Rect2, c: int, col: Callable, u: float) -> void:
@@ -324,8 +327,9 @@ static func _draw_arrow(ci: CanvasItem, r: Rect2, c: int, dir: String, col: Call
 	ci.draw_colored_polygon(pts, col.call(c))
 
 ## Letters in the shades of c, as the game colours its fonts: a light face, a darker edge round each letter.
-static func _draw_text(ci: CanvasItem, at: Vector2, s: String, c: int, big: bool, inverted: bool, col: Callable, scale: float) -> void:
-	var size := int(round((BIG_PX if big else SMALL_PX) * scale))
+static func _draw_text(ci: CanvasItem, at: Vector2, s: String, c: int, big: bool, inverted: bool, col: Callable, scale: float,
+		px := 0.0) -> void:
+	var size := int(round((BIG_PX if big else (px if px > 0.0 else SMALL_PX)) * scale))
 	if size < 4:
 		return
 	var f := font()

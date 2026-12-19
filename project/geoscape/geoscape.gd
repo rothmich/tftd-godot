@@ -310,6 +310,7 @@ func _recall(craft_id: int) -> void:
 const PANEL_BUTTONS := [["intercept", "INTERCEPT"], ["bases", "BASES"], ["graphs", "GRAPHS"],
 	["ufopaedia", "UFOPAEDIA"], ["options", "OPTIONS"], ["funding", "FUNDING"]]
 const PANEL_ART_Y := 154 # GEOBORD.SCR's picture of the turn and zoom buttons, from here down
+const SPEED_PX := 7.0 # the speeds' letters, a little smaller than Kit's 8 so that "30 Mins" clears its 31-wide button
 
 func _build_hud() -> void:
 	_panel_art = GeoArt.new()
@@ -334,7 +335,7 @@ func _build_hud() -> void:
 		_panel.add_button(PANEL_BUTTONS[i][0], Rect2i(257, i * 12, 63, 11), PANEL_BUTTONS[i][1])
 	for i in GeoClock.SPEEDS.size():
 		_panel.add_button("speed%d" % i, Rect2i(257 + (i % 2) * 32, 112 + (i / 2) * 14, 31, 13),
-			GeoClock.SPEEDS[i][0]) # as the game writes them: "30 Mins" fits its button, "30 MINS" hardly
+			GeoClock.SPEEDS[i][0], SPEED_PX) # as the game writes them: "30 Mins" fits its button, "30 MINS" hardly
 	_panel.add_button("left", Rect2i(259, 176, 12, 10))
 	_panel.add_button("right", Rect2i(283, 176, 12, 10))
 	_panel.add_button("up", Rect2i(271, 162, 13, 12))
@@ -356,10 +357,11 @@ func _paint_panel(cv) -> void:
 	Kit.picture(cv, "GEOBORD.SCR", 256, PANEL_ART_Y, 64, 200 - PANEL_ART_Y)
 	var c: Dictionary = state.clock.now()
 	Kit.button(cv, 257, 72, 63, 39, _panel.colour, "", true) # the readout's box, a plate pushed in
+	# four lines a full 9 apart, so that letters and their edges do not run into the next line's
 	var lines := [Kit.money(state.funds), "%02d:%02d:%02d" % [c.hour, c.minute, c.second], GeoClock.WEEKDAYS[c.weekday],
-		"%d %s" % [c.day, GeoClock.MONTHS[c.month - 1].left(3)], str(c.year)]
+		"%d %s %d" % [c.day, GeoClock.MONTHS[c.month - 1].left(3), c.year]]
 	for i in lines.size():
-		Kit.text(cv, 257, 73.5 + i * 7, 63, 9, lines[i], _panel.colour, false, 1)
+		Kit.text(cv, 257, 73.5 + i * 9, 63, 9, lines[i], _panel.colour, false, 1)
 
 func _on_panel(id: String) -> void:
 	if id.begins_with("speed"):

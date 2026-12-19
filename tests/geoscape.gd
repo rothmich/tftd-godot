@@ -227,7 +227,7 @@ func _panel() -> void:
 	_check(buttons == 13, "the panel's six buttons, six speeds and the readout's box are Kit's (%d)" % buttons)
 	var words := _words(p)
 	for w in ["INTERCEPT", "BASES", "GRAPHS", "UFOPAEDIA", "OPTIONS", "FUNDING", "5 Secs", "1 Day", "$5,000,000",
-			"Sunday", "2040"]:
+			"Sunday", "1 Jan 2040"]:
 		_check(words.has(w), "the panel says %s (%s)" % [w, words])
 	_check(p.is_lit("speed0") and not p.is_lit("speed3"), "5 Secs is the speed at first")
 	# the speeds

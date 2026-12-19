@@ -2,8 +2,9 @@ extends Control
 ## A part of the game's 320 x 200 screen drawn as the base screens draw theirs (basescape/ui_kit.gd): what `paint`
 ## records on a Canvas, then the buttons, drawn crisp at the control's full size in one of the game's palettes. Each
 ## button is a rectangle in the screen's own coordinates, held down while the mouse is pressed on it and acting when
-## it is let go over it, as the game's buttons do; a button with a label is Kit's button (pushed in while held, or
-## while lit, as the chosen speed), one without is a part of a picture already showing it, outlined while held.
+## it is let go over it, as the game's buttons do; a button with a label is Kit's button (pushed in while held, its
+## letters darkened as Kit's are; pushed in with its letters bright while lit, as the chosen speed), one without is a
+## part of a picture already showing it, rimmed while held as Kit's buttons are pushed in: dark above, light below.
 
 signal pressed(id: String)
 
@@ -15,7 +16,7 @@ var modal := false # takes every click (a window over the Geoscape), else only t
 var colour := 1 # the buttons' colour, as the base screens' and the main menu's
 ## Draws what is under the buttons: func(cv: Kit.Canvas).
 var paint: Callable
-var _buttons: Array = [] # {id, rect: Rect2i, label, lit}
+var _buttons: Array = [] # {id, rect: Rect2i, label, px, lit}
 var _held := ""
 var _canvas = null
 var _pal := PackedColorArray()
@@ -30,8 +31,9 @@ func _init(view_ := Rect2i(0, 0, Kit.W, Kit.H), palette := Kit.PAL_GEOSCAPE, bac
 		_pal.resize(256) # the game's files not there: black
 	_pal_key = "%d:%d" % [palette, backpal]
 
-func add_button(id: String, r: Rect2i, label := "") -> void:
-	_buttons.append({"id": id, "rect": r, "label": label, "lit": false})
+## px: the label's letters' size in the game's pixels, if not Kit's small size (a narrow button).
+func add_button(id: String, r: Rect2i, label := "", px := 0.0) -> void:
+	_buttons.append({"id": id, "rect": r, "label": label, "px": px, "lit": false})
 
 func clear_buttons() -> void:
 	_buttons.clear()
@@ -66,11 +68,18 @@ func redraw() -> void:
 		paint.call(cv)
 	for b in _buttons:
 		var r: Rect2i = b.rect
-		var down: bool = b.lit or _held == b.id
+		var held: bool = _held == b.id
+		var x := float(r.position.x)
+		var y := float(r.position.y)
 		if b.label != "":
-			Kit.button(cv, r.position.x, r.position.y, r.size.x, r.size.y, colour, b.label, down)
-		elif down:
-			Kit.frame_rect(cv, r.position.x, r.position.y, r.size.x, r.size.y, colour + 1)
+			Kit.button(cv, x, y, r.size.x, r.size.y, colour, "", held or b.lit)
+			Kit.text(cv, x, y + (0.5 if held or b.lit else 0.0), r.size.x, r.size.y, b.label, colour, false, 1, 1,
+				held, b.px)
+		elif held:
+			Kit.fill(cv, x, y, r.size.x, 1, colour + 5)
+			Kit.fill(cv, x, y + 1, 1, r.size.y - 1, colour + 5)
+			Kit.fill(cv, x + 1, y + r.size.y - 1, r.size.x - 1, 1, colour + 1)
+			Kit.fill(cv, x + r.size.x - 1, y + 1, 1, r.size.y - 2, colour + 1)
 	_canvas = cv
 	queue_redraw()
 
