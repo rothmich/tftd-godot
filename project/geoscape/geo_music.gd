@@ -3,6 +3,8 @@ extends AudioStreamPlayer
 ## battle's are (their numbers as OpenXcom's rules for this game list them): 2 for the main menu, 3 to 8 for the
 ## Geoscape (the first of them while the first month lasts), 9 to 11 while a craft fights an alien sub. A tune takes a
 ## few seconds to record the first time; it fades in once it is ready, and when it ends another of the set follows.
+## One player serves every screen (shared()): it lives on the tree's root, above the scenes, so a tune goes on without
+## a break from the Geoscape into the base screens, their rooms and back, as in the game; a battle silences it.
 
 const MENU := [2]
 const GEOSCAPE := [3, 4, 5, 6, 7, 8]
@@ -14,13 +16,44 @@ var _set: Array = []
 var _wanted := -1
 var _current := -1
 var _poll := 0.0
+var starts := 0 # tunes begun, for the tests: one tune going on across the screens begins once
+
+const NAME := "GeoMusic"
+
+## The one player of the menus, the Geoscape and the base screens, made the first time it is asked for.
+static func shared(tree: SceneTree):
+	var m = tree.root.get_node_or_null(NAME)
+	if m == null:
+		m = new()
+		m.name = NAME
+		m.process_mode = Node.PROCESS_MODE_ALWAYS
+		var w := TftdGeoWorld.new()
+		if w.load(preload("res://basescape/ui_kit.gd").root()):
+			m.world = w
+		tree.root.add_child.call_deferred(m) # a scene's _ready may ask while the root is busy adding it
+	return m
+
+## The menus' music stopped (a battle has its own), fading out; the next play_set starts afresh.
+static func silence(tree: SceneTree) -> void:
+	var m = tree.root.get_node_or_null(NAME)
+	if m == null:
+		return
+	m._set = []
+	m._wanted = -1
+	m._current = -1
+	if m.playing:
+		var t: Tween = m.create_tween()
+		t.tween_property(m, "volume_db", -40.0, 0.8)
+		t.tween_callback(m.stop)
 
 func _ready() -> void:
 	finished.connect(_next)
 
-## Plays one of these tunes, unless one of them is playing already.
+## Plays one of these tunes, unless one of them is playing already (or on its way): the Geoscape's tune goes on into
+## the base screens and back without starting again.
 func play_set(tunes: Array) -> void:
-	if tunes == _set and (playing or _wanted >= 0):
+	if (playing and tunes.has(_current)) or (_wanted >= 0 and tunes.has(_wanted)):
+		_set = tunes
 		return
 	_set = tunes
 	_next()
@@ -47,4 +80,5 @@ func _process(delta: float) -> void:
 	stream = tune
 	volume_db = -40.0
 	play()
+	starts += 1
 	create_tween().tween_property(self, "volume_db", 0.0, 2.5).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)

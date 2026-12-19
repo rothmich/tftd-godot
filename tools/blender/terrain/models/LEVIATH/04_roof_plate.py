@@ -1,5 +1,5 @@
-"""A plain roof plate of the Leviathan (the level above the bay): pale cream, seamed along its north and west edges, a
-row of rivets inside each seam."""
+"""A plain roof plate of the Leviathan (the level above the bay): plain pale cream, as the
+game's (its plates meet as one)."""
 import importlib.util, os
 
 _spec = importlib.util.spec_from_file_location(

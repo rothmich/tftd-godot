@@ -14,6 +14,8 @@
 #include <godot_cpp/classes/resource_loader.hpp>
 #include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
+#include <godot_cpp/classes/base_material3d.hpp>
+#include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/classes/tween.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 #include <godot_cpp/classes/property_tweener.hpp>
@@ -158,7 +160,15 @@ void TftdMapNode::keep_craft_art(const std::vector<tftd::Sprite32x40> &sprites) 
                 filled = 1;
             }
             if (carries && rec.t_level < 0) {
-                const bool whole = filled == 0; // one stands on it, though nothing is solid: a plate over the tile
+                // One stands on it, though nothing is solid, or nothing under the middle where a unit stands (the
+                // Triton's rear chamfer end, 31: a strip along one edge, T -18): a plate over the whole tile.
+                bool middle = false;
+                for (int z = 0; z < 12 && !middle; ++z) {
+                    for (int k = 0; k < 256 && !middle; ++k) {
+                        middle = k % 16 >= 5 && k % 16 <= 10 && k / 16 >= 5 && k / 16 <= 10 && shape.voxels[z * 256 + k] != tftd::TileShape::EMPTY;
+                    }
+                }
+                const bool whole = filled == 0 || !middle;
                 filled = 1;
                 const int top = std::clamp(-rec.t_level / 2, 1, 12);
                 for (int k = 0; k < 256; ++k) {
@@ -387,4 +397,159 @@ void TftdMapNode::show_craft_doors(bool at_once) {
             _craft_doors[i]->create_tween()->tween_property(_craft_doors[i], "position", to, 0.35);
         }
     }
+}
+
+namespace {
+// What a part's material looks like, so that parts painted alike share a surface: the paint's parameters
+// (shaders/terrain_model.gdshader), or a plain material's own colours and finish.
+String paint_key(const Ref<Material> &m) {
+    if (const Ref<ShaderMaterial> sm = m; sm.is_valid()) {
+        String key = "paint";
+        for (const char *p : {"base", "ramp", "ramp_pos", "walk", "foot", "dither", "rough", "metal"}) key += "|" + String(sm->get_shader_parameter(p));
+        return key;
+    }
+    if (const Ref<BaseMaterial3D> bm = m; bm.is_valid()) {
+        return "plain|" + String(Variant(bm->get_albedo())) + "|" + String(Variant(bm->get_emission())) + "|" +
+            String::num(bm->get_emission_energy_multiplier()) + "|" + String::num(bm->get_roughness()) + "|" +
+            String::num(bm->get_metallic()) + "|" + String::num_int64(bm->get_transparency()) + "|" +
+            String::num_int64(bm->get_texture(BaseMaterial3D::TEXTURE_ALBEDO).is_valid() ? bm->get_texture(BaseMaterial3D::TEXTURE_ALBEDO)->get_instance_id() : 0);
+    }
+    return m.is_valid() ? String::num_int64(m->get_instance_id()) : String("none");
+}
+} // namespace
+
+// The craft alone, for the base's sub pens: a map of nothing but the craft, shown as a battle shows it ("blender": each
+// of its pieces modelled in Blender, placed on its tiles), its placed pieces taken out and joined into one mesh (a
+// surface for each paint: a few dozen draws instead of hundreds), the map thrown away.
+Node3D *TftdMapNode::build_craft_model(const String &tftd_root, const String &craft) {
+    tftd::Battlefield field;
+    try {
+        field = tftd::craft_alone(tftd_root.utf8().get_data(), craft.utf8().get_data());
+    } catch (const std::exception &e) {
+        UtilityFunctions::push_warning("No craft '", craft, "' under ", tftd_root, ": ", e.what());
+        return nullptr;
+    }
+    auto *map = memnew(TftdMapNode);
+    map->_craft_model = "blender";
+    map->_squad_craft = craft;
+    map->_field = std::move(field);
+    map->_model_only = true;
+    map->show_map(tftd_root, map->_field.sets, std::move(map->_field.map), 1, craft);
+    // the placed pieces, where they stand in the map
+    std::vector<std::pair<Ref<Mesh>, Transform3D>> parts;
+    AABB box;
+    for (Node3D *level : map->_level_roots) {
+        if (!level) continue;
+        for (int i = 0; i < level->get_child_count(); ++i) {
+            auto *models = Object::cast_to<Node3D>(level->get_child(i));
+            if (!models || !String(models->get_name()).begins_with("Models_")) continue;
+            for (int k = 0; k < models->get_child_count(); ++k) {
+                auto *part = Object::cast_to<MeshInstance3D>(models->get_child(k));
+                if (!part || part->get_mesh().is_null()) continue;
+                const Transform3D xf = level->get_transform() * models->get_transform() * part->get_transform();
+                const AABB b = xf.xform(part->get_mesh()->get_aabb());
+                box = parts.empty() ? b : box.merge(b);
+                parts.emplace_back(part->get_mesh(), xf);
+            }
+        }
+    }
+    memdelete(map);
+    if (parts.empty()) {
+        UtilityFunctions::push_warning("No Blender models of the craft '", craft, "' (cache/terrain/models)");
+        return nullptr;
+    }
+    // Joined, its footprint's middle at the origin, its keel at y 0. Each paint's parts in one surface, each vertex
+    // keeping its height in its own piece in UV2.x, and the paint a copy of the battle's with own_checks on
+    // (shaders/terrain_model.gdshader): the checks laid on the model's own coordinates, so they stay put on a craft that
+    // bobs and rolls, and an upright face's darker foot measured in its own piece as the battle has it.
+    const Transform3D shift(Basis(), Vector3(-(box.position.x + box.size.x * 0.5f), -box.position.y, -(box.position.z + box.size.z * 0.5f)));
+    struct Paint { String key; Ref<Material> mat; PackedVector3Array v, n; PackedVector2Array uv, uv2; PackedInt32Array idx; };
+    std::vector<Paint> by_paint;
+    for (const auto &[mesh, at] : parts) {
+        const Transform3D xf = shift * at;
+        const Basis nb = xf.basis.inverse().transposed();
+        for (int s = 0; s < mesh->get_surface_count(); ++s) {
+            if (const Ref<ArrayMesh> am = mesh; am.is_valid() && am->surface_get_primitive_type(s) != Mesh::PRIMITIVE_TRIANGLES) continue;
+            const Ref<Material> mat = mesh->surface_get_material(s);
+            const String key = paint_key(mat);
+            Paint *p = nullptr;
+            for (Paint &q : by_paint) {
+                if (q.key == key) p = &q;
+            }
+            if (!p) {
+                Ref<Material> own = mat;
+                if (const Ref<ShaderMaterial> sm = mat; sm.is_valid()) {
+                    Ref<ShaderMaterial> c = sm->duplicate();
+                    c->set_shader_parameter("own_checks", true);
+                    own = c;
+                }
+                by_paint.push_back({key, own});
+                p = &by_paint.back();
+            }
+            const Array arrays = mesh->surface_get_arrays(s);
+            const PackedVector3Array v = arrays[Mesh::ARRAY_VERTEX];
+            const PackedVector3Array n = arrays[Mesh::ARRAY_NORMAL];
+            const PackedVector2Array uv = arrays[Mesh::ARRAY_TEX_UV];
+            const PackedInt32Array idx = arrays[Mesh::ARRAY_INDEX];
+            const int32_t first = static_cast<int32_t>(p->v.size());
+            for (int64_t i = 0; i < v.size(); ++i) {
+                p->v.push_back(xf.xform(v[i]));
+                p->n.push_back(i < n.size() ? nb.xform(n[i]).normalized() : Vector3(0, 1, 0));
+                p->uv.push_back(i < uv.size() ? uv[i] : Vector2());
+                p->uv2.push_back(Vector2(v[i].y, 0.0f));
+            }
+            if (idx.is_empty()) {
+                for (int64_t i = 0; i < v.size(); ++i) p->idx.push_back(first + static_cast<int32_t>(i));
+            } else {
+                for (int64_t i = 0; i < idx.size(); ++i) p->idx.push_back(first + idx[i]);
+            }
+        }
+    }
+    Ref<ArrayMesh> joined;
+    joined.instantiate();
+    for (Paint &p : by_paint) {
+        if (p.v.is_empty()) continue;
+        Array arrays;
+        arrays.resize(Mesh::ARRAY_MAX);
+        arrays[Mesh::ARRAY_VERTEX] = p.v;
+        arrays[Mesh::ARRAY_NORMAL] = p.n;
+        arrays[Mesh::ARRAY_TEX_UV] = p.uv;
+        arrays[Mesh::ARRAY_TEX_UV2] = p.uv2;
+        arrays[Mesh::ARRAY_INDEX] = p.idx;
+        joined->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
+        joined->surface_set_material(joined->get_surface_count() - 1, p.mat);
+    }
+    auto *out = memnew(Node3D);
+    out->set_name(craft);
+    auto *hull = memnew(MeshInstance3D);
+    hull->set_name("Hull");
+    hull->set_mesh(joined);
+    out->add_child(hull);
+    out->set_meta("size", box.size);
+    out->set_meta("parts", static_cast<int64_t>(parts.size()));
+    return out;
+}
+
+// The tiles a craft's map fills (MAPS/<craft>.MAP, anything but the two blanks every map counts first), in the battle's
+// units: x across (its columns), y along (its rows). Zero if the map cannot be read.
+Vector2 TftdMapNode::craft_footprint(const String &tftd_root, const String &craft) {
+    tftd::MapData m;
+    try {
+        m = tftd::load_map((tftd_root + String("/MAPS/") + craft + String(".MAP")).utf8().get_data());
+    } catch (const std::exception &) {
+        return Vector2();
+    }
+    int lo_x = m.cols, lo_y = m.rows, hi_x = -1, hi_y = -1;
+    for (int z = 0; z < m.levels; ++z) {
+        for (int y = 0; y < m.rows; ++y) {
+            for (int x = 0; x < m.cols; ++x) {
+                const tftd::MapTile &t = m.at(x, y, z);
+                if (t.floor > 1 || t.west_wall > 1 || t.north_wall > 1 || t.object > 1) {
+                    lo_x = std::min(lo_x, x), lo_y = std::min(lo_y, y), hi_x = std::max(hi_x, x), hi_y = std::max(hi_y, y);
+                }
+            }
+        }
+    }
+    if (hi_x < 0) return Vector2();
+    return Vector2((hi_x - lo_x + 1) * tftd::TILE_XY, (hi_y - lo_y + 1) * tftd::TILE_XY);
 }

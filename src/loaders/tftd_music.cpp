@@ -20,13 +20,19 @@ uint32_t read_u32(const uint8_t *p) {
     return p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<uint32_t>(p[3]) << 24);
 }
 
+struct Tempo {
+    uint32_t tick;
+    double beats_per_minute;
+};
+
 struct Reader {
     std::vector<Bytes> phrases;
-    std::vector<MusicEvent> &out;
-    double tick_seconds;
+    std::vector<MusicEvent> &out; // timed in ticks until the tempo is known
+    std::vector<Tempo> &tempi;
     size_t budget = 200000; // a broken file must not call phrases for ever
 
-    // MIDI events with running status, and two of their own: FE n plays phrase n, FD ends one. Returns its length in ticks.
+    // MIDI events with running status, and the file's own: FE n plays phrase n, FD ends one, controller 0 sets the tempo
+    // (half the beats per minute; for all tracks), program 7E ends the track. Returns its length in ticks.
     uint32_t play(const Bytes &b, uint8_t channel, uint32_t start, int depth) {
         uint32_t tick = 0;
         uint8_t status = 0;
@@ -53,10 +59,14 @@ struct Reader {
             if (kind < 8 || kind == 15) break; // FD, FF 2F: the end
             const size_t values = kind == 12 || kind == 13 ? 1 : 2;
             if (q + values > b.size) break;
-            if (kind != 10 && kind != 13) {
-                out.push_back({(start + tick) * tick_seconds, kind, channel, b.at[q], values == 2 ? b.at[q + 1] : uint8_t(0)});
-            }
+            const uint8_t a = b.at[q], v = values == 2 ? b.at[q + 1] : uint8_t(0);
             q += values;
+            if (kind == 12 && a == 0x7E) break;
+            if (kind == 11 && a == 0) {
+                if (v) tempi.push_back({start + tick, 2.0 * v});
+                continue;
+            }
+            if (kind != 10 && kind != 13) out.push_back({static_cast<double>(start + tick), kind, channel, a, v});
         }
         return tick;
     }
@@ -66,8 +76,8 @@ Tune read_tune(const uint8_t *p, size_t size) {
     Tune tune;
     const uint8_t *end = p + size;
     if (size < 3 || p[0] == 0) return tune;
-    const double tick_seconds = 60.0 / (p[0] * TICKS_PER_BEAT);
-    Reader reader{{}, tune.events, tick_seconds};
+    std::vector<Tempo> tempi{{0, static_cast<double>(p[0])}};
+    Reader reader{{}, tune.events, tempi};
     const int phrases = p[1];
     p += 2;
     // Sizes count their own four bytes.
@@ -93,7 +103,19 @@ Tune read_tune(const uint8_t *p, size_t size) {
         if (!block(b)) return {};
         ticks = std::max(ticks, reader.play(b, channel, 0, 0));
     }
-    tune.length = ticks * tick_seconds;
+    // Ticks to seconds through the tempo changes, which hold for every track.
+    std::stable_sort(tempi.begin(), tempi.end(), [](const Tempo &a, const Tempo &b) { return a.tick < b.tick; });
+    std::vector<double> at(tempi.size(), 0.0); // seconds at each change
+    for (size_t i = 1; i < tempi.size(); ++i) {
+        at[i] = at[i - 1] + (tempi[i].tick - tempi[i - 1].tick) * 60.0 / (tempi[i - 1].beats_per_minute * TICKS_PER_BEAT);
+    }
+    auto seconds = [&](double tick) {
+        size_t i = tempi.size() - 1;
+        while (i > 0 && tempi[i].tick > tick) --i;
+        return at[i] + (tick - tempi[i].tick) * 60.0 / (tempi[i].beats_per_minute * TICKS_PER_BEAT);
+    };
+    for (MusicEvent &e : tune.events) e.time = seconds(e.time);
+    tune.length = seconds(ticks);
     std::stable_sort(tune.events.begin(), tune.events.end(), [](const MusicEvent &a, const MusicEvent &b) { return a.time < b.time; });
     return tune;
 }

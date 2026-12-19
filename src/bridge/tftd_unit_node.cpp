@@ -9,7 +9,6 @@ using namespace godot;
 constexpr float PI_F = 3.14159265359f;
 constexpr float FINE_MESH_RANGE = 16.0f; // metres from the camera
 constexpr float AIM_TIME = 0.8f;
-static constexpr float LUNGE_TIME = 0.35f;
 static constexpr float FLINCH_TIME = 0.6f;
 static constexpr float WALK_TILES_PER_SEC = 2.0f; // straight on; a diagonal takes longer
 constexpr float AIM_TWIST = 0.64f; // a rifle points this far to the left of the chest
@@ -21,6 +20,8 @@ static float wrap_angle(float a) {
 }
 
 void TftdUnitNode::_bind_methods() {
+    bind_gesture_methods();
+    bind_strike_methods();
     ClassDB::bind_method(D_METHOD("set_facing", "dir"), &TftdUnitNode::set_facing);
     ClassDB::bind_method(D_METHOD("set_look", "number"), &TftdUnitNode::set_look);
     ClassDB::bind_method(D_METHOD("get_look"), &TftdUnitNode::get_look);
@@ -59,6 +60,16 @@ void TftdUnitNode::_bind_methods() {
     ADD_SIGNAL(MethodInfo("wounded", PropertyInfo(Variant::INT, "part"), PropertyInfo(Variant::INT, "wounds")));
     ClassDB::bind_method(D_METHOD("get_wounds", "part"), &TftdUnitNode::get_wounds);
     ClassDB::bind_method(D_METHOD("flinch_from", "offset", "delay"), &TftdUnitNode::flinch_from);
+    ClassDB::bind_method(D_METHOD("present_hand", "world_target", "seconds"), &TftdUnitNode::present_hand);
+    ClassDB::bind_method(D_METHOD("kick_hand"), &TftdUnitNode::kick_hand);
+    ClassDB::bind_method(D_METHOD("get_present_palm"), &TftdUnitNode::get_present_palm);
+    ClassDB::bind_method(D_METHOD("play_strike", "world_target"), &TftdUnitNode::play_strike);
+    ClassDB::bind_method(D_METHOD("get_strike_name"), &TftdUnitNode::get_strike_name);
+    ClassDB::bind_method(D_METHOD("get_strike_time"), &TftdUnitNode::get_strike_time);
+    ClassDB::bind_method(D_METHOD("get_strike_hold"), &TftdUnitNode::get_strike_hold);
+    ClassDB::bind_method(D_METHOD("is_striking"), &TftdUnitNode::is_striking);
+    ClassDB::bind_method(D_METHOD("get_weapon_tip"), &TftdUnitNode::get_weapon_tip);
+    ClassDB::bind_method(D_METHOD("get_weapon_grip"), &TftdUnitNode::get_weapon_grip);
     ClassDB::bind_method(D_METHOD("get_total_wounds"), &TftdUnitNode::get_total_wounds);
     ClassDB::bind_method(D_METHOD("add_wounds", "part", "count"), &TftdUnitNode::add_wounds);
     ClassDB::bind_method(D_METHOD("get_wound_place", "part"), &TftdUnitNode::get_wound_place);
@@ -115,6 +126,13 @@ void TftdUnitNode::setup_from_model(
     _back_depth = model.back_depth;
     _rig = &model.rig; // the model lives in the cache
     _body_height = model.height;
+    // As tall as the game has it: a level is 24 voxels high and an aquanaut stands 22 of them, so his head clears
+    // the ceiling (the deck lifts him 2). A model sculpted taller is made smaller, all of it alike.
+    {
+        const float fit_to = static_cast<float>(_stand_height - 1) * 2.4f / 24.0f; // a voxel's room under the ceiling
+        const float fit = _stand_height > 0 && model.height > fit_to ? std::max(0.7f, fit_to / model.height) : 1.0f;
+        set_scale(Vector3(fit, fit, fit));
+    }
     _current_yaw = -static_cast<float>(_facing) * (PI_F / 4.0f);
 
     if (_body_pivot) {
@@ -272,7 +290,7 @@ Vector3 TftdUnitNode::aim_at(const Vector3 &world_target) {
         _body_pivot->set_rotation(Vector3(0.0f, _current_yaw, 0.0f));
         return get_global_transform().xform(_body_pivot->get_transform().xform(_hold));
     }
-    if (!_weapon) return get_global_position() + Vector3(0.0f, _body_height * 0.6f, 0.0f);
+    if (!_weapon) return get_global_position() + Vector3(0.0f, _body_height * get_scale().y * 0.6f, 0.0f);
     const Vector3 d = world_target - get_global_position() - _hold.y * Vector3(0, 1, 0);
     _aim_yaw = std::atan2(-d.x, -d.z);
     _aim_pitch = std::clamp(std::atan2(d.y, std::sqrt(d.x * d.x + d.z * d.z)), -0.8f, 0.8f);
@@ -291,6 +309,28 @@ void TftdUnitNode::flinch_from(const Vector3 &offset, float delay) {
     _flinch_delay = std::max(0.001f, delay);
 }
 
+void TftdUnitNode::present_hand(const Vector3 &world_target, float seconds) {
+    if (!_body_pivot || _type->gait != tftd::Gait::Walk || !_right_forearm) return;
+    const Vector3 d = world_target - get_global_position() - Vector3(0.0f, _body_height * get_scale().y * 0.75f, 0.0f);
+    _aim_yaw = std::atan2(-d.x, -d.z);
+    _present_pitch = std::clamp(std::atan2(d.y, std::sqrt(d.x * d.x + d.z * d.z)), -0.5f, 0.35f);
+    _present_timer = std::max(seconds, 0.05f);
+    _present_in = 0.0f;
+}
+
+void TftdUnitNode::kick_hand() {
+    if (_present_timer > 0.0f) _kick_timer = KICK_TIME;
+}
+
+Vector3 TftdUnitNode::get_present_palm() const {
+    if (!_body_pivot || !_right_forearm) return get_global_position() + Vector3(0.0f, _body_height * get_scale().y * 0.6f, 0.0f);
+    const bool left = present_left();
+    const MeshInstance3D *fore = left ? _left_forearm : _right_forearm;
+    const Vector3 palm = left ? Vector3(-_palm_r.x, _palm_r.y, _palm_r.z) : _palm_r;
+    const Vector3 elbow = left ? _elbow_l : _elbow_r;
+    return get_global_transform().xform(_body_pivot->get_transform().xform(fore->get_transform().xform(palm - elbow)));
+}
+
 float TftdUnitNode::flinch_amount() const {
     if (_flinch_timer <= 0.0f) return 0.0f;
     const float p = 1.0f - _flinch_timer / FLINCH_TIME;
@@ -299,14 +339,16 @@ float TftdUnitNode::flinch_amount() const {
     return in * (1.0f - out * out * (3.0f - 2.0f * out));
 }
 
-void TftdUnitNode::play_lunge() {
-    _lunge_timer = LUNGE_TIME;
-}
-
 void TftdUnitNode::pose_arms(float swing, float blend) {
     if (!_right_forearm) {
-        _left_arm->set_rotation(Vector3(-swing * 0.8f, 0.0f, 0.0f));
-        _right_arm->set_rotation(Vector3(swing * 0.8f, 0.0f, 0.0f));
+        float l = -swing * 0.8f, r = swing * 0.8f;
+        if (striking() && !_dying) { // each whole arm swung toward its hand's place
+            const StrikePose p = strike_pose();
+            l = std::atan2(-p.left.z, -p.left.y);
+            r = std::atan2(-p.right.z, -p.right.y);
+        }
+        _left_arm->set_rotation(Vector3(l, 0.0f, 0.0f));
+        _right_arm->set_rotation(Vector3(r, 0.0f, 0.0f));
         return;
     }
     const Vector3 x_axis(1, 0, 0);
@@ -353,12 +395,37 @@ void TftdUnitNode::pose_arms(float swing, float blend) {
             if (use_l) reach(0, sh_l, _elbow_l, palm_l, hand_l, -1.0f);
         }
     }
-    if (_lunge_timer > 0.0f && !_dying) {
-        // Both arms swing up in front and come back.
-        const float lift = std::sin((1.0f - _lunge_timer / LUNGE_TIME) * PI_F) * 1.5f;
-        want[0] = want[1] = Quaternion(x_axis, lift * 0.85f);
-        want[2] = want[3] = Quaternion(x_axis, lift);
-        blend = 1.0f;
+    if (_present_timer > 0.0f && !_dying && !_dead) {
+        // The free arm straight out toward the target, palm forward; the jet's kick drives it back a little.
+        const bool left = present_left();
+        const float k = _kick_timer > 0.0f ? std::sin((1.0f - _kick_timer / KICK_TIME) * PI_F) * (_kick_timer / KICK_TIME) * 2.0f : 0.0f;
+        const Vector3 sh = left ? sh_l : sh_r;
+        const Vector3 el = left ? _elbow_l : _elbow_r;
+        const Vector3 pm = left ? palm_l : _palm_r;
+        const float arm = (el - sh).length() + (pm - el).length();
+        const Vector3 dir = Vector3(left ? 0.06f : -0.06f, std::sin(_present_pitch), -std::cos(_present_pitch)).normalized();
+        reach(left ? 0 : 2, sh, el, pm, sh + dir * arm * (0.93f - 0.16f * k) + Vector3(0.0f, 0.04f * k, 0.0f), left ? -1.0f : 1.0f);
+        blend = std::max(blend, std::min(1.0f, _present_in * 6.0f));
+    }
+    if (striking() && !_dying && _strike != Strike::Lash && _strike != Strike::Slam && _strike != Strike::Lunge) {
+        // The blow's keys: each hand to its place, the blade the way it cuts; the left hand on the shaft of a heavy lance.
+        const StrikePose p = strike_pose();
+        const float arm_r = (_elbow_r - sh_r).length() + (_palm_r - _elbow_r).length();
+        const float arm_l = (_elbow_l - sh_l).length() + (palm_l - _elbow_l).length();
+        const Vector3 grip = sh_r + p.right * arm_r;
+        if (_weapon && !_dead) {
+            const float v = std::abs(p.dir.y);
+            weapon_basis = Basis::looking_at(p.dir, (Vector3(0, 1, 0) + Vector3(0, 0, 1) * v * v * v * v * 2.0f).normalized());
+        }
+        reach(2, sh_r, _elbow_r, _palm_r, grip, 1.0f);
+        if (_strike == Strike::Ram && _weapon) reach(0, sh_l, _elbow_l, palm_l, grip + weapon_basis.xform(_muzzle * 0.42f), -1.0f);
+        else reach(0, sh_l, _elbow_l, palm_l, sh_l + p.left * arm_l, -1.0f);
+        blend = std::max(blend, std::min(1.0f, _strike_clock / 0.06f));
+    }
+    if (gesturing() && !_dying && !_dead) { // the rude gesture: the free fist up and shaken (tftd_unit_gesture.cpp)
+        const bool left = gesture_left();
+        const Vector3 sh = left ? sh_l : sh_r, el = left ? _elbow_l : _elbow_r, pm = left ? palm_l : _palm_r;
+        reach(left ? 0 : 2, sh, el, pm, gesture_hand(sh, (el - sh).length() + (pm - el).length(), left), left ? -1.0f : 1.0f);
     }
     for (int i = 0; i < 4; ++i) _arm_rot[i] = _arm_rot[i].slerp(want[i], blend).normalized();
     if (const float e = flinch_amount(); e > 0.0f && !_dying) { // the free arm comes up before the face
@@ -383,7 +450,8 @@ void TftdUnitNode::pose_arms(float swing, float blend) {
 void TftdUnitNode::pose_special(float dt) {
     _hover_time += dt;
     float lift = 0.0f, forward = 0.0f, lean = 0.0f;
-    if (_lunge_timer > 0.0f) forward = std::sin((1.0f - _lunge_timer / LUNGE_TIME) * PI_F) * 0.55f;
+    StrikePose blow;
+    if (striking()) blow = strike_pose();
     if (_type->gait == tftd::Gait::Hover) {
         lift = 0.10f + std::sin(_hover_time * 1.7f) * 0.05f;
         lean = _moving ? -0.12f : 0.0f;
@@ -391,6 +459,13 @@ void TftdUnitNode::pose_special(float dt) {
         const float trail = _moving ? -0.18f : 0.0f;
         _left_leg->set_rotation(Vector3(trail + std::sin(_hover_time * speed - 1.0f) * reach, 0.0f, std::sin(_hover_time * speed * 0.8f) * reach * 0.7f));
         _right_leg->set_rotation(Vector3(trail + std::sin(_hover_time * speed + 0.9f) * reach, 0.0f, std::sin(_hover_time * speed * 0.8f + 2.0f) * reach * 0.7f));
+        if (blow.tentacles != 0.0f) { // whipped forward, or spread wide and trailing as it rears
+            const float spread = std::max(0.0f, -blow.tentacles) * 0.6f;
+            _left_leg->rotate_object_local(Vector3(1, 0, 0), blow.tentacles);
+            _right_leg->rotate_object_local(Vector3(1, 0, 0), blow.tentacles * 0.85f);
+            _left_leg->rotate_object_local(Vector3(0, 0, 1), -spread);
+            _right_leg->rotate_object_local(Vector3(0, 0, 1), spread);
+        }
     }
     if (_type->gait == tftd::Gait::HoverTank) { // heavier than anything alive: it hardly rocks
         lift = 0.16f + std::sin(_hover_time * 1.2f) * 0.035f;
@@ -402,7 +477,10 @@ void TftdUnitNode::pose_special(float dt) {
         _turret_yaw = wrap_angle(_turret_yaw + wrap_angle(want - _turret_yaw) * std::min(1.0f, dt * 5.0f));
         _right_arm->set_rotation(Vector3(0.0f, _turret_yaw, 0.0f));
     }
-    _body_pivot->set_rotation(Vector3(lean, _current_yaw, 0.0f));
+    lean += blow.lean;
+    lift -= blow.drop;
+    forward += blow.step;
+    _body_pivot->set_rotation(Vector3(lean, _current_yaw + blow.twist, blow.roll));
     _body_pivot->set_position(Basis(Vector3(0, 1, 0), _current_yaw).xform(Vector3(0.0f, lift, -forward)));
 }
 
@@ -433,7 +511,15 @@ void TftdUnitNode::set_facing(int dir) {
 void TftdUnitNode::animate(float dt) {
     if (!_body_pivot) return;
     _aim_timer = std::max(0.0f, _aim_timer - dt);
-    _lunge_timer = std::max(0.0f, _lunge_timer - dt);
+    if (_strike != Strike::None) {
+        _strike_clock += dt;
+        if (_strike_clock >= _strike_time) _strike = Strike::None;
+    }
+    _present_timer = std::max(0.0f, _present_timer - dt);
+    _present_in += dt;
+    _kick_timer = std::max(0.0f, _kick_timer - dt);
+    _shudder_timer = std::max(0.0f, _shudder_timer - dt);
+    tick_gesture(dt);
     if (_flinch_delay > 0.0f) {
         _flinch_delay -= dt;
         if (_flinch_delay <= 0.0f) _flinch_timer = FLINCH_TIME;
@@ -441,14 +527,24 @@ void TftdUnitNode::animate(float dt) {
         _flinch_timer = std::max(0.0f, _flinch_timer - dt);
     }
     const bool turret = tftd::gait_has_turret(_type->gait); // only its turret turns to aim
-    const float target_yaw = _aim_timer > 0.0f && !turret ? _aim_yaw - (_two_handed ? AIM_TWIST : 0.0f)
-        : _yaw_free ? _free_yaw : -static_cast<float>(_facing) * (PI_F / 4.0f);
-    _current_yaw = wrap_angle(_current_yaw + wrap_angle(target_yaw - _current_yaw) * std::min(1.0f, dt * (_lively ? 7.0f : 14.0f)));
+    float target_yaw = _aim_timer > 0.0f && !turret ? _aim_yaw - (_two_handed ? AIM_TWIST : 0.0f) : _yaw_free ? _free_yaw : -static_cast<float>(_facing) * (PI_F / 4.0f);
+    if (_present_timer > 0.0f) target_yaw = _aim_yaw + (present_left() ? -0.35f : 0.35f); // the free shoulder leads
+    if (gesturing()) target_yaw = gesture_yaw(target_yaw);
+    const bool blow = striking() && !turret;
+    if (blow) target_yaw = _strike_yaw;
+    _current_yaw = wrap_angle(_current_yaw + wrap_angle(target_yaw - _current_yaw) * std::min(1.0f, dt * (blow ? 20.0f : _lively ? 7.0f : 14.0f)));
+    StrikePose sp;
+    if (blow && _type->gait == tftd::Gait::Walk) sp = strike_pose();
+    const Vector3 strike_shift = Basis(Vector3(0, 1, 0), _current_yaw).xform(Vector3(0.0f, -sp.drop, -sp.step)) * (1.0f - _kneel);
     if (_type->gait == tftd::Gait::Walk) {
         const float e = flinch_amount(); // ducks forward and leans away from the shot
-        _body_pivot->set_rotation(Vector3(-0.20f * e - _lean, _current_yaw, _flinch_side * 0.26f * e));
+        const float kick = _kick_timer > 0.0f ? std::sin((1.0f - _kick_timer / KICK_TIME) * PI_F) * 0.10f : 0.0f; // the jet pushes back
+        _body_pivot->set_rotation(Vector3(-0.20f * e - _lean + kick + sp.lean, _current_yaw + sp.twist, _flinch_side * 0.26f * e + sp.roll));
+        if (_shudder_timer > 0.0f) _body_pivot->set_rotation(_body_pivot->get_rotation() + shudder_rotation()); // tftd_unit_strike.cpp
+        if (!(_rig && _rig->knees)) _body_pivot->set_position(strike_shift);
     } else {
         pose_special(dt);
+        if (_shudder_timer > 0.0f) _body_pivot->set_rotation(_body_pivot->get_rotation() + shudder_rotation()); // tftd_unit_strike.cpp
         if (_type->gait != tftd::Gait::AllFours) return;
     }
 
@@ -490,13 +586,15 @@ void TftdUnitNode::animate(float dt) {
         _kneel += (kneel_to - _kneel) * std::min(1.0f, dt * 10.0f);
         if (std::abs(_kneel - kneel_to) < 0.002f) _kneel = kneel_to;
         const float k = _kneel;
-        _left_leg->set_rotation(Vector3(thigh[0] * w + 1.45f * k, 0.0f, 0.0f));
-        _right_leg->set_rotation(Vector3(thigh[1] * w - 0.10f * k, 0.0f, 0.0f));
-        _bend[0] = Quaternion(Vector3(1, 0, 0), bend[0] * w - 1.45f * k);
+        // Stepping into a blow: the left foot forward with the knee bent, the right leg straight behind.
+        const float lunge = std::clamp(sp.step / 0.45f, -0.4f, 1.0f) * (1.0f - k);
+        _left_leg->set_rotation(Vector3(thigh[0] * w + 1.45f * k + 0.55f * lunge, 0.0f, 0.0f));
+        _right_leg->set_rotation(Vector3(thigh[1] * w - 0.10f * k - 0.30f * lunge, 0.0f, 0.0f));
+        _bend[0] = Quaternion(Vector3(1, 0, 0), bend[0] * w - 1.45f * k - 0.65f * std::max(0.0f, lunge));
         _bend[1] = Quaternion(Vector3(1, 0, 0), bend[1] * w - 1.45f * k);
         apply_bends();
         const float drop = std::max(0.0f, hip - std::max(hip - knee, knee) - 0.03f);
-        _body_pivot->set_position(Vector3(0.0f, (h - hip) * w - drop * k, 0.0f));
+        _body_pivot->set_position(Vector3(0.0f, (h - hip) * w - drop * k, 0.0f) + strike_shift);
     } else {
         float bob = 0.0f;
         swing = _left_leg->get_rotation().x;

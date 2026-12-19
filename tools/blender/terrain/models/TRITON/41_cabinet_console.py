@@ -10,8 +10,8 @@ E0, S0, E1, S1, U = 0.0, 0.32, 0.80, 0.89, 0.81
 
 def build(k):
     materials(k)
-    k.material("key_y", (230, 200, 10), 0.0, 0.3, 0.6)
-    k.material("key_n", (0, 35, 115), 0.2, 0.35, 0.2)
+    k.paint("key_y", "lemon", 2, walk=1, foot=0)
+    k.paint("key_n", "night", 13, flat=True)
     k.block(E0, S0, 0.0, E1, S1, U - 0.035, "teal", 0.006, "body")
     k.block(E0, S0 - 0.005, U - 0.03, E1 + 0.005, S1 + 0.005, U, "cream", 0.008, "top")
     k.block(E0, S1 - 0.01, 0.04, E1, S1 + 0.006, U - 0.03, "cream", 0.004, "south_face")

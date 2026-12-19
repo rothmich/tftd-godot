@@ -1,4 +1,4 @@
-"""A plain roof plate of the Triton (the upper level over the cabin): pale grey-blue, seamed along its north and west edges, a row of rivets inside each seam."""
+"""A plain roof plate of the Triton (the upper level over the cabin): one pale grey-blue sheet, as the game paints it."""
 import importlib.util, os
 
 _spec = importlib.util.spec_from_file_location(

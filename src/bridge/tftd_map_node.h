@@ -132,6 +132,7 @@ private:
     void keep_craft_art(const std::vector<tftd::Sprite32x40> &sprites);
     void show_original_craft();
     bool _craft_fit_told = false;
+    bool _model_only = false; // build_craft_model's map: shown for its models only, no sounds or bubbles
     std::vector<uint8_t> _craft_roles; // "generated": what each craft part is by the rules (tftd::CraftRole)
     std::vector<std::vector<uint8_t>> _craft_big; // the craft parts' pictures, enlarged
     static constexpr int KNEEL_TU = 4, STAND_UP_TU = 8, STAND_BUTTON_TU = 6; // standing up for a walk costs 8, by the button 6, as in the game
@@ -169,6 +170,12 @@ private:
     bool check_reaction_fire(TftdUnitNode *mover);
     bool sees_any_enemy(TftdUnitNode *unit) const;
     bool _mover_saw_enemy = false; // did the walking unit see an enemy before it set off?
+    // The rude gesture at an alien a person of the squad sees for the first time (tftd_map_gesture.cpp).
+    int _battle_seed = 0;
+    int _debug_gesture = -1; // -1: about one time in four; 0: never; 1: every time (tests, pictures)
+    void note_new_sightings();
+    void set_debug_gesture(int mode); // 1 also makes everybody forget the aliens he has seen
+    static void bind_gesture_methods();
     void chunks_around(const Vector3i &tile, std::vector<int32_t> &out) const;
     void rebuild_chunks(const PackedInt32Array &chunks);
     void show_broken(const std::vector<Vector3i> &tiles, float delay);
@@ -238,6 +245,14 @@ public:
     String get_craft_model() const { return _craft_model; }
     void set_squad_craft(const String &name) { _squad_craft = name; }
     String get_squad_craft() const { return _squad_craft; }
+    // One of the squad's craft ("TRITON", "HAMMER", "LEVIATH") as the battle draws it from its Blender pieces, alone
+    // (no battle): a Node3D named for the craft holding "Hull", its pieces joined in one mesh, its footprint centred on
+    // the origin, its lowest point at y 0, in the map's units and axes (x east, z south); meta "size" (its box) and
+    // "parts". Its paint keeps its checks on the model's own coordinates (own_checks). Null if the game's files or the models are missing. tftd_map_craft.cpp
+    static Node3D *build_craft_model(const String &tftd_root, const String &craft);
+    // The tiles a craft's map fills, in the battle's units (x across, y along), read with the battle's own load_map;
+    // zero if it cannot be read. tftd_map_craft.cpp
+    static Vector2 craft_footprint(const String &tftd_root, const String &craft);
     // The models built in code or sculpted are of the Triton's footprint only: any other craft is generated from the rules.
     bool craft_is_generated() const { return _craft_model == "generated" || (_craft_model != "original" && _craft_model != "blender" && _squad_craft != "TRITON"); }
     void set_xcom_armour(const String &key) { _xcom_armour = key; }
@@ -266,6 +281,7 @@ public:
     TftdUnitNode *get_selected_unit() const { return _selected_unit; }
     Array get_reachable_tiles() const;
     Dictionary preview_path(const Vector3i &dest) const;
+    void debug_place_unit(TftdUnitNode *unit, const Vector3i &tile); // tests: puts a unit anywhere
     bool order_move(const Vector3i &dest);
     // The player's walk: as far toward `dest` as the rules allow. Out of reach, the unit stops where its time units
     // (less `keep_tu`) run out; with no way there at all it heads for the reachable tile nearest to it.

@@ -21,7 +21,7 @@ func _initialize() -> void:
 			player = n
 	_check(player != null, "the battle has a music player")
 
-	var lengths := {1: 156.0, 0: 239.7}
+	var lengths := {1: 155.0, 0: 192.1}
 	for depth in lengths:
 		map.load_map_block(map.tftd_root, map.mcd_names, map.map_name, depth)
 		var began := Time.get_ticks_msec()

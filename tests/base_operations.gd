@@ -20,6 +20,17 @@ func _check(cond: bool, msg: String) -> void:
 		print("FAIL: ", msg)
 		_fails += 1
 
+## Waits frame by frame until cond holds, at most secs seconds of real time (not a frame count: headless frames can be
+## far shorter than a drawn one, and the roofs fade by time). Whether it came true.
+func _until(cond: Callable, secs := 5.0) -> bool:
+	var end := Time.get_ticks_msec() + int(secs * 1000.0)
+	await process_frame # at least one frame, as a wait always was
+	while not cond.call():
+		if Time.get_ticks_msec() > end:
+			return false
+		await process_frame
+	return true
+
 func _initialize() -> void:
 	_facilities()
 	_trade()
@@ -230,9 +241,7 @@ func _base3d() -> void:
 	var want: int = 10 if lab.get("lab") != null else B3.figures(10, lab.spots.size())
 	_check(w._workers.size() == want and w._workers.size() > 0,
 		"its ten scientists as figures (%d of %d)" % [w._workers.size(), want])
-	for i in 90:
-		await process_frame
-	_check(lab.roof_a < 1.0, "its roof fading")
+	_check(await _until(func(): return lab.roof_a < 1.0), "its roof fading")
 	w.deselect()
 	# the tops open by default, as the game's view from above; straight down on the base, north up
 	_check(w.roofs_open and w.rooms.all(func(r): return r.roof_a <= 0.0), "every module's top open")
@@ -242,10 +251,21 @@ func _base3d() -> void:
 	_check(fwd.dot(Vector3.DOWN) > 0.999 and up.dot(Vector3(0, 0, -1)) > 0.999, "the view straight down, north up")
 	_check(w.pick(w.camera.global_position, fwd).cell == Vector2i(3, 3), "the base's middle in the middle of the view")
 	w.set_roofs_open(false)
-	for i in 90:
-		await process_frame
-	_check(w.rooms.all(func(r): return r.building or r.roof_a >= 1.0), "R: the tops back on")
+	_check(await _until(func(): return w.rooms.all(func(r): return r.building or r.roof_a >= 1.0)), "R: the tops back on")
 	w.set_roofs_open(true)
+	# Show/hide roofs (R or the note) in every view: all on, then all off; flown in, the room's own roof too
+	w.toggle_roofs()
+	_check(w.roofs_shown() and await _until(func(): return w.rooms.all(func(r): return r.building or r.roof_a >= 1.0)),
+		"Show/hide roofs from above: every roof on")
+	w.toggle_roofs()
+	_check(not w.roofs_shown() and await _until(func(): return w.rooms.all(func(r): return r.roof_a <= 0.0)),
+		"Show/hide roofs from above: every roof off")
+	w.select(lab.f)
+	w.toggle_roofs()
+	_check(w.roofs_shown() and await _until(func(): return lab.roof_a >= 1.0), "flown in: its own roof on as well")
+	w.toggle_roofs()
+	_check(not w.roofs_shown() and await _until(func(): return lab.roof_a <= 0.0), "flown in: its roof off again")
+	w.deselect()
 	_check(w.selected.is_empty() and w._workers.is_empty(), "back out, the figures gone")
 	_check(B3.room_info(s, b, Ops.at(b, 1, 2)).lines[0] == "SCIENTISTS AT WORK> 10 OF 50", "what the laboratory does")
 	_check(B3.room_info(s, b, Ops.at(b, 3, 3)).lines[0] == "CRAFT> TRITON-1 IN THE PEN", "what the pen holds")
@@ -316,4 +336,55 @@ func _screens() -> void:
 	_check(not host.world._ghost.visible, "the ghost gone")
 	host._paint()
 	_check(host.world.frames.size() == 1, "and its scaffold in the 3D base")
+	await _keys(host)
 	host.queue_free()
+
+## A key pressed as the player does, through Godot's input, nothing having the keyboard's focus.
+func _press(key: Key) -> void:
+	for down in [true, false]:
+		var ev := InputEventKey.new()
+		ev.keycode = key
+		ev.physical_keycode = key
+		ev.pressed = down
+		Input.parse_input_event(ev)
+		await process_frame
+	await process_frame
+
+## R and Escape on the base screen without focus: Escape closes a screen, flies out of a room, then goes to the
+## Geoscape; R shows and hides the roofs.
+func _keys(host) -> void:
+	while host.stack.size() > 1:
+		host.pop()
+	host._paint()
+	_check(host.get_viewport().gui_get_focus_owner() == null, "keys: nothing has the keyboard's focus")
+	var shown: bool = host.world.roofs_shown()
+	await _press(KEY_R)
+	_check(host.world.roofs_shown() != shown, "keys: R shows or hides the roofs")
+	await _press(KEY_R)
+	_check(host.world.roofs_shown() == shown, "keys: R again puts them back")
+	var spot := Rect2i()
+	for h in host.stack.back().hot:
+		if h.id == "BASE INFORMATION":
+			spot = h.r
+	host.click_at(spot.get_center().x, spot.get_center().y)
+	_check(host.stack.size() == 2, "keys: a screen open")
+	await _press(KEY_ESCAPE)
+	_check(host.stack.size() == 1, "keys: Escape closes it")
+	var view = host.stack.back()
+	view.point_cell(Vector2i(2, 3))
+	host.click_at(80, 100)
+	_check(not view.chosen().is_empty() and not host.world.selected.is_empty(), "keys: flown in to a room")
+	await _press(KEY_ESCAPE)
+	_check(view.chosen().is_empty() and host.world.selected.is_empty() and host.stack.size() == 1,
+		"keys: Escape flies back out to the whole base")
+	await _press(KEY_ESCAPE)
+	for i in 30:
+		if current_scene != null:
+			break
+		await process_frame
+	_check(current_scene != null and current_scene.scene_file_path == host.GEOSCAPE,
+		"keys: Escape from the base view goes to the Geoscape")
+	if current_scene != null:
+		current_scene.queue_free()
+		await process_frame
+

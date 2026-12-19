@@ -12,46 +12,38 @@ def load(here):
 
 
 def materials(k):
-    k.material("deck", (92, 88, 118), 0.4, 0.5) # the grating's grey-violet frame
-    k.material("deck_bar", (126, 110, 134), 0.4, 0.45)
-    k.material("deck_pad", (88, 178, 186), 0.45, 0.42) # its sea-green treads
-    k.material("deck_pad_dark", (64, 140, 160), 0.45, 0.45)
-    k.material("deck_hole", (30, 36, 76), 0.2, 0.7)
-    k.material("deck_seam", (28, 30, 62), 0.3, 0.6)
-    k.material("deck_rivet", (150, 176, 190), 0.7, 0.3)
-    k.material("sill", (8, 44, 138), 0.3, 0.45)
-    k.material("sill_tread", (216, 222, 190), 0.3, 0.42)
+    """The deck's paint as the game's: a dark, fine grating of the palette's violet ramp (steps 9 to 11) with small
+    sea-green flecks of the sub ramp, walked very little (a deck lies flat)."""
+    k.paint("deck", "violet", 10, walk=0.5, foot=0) # the grating's plate
+    k.paint("deck_bar", "violet", 9, walk=0.5, foot=0) # a fleck a step paler
+    k.paint("deck_fleck", "sub", 9, walk=0.5, foot=0) # a sea-green fleck (the game's sub 9 and 7)
+    k.paint("deck_hole", "violet", 11, walk=0.5, foot=0) # a hole in the mesh
+    k.paint("sill", "sub", 13, walk=1, foot=0.5) # the door's threshold, the hull's deep blue
+    k.paint("sill_tread", "sub", 2, walk=2, foot=1)
+    k.paint("deck_rivet", "violet", 9, walk=0.5, foot=0)
+
+
+GRID = 16 # the mesh's cells a tile: one cell an original picture's pixel
 
 
 def grating(k):
-    """A tile of the bay's deck: a grey-violet frame of bars over a dark well, in it an 8 x 8 checker of raised
-    sea-green treads (every other square), the squares between open grille, a seam round the plate's north and west
-    edges."""
-    k.block(0.0, 0.0, -0.05, 1.0, 1.0, -0.03, "deck_hole", 0.0, "well")
-    for e0, s0, e1, s1 in ((0, 0, 1, 0.01), (0, 0, 0.01, 1)):
-        k.block(e0, s0, -0.03, e1, s1, 0.004, "deck_seam", 0.0, "seam")
-    n = 8
-    c = 1.0 / n
-    w = 0.012 # the bars between the squares
-    for i in range(n + 1):
-        a = i * c
-        k.block(max(0.0, a - w / 2), 0.0, -0.03, min(1.0, a + w / 2), 1.0, 0.0, "deck_bar", 0.0, "bar")
-        k.block(0.0, max(0.0, a - w / 2), -0.03, 1.0, min(1.0, a + w / 2), 0.0, "deck", 0.0, "bar")
-    for i in range(n):
-        for j in range(n):
-            e0, s0 = i * c + w / 2, j * c + w / 2
-            e1, s1 = (i + 1) * c - w / 2, (j + 1) * c - w / 2
-            if (i + j) % 2 == 0: # a raised tread, its top cross-scored
-                k.block(e0 + 0.004, s0 + 0.004, -0.03, e1 - 0.004, s1 - 0.004, 0.01, "deck_pad", 0.004, "pad")
-                k.block(e0 + 0.02, (s0 + s1) / 2 - 0.004, 0.01, e1 - 0.02, (s0 + s1) / 2 + 0.004, 0.012,
-                        "deck_pad_dark", 0.0, "score")
-            else: # a grille: a grey-violet plate a little down, two fine slots through it
-                k.block(e0, s0, -0.03, e1, s1, -0.003, "deck_bar", 0.0, "grille")
-                for t in (0.33, 0.67):
-                    a = e0 + (e1 - e0) * t
-                    k.block(a - 0.005, s0 + 0.02, -0.003, a + 0.005, s1 - 0.02, -0.0025, "deck_hole", 0.0, "slot")
-    for e, s in ((0.03, 0.03), (0.97, 0.03), (0.03, 0.97), (0.97, 0.97), (0.5, 0.03), (0.03, 0.5)):
-        k.ball(e, s, 0.0, 0.008, "deck_rivet", 0.5, "rivet")
+    """A tile of the bay's deck: a fine mesh, a cell to the original pictures' pixel, as the game's is: a grey-violet
+    plate with the mesh's holes a step darker at every other cell of every other row, and between them, on a
+    diagonal lattice, a sea-green fleck and a paler violet one. Dark and low in contrast: it reads as a weave."""
+    k.block(0.0, 0.0, -0.03, 1.0, 1.0, 0.0, "deck", 0.0, "plate")
+    c = 1.0 / GRID
+    for i in range(GRID):
+        for j in range(GRID):
+            e0, s0 = i * c, j * c
+            if i % 2 == 1 and j % 2 == 1:
+                mat, top = "deck_hole", 0.002
+            elif (i % 4 == 0 and j % 4 == 0) or (i % 4 == 2 and j % 4 == 2):
+                mat, top = "deck_fleck", 0.003
+            elif (i % 4 == 2 and j % 4 == 0) or (i % 4 == 0 and j % 4 == 2):
+                mat, top = "deck_bar", 0.0025
+            else:
+                continue
+            k.block(e0, s0, -0.01, e0 + c, s0 + c, top, mat, 0.0, "cell")
 
 
 def clip(k, keep):

@@ -1,5 +1,5 @@
-"""The Leviathan's troop-bay deck: a grating, an 8 x 8 checker of raised sea-green treads with open grille between, on a
-grey-violet frame of bars over a dark well, seamed along the plate's north and west edges."""
+"""The Leviathan's troop-bay deck: a dark, fine grating, a cell to the original pictures' pixel: a grey-violet plate,
+its holes a step darker, small sea-green and paler violet flecks between them."""
 import importlib.util, os
 
 _spec = importlib.util.spec_from_file_location(

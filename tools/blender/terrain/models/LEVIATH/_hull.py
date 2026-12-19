@@ -37,58 +37,95 @@ OCT = [(4.0, 3.0), (6.0, 3.0), (7.0, 4.0), (7.0, 10.0), (6.0, 11.0), (4.0, 11.0)
 OUT = [(1.0, 3.0), (3.0, 1.0), (7.0, 1.0), (9.0, 3.0), (9.0, 6.0), (1.0, 6.0)]
 D_IN = 0.045 # the hull's own inner face, out from the bay's line (the lining stands in front of it)
 LIN = 0.004 # the lining's face, out from the bay's line
+HULL_WALK, HULL_FOOT = 11.0, 1.0 # how far the hull's skin (and the decks, rounded as it is) walks down its ramp
 
 
 def materials(k):
-    k.material("cream", (255, 255, 216), 0.2, 0.42) # the roof and the hull's top, as the game's palest
-    k.material("pale", (228, 234, 202), 0.2, 0.42)
-    k.material("sage", (184, 210, 194), 0.2, 0.44)
-    k.material("sage_dark", (152, 196, 190), 0.2, 0.45)
-    k.material("teal", (112, 174, 182), 0.25, 0.45)
-    k.material("steel", (40, 98, 148), 0.25, 0.45)
-    k.material("blue", (8, 44, 138), 0.25, 0.45) # the belly's deep blue
-    k.material("seam", (70, 118, 140), 0.2, 0.55)
-    k.material("roof_seam", (196, 204, 182), 0.2, 0.5)
-    k.material("seam_dark", (16, 48, 110), 0.2, 0.55)
-    k.material("rivet", (206, 216, 208), 0.5, 0.3)
-    k.material("bay", (2, 18, 66), 0.2, 0.6) # inside a bay or an intake
-    k.material("bay_frame", (60, 128, 160), 0.3, 0.45)
-    k.material("vane", (170, 206, 204), 0.3, 0.4)
-    k.material("lamp", (226, 246, 250), 0.0, 0.3, 1.2)
-    k.material("lamp_hood", (96, 150, 170), 0.3, 0.4)
-    # the bay's lining
-    k.material("lin", (164, 204, 198), 0.2, 0.45)
-    k.material("lin_dark", (66, 140, 162), 0.2, 0.5)
-    k.material("lin_mid", (120, 186, 190), 0.2, 0.45)
-    k.material("lin_light", (244, 244, 204), 0.15, 0.42)
-    k.material("lin_lamp", (200, 246, 236), 0.0, 0.35, 0.6)
-    k.material("lin_deep", (24, 80, 140), 0.2, 0.5)
+    """The craft's paint, as the game's own pictures have it: each skin painted once from the battlescape palette's
+    "sub" ramp (cream, sage, teal, deep blue) at the step it shows on a flat top lit from above; the game walks it down
+    that ramp as a face turns from the light (shaders/terrain_model.gdshader), so the rounded hull bands from cream over
+    the shoulder through sage and teal to the deep blue of its belly by itself, with the art's checks between steps."""
+    # the hull's skin: the roof's cream on top, walked far (11 steps from a top to an upright face away from the
+    # light), so its shoulder bands down through sage to teal; the scene's light darkens an upright face further, so
+    # its mid side stays a dark teal-navy as the game's does, and only its belly, turned down, reaches the deep blue
+    k.paint("hull", "sub", 0, walk=HULL_WALK, foot=HULL_FOOT, dither=0.5)
+    k.paint("hull_line", "sub", 3, walk=HULL_WALK, foot=HULL_FOOT, dither=0.5) # a line in the hull, 3 steps darker
+    k.paint("hull_hi", "sub", 0, walk=8, foot=0.5, dither=0.5) # a rim, a hinge, a frame: catches more light
+    k.paint("rib", "sub", 0, walk=8, foot=0.5, dither=0.5) # the frames round the hull at the tile lines, pale
+    k.paint("roof", "sub", 0, walk=3, foot=1.5) # the roof plates: the palest cream, plain as the game's
+    k.paint("lip", "sub", 0, walk=2, foot=1) # the hull's inner edge over the lockers, up to the roof
+    k.paint("rim_dot", "sub", 2, walk=2, foot=0) # the dotted line along the roof's rim
+    k.paint("bay", "night", 12, flat=True) # inside a bay or an intake
+    k.paint("bay_frame", "sub", 6, walk=4, foot=1) # a bay's lighter rim
+    k.paint("bay_rib", "sub", 10, walk=2, foot=0.5)
+    k.paint("vane", "sub", 6, walk=4, foot=1)
+    k.paint("louvre", "sub", 10, walk=2, foot=0.5)
+    k.paint("rivet", "ice", 3, walk=2, foot=1)
+    # the running light: a soft pale streak, a little glow at its core and a pale halo round it
+    k.material("lamp", (195, 239, 247), 0.0, 0.5, 0.35)
+    k.paint("lamp_halo", "ice", 6, walk=2, foot=0, dither=0.5)
+    # the bay's lining (the game's lockers: sub 5 with sub 6 and 7 lines, sub 2 rails, sub 8 and 9 shade): walked
+    # little, as the inside of the bay is
+    k.paint("lin", "sub", 4, walk=2, foot=1)
+    k.paint("lin_dark", "sub", 7.5, walk=2, foot=1)
+    k.paint("lin_mid", "sub", 5.5, walk=2, foot=1)
+    k.paint("lin_light", "sub", 2, walk=2, foot=1)
+    k.material("lin_lamp", (239, 239, 187), 0.0, 0.35, 0.5)
+    k.paint("lin_deep", "sub", 9, walk=2, foot=1)
 
 
-# paint by slope: the game shades its hull from cream where it faces up to deep blue where it faces out or down
-BANDS = ((0.985, "cream"), (0.93, "pale"), (0.82, "sage"), (0.62, "teal"), (0.38, "steel"), (-2.0, "blue"))
+# the low decks round the hull: painted by height, paler the higher (as the game's are, cream by the hull's shoulder
+# to sea-green at their low outer edges), in whole-step bands running along the slope, each band's lower third a check
+# of it and the next (the art's dithered step between two bands); walked as the hull is, so their rounded edges and
+# after faces go down the ramp with it
+DECK_TOP = 1.0 # the height (levels) where the decks are palest: they meet the hull a little under it
+DECK_RATE = 8.0 # steps a level down
+DECK_MAX = 8.0
+DECK_CHECK = 1.0 / 3 # the part of a band that is checked with the next
 
 
-def paint(k, obj, bands=BANDS, low=None, heights=None):
-    """Paints each face of obj by how far its normal points up; below u low (levels), if given, blue whatever its
-    slope (the belly). heights ((u, name), ... from the top down): a face looking up (its normal within 35 degrees
-    of straight up) is painted by its height instead, as the game shades its low decks paler the higher they lie."""
-    names = [b[1] for b in bands]
-    if heights:
-        names += [h[1] for h in heights if h[1] not in names]
-    obj.data.materials.clear()
+def deck_step(u, plus=0.0):
+    c = max(0.0, (DECK_TOP - u) * DECK_RATE)
+    s = math.floor(c)
+    if c - s >= 1.0 - DECK_CHECK - 1e-6:
+        s += 0.5
+    return max(0.0, min(15.0, min(DECK_MAX, s) + plus))
+
+
+def deck_mat(k, step, walk=HULL_WALK):
+    name = "deck_%g" % step if walk == HULL_WALK else "deck_%g_w%g" % (step, walk)
+    if name not in k._mats:
+        k.paint(name, "sub", step, walk=walk, foot=HULL_FOOT if walk == HULL_WALK else 0.5, dither=0.5)
+    return name
+
+
+def paint_heights(k, obj, plus=0.0, walk=HULL_WALK):
+    """Paints obj (its mesh in craft space, no modifiers left) by height as the decks are, plus steps darker (a
+    line) or lighter (negative). A detail laid on the deck walks as the deck does, so it never shows lighter than the
+    deck round it where the deck slopes from the light. Its faces split where the paint changes so each band has a
+    clean edge."""
+    bm = bmesh.new()
+    bm.from_mesh(obj.data)
+    inv = obj.matrix_world.inverted()
+    cuts = []
+    for j in range(int(DECK_MAX)):
+        cuts += [j + 1.0 - DECK_CHECK, j + 1.0]
+    for c in cuts:
+        u = DECK_TOP - c / DECK_RATE
+        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], dist=1e-6,
+                               plane_co=inv @ Vector((0.0, 0.0, u * 2.4)), plane_no=(0.0, 0.0, 1.0))
+    bm.to_mesh(obj.data)
+    bm.free()
+    mw = obj.matrix_world
+    per_face = [deck_mat(k, deck_step((mw @ p.center).z / 2.4, plus), walk) for p in obj.data.polygons]
+    # the hull's own skin first: a face a later cut makes takes the first material (so it shades as the hull does)
+    names = list(dict.fromkeys(["hull"] + per_face))
+    obj.data.materials.clear() # (this resets the faces' indices: set them after)
     for n in names:
         obj.data.materials.append(k.mat(n))
-    mw = obj.matrix_world
-    for p in obj.data.polygons:
-        nz = (mw.to_3x3() @ p.normal).normalized().z
-        i = next(j for j, (t, _) in enumerate(bands) if nz >= t)
-        if low is not None and (mw @ p.center).z < low * 2.4:
-            i = len(bands) - 1
-        if heights and nz > 0.82:
-            u = (mw @ p.center).z / 2.4
-            i = names.index(next((h[1] for h in heights if u >= h[0]), heights[-1][1]))
-        p.material_index = i
+    for p, n in zip(obj.data.polygons, per_face):
+        p.material_index = names.index(n)
+    return obj
 
 
 # --- shapes in craft coordinates -----------------------------------------------------------------------------------
@@ -351,58 +388,97 @@ def tube(k, name="cabin", sink=0.0):
         sc = 1.0 / (m[0] * n1[0] + m[1] * n1[1])
         p = OCT[i]
         rings.append([(p[0] + m[0] * d * sc, p[1] + m[1] * d * sc, u if u > 1e-6 else -sink) for d, u in SECTION])
-    return loft(k, rings, "cream", name, caps=False, closed=True)
+    return loft(k, rings, "hull", name, caps=False, closed=True)
 
 
 def cabin(k):
-    """The hull round the bay, painted by its slope, seamed; its intakes and running lights."""
-    obj = tube(k)
-    paint(k, obj)
-    # a seam along the shoulder where the cream gives way to the sea-green, and one along the belly; a seam across the
-    # hull at each tile's line, riveted along the shoulder
-    for s in (NORTH, NE, EAST, SE, FRONT, SW, WEST, NW):
-        s.patch(k, 0.0, s.L, t_at(0.98) - 0.004, t_at(0.98) + 0.004, -0.004, 0.004, "seam", "seam_long", 1)
-        s.patch(k, 0.0, s.L, t_at(0.3, True) - 0.004, t_at(0.3, True) + 0.004, -0.004, 0.004, "seam_dark",
-                "seam_belly", 1)
-        if s.L > 1.5:
-            for j in range(1, int(round(s.L))):
-                s.strip(k, float(j), 0.02, 0.95, 0.012, 0.004, "seam", "seam")
-                for t in (0.12, 0.2, 0.28):
-                    p = s.on(j + 0.04, t, 0.0)
-                    k.ball(p[0], p[1], p[2], 0.007, "rivet", 0.5, "rivet")
+    """The hull round the bay, one skin (the game bands it by the light): a pale frame round it at each tile line and
+    a rounded pillar at each front corner, as the game's tiles meet; a dotted line along the roof's rim; its intakes
+    and running lights."""
+    tube(k)
+    frames(k)
+    rim(k)
     intakes(k)
     for s in (SE, SW):
         lamp(k, s)
 
 
+# the hull's frames: on the sides clear of the decks, at the tile lines (as, a along the side), and the corners
+# that stand clear (OCT's index): the front's two and the corners either side of the front corners
+FRAMES = ((EAST, (3.0, 4.0, 5.0)), (WEST, (1.0, 2.0, 3.0)), (FRONT, (1.0,)))
+PILLARS = (3, 4, 5, 6)
+RIB_R, PILLAR_R = 0.028, 0.06 # their thickness (tiles)
+
+
+def rib(k, s, a, r=RIB_R, mat="rib"):
+    """A frame round the hull's curve at a along side s: a round rod half sunk into the skin, from the shoulder's
+    top down under the belly."""
+    t0, t1 = t_at(R - 0.05), 0.97
+    pts = [s.on(a, t0 + (t1 - t0) * i / 16, 0.0) for i in range(17)]
+    return k.pipe(pts, r, mat, "rib")
+
+
+def pillar(k, i, mat="hull_hi"):
+    """A rounded pillar down the hull's corner at OCT[i] (on the mitre between the two sides), from the shoulder's top
+    down under the belly."""
+    n = len(OCT)
+    n1, n2 = _normal(OCT[i - 1], OCT[i]), _normal(OCT[i], OCT[(i + 1) % n])
+    m = (n1[0] + n2[0], n1[1] + n2[1])
+    ml = math.hypot(*m)
+    m = (m[0] / ml, m[1] / ml)
+    sc = 1.0 / (m[0] * n1[0] + m[1] * n1[1])
+    p = OCT[i]
+    t0, t1 = t_at(R - 0.05), 0.97
+    pts = []
+    for j in range(17):
+        d, u, nd, nu = curve_at(t0 + (t1 - t0) * j / 16)
+        d -= PILLAR_R * 0.35 # a little sunk, so it stands proud by about two thirds of itself
+        pts.append((p[0] + m[0] * d * sc, p[1] + m[1] * d * sc, u))
+    return k.pipe(pts, PILLAR_R, mat, "pillar")
+
+
+def frames(k):
+    for s, at in FRAMES:
+        for a in at:
+            rib(k, s, a)
+    for i in PILLARS:
+        pillar(k, i)
+
+
+def rim(k, sides=None):
+    """The dotted line along the roof's rim: small dots a little darker than the cream, an eighth of a tile apart,
+    on the hull's flat top just out from the roof plates."""
+    for s in sides or SIDES:
+        n = int(round(s.L * 8))
+        for j in range(n):
+            a = (j + 0.5) * s.L / n
+            s.box(k, a - 0.016, a + 0.016, 0.075 - 0.016, 0.075 + 0.016, R - 0.004, R + 0.0025, "rim_dot", "rim_dot")
+
+
 def intakes(k):
-    """The two intakes in the hull's front (one to a tile, X 4 to 6): a framed slot sunk into the bulge, louvred."""
+    """The two intakes in the hull's front (one to a tile, X 4 to 6): a plain dark slot sunk into the bulge, its rim
+    lighter than the skin."""
     s = FRONT # runs west, from (6, 11) to (4, 11)
     for c in (0.5, 1.5):
-        a0, a1 = c - 0.36, c + 0.36
-        t0, t1 = t_at(0.68), t_at(0.3, True)
-        s.patch(k, a0, a1, t0, t1, -0.004, 0.018, "bay_frame", "intake_frame")
-        s.patch(k, a0 + 0.04, a1 - 0.04, t0 + 0.02, t1 - 0.02, 0.0, 0.021, "bay", "intake")
-        for i in range(4):
-            t = t0 + 0.02 + (t1 - t0 - 0.04) * (i + 0.5) / 4
-            s.patch(k, a0 + 0.05, a1 - 0.05, t - 0.006, t + 0.006, 0.0, 0.03, "steel", "louvre", 1)
-        s.patch(k, a0 + 0.04, a1 - 0.04, t0 - 0.004, t0 + 0.01, 0.0, 0.026, "sage", "intake_lip", 1)
+        a0, a1 = c - 0.34, c + 0.34
+        t0, t1 = t_at(0.64), t_at(0.32, True)
+        s.patch(k, a0, a1, t0, t1, -0.004, 0.016, "hull_hi", "intake_frame") # a rim lighter than the skin
+        s.patch(k, a0 + 0.045, a1 - 0.045, t0 + 0.022, t1 - 0.022, 0.0, 0.02, "bay", "intake")
 
 
 def lamp(k, s):
-    """A running light on a front corner's face: a bar, and a pale triangle under it pointing down."""
+    """A running light on a front corner's face, low on the bulge: a soft pale streak, a lens wide along the hull and
+    thin across it, its glowing core in a paler halo."""
     m = s.L / 2
-    tb = t_at(0.62)
-    s.patch(k, m - 0.2, m + 0.2, tb - 0.01, tb + 0.01, -0.004, 0.012, "lamp_hood", "lamp_bar", 1)
-    tt = t_at(0.58)
-    tl = t_at(0.46, True) if UC > 0.46 else t_at(0.46)
-    # the triangle: lofted as a thin wedge, wide at the bar and coming to a point
-    rings = []
-    for f in (0.0, 1.0):
-        t = tt + (tl - tt) * f
-        w = 0.14 * (1 - f) + 0.006
-        rings.append([s.on(m - w, t, 0.016), s.on(m + w, t, 0.016), s.on(m + w, t, -0.004), s.on(m - w, t, -0.004)])
-    loft(k, rings, "lamp", "lamp")
+    tc = t_at(0.4, True)
+    for half, dt, h, mat in ((0.26, 0.016, 0.006, "lamp_halo"), (0.15, 0.006, 0.01, "lamp")):
+        rings = []
+        for j in range(9):
+            f = -1.0 + 2.0 * j / 8
+            w = dt * math.sqrt(max(0.0, 1.0 - f * f)) + 0.0015
+            a = m + half * f
+            rings.append([s.on(a, tc - w, h), s.on(a, tc + w, h), s.on(a, tc + w, -0.004), s.on(a, tc - w, -0.004)])
+        loft(k, rings, mat, "lamp")
 
 
 def door(k, ty):
@@ -412,15 +488,15 @@ def door(k, ty):
     a0, a1 = ty - 4 + 0.08, ty - 4 + 0.92
     t0, t1 = t_at(R - 0.02) + 0.01, t_at(0.1, True)
     for aa in (a0, a1): # the outline's sides
-        s.patch(k, aa - 0.008, aa + 0.008, t0, t1, -0.004, 0.003, "seam_dark", "door_seam", 10)
+        s.patch(k, aa - 0.008, aa + 0.008, t0, t1, -0.004, 0.003, "hull_line", "door_seam", 10)
     for t in (t0, t1):
-        s.patch(k, a0, a1, t - 0.004, t + 0.004, -0.004, 0.003, "seam_dark", "door_seam", 1)
+        s.patch(k, a0, a1, t - 0.004, t + 0.004, -0.004, 0.003, "hull_line", "door_seam", 1)
     # the hinge housing on the shoulder, a pale rounded lip
     th = t_at(0.97)
-    s.patch(k, a0 + 0.05, a1 - 0.05, th - 0.02, th + 0.02, -0.004, 0.025, "pale", "hinge", 4)
+    s.patch(k, a0 + 0.05, a1 - 0.05, th - 0.02, th + 0.02, -0.004, 0.025, "hull_hi", "hinge", 4)
     # the leaf's ribs and its handle
     for t in (t_at(0.72), t_at(0.4, True)):
-        s.patch(k, a0 + 0.05, a1 - 0.05, t - 0.006, t + 0.006, -0.004, 0.006, "seam", "rib", 1)
+        s.patch(k, a0 + 0.05, a1 - 0.05, t - 0.006, t + 0.006, -0.004, 0.006, "hull_line", "rib", 1)
     tg = t_at(0.56) + 0.01
     s.patch(k, a0 + 0.36, a0 + 0.48, tg - 0.012, tg + 0.012, -0.004, 0.006, "bay", "grip", 1)
     s.patch(k, a0 + 0.37, a0 + 0.47, tg - 0.004, tg + 0.004, 0.0, 0.016, "rivet", "grip_bar", 1)
@@ -435,7 +511,7 @@ def lining(k, s, a0, a1, door_at=()):
     s.box(k, a0, a1, LIN, LIN + 0.014, 0.17, 0.205, "lin_light", "rail")
     s.box(k, a0, a1, LIN + 0.002, LIN + 0.014, 0.87, 0.93, "lin_mid", "band")
     s.box(k, a0, a1, LIN, LIN + 0.014, 0.93, 1.0, "lin", "coping")
-    s.box(k, a0, a1, LIN, D_IN + 0.01, 1.0, R, "cream", "lip") # the hull's edge over it, up to the roof
+    s.box(k, a0, a1, 0.0, D_IN + 0.01, 1.0, R, "lip", "lip") # the hull's edge over it, up to the roof plates' edge
     tiles = max(1, int(round(a1 - a0)))
     n = 2 * tiles
     w = (a1 - a0) / n
@@ -507,8 +583,6 @@ def slope_at(X, Y):
 
 
 EDGE_W, EDGE_DROP = 0.16, 0.07 # the outer edges rounded over
-# the decks' paint by height (levels): the higher, the paler, as the game shades them
-DECK_PAINT = ((0.96, "cream"), (0.86, "pale"), (0.72, "sage"), (0.58, "sage_dark"), (0.42, "teal"), (-1.0, "steel"))
 # the bays in the after faces (Y 6): X from, to, and the height of their tops there (following the deck down)
 BAYS = ((1.12, 2.4, 0.09, 0.5), (7.62, 8.84, 0.66, 0.27))
 
@@ -542,10 +616,10 @@ def skirt(k):
         j = (i + 1) % len(ring)
         bm.faces.new((ring[i], ring[j], low[j], low[i])) # (facing out: the ring runs clockwise seen from above)
     bm.faces.new(low) # (facing down)
-    obj = mesh_obj(k, "skirt", bm, "cream")
+    obj = mesh_obj(k, "skirt", bm, "hull")
     k.parts.remove(obj)
-    tools = [prism(k, OUT, 0.0, 2.0, "cream", "out")]
-    hole = prism(k, offset_poly(OCT, D_IN + 0.006), -0.2, 2.0, "cream", "hole")
+    tools = [prism(k, OUT, 0.0, 2.0, "hull", "out")]
+    hole = prism(k, offset_poly(OCT, D_IN + 0.006), -0.2, 2.0, "hull", "hole")
     body = tube(k, "body", 0.05) # the hull itself, so the decks meet its face and do not lie inside it
     # the bays in the after faces (Y 6): the sponson's (X 1.1 to 2.45) and the wing's (X 7.6 to 8.85), each a slot
     # sunk 0.3 deep, its top following the deck's slope down
@@ -570,19 +644,10 @@ def skirt(k):
     for b in bays:
         boolean(obj, b, "DIFFERENCE", True)
     bake(obj)
-    # split its faces along the heights where its paint changes, so each band of paint has a clean edge
-    bm = bmesh.new()
-    bm.from_mesh(obj.data)
-    for u, _ in DECK_PAINT[:-1]:
-        bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], dist=1e-6,
-                               plane_co=(0.0, 0.0, u * 2.4), plane_no=(0.0, 0.0, 1.0))
-    bm.to_mesh(obj.data)
-    bm.free()
     for t in [tools[0], hole, body] + bays:
         bpy.data.objects.remove(t)
     k.parts.append(obj)
-    paint(k, obj, ((0.995, "cream"), (0.955, "pale"), (0.8, "sage"), (0.5, "teal"), (0.2, "steel"), (-2.0, "blue")),
-          heights=DECK_PAINT)
+    paint_heights(k, obj)
     # inside the bays: a dark back, a frame round the mouth, and in the wing's two triangular vanes
     for (xa, xb, ua, ub) in BAYS:
         xu_prism(k, [(xa, 0.05), (xb, 0.05), (xb, ub), (xa, ua)], 5.7, 5.72, "bay", "bay_back")
@@ -605,7 +670,7 @@ def skirt(k):
         n = int((xb - xa) / 0.3)
         for i in range(1, n):
             x = xa + (xb - xa) * i / n
-            box(k, x - 0.012, 5.72, 0.05, x + 0.012, 5.8, ua + (ub - ua) * i / n, "steel", 0.0, "bay_rib")
+            box(k, x - 0.012, 5.72, 0.05, x + 0.012, 5.8, ua + (ub - ua) * i / n, "bay_rib", 0.0, "bay_rib")
     for xc in (7.95, 8.5): # the wing's vanes: triangles standing in the bay, pointing aft
         bm = bmesh.new()
         tri = [(xc - 0.17, 0.08), (xc + 0.15, 0.08), (xc - 0.17, 0.3)]
@@ -621,21 +686,21 @@ def skirt(k):
     # a small grille in the sponson's bay
     for i in range(5):
         x = 1.3 + i * 0.2
-        box(k, x - 0.05, 5.73, 0.09, x + 0.05, 5.75, 0.16, "steel", 0.0, "grille")
+        box(k, x - 0.05, 5.73, 0.09, x + 0.05, 5.75, 0.16, "louvre", 0.0, "grille")
     # seams over the decks, following them: round the hull a tile out, and across
-    for line in (((2.0, 3.6), (2.0, 5.97)), ((8.0, 2.03), (8.0, 5.97)), ((3.6, 2.0), (6.4, 2.0)),
+    for line in (((2.0, 3.6), (2.0, 5.97)), ((8.0, 2.03), (8.0, 3.35)), ((8.0, 4.15), (8.0, 5.97)),
+                 ((3.6, 2.0), (6.4, 2.0)),
                  ((1.05, 4.5), (2.62, 4.5)), ((7.4, 3.0), (8.95, 3.0)), ((7.4, 4.5), (8.95, 4.5)),
                  ((5.0, 1.05), (5.0, 2.63)), ((3.0, 1.1), (3.0, 2.0)), ((7.0, 1.1), (7.0, 2.0))):
-        deck_line(k, line[0], line[1], 0.012, "seam")
-    # the afterbody's vent: a row of slots across it
+        paint_heights(k, deck_line(k, line[0], line[1], 1.0 / 24, "hull", 0.002), 2.0) # a panel line
+    # the afterbody's vent: a row of slots across it, a little darker than the deck
     for i in range(7):
         x = 4.2 + i * 0.25
-        deck_patch(k, x - 0.07, 1.5, x + 0.07, 1.58, 0.006, "bay")
-    # a hatch on the wing's top
-    deck_patch(k, 7.65, 3.35, 8.35, 4.15, 0.004, "sage")
-    deck_patch(k, 7.7, 3.4, 8.3, 4.1, 0.006, "pale")
-    for x, y in ((7.72, 3.42), (8.28, 3.42), (7.72, 4.08), (8.28, 4.08)):
-        k.ball(x, y, skirt_h(x, y) + 0.004, 0.008, "rivet", 0.5, "rivet")
+        paint_heights(k, deck_patch(k, x - 0.07, 1.5, x + 0.07, 1.58, 0.003, "hull"), 3.0)
+    # a hatch on the wing's top: only its outline, a line in the deck, two steps darker (its leaf is the deck itself)
+    for line in (((7.65, 3.35), (8.35, 3.35)), ((7.65, 4.15), (8.35, 4.15)), ((7.65, 3.35), (7.65, 4.15)),
+                 ((8.35, 3.35), (8.35, 4.15))):
+        paint_heights(k, deck_line(k, line[0], line[1], 1.0 / 24, "hull", 0.0025), 2.0)
 
 
 def xu_prism(k, pts, y0, y1, mat, name="plate"):
@@ -687,34 +752,13 @@ def deck_patch(k, x0, y0, x1, y1, h, mat, n=4):
 # --- the roof ----------------------------------------------------------------------------------------------------
 
 def roof_plate(k, x, y):
-    """A roof plate on tile (x, y) of the level above, cut to the bay's octagon: pale cream, seamed along its north
-    and west edges, a row of rivets inside each seam."""
-    sq = [(x + 0.0005, y + 0.0005), (x + 0.9995, y + 0.0005), (x + 0.9995, y + 0.9995), (x + 0.0005, y + 0.9995)]
+    """A roof plate on tile (x, y) of the level above, cut to the bay's octagon: the palest cream, plain (the game's
+    roof has no seams nor rivets: its plates meet as one)."""
+    sq = [(x, y), (x + 1.0, y), (x + 1.0, y + 1.0), (x, y + 1.0)]
     poly = clip_poly(sq, OCT)
     if len(poly) < 3:
         return
-    prism(k, poly, 1.0, R, "cream", "roof")
-    for i in range(len(poly)):
-        p, q = poly[i], poly[(i + 1) % len(poly)]
-        if abs(p[1] - q[1]) < 1e-6 and abs(p[1] - (y + 0.0005)) < 1e-4: # the north edge
-            x0, x1 = min(p[0], q[0]), max(p[0], q[0])
-            box(k, x0, y + 0.0005, R - 0.002, x1, y + 0.012, R + 0.0015, "roof_seam", 0.0, "seam")
-            _rivets(k, poly, [(x0 + (x1 - x0) * f, y + 0.04) for f in _steps(x1 - x0)])
-        if abs(p[0] - q[0]) < 1e-6 and abs(p[0] - (x + 0.0005)) < 1e-4: # the west edge
-            y0, y1 = min(p[1], q[1]), max(p[1], q[1])
-            box(k, x + 0.0005, y0, R - 0.002, x + 0.012, y1, R + 0.0015, "roof_seam", 0.0, "seam")
-            _rivets(k, poly, [(x + 0.04, y0 + (y1 - y0) * f) for f in _steps(y1 - y0)])
-
-
-def _steps(l):
-    n = max(1, int(round(l / 0.11)))
-    return [(i + 0.5) / n for i in range(n)]
-
-
-def _rivets(k, poly, pts):
-    for p in pts:
-        if dist_in(p, poly) > 0.02:
-            k.ball(p[0], p[1], R, 0.006, "rivet", 0.5, "rivet")
+    prism(k, poly, 1.0, R, "roof", "roof")
 
 
 def segment(k, side):
@@ -722,11 +766,13 @@ def segment(k, side):
     tiles at either end of a cut-off corner, so it is the same in both."""
     materials(k)
     rings = [[side.at(a, d, u) for d, u in SECTION] for a in (-1.5, side.L + 1.5)]
-    obj = loft(k, rings, "cream", "cabin")
-    paint(k, obj)
-    for t in (t_at(0.98), t_at(0.3, True)):
-        side.patch(k, -1.5, side.L + 1.5, t - 0.004, t + 0.004, -0.004, 0.004, "seam", "seam_long", 1)
+    loft(k, rings, "hull", "cabin")
     lining(k, side, 0.0, side.L)
+    i = SIDES.index(side)
+    for j in (i, (i + 1) % len(OCT)): # the pillars at its two ends
+        if j in PILLARS:
+            pillar(k, j)
+    rim(k, [side])
 
 
 def craft(k, doors=()):

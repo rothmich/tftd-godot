@@ -12,10 +12,10 @@ E0, S0, E1, S1, U = 0.09, 0.0, 0.78, 0.72, 0.83
 
 def build(k):
     materials(k)
-    k.material("screen", (70, 94, 26), 0.1, 0.3, 0.25)
-    k.material("trace", (230, 210, 10), 0.0, 0.3, 1.2)
-    k.material("lamp", (240, 214, 30), 0.0, 0.3, 1.5)
-    k.material("glass", (20, 60, 120), 0.2, 0.15, 0.2)
+    k.paint("screen", "lemon", 8, flat=True) # the olive screen
+    k.material("trace", (173, 169, 0), 0.0, 0.6, 1.0)
+    k.material("lamp", (201, 185, 0), 0.0, 0.6, 1.2)
+    k.paint("glass", "night", 11, flat=True)
     # the cabinet: its body teal, a cream top and cream south face (the enamel), a plinth
     k.block(E0, S0, 0.0, E1, S1, U - 0.035, "teal", 0.006, "body")
     k.block(E0 - 0.005, S0, U - 0.03, E1 + 0.005, S1 + 0.005, U, "cream", 0.008, "top")

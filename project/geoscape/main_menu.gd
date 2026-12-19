@@ -17,12 +17,7 @@ func _ready() -> void:
 
 func _start() -> void:
 	push(MenuPage.new(self))
-	var world := TftdGeoWorld.new() # for its music: the game's main-menu tune (geo_music.gd)
-	if world.load(Kit.root()):
-		var music = MenuMusic.new()
-		music.world = world
-		add_child(music)
-		music.play_set(MenuMusic.MENU)
+	MenuMusic.shared(get_tree()).play_set(MenuMusic.MENU) # the game's main-menu tune (geo_music.gd)
 
 class MenuPage extends "res://basescape/page.gd":
 	func _init(h) -> void:

@@ -66,11 +66,48 @@ stopped otherwise).
   (its -Y in Blender); `Light_<n>` get a warm light; `Vent_<n>` let out bubbles now and then; `Spin_<n>` turn slowly
   about their up axis; `Blink_<n>` blink. A model without spots or vents gets a ring of spots and a vent on top.
   `Water_<n>` sheets (the Air Lock's shaft, the Sub Pen's moon pool) get the moving pool water (`pool.gdshader`) and
-  the sand is cut away under them; `Door_<side>` leaves are hidden where a tunnel joins (the 2 x 2 Sub Pen has a doorway at each cell's edge, ±5 m along each side, its leaves `Door_<side>_1` and `_2`, so every one-cell neighbour's tunnel meets one; `shell(doors_at=...)` in `kit_base.py`); `Craft_Dock` is where a
-  craft floats, and a pen model's own `Craft_<type>` sub is shown there while a craft is home (else a stand-in sub);
+  the sand is cut away under them; `Door_<side>` leaves are hidden where a tunnel joins (the 2 x 2 Sub Pen has a
+  doorway at each cell's edge, ±5 m along each side, its leaves `Door_<side>_1` and `_2`, so every one-cell
+  neighbour's tunnel meets one; `shell(doors_at=...)` in `kit_base.py`); `Craft_Dock` is where a craft floats (its
+  extras: the pool's length and width; without a dock, a pool of 12.9 x 5.9 m);
   `Captive_<n>` show while n aliens are held (`base.aliens`), `Trainee_<n>` by the number in M.C. training
   (`base.in_training`); both are 0 until those rules exist. Staff walk on a 0.2 m grid made from each room's own
   triangles, round the furniture.
+- **The craft in its pen**: a Triton, Hammerhead or Leviathan at home is shown by its own model, the one the battle
+  draws (its Blender pieces from `tools/blender/terrain/models/<type>`, placed on the tiles of the game's
+  `MAPS/<type>.MAP`): `TftdMapNode.build_craft_model(tftd_root, type)` sets the craft down alone as a battlefield
+  would, takes its placed pieces and joins them into one mesh, a surface for each paint (some 150 000 triangles a
+  craft; about a second to build, so each type is built once and kept). The Barracuda and the Manta, which the
+  battle never draws, are shown by models of their own, made at their real size in metres (a metre is one of the
+  battle's units, so they compare honestly): `tools/blender/craft/Barracuda.py` and `Manta.py` (on `craft_kit.py`),
+  built into `cache/base/models/Craft_BARRACUDA.glb` and `Craft_MANTA.glb` by
+  `blender -b --factory-startup --python tools/blender/craft/build_craft.py -- cache/base/models [BARRACUDA|MANTA]`
+  (`render=DIR` also draws each from the side, above, three quarters and below). Each file's top node,
+  `Craft_<TYPE>`, carries its size and notes in its extras; its bow is Blender's +Y (Godot's -Z), its origin on the
+  centreline at the water line. `base3d.gd` reads a file once, joins its meshes into one and keeps only that mesh
+  (`craft_model()`), as for the battle's three. In the pen every craft is shrunk alike on every axis and by one
+  scale for all five, so they keep their sizes to each other: the widest and the longest of them (the battle's
+  three by the tiles their maps fill, the interceptors by their models; the Manta, 20 m from wing tip to wing tip,
+  is the widest, the Triton and the Leviathan, 22 m, the longest) fit the pool, 0.25 m clear of its sides; with the
+  pen model's pool of 11 x 7 m that is 0.32 (the Triton 5.8 m across its wings and 7.1 m long, the Manta 6.5 m by
+  6.2 m, the Barracuda 3.6 m by 4.5 m). It lies along the pool, its bow forward (the Triton's and the Leviathan's
+  are their maps' south end, the Hammerhead's the north, the interceptors' their models' -Z), its middle over the
+  pool's. The battle's craft float with their lower deck a third under water (the Leviathan's a little over half,
+  so its broad wings pass under the pen's mooring pads); the interceptors at their models' own water line, about a
+  quarter of the Barracuda and two fifths of the Manta out of the water (the Manta 0.25 m of its own lower, so the
+  docking clamps rest clear over its flat wing tips). Each rides 2 cm up and down in the pads without rolling (the
+  unmoored stand-in bobs 6 cm and rolls); the pen model's own `Craft_Triton` is hidden. The battle's craft keep a
+  copy of the battle's paint with `own_checks` on (`shaders/terrain_model.gdshader`): the checks lie on the model's
+  own coordinates, so they shrink with it and stay put as it rides, and each vertex keeps its height in its own
+  piece (UV2.x) for the darker foot of upright faces, as the battle shades them; the interceptors keep their files'
+  own paint. Only the joined meshes are kept between builds, no nodes, so nothing is left at exit. A craft is drawn
+  while its pen is seen into: with the roofs open (as from the start), or its own roof faded when flown in to with
+  them on; under the pen's closed roof it is hidden (it cannot be seen there, and it would cost a few milliseconds
+  a frame). A craft with no model (the game's files or `cache/terrain/models` missing for the battle's three, a
+  `Craft_<TYPE>.glb` missing for an interceptor) gets a stand-in sub drawn in `base3d.gd`, smaller for the
+  interceptors. The Hammerhead, the Leviathan and the interceptors cannot be had in play yet (only the Triton can be
+  bought; manufacture is not worked); `tests/base3d_subs.gd` puts them in a base, and points `craft_files()`
+  elsewhere to see the stand-in step in.
 - **The water** (`project/basescape/shaders/`): the sea bed is sand in long ripples, dunes and hollows, silt and
   pebbles, levelled under the base (`seafloor.gdshader`); rocks, kelp and sea grass round it (never on the cells);
   caustics move on the sea bed and rocks where the light from above falls (gone in shadow) and on the rooms' and
@@ -144,8 +181,8 @@ Kept in the saved game (`geo_state.gd`), added by `base_ops.gd ensure` to a base
 ## Still to do
 
 - Research and manufacture (screens are there, nothing works them); transfers between bases; building a new base.
-- The 3D base: all 17 rooms are modelled (`tools/blender/base`, built into the git-ignored `cache/base`); the other
-  craft types have no model of their own yet; aliens held and M.C. training are not counted yet.
+- The 3D base: all 17 rooms are modelled (`tools/blender/base`, built into the git-ignored `cache/base`); aliens
+  held and M.C. training are not counted yet.
 - The battle placing the crew by name, armour and stats, and with the loaded equipment.
 - Craft weapons, fuel and repair; HWPs on a craft.
 - Text in the game's own language files (`GEODATA/ENGLISH.DAT`); the words are written out here for now.
