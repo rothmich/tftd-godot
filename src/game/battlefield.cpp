@@ -44,6 +44,11 @@ public:
     }
 
     Battlefield build() {
+        if (_terrain == "PORT" || _terrain == "ISLAND") {
+            build_terror();
+            stitch();
+            return std::move(_out);
+        }
         place_vessels();
         std::vector<std::string> large = _large;
         shuffle(large, _rng);
@@ -64,6 +69,70 @@ public:
         }
         stitch();
         return std::move(_out);
+    }
+
+    // A port or an island under attack, laid out as the game does (docs/original_missions.md): five blocks by five,
+    // no alien sub, the squad's craft on one of the two landing blocks.
+    void build_terror() {
+        const MapData own = load_map(_root + "/MAPS/" + _craft + ".MAP");
+        _out.craft_cols = own.cols;
+        _out.craft_rows = own.rows;
+        const int cw = std::max(1, own.cols / BLOCK), ch = std::max(1, own.rows / BLOCK);
+        auto name = [&](int n) { return _terrain + (n < 10 ? "0" : "") + std::to_string(n); };
+        auto from_to = [&](int lo, int hi) { return name(lo + pick(_rng, hi - lo + 1)); };
+        auto free_at = [&](int x, int y, int w, int h) {
+            if (x < 0 || y < 0 || x + w > _bx || y + h > _by) return false;
+            for (int i = 0; i < w * h; ++i) {
+                if (taken(x + i % w, y + i / w)) return false;
+            }
+            return true;
+        };
+        // The craft: anywhere but the port's last column (its waterfront); on the island in the first three rows.
+        std::vector<Place> spots;
+        const bool port = _terrain == "PORT";
+        for (int y = 0; y + ch <= (port ? _by : std::min(_by, 3)); ++y) {
+            for (int x = 0; x + cw <= (port ? _bx - 1 : _bx); ++x) spots.push_back({_craft, x, y, cw, ch, Place::TRITON});
+        }
+        if (!spots.empty()) put(spots[pick(_rng, static_cast<int>(spots.size()))]);
+        if (port) {
+            std::vector<int> front = {2, 3, 4, 5, 6, 7, 8, 9}; // the waterfront, no block twice
+            shuffle(front, _rng);
+            for (int y = 0; y < _by; ++y) {
+                if (free_at(_bx - 1, y, 1, 1)) put({name(front[y % front.size()]), _bx - 1, y, 1, 1, Place::GROUND});
+            }
+            const int x20 = pick(_rng, 3);
+            if (free_at(x20, 0, 2, 2)) put({name(20), x20, 0, 2, 2, Place::GROUND});
+            for (int n = 0; n < 2; ++n) {
+                for (int tries = 0; tries < 20; ++tries) {
+                    const int x = pick(_rng, 3), y = pick(_rng, 4);
+                    if (!free_at(x, y, 2, 2)) continue;
+                    put({from_to(17, 19), x, y, 2, 2, Place::GROUND});
+                    break;
+                }
+            }
+            for (int y = 0; y < _by; ++y) {
+                for (int x = 0; x < _bx; ++x) {
+                    if (!taken(x, y)) put({from_to(10, 16), x, y, 1, 1, Place::GROUND});
+                }
+            }
+            return;
+        }
+        const int first = pick(_rng, 2); // the two halves of the shore, either way round
+        if (free_at(0, 3, 2, 2)) put({name(4 + first), 0, 3, 2, 2, Place::GROUND});
+        if (free_at(3, 3, 2, 2)) put({name(5 - first), 3, 3, 2, 2, Place::GROUND});
+        if (free_at(2, 3, 1, 1)) put({from_to(8, 14), 2, 3, 1, 1, Place::GROUND});
+        if (free_at(2, 4, 1, 1)) put({name(7), 2, 4, 1, 1, Place::GROUND});
+        for (int tries = 0; tries < 20; ++tries) {
+            const int x = pick(_rng, 4);
+            if (!free_at(x, 0, 2, 2)) continue;
+            put({from_to(2, 3), x, 0, 2, 2, Place::GROUND});
+            break;
+        }
+        for (int y = 0; y < _by; ++y) {
+            for (int x = 0; x < _bx; ++x) {
+                if (!taken(x, y)) put({from_to(8, 14), x, y, 1, 1, Place::GROUND});
+            }
+        }
     }
 
 private:
@@ -152,7 +221,12 @@ private:
                 add_nodes(p, maps[i], outside, outside);
                 continue;
             }
-            for (int b = 0; b < p.w * p.h; ++b) copy(bare, (p.x + b % p.w) * BLOCK, (p.y + b / p.w) * BLOCK);
+            for (int b = 0; b < p.w * p.h; ++b) { // the game's landing blocks: the first, or for some terrains the second too
+                const bool two = _terrain == "PORT" || _terrain == "ISLAND" || _terrain == "SEABED" || _terrain == "ATLAN" || _terrain == "MSUNK";
+                const std::string second = _terrain + "01";
+                const bool other = two && pick(_rng, 2) == 1 && std::filesystem::exists(_root + "/MAPS/" + second + ".MAP");
+                copy(other ? load_map(_root + "/MAPS/" + second + ".MAP") : bare, (p.x + b % p.w) * BLOCK, (p.y + b / p.w) * BLOCK);
+            }
             const bool triton = p.kind == Place::TRITON;
             const uint16_t first = triton ? add_sets({_craft.c_str()}) : add_sets({"UEXT2", "UEXT3", "UINT1", "UINT2", "UINT3"});
             set_down(maps[i], p.x * BLOCK, p.y * BLOCK, first);
@@ -263,6 +337,7 @@ Battlefield make_battlefield(
     int blocks_y,
     const std::string &craft
 ) {
+    if (terrain == "PORT" || terrain == "ISLAND") blocks_x = blocks_y = 5; // as the game: five blocks by five
     return Builder(tftd_root, terrain, terrain_sets, seed, std::clamp(blocks_x, 1, 10), std::clamp(blocks_y, 1, 10), craft).build();
 }
 

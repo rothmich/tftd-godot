@@ -20,7 +20,8 @@ extends TftdMapNode
 ## The tile sets of each kind of battlefield, in the order its map blocks count them
 const TERRAIN_SETS := {
 	"CORAL": ["BLANKS", "SAND", "WEEDS", "CORAL", "ROCKS"],
-	"PORT": ["BLANKS", "PORT01", "PORT02"],
+	"PORT": ["BLANKS", "SEA", "PORT01", "PORT02"],
+	"ISLAND": ["BLANKS", "SEA", "ISLAND1", "ISLAND2", "ISLAND3"],
 }
 
 func _ready() -> void:
@@ -44,6 +45,8 @@ func start() -> void:
 			if TERRAIN_SETS.has(t):
 				terrain = t
 				mcd_names = PackedStringArray(TERRAIN_SETS[t])
+				if t == "PORT" or t == "ISLAND":
+					depth = 0 # a terror site is on land: the game's palette of the surface, no water
 		if arg.begins_with("--seed="):
 			battle_seed = maxi(1, int(arg.trim_prefix("--seed=")))
 	if battle_seed == 0:
