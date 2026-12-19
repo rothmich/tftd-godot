@@ -31,6 +31,7 @@ var _dirty := true
 var world # base3d.gd: the base in 3D
 var _box3d: SubViewportContainer
 var _vp: SubViewport
+var _keys: Label # the note at the 3D view's bottom left: what R does
 var clock := 0.0 # seconds the screens have been open, for whatever moves on them
 
 func _ready() -> void:
@@ -59,6 +60,15 @@ func _ready() -> void:
 	world = Base3D.new()
 	_vp.add_child(world)
 	add_child(_view)
+	_keys = Label.new()
+	_keys.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_keys.visible = false
+	_keys.add_theme_font_override("font", Kit.font())
+	_keys.add_theme_color_override("font_color", Color(0.75, 0.9, 0.95, 0.85))
+	_keys.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+	_keys.add_theme_constant_override("shadow_offset_x", 1)
+	_keys.add_theme_constant_override("shadow_offset_y", 1)
+	add_child(_keys)
 	resized.connect(_layout)
 	_layout()
 	if not Kit.load_files():
@@ -131,6 +141,25 @@ func _layout() -> void:
 		var a := (_view.position + VIEW_3D.position * s).round()
 		_box3d.position = a
 		_box3d.size = (_view.position + VIEW_3D.end * s).round() - a
+	if _keys:
+		_keys.add_theme_font_size_override("font_size", maxi(11, roundi(Kit.SMALL_PX * s)))
+		_keys.reset_size()
+		_keys_place()
+
+## The note sits just inside the 3D view's bottom left corner.
+func _keys_place() -> void:
+	if _box3d == null or _keys == null:
+		return
+	var pad := 6.0
+	_keys.position = Vector2(_box3d.position.x + pad, _box3d.position.y + _box3d.size.y - _keys.size.y - pad).round()
+
+## What R does now: take the module tops off, or put them back.
+func _keys_text() -> void:
+	if _keys == null or world == null:
+		return
+	_keys.text = "R: put the roofs on" if world.roofs_open else "R: take the roofs off"
+	_keys.reset_size()
+	_keys_place()
 
 ## The 3D base shown while the page at the bottom of what is drawn wants it, built anew when the base changes.
 func _sync_3d() -> void:
@@ -144,6 +173,8 @@ func _sync_3d() -> void:
 		world.sync(state, base)
 	if on != _box3d.visible:
 		_box3d.visible = on
+		_keys.visible = on
+		_keys_text()
 		_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
 		world.process_mode = Node.PROCESS_MODE_INHERIT if on else Node.PROCESS_MODE_DISABLED
 
@@ -187,6 +218,7 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_R \
 			and world and _box3d.visible:
 		world.set_roofs_open(not world.roofs_open) # R: the tops of the modules on or off
+		_keys_text()
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		if top.has_method("escape") and top.escape():
 			redraw()
