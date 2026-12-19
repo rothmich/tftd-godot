@@ -333,6 +333,20 @@ func _new_base() -> void:
 	var p = g._panel
 	_check(g._bar.visible and _words(g._bar).has("SELECT SITE FOR NEW BASE") and _words(g._bar).has("CANCEL"),
 		"the bar: SELECT SITE FOR NEW BASE, and Cancel (%s)" % [_words(g._bar)])
+	# the bar at the top left, at the panel's scale, never under the panel, whatever the window's shape
+	var was_size: Vector2i = root.size
+	for wh in [Vector2i(1280, 800), Vector2i(1024, 768), Vector2i(1920, 1055), Vector2i(800, 800)]:
+		root.size = wh
+		await _frames(2)
+		var vp: Vector2 = g.get_viewport().get_visible_rect().size
+		var br: Rect2 = g._bar.get_global_rect()
+		var pl: float = p.from_screen(Vector2(256, 0)).x
+		var s_panel := minf(vp.x / 64.0, vp.y / 200.0)
+		_check(br.position == Vector2.ZERO and br.end.x <= pl + 0.5 and _near(br.size.x / 256.0, br.size.y / 28.0, 0.01)
+			and (_near(br.size.y / 28.0, s_panel, 0.01) or _near(br.end.x, pl, 0.5)),
+			"at %s the bar %s is at the top left, beside the panel at %.1f" % [vp, br, pl])
+	root.size = was_size
+	await _frames(2)
 	var t: int = s.clock.seconds
 	await _frames(10)
 	_check(s.clock.paused and s.clock.seconds == t, "the clock stands while a site is picked")
@@ -353,6 +367,25 @@ func _new_base() -> void:
 	_press(d, d.button_ids().back()) # Cancel on the cost: back to picking
 	_check(not d.visible and g.picking and s.bases.size() == 1 and s.funds == 5000000,
 		"Cancel on the cost picks again, nothing paid")
+	# Esc on the cost is its Cancel, on a refusal its OK: back to picking
+	await _click_globe(g, 35.0, 320.0)
+	var esc0 := InputEventKey.new()
+	esc0.keycode = KEY_ESCAPE
+	esc0.pressed = true
+	root.push_input(esc0)
+	await _frames(2)
+	_check(not d.visible and g.picking and _in_scene(GEO_SCENE) and s.bases.size() == 1,
+		"Esc on the cost picks again, nothing paid")
+	await _click_globe(g, 23.0, 12.0)
+	root.push_input(esc0)
+	await _frames(2)
+	_check(not d.visible and g.picking and _in_scene(GEO_SCENE), "Esc on a refusal picks again")
+	# the mark follows the globe as it turns, not only the mouse
+	var mark_was: Vector3 = g._site_mark.position
+	g._turn(30.0, 0.0)
+	await _frames(2)
+	_check(g._site_mark.position.distance_to(mark_was) > 0.05 or not g._site_mark.visible,
+		"the mark follows the turned globe (%s -> %s)" % [mark_was, g._site_mark.position])
 	# the bar's Cancel: back to the base screens, to the base they showed
 	_press(g._bar, "cancel")
 	await _frames(10)

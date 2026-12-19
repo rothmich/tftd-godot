@@ -13,7 +13,6 @@ const Kit := preload("res://basescape/ui_kit.gd")
 var view := Rect2i(0, 0, Kit.W, Kit.H) # the part of the screen shown
 var align_right := false # against the right edge (the Geoscape's panel), else in the middle
 var modal := false # takes every click (a window over the Geoscape), else only those on the part shown
-var active := Rect2i() # if set, only clicks on this part of the screen are taken (a bar over the globe), the rest let by
 var colour := 1 # the buttons' colour, as the base screens' and the main menu's
 ## Draws what is under the buttons: func(cv: Kit.Canvas).
 var paint: Callable
@@ -134,11 +133,7 @@ func _gui_input(event: InputEvent) -> void:
 
 ## Lets clicks outside the drawn part through (the globe beside the panel); a window takes them all.
 func _has_point(p: Vector2) -> bool:
-	if modal:
-		return true
-	if active.has_area():
-		return active.has_point(to_screen(p))
-	return _placed().has_point(p)
+	return modal or _placed().has_point(p)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESIZED:

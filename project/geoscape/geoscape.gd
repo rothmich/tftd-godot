@@ -41,6 +41,8 @@ var picking := false # Build New Base: a site for the new base to be clicked on 
 var _bar: Control # kit_screen.gd: the bar over the globe while a site is picked, "SELECT SITE FOR NEW BASE"
 var _site := Vector2(NAN, NAN) # the site clicked, its cost being asked
 var _site_mark: Node3D # where the base would go, under the mouse while picking
+var _hover_at := Vector2(NAN, NAN) # the mouse and the camera when the mark was last placed
+var _hover_cam := Transform3D()
 
 func _ready() -> void:
 	state = Engine.get_meta("tftd_geo_state") if Engine.has_meta("tftd_geo_state") else GeoState.new_game()
@@ -117,13 +119,18 @@ func pick(screen: Vector2) -> Vector2:
 	return GeoMath.to_lat_lon(o + d * (-b - sqrt(disc)))
 
 func _unhandled_input(event: InputEvent) -> void:
-	if picking and not _dialog.visible:
-		if (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE) \
-				or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT):
+	if picking:
+		var esc: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE
+		if _dialog.visible: # Esc on the cost or a refusal is its last choice: Cancel, or OK
+			if esc:
+				get_viewport().set_input_as_handled()
+				_on_dialog(_dialog.button_ids().back())
+				return
+		elif esc or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT):
 			get_viewport().set_input_as_handled()
 			cancel_new_base()
 			return
-		if event is InputEventMouseMotion:
+		elif event is InputEventMouseMotion:
 			_hover_site(event.position)
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
@@ -173,6 +180,12 @@ func _process(delta: float) -> void:
 	var sun: Vector2 = GeoMath.subsolar(c.hour * 3600 + c.minute * 60 + c.second, c.day_of_year)
 	_globe_mat.set_shader_parameter("sun_dir", GeoMath.to_vector(sun.x, sun.y))
 	_update_marks()
+	if picking and not _dialog.visible: # the mark under the mouse, wherever the globe has turned or the mouse gone
+		var at := get_viewport().get_mouse_position()
+		if at != _hover_at or _cam.global_transform != _hover_cam:
+			_hover_at = at
+			_hover_cam = _cam.global_transform
+			_hover_site(at)
 	if moved > 0 or _panel_dirty:
 		_panel_dirty = false
 		_panel.redraw()
@@ -336,6 +349,7 @@ func _begin_new_base() -> void:
 ## A site clicked while picking (lat north, lon east 0..360, as GeoMath and the base rules both have them).
 func pick_site(lat: float, lon: float) -> void:
 	var why := site_refused(lat, lon)
+	_mark_site(lat, lon, why == "") # the mark stays on the site while the window is up
 	if why != "":
 		_window([why], [["OK", func(): pass]])
 		return
@@ -380,6 +394,13 @@ func _end_new_base() -> void:
 ## Where the base would go, under the mouse while picking: a mark on the globe, green at sea, red where refused.
 func _hover_site(screen: Vector2) -> void:
 	var p := pick(screen)
+	if is_nan(p.x):
+		if _site_mark:
+			_site_mark.visible = false
+		return
+	_mark_site(p.x, p.y, site_refused(p.x, p.y) == "")
+
+func _mark_site(lat: float, lon: float, ok: bool) -> void:
 	if _site_mark == null:
 		_site_mark = MeshInstance3D.new()
 		var ring := TorusMesh.new()
@@ -391,16 +412,27 @@ func _hover_site(screen: Vector2) -> void:
 		ring.material = mat
 		_site_mark.mesh = ring
 		add_child(_site_mark)
-	if is_nan(p.x):
-		_site_mark.visible = false
-		return
-	var v := GeoMath.to_vector(p.x, p.y)
+	var v := GeoMath.to_vector(lat, lon)
 	_site_mark.visible = true
 	_site_mark.position = v * 1.004
 	_site_mark.basis = Basis.looking_at(v, Vector3.UP if absf(v.y) < 0.99 else Vector3.FORWARD) \
 		* Basis(Vector3.RIGHT, PI / 2.0) # the ring's axis along the globe's up there: lying flat on the sea
-	var ok := site_refused(p.x, p.y) == ""
 	(_site_mark.mesh.material as StandardMaterial3D).albedo_color = MARK_COLOURS.base if ok else MARK_COLOURS.uso
+
+func _on_resized() -> void:
+	_place_camera()
+	_place_bar()
+
+## The bar at the top left of the window, at the panel's scale (as tall as the window is 200 of the game's pixels),
+## smaller only if the panel leaves it less room than that: never under the panel, at any shape of window.
+func _place_bar() -> void:
+	var vp := get_viewport().get_visible_rect().size
+	var s := minf(vp.x / 64.0, vp.y / 200.0) # the panel's scale (kit_screen.gd: as it fits)
+	var free := maxf(vp.x - 64.0 * s, 1.0)
+	s = minf(s, free / BAR.size.x)
+	_bar.position = Vector2.ZERO
+	_bar.size = Vector2(BAR.size) * s
+	_bar.redraw()
 
 # ---- the panel ----
 
@@ -446,12 +478,10 @@ func _build_hud() -> void:
 	_panel.pressed.connect(_on_panel)
 	layer.add_child(_panel)
 	_panel.set_lit("speed%d" % state.clock.speed, true)
-	# The bar over the globe while a site for a new base is picked: the whole screen placed as the panel is (so that
-	# the bar sits over the globe, beside the panel), taking clicks only on the bar itself.
-	_bar = KitScreen.new(Rect2i(0, 0, Kit.W, Kit.H), Kit.PAL_GEOSCAPE, 4)
-	_bar.align_right = true
-	_bar.active = BAR
-	_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	# The bar over the globe while a site for a new base is picked: the game's top left 256 x 28, at the panel's scale
+	# and at the top left of what the panel leaves free (_place_bar), whatever the window's shape.
+	_bar = KitScreen.new(BAR, Kit.PAL_GEOSCAPE, 4)
+	_bar.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	_bar.paint = func(cv) -> void:
 		Kit.window(cv, BAR.position.x, BAR.position.y, BAR.size.x, BAR.size.y, _bar.colour, "BACK13.SCR")
 		Kit.text(cv, 8, 6, 180, 16, "SELECT SITE FOR NEW BASE", _bar.colour, true, 0, 1)
@@ -461,6 +491,8 @@ func _build_hud() -> void:
 			cancel_new_base())
 	_bar.visible = false
 	layer.add_child(_bar)
+	_place_bar()
+	get_viewport().size_changed.connect(_on_resized)
 	_dialog = KitScreen.new(Rect2i(0, 0, Kit.W, Kit.H), Kit.PAL_GEOSCAPE, 4) # the windows' palette: BACK13's colours
 	_dialog.modal = true
 	_dialog.set_anchors_preset(Control.PRESET_FULL_RECT)
