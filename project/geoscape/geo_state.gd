@@ -1,0 +1,213 @@
+extends RefCounted
+## Everything a saved game holds, as plain data (dictionaries and arrays of numbers and strings), so it goes to JSON
+## and back unchanged. Much of it is only a frame for now (see docs/geoscape.md): alien missions, research and
+## manufacture are kept and saved but nothing works them yet.
+
+const GeoClock := preload("res://geoscape/geo_clock.gd")
+const GeoMath := preload("res://geoscape/geo_math.gd")
+const VERSION := 1
+const SAVE_DIR := "user://saves"
+
+## The craft X-COM flies: their battle map, top speed in knots and fuel (OpenXcom's xcom2 rules as a reference).
+const CRAFT_TYPES := {
+	"TRITON": {"name": "Triton", "speed": 1250, "fuel": 1500, "soldiers": 14},
+	"HAMMER": {"name": "Hammerhead", "speed": 2650, "fuel": 1800, "soldiers": 12},
+	"LEVIATH": {"name": "Leviathan", "speed": 4800, "fuel": 30, "soldiers": 26},
+}
+
+var clock := GeoClock.new()
+var funds := 0
+var next_id := 1
+var bases: Array = [] # {id, name, lat, lon, facilities: 6 rows of 6 facility names ("" empty), stores: {item: count}}
+var crafts: Array = [] # {id, type, base, lat, lon, status: "home"|"out"|"back"|"there", fuel, target: {kind, id}}
+var soldiers: Array = [] # {id, name, base, craft, rank, armour, stats: {...}, missions, kills, dead}
+var usos: Array = [] # alien subs: {id, type, lat, lon, to_lat, to_lon, speed, mission}
+var missions: Array = [] # alien missions: {id, kind, race, region, stage} (stub)
+var sites: Array = [] # where a battle can be fought: {id, kind: "crash"|"terror", lat, lon, terrain, uso_type}
+var research: Array = [] # {topic, scientists, hours_left} (stub)
+var manufacture: Array = [] # {item, engineers, hours_left, count} (stub)
+var log_lines: Array = [] # what happened, newest last
+
+func take_id() -> int:
+	next_id += 1
+	return next_id - 1
+
+## A new game: one base in the North Atlantic with a Triton and eight aquanauts, a crashed alien sub to the
+## south-east and a second one under way. Enough to try the whole round from the Geoscape into a battle and back.
+static func new_game() -> RefCounted:
+	var s = load("res://geoscape/geo_state.gd").new()
+	s.funds = 5000000
+	var facilities := []
+	for r in 6:
+		facilities.append(["", "", "", "", "", ""])
+	facilities[2][2] = "Access Lift"
+	facilities[2][3] = "Living Quarters"
+	facilities[3][2] = "General Stores"
+	facilities[3][3] = "Sub Pen"
+	var base := {"id": s.take_id(), "name": "Atlantis", "lat": 38.0, "lon": 332.0, "facilities": facilities,
+		"stores": {"GAUSS_RIFLE": 4, "DART_GUN": 8, "MAGNA_BLAST_GRENADE": 10}}
+	s.bases.append(base)
+	var craft := {"id": s.take_id(), "type": "TRITON", "name": "Triton-1", "base": base.id, "lat": base.lat,
+		"lon": base.lon, "status": "home", "fuel": CRAFT_TYPES.TRITON.fuel, "target": {}}
+	s.crafts.append(craft)
+	var names := ["Ana Ruiz", "Kenji Sato", "Mara Olsen", "Pierre Dubois", "Ingrid Berg", "Tomas Novak", "Ada Mensah",
+		"Liam Byrne"]
+	for i in names.size():
+		s.soldiers.append({"id": s.take_id(), "name": names[i], "base": base.id, "craft": craft.id, "rank": "Seaman",
+			"armour": "Diving Suit", "missions": 0, "kills": 0, "dead": false,
+			"stats": {"tu": 50 + i % 4 * 3, "stamina": 45 + i, "health": 30 + i % 5, "bravery": 30 + i * 5 % 40,
+				"reactions": 40 + i * 3, "firing": 45 + i * 4, "throwing": 50, "strength": 25 + i % 3 * 5,
+				"melee": 40, "psi_strength": 30, "psi_skill": 0}})
+	s.sites.append({"id": s.take_id(), "kind": "crash", "lat": 24.0, "lon": 330.0, "terrain": "CORAL",
+		"uso_type": "Survey Ship"})
+	s.missions.append({"id": s.take_id(), "kind": "Alien Surveillance", "race": "Aquatoid", "region": "North Atlantic",
+		"stage": 0})
+	s.usos.append({"id": s.take_id(), "type": "Escort", "lat": 10.0, "lon": 320.0, "to_lat": 30.0, "to_lon": 300.0,
+		"speed": 900, "mission": s.missions[0].id})
+	s.add_log("Base Atlantis opened.")
+	return s
+
+func add_log(text: String) -> void:
+	log_lines.append("%s  %s" % [clock.text(), text])
+	if log_lines.size() > 50:
+		log_lines.pop_front()
+
+func find(list: Array, id: int) -> Dictionary:
+	for x in list:
+		if int(x.id) == id:
+			return x
+	return {}
+
+## Whole numbers as integers all through, as JSON reads every number back as a float: so a game saved, loaded and
+## saved again comes out the same.
+static func plain(v: Variant) -> Variant:
+	match typeof(v):
+		TYPE_FLOAT:
+			return int(v) if is_finite(v) and v == floorf(v) and absf(v) < 1e15 else v
+		TYPE_ARRAY:
+			return (v as Array).map(func(x): return plain(x))
+		TYPE_DICTIONARY:
+			var out := {}
+			for k in v:
+				out[k] = plain(v[k])
+			return out
+	return v
+
+func to_dict() -> Dictionary:
+	return plain({"version": VERSION, "seconds": clock.seconds, "speed": clock.speed, "funds": funds, "next_id": next_id,
+		"bases": bases, "crafts": crafts, "soldiers": soldiers, "usos": usos, "missions": missions, "sites": sites,
+		"research": research, "manufacture": manufacture, "log": log_lines})
+
+static func from_dict(d: Dictionary) -> RefCounted:
+	d = plain(d)
+	var s = load("res://geoscape/geo_state.gd").new()
+	s.clock.seconds = int(d.get("seconds", GeoClock.START_SECONDS))
+	s.clock.speed = int(d.get("speed", 0))
+	s.funds = int(d.get("funds", 0))
+	s.next_id = int(d.get("next_id", 1))
+	for key in ["bases", "crafts", "soldiers", "usos", "missions", "sites", "research", "manufacture"]:
+		s.set(key, (d.get(key, []) as Array).duplicate(true))
+	s.log_lines = (d.get("log", []) as Array).duplicate()
+	return s
+
+func to_json() -> String:
+	return JSON.stringify(to_dict(), "\t")
+
+static func from_json(text: String) -> RefCounted:
+	var d = JSON.parse_string(text)
+	return from_dict(d) if d is Dictionary else null
+
+func save(slot: String) -> bool:
+	DirAccess.make_dir_recursive_absolute(SAVE_DIR)
+	var f := FileAccess.open("%s/%s.json" % [SAVE_DIR, slot], FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string(to_json())
+	return true
+
+static func load_slot(slot: String) -> RefCounted:
+	var path := "%s/%s.json" % [SAVE_DIR, slot]
+	if not FileAccess.file_exists(path):
+		return null
+	return from_json(FileAccess.get_file_as_string(path))
+
+## Moves every craft and alien sub on for `game_seconds`; returns the crafts that arrived where they were going.
+func move(game_seconds: int) -> Array:
+	var arrived := []
+	var hours := game_seconds / 3600.0
+	# The subs first, so that a craft chasing one closes on where it is now.
+	for u in usos:
+		var p: Vector2 = GeoMath.move_toward(u.lat, u.lon, u.to_lat, u.to_lon, u.speed * hours)
+		u.lat = p.x
+		u.lon = p.y
+		if GeoMath.distance_nm(u.lat, u.lon, u.to_lat, u.to_lon) < 1.0: # on to somewhere else (a stub patrol)
+			u.to_lat = clampf(u.lat + (20.0 if u.lat < 20.0 else -20.0), -60.0, 60.0)
+			u.to_lon = fposmod(u.lon + 25.0, 360.0)
+	for c in crafts:
+		if c.status != "out" and c.status != "back":
+			continue
+		var to := _target_point(c)
+		if to.x > 900.0:
+			c.status = "back"
+			to = _target_point(c)
+		var p: Vector2 = GeoMath.move_toward(c.lat, c.lon, to.x, to.y, CRAFT_TYPES[c.type].speed * hours)
+		c.lat = p.x
+		c.lon = p.y
+		if p.distance_to(to) < 1e-4 or GeoMath.distance_nm(p.x, p.y, to.x, to.y) < 1.0:
+			if c.status == "back":
+				c.status = "home"
+				c.target = {}
+				c.fuel = CRAFT_TYPES[c.type].fuel
+				add_log("%s is back at base." % c.name)
+			else:
+				c.status = "there"
+				arrived.append(c)
+	return arrived
+
+## Where a craft is heading: its target, or its base on the way back. (1000, 0) if the target is gone.
+func _target_point(c: Dictionary) -> Vector2:
+	if c.status == "back":
+		var b := find(bases, int(c.base))
+		return Vector2(b.lat, b.lon)
+	var kind: String = c.target.get("kind", "")
+	var t := find(sites if kind == "site" else usos if kind == "uso" else [], int(c.target.get("id", -1)))
+	return Vector2(t.lat, t.lon) if not t.is_empty() else Vector2(1000.0, 0.0)
+
+func send_craft(craft_id: int, kind: String, target_id: int) -> bool:
+	var c := find(crafts, craft_id)
+	if c.is_empty() or c.status == "there":
+		return false
+	c.target = {"kind": kind, "id": target_id}
+	c.status = "out"
+	add_log("%s launched." % c.name)
+	return true
+
+## The battle a craft that has arrived at a site will fight: what the battle scene needs to set itself up.
+func mission_for(craft: Dictionary) -> Dictionary:
+	var site := find(sites, int(craft.target.get("id", -1)))
+	var c := clock.now()
+	var utc: float = c.hour + c.minute / 60.0
+	return {"craft_id": craft.id, "site_id": site.get("id", -1), "terrain": site.get("terrain", "CORAL"),
+		"ship": craft.type, "seed": int(clock.seconds) % 999983 + 1,
+		"hour": GeoMath.local_hour(utc, site.get("lon", 0.0)), "depth": 0 if site.get("kind", "") == "terror" else 1,
+		"squad": soldiers.filter(func(s): return int(s.craft) == int(craft.id) and not s.dead).size()}
+
+## What a battle came back with: the site is done, the craft goes home, the dead are marked (stub: the first ones).
+func apply_result(result: Dictionary) -> void:
+	var craft := find(crafts, int(result.get("craft_id", -1)))
+	var site_id := int(result.get("site_id", -1))
+	sites = sites.filter(func(x): return int(x.id) != site_id)
+	if craft.is_empty():
+		return
+	craft.status = "back"
+	craft.target = {}
+	var aboard: Array = soldiers.filter(func(s): return int(s.craft) == int(craft.id) and not s.dead)
+	var lost := maxi(0, aboard.size() - int(result.get("survivors", aboard.size())))
+	for i in lost:
+		aboard[i].dead = true
+	for s in aboard:
+		if not s.dead:
+			s.missions += 1
+	var outcome: String = result.get("outcome", "?")
+	add_log("Mission at the %s: %s. %d aquanauts lost." % ["site", outcome, lost])
+	funds += 200000 if outcome == "won" else 0

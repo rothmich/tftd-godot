@@ -1,0 +1,445 @@
+extends Node3D
+## The Geoscape: the globe drawn from the player's own game files, the clock running at the game's six speeds, the
+## bases, craft, alien subs and battle sites on it, and the way from a craft reaching a site into the battle and back.
+## The state (geo_state.gd) lives on in Engine's metadata while a battle is fought, so the Geoscape picks it up again
+## when the battle scene hands back its result.
+
+const GeoState := preload("res://geoscape/geo_state.gd")
+const GeoClock := preload("res://geoscape/geo_clock.gd")
+const GeoMath := preload("res://geoscape/geo_math.gd")
+const GLOBE_SHADER := preload("res://geoscape/globe.gdshader")
+const GeoArt := preload("res://geoscape/geo_art.gd")
+const ArtScreen := preload("res://geoscape/art_screen.gd")
+const GeoMusic := preload("res://geoscape/geo_music.gd")
+const TFTD_ROOT := "C:/Program Files (x86)/Steam/steamapps/common/X-COM Terror from the Deep/TFD" # as main.tscn has it
+const BATTLE_SCENE := "res://scenes/battle.tscn"
+const MENU_SCENE := "res://geoscape/main_menu.tscn"
+const MARK_COLOURS := {"base": Color(0.3, 1.0, 0.4), "craft": Color(1.0, 0.9, 0.2), "uso": Color(1.0, 0.25, 0.2),
+	"site": Color(1.0, 0.6, 0.1)}
+
+var state # geo_state.gd
+var world: TftdGeoWorld
+var _globe: MeshInstance3D
+var _globe_mat: ShaderMaterial
+var _cam: Camera3D
+var _yaw := 0.0
+var _pitch := 0.0
+var _dist := 3.2
+var _drag_from := Vector2(-1, -1)
+var _dragged := false
+var _marks := {} # "kind:id" -> Node3D
+var _panel: Control # art_screen.gd: the game's own panel, GEOBORD.SCR's right edge
+var _dialog: Control # art_screen.gd over everything while a window is open
+var _panel_art: RefCounted
+var _menu_art: RefCounted
+var _border := PackedByteArray()
+var _arrived: Dictionary = {}
+var _panel_dirty := true
+var _music: AudioStreamPlayer # geo_music.gd
+
+func _ready() -> void:
+	state = Engine.get_meta("tftd_geo_state") if Engine.has_meta("tftd_geo_state") else GeoState.new_game()
+	Engine.set_meta("tftd_geo_state", state)
+	_build_world()
+	_build_hud()
+	if Engine.has_meta("tftd_mission_result"): # back from a battle
+		var result: Dictionary = Engine.get_meta("tftd_mission_result")
+		Engine.remove_meta("tftd_mission_result")
+		state.apply_result(result)
+	state.clock.paused = false
+	_music = GeoMusic.new()
+	_music.world = world
+	add_child(_music)
+	_geo_music()
+	var b: Dictionary = state.bases[0] if not state.bases.is_empty() else {"lat": 0.0, "lon": 0.0}
+	_look_at(b.lat, b.lon)
+
+# ---- the globe ----
+
+func _build_world() -> void:
+	var env := WorldEnvironment.new()
+	env.environment = Environment.new()
+	env.environment.background_mode = Environment.BG_CANVAS # the backdrop of GEOBORD.SCR, behind the globe
+	env.environment.background_canvas_max_layer = -1
+	add_child(env)
+	world = TftdGeoWorld.new()
+	var tex: Texture2D = null
+	if world.load(TFTD_ROOT):
+		tex = ImageTexture.create_from_image(world.render_map(2048, 0))
+	else:
+		push_warning("Geoscape: the game's world map was not found under " + TFTD_ROOT)
+	var sphere := SphereMesh.new()
+	sphere.radius = 1.0
+	sphere.height = 2.0
+	sphere.radial_segments = 192
+	sphere.rings = 96
+	_globe_mat = ShaderMaterial.new()
+	_globe_mat.shader = GLOBE_SHADER
+	if tex:
+		_globe_mat.set_shader_parameter("world_map", tex)
+	_globe = MeshInstance3D.new()
+	_globe.name = "Globe"
+	_globe.mesh = sphere
+	_globe.material_override = _globe_mat
+	add_child(_globe)
+	_cam = Camera3D.new()
+	_cam.fov = 40.0
+	add_child(_cam)
+	_cam.make_current()
+
+func _look_at(lat: float, lon: float) -> void:
+	_pitch = clampf(lat, -80.0, 80.0)
+	_yaw = lon
+	_place_camera()
+
+func _place_camera() -> void:
+	_cam.position = GeoMath.to_vector(_pitch, _yaw) * _dist
+	_cam.look_at(Vector3.ZERO, Vector3.UP)
+	# The globe in the middle of what the panel leaves free on the left.
+	var vp := get_viewport().get_visible_rect().size
+	var panel_w := 64.0 * vp.y / 200.0
+	_cam.h_offset = panel_w * _dist * tan(deg_to_rad(_cam.fov) / 2.0) / vp.y
+
+## The point of the globe under a point of the screen, (lat, lon); x is NAN if the globe is not there.
+func pick(screen: Vector2) -> Vector2:
+	var o := _cam.project_ray_origin(screen)
+	var d := _cam.project_ray_normal(screen)
+	var b := o.dot(d)
+	var c := o.length_squared() - 1.0
+	var disc := b * b - c
+	if disc < 0.0:
+		return Vector2(NAN, NAN)
+	return GeoMath.to_lat_lon(o + d * (-b - sqrt(disc)))
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
+			_dist = maxf(1.35, _dist * 0.9)
+			_place_camera()
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
+			_dist = minf(6.0, _dist / 0.9)
+			_place_camera()
+		elif event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				_drag_from = event.position
+				_dragged = false
+			else:
+				if not _dragged:
+					_clicked(event.position)
+				_drag_from = Vector2(-1, -1)
+	elif event is InputEventMouseMotion and _drag_from.x >= 0.0:
+		if event.position.distance_to(_drag_from) > 4.0:
+			_dragged = true
+		var k := 0.25 * (_dist - 1.0) / 2.2
+		_yaw -= event.relative.x * k
+		_pitch = clampf(_pitch + event.relative.y * k, -85.0, 85.0)
+		_place_camera()
+
+func _clicked(screen: Vector2) -> void: # where on Earth: for now only told in the log
+	var p := pick(screen)
+	if is_nan(p.x):
+		return
+	var tex := world.get_texture_at(p.x, p.y) if world else -1
+	print("Geoscape: %.2f, %.2f %s" % [p.x, p.y, "sea %d" % tex if tex >= 0 else "land"])
+
+func _process(delta: float) -> void:
+	var keys := Vector2(Input.get_axis("ui_left", "ui_right"), Input.get_axis("ui_down", "ui_up"))
+	if keys != Vector2.ZERO:
+		_yaw += keys.x * delta * 60.0
+		_pitch = clampf(_pitch + keys.y * delta * 60.0, -85.0, 85.0)
+		_place_camera()
+	var moved: int = state.clock.advance(delta)
+	if moved > 0:
+		for craft in state.move(moved):
+			_arrive(craft)
+	var c: Dictionary = state.clock.now()
+	var sun: Vector2 = GeoMath.subsolar(c.hour * 3600 + c.minute * 60 + c.second, c.day_of_year)
+	_globe_mat.set_shader_parameter("sun_dir", GeoMath.to_vector(sun.x, sun.y))
+	_update_marks()
+	if moved > 0 or _panel_dirty:
+		_panel_dirty = false
+		_panel.redraw()
+
+# ---- what is on the globe ----
+
+func _update_marks() -> void:
+	var seen := {}
+	for b in state.bases:
+		_mark("base", b.id, b.name, b.lat, b.lon, seen)
+	for cr in state.crafts:
+		if cr.status != "home":
+			_mark("craft", cr.id, cr.name, cr.lat, cr.lon, seen)
+	for u in state.usos:
+		_mark("uso", u.id, "USO", u.lat, u.lon, seen)
+	for s in state.sites:
+		_mark("site", s.id, "Crash site" if s.kind == "crash" else "Terror site", s.lat, s.lon, seen)
+	for key in _marks.keys():
+		if not seen.has(key):
+			_marks[key].queue_free()
+			_marks.erase(key)
+
+func _mark(kind: String, id: int, text: String, lat: float, lon: float, seen: Dictionary) -> void:
+	var key := "%s:%d" % [kind, id]
+	seen[key] = true
+	var node: Node3D = _marks.get(key)
+	if node == null:
+		node = Node3D.new()
+		var dot := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3.ONE * 0.022
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = MARK_COLOURS[kind]
+		box.material = mat
+		dot.mesh = box
+		node.add_child(dot)
+		var label := Label3D.new()
+		label.text = text
+		label.font_size = 28
+		label.pixel_size = 0.0009
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.position = Vector3(0.0, 0.035, 0.0)
+		label.modulate = MARK_COLOURS[kind]
+		label.outline_size = 6
+		label.no_depth_test = true
+		node.add_child(label)
+		add_child(node)
+		_marks[key] = node
+	var v := GeoMath.to_vector(lat, lon)
+	node.position = v * 1.004
+	node.basis = Basis.looking_at(v, Vector3.UP if absf(v.y) < 0.99 else Vector3.FORWARD) # upright on the globe
+
+# ---- craft and battles ----
+
+
+func _geo_music() -> void:
+	_music.play_set(GeoMusic.FIRST_MONTH if state.clock.seconds < 30 * 86400 else GeoMusic.GEOSCAPE)
+
+func _arrive(craft: Dictionary) -> void:
+	state.clock.paused = true
+	_arrived = craft
+	if craft.target.get("kind", "") == "uso":
+		_engage(craft)
+		return
+	var site: Dictionary = state.find(state.sites, int(craft.target.get("id", -1)))
+	var where := "crash site" if site.get("kind", "") == "crash" else "terror site"
+	state.add_log("%s has reached the %s." % [craft.name, where])
+	_window(["%s has reached" % craft.name, "the %s." % where, "", "Begin the mission?"],
+		[["Begin", _begin_battle], ["Not now", _not_now]])
+
+func _begin_battle() -> void:
+	if _arrived.is_empty():
+		return
+	Engine.set_meta("tftd_geo_state", state)
+	Engine.set_meta("tftd_mission", state.mission_for(_arrived))
+	get_tree().change_scene_to_file(BATTLE_SCENE)
+
+func _not_now() -> void: # the craft waits over the site; Intercept sends it home
+	state.clock.paused = false
+
+## Intercept: a craft at base goes to a site or after an alien sub; one that is out is called home.
+func _intercept() -> void:
+	var rows := []
+	for cr in state.crafts:
+		var id := int(cr.id)
+		if cr.status == "home":
+			if not state.sites.is_empty():
+				rows.append(["%s to the site" % cr.name, func(): _send(id)])
+			for u in state.usos:
+				var uid := int(u.id)
+				rows.append(["%s after the USO" % cr.name, func(): _chase(id, uid)])
+		elif cr.status != "home":
+			rows.append(["Recall %s" % cr.name, func(): _recall(id)])
+	if rows.is_empty():
+		_window(["No craft can go:", "nowhere to send one."], [["OK", func(): pass]])
+		return
+	rows.append(["Cancel", func(): pass])
+	_window(["Launch Interception"], rows)
+
+func _chase(craft_id: int, uso_id: int) -> void:
+	state.send_craft(craft_id, "uso", uso_id)
+	state.clock.paused = false
+
+## A craft has caught up with an alien sub: the interception music, and (for now) one choice to attack or not, with
+## a made-up outcome: crippled, the sub goes down and leaves a crash site where it sank; else the craft breaks off.
+func _engage(craft: Dictionary) -> void:
+	_music.play_set(GeoMusic.INTERCEPTION)
+	state.add_log("%s is in range of the USO." % craft.name)
+	_window(["%s is in range" % craft.name, "of the alien sub.", "", "Engage?"],
+		[["Attack", func(): _attack(craft)], ["Disengage", func(): _break_off(craft, "%s breaks off." % craft.name)]])
+
+func _attack(craft: Dictionary) -> void:
+	var u: Dictionary = state.find(state.usos, int(craft.target.get("id", -1)))
+	if u.is_empty() or randf() < 0.3:
+		_break_off(craft, "%s is damaged and breaks off." % craft.name)
+		return
+	state.usos.erase(u)
+	state.sites.append({"id": state.take_id(), "kind": "crash", "lat": u.lat, "lon": u.lon, "terrain": "CORAL",
+		"uso_type": u.type})
+	craft.target = {}
+	craft.status = "back"
+	state.add_log("The USO is crippled and sinks.")
+	_window(["The USO is crippled", "and sinks to the sea bed.", "", "A crash site is marked."], [["OK", _after_fight]])
+
+func _break_off(craft: Dictionary, text: String) -> void:
+	craft.target = {}
+	craft.status = "back"
+	state.add_log(text)
+	_window([text], [["OK", _after_fight]])
+
+func _after_fight() -> void:
+	state.clock.paused = false
+	_geo_music()
+
+func _send(craft_id: int) -> void:
+	state.send_craft(craft_id, "site", int(state.sites[0].id))
+	state.clock.paused = false
+
+func _recall(craft_id: int) -> void:
+	var c: Dictionary = state.find(state.crafts, craft_id)
+	if not c.is_empty() and c.status != "home":
+		c.status = "back"
+		state.clock.paused = false
+
+# ---- the panel ----
+
+## GEOBORD.SCR's right edge, 64 x 200 of the game's pixels, against the right of the window and as tall as it; its
+## buttons where the game has them (as OpenXcom places them); the clock, the date and the funds in the box between,
+## in the game's small font.
+func _build_hud() -> void:
+	_panel_art = GeoArt.new()
+	_menu_art = GeoArt.new(4)
+	_border = _panel_art.screen("GEOBORD.SCR")
+	var back := CanvasLayer.new() # behind the globe: the rest of GEOBORD.SCR, the deep
+	back.layer = -1
+	add_child(back)
+	var deep := TextureRect.new()
+	deep.texture = ImageTexture.create_from_image(_panel_art.to_image(_border, false, Rect2i(0, 0, 256, 200)))
+	deep.set_anchors_preset(Control.PRESET_FULL_RECT)
+	deep.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	deep.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	deep.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	back.add_child(deep)
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	_panel = ArtScreen.new(_panel_art, Rect2i(256, 0, 64, 200))
+	_panel.align_right = true
+	_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_panel.paint = _paint_panel
+	var side := [["intercept", 0], ["bases", 12], ["graphs", 24], ["ufopaedia", 36], ["options", 48], ["funding", 60]]
+	for b in side:
+		_panel.add_button(b[0], Rect2i(257, b[1], 63, 11))
+	for i in GeoClock.SPEEDS.size():
+		_panel.add_button("speed%d" % i, Rect2i(257 + (i % 2) * 32, 112 + (i / 2) * 14, 31, 13))
+	_panel.add_button("left", Rect2i(259, 176, 12, 10))
+	_panel.add_button("right", Rect2i(283, 176, 12, 10))
+	_panel.add_button("up", Rect2i(271, 162, 13, 12))
+	_panel.add_button("down", Rect2i(271, 187, 13, 12))
+	_panel.add_button("zoom_in", Rect2i(295, 156, 23, 23))
+	_panel.add_button("zoom_out", Rect2i(300, 182, 13, 17))
+	_panel.pressed.connect(_on_panel)
+	layer.add_child(_panel)
+	_panel.set_lit("speed%d" % state.clock.speed, true)
+	_dialog = ArtScreen.new(_menu_art)
+	_dialog.clear_zero = true
+	_dialog.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_dialog.visible = false
+	_dialog.pressed.connect(_on_dialog)
+	layer.add_child(_dialog)
+
+func _paint_panel(px: PackedByteArray) -> void:
+	GeoArt.copy(px, _border, 256, 0, 64, 200)
+	var c: Dictionary = state.clock.now()
+	var lines := [["$" + _thousands(state.funds), 73], ["%02d:%02d:%02d" % [c.hour, c.minute, c.second], 80],
+		[GeoClock.WEEKDAYS[c.weekday], 87], ["%d %s" % [c.day, GeoClock.MONTHS[c.month - 1].left(3)], 94],
+		[str(c.year), 101]]
+	for l in lines:
+		_panel_art.text(px, l[0], 288 - _panel_art.text_width(l[0]) / 2, l[1])
+
+func _on_panel(id: String) -> void:
+	if id.begins_with("speed"):
+		var i := int(id.trim_prefix("speed"))
+		for j in GeoClock.SPEEDS.size():
+			_panel.set_lit("speed%d" % j, j == i)
+		state.clock.speed = i
+		state.clock.paused = false
+		_panel_dirty = true
+		return
+	match id:
+		"intercept": _intercept()
+		"options": _window(["Game Options"], [["Save Game", _save], ["Load Game", _load], ["Abandon Game", _to_menu],
+			["Cancel", func(): pass]])
+		"left": _turn(-15.0, 0.0)
+		"right": _turn(15.0, 0.0)
+		"up": _turn(0.0, 15.0)
+		"down": _turn(0.0, -15.0)
+		"zoom_in": _zoom(0.8)
+		"zoom_out": _zoom(1.25)
+		_: _window([id.capitalize(), "", "Not built yet."], [["OK", func(): pass]])
+
+func _turn(yaw: float, pitch: float) -> void:
+	_yaw += yaw
+	_pitch = clampf(_pitch + pitch, -85.0, 85.0)
+	_place_camera()
+
+func _zoom(k: float) -> void:
+	_dist = clampf(_dist * k, 1.35, 6.0)
+	_place_camera()
+
+# ---- windows ----
+
+var _dialog_actions := {}
+
+## A window in the game's look over the Geoscape: lines of text, then a button for each choice; the clock stops
+## while it is open.
+func _window(lines: Array, choices: Array) -> void:
+	var was_paused: bool = state.clock.paused
+	state.clock.paused = true
+	var h := 24 + lines.size() * 10 + choices.size() * 18
+	var y0 := 100 - h / 2
+	var back: PackedByteArray = _menu_art.screen("BACK13.SCR")
+	_dialog.paint = func(px: PackedByteArray) -> void:
+		GeoArt.window(px, back, 32, y0, 256, h)
+		for i in lines.size():
+			_menu_art.text(px, lines[i], 160 - _menu_art.text_width(lines[i]) / 2, y0 + 12 + i * 10)
+	_dialog.clear_buttons()
+	_dialog_actions.clear()
+	for i in choices.size():
+		var id := "c%d" % i
+		_dialog.add_button(id, Rect2i(96, y0 + 16 + lines.size() * 10 + i * 18, 128, 15), choices[i][0])
+		var act: Callable = choices[i][1]
+		_dialog_actions[id] = func():
+			state.clock.paused = was_paused # as it was before the window opened; the choice may start it
+			act.call()
+	_dialog.visible = true
+	_dialog.redraw()
+
+func _on_dialog(id: String) -> void:
+	_dialog.visible = false
+	_panel_dirty = true
+	if _dialog_actions.has(id):
+		_dialog_actions[id].call()
+
+func _save() -> void:
+	var ok: bool = state.save("slot1")
+	_window(["Game saved." if ok else "Could not save."], [["OK", func(): pass]])
+
+func _load() -> void:
+	var s = GeoState.load_slot("slot1")
+	if s == null:
+		_window(["No saved game."], [["OK", func(): pass]])
+		return
+	state = s
+	Engine.set_meta("tftd_geo_state", state)
+	_panel_dirty = true
+
+func _to_menu() -> void:
+	get_tree().change_scene_to_file(MENU_SCENE)
+
+static func _thousands(n: int) -> String:
+	var s := str(absi(n))
+	var out := ""
+	while s.length() > 3:
+		out = "," + s.right(3) + out
+		s = s.left(s.length() - 3)
+	return ("-" if n < 0 else "") + s + out

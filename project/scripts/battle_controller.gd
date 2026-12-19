@@ -814,7 +814,10 @@ func _build_result_panel(canvas: CanvasLayer) -> void:
 	var hbox := HBoxContainer.new()
 	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	vbox.add_child(hbox)
-	for entry in [["Restart", _on_restart_pressed], ["Next Map", _on_next_map_pressed]]:
+	var buttons := [["Restart", _on_restart_pressed], ["Next Map", _on_next_map_pressed]]
+	if Engine.has_meta("tftd_mission"): # sent from the Geoscape: the way back to it with what happened
+		buttons = [["Back to the Geoscape", _back_to_geoscape]]
+	for entry in buttons:
 		var b := Button.new()
 		b.text = entry[0]
 		b.focus_mode = Control.FOCUS_NONE
@@ -849,6 +852,21 @@ func _start_battle(map_name: String) -> void:
 	_last_hover_tile = Vector3i(-1, -1, -1)
 	_set_fire_mode(0)
 	_cam.recenter()
+
+# The battle's outcome for the Geoscape (geoscape/geo_state.gd apply_result): won, lost or aborted, and how many of
+# the squad came home. Who exactly, and what was recovered, is not counted yet.
+func _back_to_geoscape() -> void:
+	var mission: Dictionary = Engine.get_meta("tftd_mission")
+	var alive := [0, 0, 0]
+	for u in _map.get_units():
+		if u.is_alive():
+			alive[u.get_faction()] += 1
+	var outcome := "aborted" if _result_label.text.begins_with("MISSION ABORTED") else "won" if alive[1] == 0 and alive[0] > 0 else "lost"
+	var survivors: int = _abort_counts.x if outcome == "aborted" else alive[0]
+	Engine.set_meta("tftd_mission_result", {"craft_id": mission.get("craft_id", -1), "site_id": mission.get("site_id", -1),
+		"outcome": outcome, "survivors": survivors, "aliens_left": alive[1]})
+	Engine.remove_meta("tftd_mission")
+	get_tree().change_scene_to_file("res://geoscape/geoscape.tscn")
 
 func _on_restart_pressed() -> void:
 	_start_battle(_map.map_name)
