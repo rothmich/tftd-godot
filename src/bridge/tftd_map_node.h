@@ -132,6 +132,7 @@ private:
     void keep_craft_art(const std::vector<tftd::Sprite32x40> &sprites);
     void show_original_craft();
     bool _craft_fit_told = false;
+    bool _model_only = false; // build_craft_model's map: shown for its models only, no sounds or bubbles
     std::vector<uint8_t> _craft_roles; // "generated": what each craft part is by the rules (tftd::CraftRole)
     std::vector<std::vector<uint8_t>> _craft_big; // the craft parts' pictures, enlarged
     static constexpr int KNEEL_TU = 4, STAND_UP_TU = 8, STAND_BUTTON_TU = 6; // standing up for a walk costs 8, by the button 6, as in the game
@@ -244,6 +245,14 @@ public:
     String get_craft_model() const { return _craft_model; }
     void set_squad_craft(const String &name) { _squad_craft = name; }
     String get_squad_craft() const { return _squad_craft; }
+    // One of the squad's craft ("TRITON", "HAMMER", "LEVIATH") as the battle draws it from its Blender pieces, alone
+    // (no battle): a Node3D named for the craft holding "Hull", its pieces joined in one mesh, its footprint centred on
+    // the origin, its lowest point at y 0, in the map's units and axes (x east, z south); meta "size" (its box) and
+    // "parts". Its paint keeps its checks on the model's own coordinates (own_checks). Null if the game's files or the models are missing. tftd_map_craft.cpp
+    static Node3D *build_craft_model(const String &tftd_root, const String &craft);
+    // The tiles a craft's map fills, in the battle's units (x across, y along), read with the battle's own load_map;
+    // zero if it cannot be read. tftd_map_craft.cpp
+    static Vector2 craft_footprint(const String &tftd_root, const String &craft);
     // The models built in code or sculpted are of the Triton's footprint only: any other craft is generated from the rules.
     bool craft_is_generated() const { return _craft_model == "generated" || (_craft_model != "original" && _craft_model != "blender" && _squad_craft != "TRITON"); }
     void set_xcom_armour(const String &key) { _xcom_armour = key; }

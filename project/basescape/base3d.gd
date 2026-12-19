@@ -34,6 +34,18 @@ const VOLUMETRIC := true # Godot's volumetric fog for the glow round the lamps a
 const LIGHT_GAIN := 2.0 # a room light's energy: its Blender watts / 60, times this
 const OCC := 0.2 # the staff's walking grid, metres a square
 const GRID_BOX := AABB(Vector3(0, 0, 0), Vector3(60, 7, 60)) # the base's 6 x 6 cells and the tallest room on them
+const TFTD_ROOT: String = preload("res://basescape/ui_kit.gd").TFTD_ROOT
+## The craft the battle draws from their Blender pieces (tools/blender/terrain/models/<type>): in a pen as the battle
+## shows them, shrunk. The others (the interceptors) keep the stand-in, _sub().
+const CRAFT_MODELS := ["TRITON", "HAMMER", "LEVIATH"]
+## Which end of its map a craft's bow is at (tools/blender/terrain/models/<type>/_hull.py): the Triton's nose and the
+## Leviathan's front are the south end, the Hammerhead's round nose the north.
+const CRAFT_BOW_SOUTH := {"TRITON": true, "HAMMER": false, "LEVIATH": true}
+const CRAFT_MARGIN := 0.25 # metres kept clear between the craft and the pool's sides
+## How much of a craft's lower deck (a level, 2.4 in the battle's units) is under water: the Leviathan's broad wings
+## a little deeper, so the pen's mooring pads (set for the Triton) stay clear of them as it rides.
+const CRAFT_DRAFT := {"TRITON": 0.35, "HAMMER": 0.35, "LEVIATH": 0.55}
+const MOORED_BOB := 0.02 # metres a craft's own model rides up and down in its pads (the stand-in, unmoored, 0.06)
 
 var state
 var base: Dictionary = {}
@@ -79,6 +91,8 @@ static var _shaders := {}
 static var _occ := {} # a room model's walking grid, by type
 static var _pool: ShaderMaterial = null
 static var _hull_mats := {}
+static var _craft_models := {} # craft type -> its joined mesh as the battle draws it (TftdMapNode.build_craft_model), or null
+static var _craft_span := Vector2.ZERO # the largest craft's footprint in the battle's units (x across, y along)
 
 func _init() -> void:
 	_goal = _cam.duplicate()
@@ -86,7 +100,9 @@ func _init() -> void:
 func _ready() -> void:
 	_ensure_world()
 
-## Lets go of the models, meshes and materials kept between builds (the base screens closing).
+## Lets go of the models, meshes and materials kept between builds (the base screens closing). The craft's own
+## meshes stay: each takes a second or so to build (craft_model); only a mesh is kept (no nodes), so nothing is left
+## to free at exit.
 static func forget() -> void:
 	_scenes.clear()
 	_meshes.clear()
@@ -291,7 +307,8 @@ func build(st, b: Dictionary) -> void:
 		var pen := _room_of(s.pen)
 		if pen.is_empty():
 			continue
-		# where it floats: the pen model's Craft_Dock (bow along the empty's +Z here), else the stand-in's pool
+		# where it floats: the pen model's Craft_Dock (bow along the empty's +Z here), else the stand-in's pool; shown
+		# by its own model (_real_craft), else the pen model's own Triton, else the stand-in
 		var at := Transform3D(Basis.IDENTITY, pen.center + Vector3(0, 0.46, 0))
 		var size := Vector2(12.9, 5.9)
 		if pen.get("dock") != null:
@@ -299,15 +316,26 @@ func build(st, b: Dictionary) -> void:
 			var ex: Dictionary = dock.get_meta("extras", {}) if dock.has_meta("extras") else {}
 			size = Vector2(float(ex.get("length", 11.0)), float(ex.get("width", 7.0)))
 			at = Transform3D(Basis.IDENTITY, pen.center) * _xf_to(dock, pen.node) * Transform3D(Basis(Vector3.UP, PI), Vector3.ZERO)
-		if pen.get("craft_model") != null: # the pen's own modelled sub
+		var type := str(s.craft.get("type", "TRITON"))
+		var real := _real_craft(type, size.x, size.y)
+		if real:
+			real.transform = at * real.transform
+			real.visible = pen.get("inside", false) # some 150 000 triangles: drawn only while the pen is looked into
+			pen.craft_node = real
+			_content.add_child(real, true)
+			# held by the pen's mooring pads: it rides the swell only a little, and does not roll
+			_bobbers.append({"node": real, "y": real.position.y, "ph": _rng.randf() * TAU, "a": MOORED_BOB, "r": 0.0})
+			subs.append({"craft": s.craft, "node": real})
+			continue
+		if type == "TRITON" and pen.get("craft_model") != null: # the pen model's own Triton
 			var cm: Node3D = pen.craft_model
 			cm.visible = true
 			subs.append({"craft": s.craft, "node": cm})
 			continue
-		var sub := _sub(str(s.craft.get("type", "TRITON")), size.x, size.y)
+		var sub := _sub(type, size.x, size.y)
 		sub.transform = at
-		_content.add_child(sub)
-		_bobbers.append({"node": sub, "y": sub.position.y, "ph": _rng.randf() * TAU})
+		_content.add_child(sub, true)
+		_bobbers.append({"node": sub, "y": sub.position.y, "ph": _rng.randf() * TAU, "a": 0.06, "r": 0.012})
 		subs.append({"craft": s.craft, "node": sub})
 	_set_holes()
 	_hov_frame.visible = false
@@ -1389,8 +1417,8 @@ func _process(delta: float) -> void:
 	for b in _blinkers + _fixed_blinkers:
 		(b.node as Node3D).visible = fmod(_time * 0.8 + b.ph, TAU) < 0.6
 	for b in _bobbers:
-		(b.node as Node3D).position.y = b.y + sin(_time * 0.6 + b.ph) * 0.06
-		(b.node as Node3D).rotation.z = sin(_time * 0.45 + b.ph) * 0.012
+		(b.node as Node3D).position.y = b.y + sin(_time * 0.6 + b.ph) * b.a
+		(b.node as Node3D).rotation.z = sin(_time * 0.45 + b.ph) * b.r
 	for v in _vents:
 		v.t -= delta
 		if v.t <= 0.0:
@@ -1463,6 +1491,8 @@ func _look_in(r: Dictionary, on: bool) -> void:
 	if r.get("inside", false) == on:
 		return
 	r.inside = on
+	if r.get("craft_node") != null: # a craft's own model: hidden under the pen's roof
+		(r.craft_node as Node3D).visible = on
 	for l in r.get("lights", []):
 		(l as Light3D).visible = on
 	for e in r.get("lamps", []):
@@ -2440,16 +2470,71 @@ func _scaffold(f: Dictionary, s: int) -> Node3D:
 	root.add_child(lab2)
 	return root
 
-## The craft at home: a stand-in of our own for the Triton (until there is a model of it), sized to the pool it
-## floats in (length and width in metres), its origin at the water line, its bow toward -Z: a long round hull,
+## A craft's own model, as the battle draws it (TftdMapNode.build_craft_model: its Blender pieces on its map's tiles),
+## read once and kept; null for a craft that has none (or with the game's files or the models missing).
+static func craft_model(type: String) -> Node3D:
+	if not CRAFT_MODELS.has(type):
+		return null
+	if not _craft_models.has(type):
+		var built: Node3D = TftdMapNode.build_craft_model(TFTD_ROOT, type)
+		var hull: MeshInstance3D = built.get_node_or_null("Hull") if built else null
+		_craft_models[type] = hull.mesh if hull else null
+		if built:
+			built.free()
+	var mesh: Mesh = _craft_models[type]
+	if mesh == null:
+		return null
+	var m := Node3D.new()
+	m.name = type
+	var hull := MeshInstance3D.new()
+	hull.name = "Hull"
+	hull.mesh = mesh
+	m.add_child(hull)
+	return m
+
+## How much every craft is shrunk to float in a pool of the given width and length: one scale for all of them, so
+## they keep their sizes to each other as in the battle - the widest and the longest craft fit the pool, CRAFT_MARGIN
+## clear of its sides, never squashed. A craft's size: the tiles its map fills (2 units a side; each model keeps
+## within its tiles), read from the game's map files, so no model has to be built to know it.
+static func craft_scale(pool: Vector2) -> float:
+	if _craft_span == Vector2.ZERO:
+		for t in CRAFT_MODELS:
+			_craft_span = _craft_span.max(TftdMapNode.craft_footprint(TFTD_ROOT, t))
+		if _craft_span == Vector2.ZERO:
+			_craft_span = Vector2(18, 22)
+	var room := pool - Vector2(2, 2) * CRAFT_MARGIN
+	return minf(room.x / _craft_span.x, room.y / _craft_span.y)
+
+## A craft's own model ready to float in a pen's pool (its length and width in metres): a node "Craft" with its
+## origin at the water line and the bow toward -Z, as _sub(); the model in it shrunk alike on every axis
+## (craft_scale), its middle over the pool's, its lower deck CRAFT_DRAFT under water. Null for a craft with no model
+## of its own.
+func _real_craft(type: String, length: float, width: float) -> Node3D:
+	var m := craft_model(type)
+	if m == null:
+		return null
+	var k := craft_scale(Vector2(width, length))
+	var root := Node3D.new()
+	root.name = "Craft"
+	root.set_meta("craft_type", type)
+	# the map's north is -Z: a bow at its south end turned about
+	var turn := Basis(Vector3.UP, PI) if CRAFT_BOW_SOUTH.get(type, false) else Basis.IDENTITY
+	m.transform = Transform3D(turn.scaled(Vector3(k, k, k)), Vector3(0, -float(CRAFT_DRAFT.get(type, 0.35)) * 2.4 * k, 0))
+	root.add_child(m) # its paint's checks lie on the model's own coordinates: a voxel of the battle's, shrunk with it
+	return root
+
+## The craft at home with no model of its own (the interceptors; any craft while the game's files or the models are
+## missing): a stand-in of our own, sized to the pool it floats in (length and width in metres; smaller for an
+## interceptor), its origin at the water line, its bow toward -Z: a long round hull,
 ## a little flattened, painted plates with an anti-fouling red below the water line (shaders/sub_hull.gdshader), a
 ## flat deck with hatches, the sail (its windows lit, planes on its sides, a mast), a lit bow window, side thruster
 ## pods, a cross of fins at the stern and a ducted screw.
 func _sub(type: String, length := 11.0, width := 7.0) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Craft"
-	var L := minf(length * 0.86, 13.0) * (1.0 if type != "LEVIATH" else 1.05)
-	var R := minf(1.55, width * 0.24)
+	var ks: float = {"BARRACUDA": 0.6, "MANTA": 0.68, "HAMMER": 0.8, "LEVIATH": 1.05}.get(type, 1.0) # an interceptor smaller
+	var L := minf(length * 0.86, 13.0) * ks
+	var R := minf(1.55, width * 0.24) * minf(1.0, ks + 0.15)
 	var cy := -0.35 # the hull's axis, under the water line
 	var sq := 0.82 # its section flattened
 	var prof := [[-0.5, 0.0], [-0.495, 0.22], [-0.48, 0.45], [-0.455, 0.64], [-0.42, 0.8], [-0.37, 0.92], [-0.3, 0.99],

@@ -67,10 +67,30 @@ stopped otherwise).
   about their up axis; `Blink_<n>` blink. A model without spots or vents gets a ring of spots and a vent on top.
   `Water_<n>` sheets (the Air Lock's shaft, the Sub Pen's moon pool) get the moving pool water (`pool.gdshader`) and
   the sand is cut away under them; `Door_<side>` leaves are hidden where a tunnel joins; `Craft_Dock` is where a
-  craft floats, and a pen model's own `Craft_<type>` sub is shown there while a craft is home (else a stand-in sub);
+  craft floats (its extras: the pool's length and width; without a dock, a pool of 12.9 x 5.9 m);
   `Captive_<n>` show while n aliens are held (`base.aliens`), `Trainee_<n>` by the number in M.C. training
   (`base.in_training`); both are 0 until those rules exist. Staff walk on a 0.2 m grid made from each room's own
   triangles, round the furniture.
+- **The craft in its pen**: a Triton, Hammerhead or Leviathan at home is shown by its own model, the one the battle
+  draws (its Blender pieces from `tools/blender/terrain/models/<type>`, placed on the tiles of the game's
+  `MAPS/<type>.MAP`): `TftdMapNode.build_craft_model(tftd_root, type)` sets the craft down alone as a battlefield
+  would, takes its placed pieces and joins them into one mesh, a surface for each paint (some 150 000 triangles a
+  craft; about a second to build, so each type is built once and kept). In the pen it is shrunk alike on every axis
+  and by one scale for all three craft, so they keep their sizes to each other as in the battle: the widest and the
+  longest of them (by the tiles their maps fill) fit the pool, 0.25 m clear of its sides; with the pen model's pool
+  of 11 x 7 m that is 0.36 (the Triton 6.5 m across its wings and 7.9 m long). It lies along the pool, its bow
+  forward (the Triton's and the Leviathan's are their maps' south end, the Hammerhead's the north), its lower deck a
+  third under water (the Leviathan's a little over half, so its broad wings pass under the pen's mooring pads),
+  riding 2 cm up and down in the pads without rolling (the unmoored stand-in bobs 6 cm and rolls); the pen model's
+  own `Craft_Triton` is hidden. Its paint is a copy of the battle's with `own_checks` on
+  (`shaders/terrain_model.gdshader`): the checks lie on the model's own coordinates, so they shrink with it and stay
+  put as it rides, and each vertex keeps its height in its own piece (UV2.x) for the darker foot of upright faces,
+  as the battle shades them. Only the joined mesh is kept between builds, no nodes, so nothing is left at exit. It is drawn only
+  while its pen is looked into (under the closed roof it cannot be seen, and it would cost a few milliseconds a
+  frame). Craft with no model of their own (the Barracuda and the Manta, which a base cannot have yet) get a
+  stand-in sub drawn in `base3d.gd`, smaller for the interceptors. The Hammerhead and the Leviathan cannot be had
+  in play yet (only the Triton can be bought; manufacture is not worked); `tests/base3d_subs.gd` puts them in a
+  base.
 - **The water** (`project/basescape/shaders/`): the sea bed is sand in long ripples, dunes and hollows, silt and
   pebbles, levelled under the base (`seafloor.gdshader`); rocks, kelp and sea grass round it (never on the cells);
   caustics move on the sea bed and rocks where the light from above falls (gone in shadow) and on the rooms' and
@@ -142,8 +162,8 @@ Kept in the saved game (`geo_state.gd`), added by `base_ops.gd ensure` to a base
 
 - Research and manufacture (screens are there, nothing works them); transfers between bases; building a new base.
 - The 3D base: all 17 rooms are modelled (`tools/blender/base`, built into the git-ignored `cache/base`); the Sub Pen
-  model's doors should be at each cell's side (at +-5 m), where the tunnels of one-cell neighbours meet it; the other
-  craft types have no model of their own yet; aliens held and M.C. training are not counted yet.
+  model's doors should be at each cell's side (at +-5 m), where the tunnels of one-cell neighbours meet it; the
+  Barracuda and the Manta have no model of their own yet; aliens held and M.C. training are not counted yet.
 - The battle placing the crew by name, armour and stats, and with the loaded equipment.
 - Craft weapons, fuel and repair; HWPs on a craft.
 - Text in the game's own language files (`GEODATA/ENGLISH.DAT`); the words are written out here for now.

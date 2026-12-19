@@ -33,14 +33,34 @@ public:
     Builder(const std::string &root, const std::string &terrain, const std::vector<std::string> &sets, uint32_t seed, int bx, int by, const std::string &craft)
         : _root(root), _terrain(terrain), _craft(craft), _rng(seed), _bx(bx), _by(by), _taken(static_cast<size_t>(bx) * by, 0) {
         _out.sets = sets;
-        for (int i = 0; i < 100; ++i) {
+        for (int i = 0; i < 100 && !terrain.empty(); ++i) {
             const std::string name = terrain + (i < 10 ? "0" : "") + std::to_string(i);
             if (!std::filesystem::exists(root + "/MAPS/" + name + ".MAP")) continue;
             const MapData m = load_map(root + "/MAPS/" + name + ".MAP");
             if (m.cols == BLOCK && m.rows == BLOCK) _small.push_back(name);
             if (m.cols == 2 * BLOCK && m.rows == 2 * BLOCK) _large.push_back(name);
         }
-        if (_small.empty()) throw std::runtime_error("no map blocks named " + terrain);
+        if (_small.empty() && !terrain.empty()) throw std::runtime_error("no map blocks named " + terrain);
+    }
+
+    // The craft alone, set down as on a battlefield (its tiles numbered after BLANKS, its first tile at the origin),
+    // with no ground round it.
+    Battlefield craft_alone() {
+        const MapData own = load_map(_root + "/MAPS/" + _craft + ".MAP");
+        _out.craft_cols = own.cols;
+        _out.craft_rows = own.rows;
+        _out.map.cols = own.cols;
+        _out.map.rows = own.rows;
+        _out.map.levels = own.levels;
+        _out.map.tiles.assign(static_cast<size_t>(own.cols) * own.rows * own.levels, MapTile{0, 0, 0, 0});
+        const uint16_t first = add_sets({_craft.c_str()});
+        set_down(own, 0, 0, first);
+        find_deck(own, 0, 0);
+        _out.triton = Vector3i(0, 0, 0);
+        _out.triton_first = first;
+        _out.triton_last = static_cast<uint16_t>(first + load_mcd(_root + "/TERRAIN/" + _craft + ".MCD").size() - 1);
+        _out.plan = _craft + "@0,0";
+        return std::move(_out);
     }
 
     Battlefield build() {
@@ -339,6 +359,10 @@ Battlefield make_battlefield(
 ) {
     if (terrain == "PORT" || terrain == "ISLAND") blocks_x = blocks_y = 5; // as the game: five blocks by five
     return Builder(tftd_root, terrain, terrain_sets, seed, std::clamp(blocks_x, 1, 10), std::clamp(blocks_y, 1, 10), craft).build();
+}
+
+Battlefield craft_alone(const std::string &tftd_root, const std::string &craft) {
+    return Builder(tftd_root, "", {"BLANKS"}, 1, 1, 1, craft).craft_alone();
 }
 
 } // namespace tftd
