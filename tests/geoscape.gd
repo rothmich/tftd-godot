@@ -1,7 +1,8 @@
 extends SceneTree
 # The Geoscape's framework: the clock and calendar, a saved game going to JSON and back unchanged, movement along great
 # circles, the world map read from the player's game files, and the round from a craft reaching a site into the
-# battle's settings and back with a result.
+# battle's settings and back with a result; and the Geoscape's panel, drawn as the base screens draw theirs, each of
+# its buttons clicked as the player would.
 # godot --path project --headless --script ../tests/geoscape.gd
 
 const GeoClock := preload("res://geoscape/geo_clock.gd")
@@ -27,6 +28,7 @@ func _initialize() -> void:
 	_mission_round()
 	_chase()
 	_base_life()
+	await _panel()
 	print("FAILS=", _fails)
 	quit(_fails)
 
@@ -179,3 +181,102 @@ func _base_life() -> void:
 	_check(crew == 8, "the Triton's crew at their craft (%d)" % crew)
 	var back = GeoState.from_json(s.to_json())
 	_check(back.to_json() == s.to_json(), "the base and its work save unchanged")
+
+func _frames(n: int) -> void:
+	for i in n:
+		await process_frame
+
+## A click on a button of a screen (kit_screen.gd) at its middle, pressed and let go as the mouse does.
+func _press(screen, id: String) -> void:
+	var at: Vector2 = screen.from_screen(Vector2(screen.button_rect(id).get_center()))
+	for down in [true, false]:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.pressed = down
+		ev.position = at
+		screen._gui_input(ev)
+
+## The words a screen draws now.
+func _words(screen) -> Array:
+	var out := []
+	for cmd in screen.snapshot().cmds:
+		if cmd[0] == "text":
+			out.append(cmd[2])
+	return out
+
+func _panel() -> void:
+	var Kit = load("res://basescape/ui_kit.gd")
+	if not Kit.load_files():
+		print("SKIP: no game files for the Geoscape's panel")
+		return
+	Engine.set_meta("tftd_geo_state", GeoState.new_game())
+	change_scene_to_file("res://geoscape/geoscape.tscn")
+	await _frames(10)
+	var g = current_scene
+	_check(g != null and g.scene_file_path == "res://geoscape/geoscape.tscn", "the Geoscape opens")
+	if g == null:
+		return
+	var p = g._panel
+	var d = g._dialog
+	await _frames(2)
+	# drawn as the base screens draw theirs: Kit's buttons with their labels, the readout in Kit's letters
+	var buttons := 0
+	for cmd in p.snapshot().cmds:
+		if cmd[0] == "button":
+			buttons += 1
+	_check(buttons == 13, "the panel's six buttons, six speeds and the readout's box are Kit's (%d)" % buttons)
+	var words := _words(p)
+	for w in ["INTERCEPT", "BASES", "GRAPHS", "UFOPAEDIA", "OPTIONS", "FUNDING", "5 Secs", "1 Day", "$5,000,000",
+			"Sunday", "2040"]:
+		_check(words.has(w), "the panel says %s (%s)" % [w, words])
+	_check(p.is_lit("speed0") and not p.is_lit("speed3"), "5 Secs is the speed at first")
+	# the speeds
+	_press(p, "speed3")
+	_check(g.state.clock.speed == 3, "30 Mins sets the clock's speed (%d)" % g.state.clock.speed)
+	_check(p.is_lit("speed3") and not p.is_lit("speed0"), "and is shown pushed in, 5 Secs not")
+	_press(p, "speed5")
+	_check(g.state.clock.speed == 5 and p.is_lit("speed5") and not p.is_lit("speed3"), "1 Day likewise")
+	# a click let go off the button does nothing
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = true
+	ev.position = p.from_screen(Vector2(p.button_rect("speed1").get_center()))
+	p._gui_input(ev)
+	_check(p._held == "speed1", "held, the button is down")
+	ev = ev.duplicate()
+	ev.pressed = false
+	ev.position = p.from_screen(Vector2(10, 10))
+	p._gui_input(ev)
+	_check(g.state.clock.speed == 5, "let go off it, nothing happens")
+	# turning and zooming the globe
+	var yaw: float = g._yaw
+	var dist: float = g._dist
+	_press(p, "left")
+	_check(g._yaw < yaw, "the left arrow turns the globe")
+	_press(p, "zoom_in")
+	_check(g._dist < dist, "zoom in brings it nearer")
+	_press(p, "zoom_out")
+	_check(g._dist > dist * 0.9, "zoom out takes it away")
+	# Intercept: its window, in Kit's letters, the clock stopped; Cancel closes it
+	_press(p, "intercept")
+	_check(d.visible and _words(d).has("Launch Interception"), "Intercept opens its window (%s)" % [_words(d)])
+	_check(g.state.clock.paused, "the clock stops while it is open")
+	var ids: Array = d.button_ids()
+	_check(ids.size() >= 2, "a choice for each craft, and Cancel (%d)" % ids.size())
+	_press(d, ids.back())
+	_check(not d.visible and not g.state.clock.paused, "Cancel closes it, the clock going on")
+	# Options: its window
+	_press(p, "options")
+	_check(d.visible and _words(d).has("Game Options") and d.button_ids().size() == 4, "Options opens its window")
+	_press(d, d.button_ids().back())
+	_check(not d.visible, "and Cancel closes it")
+	# Graphs, UFOpaedia, Funding: not built yet, said so
+	for id in ["graphs", "ufopaedia", "funding"]:
+		_press(p, id)
+		_check(d.visible and _words(d).has("Not built yet."), "%s says it is not built yet" % id)
+		_press(d, d.button_ids().back())
+	# Bases: the base screens
+	_press(p, "bases")
+	await _frames(20)
+	_check(current_scene != null and current_scene.scene_file_path == "res://basescape/basescape.tscn",
+		"Bases opens the base screens")

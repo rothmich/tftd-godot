@@ -9,7 +9,8 @@ const GeoClock := preload("res://geoscape/geo_clock.gd")
 const GeoMath := preload("res://geoscape/geo_math.gd")
 const GLOBE_SHADER := preload("res://geoscape/globe.gdshader")
 const GeoArt := preload("res://geoscape/geo_art.gd")
-const ArtScreen := preload("res://geoscape/art_screen.gd")
+const KitScreen := preload("res://geoscape/kit_screen.gd")
+const Kit := preload("res://basescape/ui_kit.gd")
 const GeoMusic := preload("res://geoscape/geo_music.gd")
 const TFTD_ROOT := "C:/Program Files (x86)/Steam/steamapps/common/X-COM Terror from the Deep/TFD" # as main.tscn has it
 const BATTLE_SCENE := "res://scenes/battle.tscn"
@@ -30,11 +31,9 @@ var _dist := 3.2
 var _drag_from := Vector2(-1, -1)
 var _dragged := false
 var _marks := {} # "kind:id" -> Node3D
-var _panel: Control # art_screen.gd: the game's own panel, GEOBORD.SCR's right edge
-var _dialog: Control # art_screen.gd over everything while a window is open
-var _panel_art: RefCounted
-var _menu_art: RefCounted
-var _border := PackedByteArray()
+var _panel: Control # kit_screen.gd: the panel at the right, as the base screens draw their buttons
+var _dialog: Control # kit_screen.gd over everything while a window is open
+var _panel_art: RefCounted # geo_art.gd: the deep behind the globe
 var _arrived: Dictionary = {}
 var _panel_dirty := true
 var _music: AudioStreamPlayer # geo_music.gd
@@ -304,18 +303,22 @@ func _recall(craft_id: int) -> void:
 
 # ---- the panel ----
 
-## GEOBORD.SCR's right edge, 64 x 200 of the game's pixels, against the right of the window and as tall as it; its
-## buttons where the game has them (as OpenXcom places them); the clock, the date and the funds in the box between,
-## in the game's small font.
+## The panel: the right 64 x 200 of the game's screen, against the right of the window and as tall as it, drawn as the
+## base screens draw their buttons (basescape/ui_kit.gd, crisp at the window's size, in the Geoscape's palette): the
+## game's buttons where the game has them (as OpenXcom places them), the funds, the clock and the date in the box
+## between, the time speeds, and GEOBORD.SCR's own picture of the globe's turn and zoom buttons at the bottom.
+const PANEL_BUTTONS := [["intercept", "INTERCEPT"], ["bases", "BASES"], ["graphs", "GRAPHS"],
+	["ufopaedia", "UFOPAEDIA"], ["options", "OPTIONS"], ["funding", "FUNDING"]]
+const PANEL_ART_Y := 154 # GEOBORD.SCR's picture of the turn and zoom buttons, from here down
+
 func _build_hud() -> void:
 	_panel_art = GeoArt.new()
-	_menu_art = GeoArt.new(4)
-	_border = _panel_art.screen("GEOBORD.SCR")
 	var back := CanvasLayer.new() # behind the globe: the rest of GEOBORD.SCR, the deep
 	back.layer = -1
 	add_child(back)
 	var deep := TextureRect.new()
-	deep.texture = ImageTexture.create_from_image(_panel_art.to_image(_border, false, Rect2i(0, 0, 256, 200)))
+	deep.texture = ImageTexture.create_from_image(_panel_art.to_image(_panel_art.screen("GEOBORD.SCR"), false,
+		Rect2i(0, 0, 256, 200)))
 	deep.set_anchors_preset(Control.PRESET_FULL_RECT)
 	deep.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	deep.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
@@ -323,15 +326,15 @@ func _build_hud() -> void:
 	back.add_child(deep)
 	var layer := CanvasLayer.new()
 	add_child(layer)
-	_panel = ArtScreen.new(_panel_art, Rect2i(256, 0, 64, 200))
+	_panel = KitScreen.new(Rect2i(256, 0, 64, 200))
 	_panel.align_right = true
 	_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_panel.paint = _paint_panel
-	var side := [["intercept", 0], ["bases", 12], ["graphs", 24], ["ufopaedia", 36], ["options", 48], ["funding", 60]]
-	for b in side:
-		_panel.add_button(b[0], Rect2i(257, b[1], 63, 11))
+	for i in PANEL_BUTTONS.size():
+		_panel.add_button(PANEL_BUTTONS[i][0], Rect2i(257, i * 12, 63, 11), PANEL_BUTTONS[i][1])
 	for i in GeoClock.SPEEDS.size():
-		_panel.add_button("speed%d" % i, Rect2i(257 + (i % 2) * 32, 112 + (i / 2) * 14, 31, 13))
+		_panel.add_button("speed%d" % i, Rect2i(257 + (i % 2) * 32, 112 + (i / 2) * 14, 31, 13),
+			GeoClock.SPEEDS[i][0]) # as the game writes them: "30 Mins" fits its button, "30 MINS" hardly
 	_panel.add_button("left", Rect2i(259, 176, 12, 10))
 	_panel.add_button("right", Rect2i(283, 176, 12, 10))
 	_panel.add_button("up", Rect2i(271, 162, 13, 12))
@@ -341,21 +344,22 @@ func _build_hud() -> void:
 	_panel.pressed.connect(_on_panel)
 	layer.add_child(_panel)
 	_panel.set_lit("speed%d" % state.clock.speed, true)
-	_dialog = ArtScreen.new(_menu_art)
-	_dialog.clear_zero = true
+	_dialog = KitScreen.new(Rect2i(0, 0, Kit.W, Kit.H), Kit.PAL_GEOSCAPE, 4) # the windows' palette: BACK13's colours
+	_dialog.modal = true
 	_dialog.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_dialog.visible = false
 	_dialog.pressed.connect(_on_dialog)
 	layer.add_child(_dialog)
 
-func _paint_panel(px: PackedByteArray) -> void:
-	GeoArt.copy(px, _border, 256, 0, 64, 200)
+func _paint_panel(cv) -> void:
+	Kit.fill(cv, 256, 0, 64, PANEL_ART_Y, 0)
+	Kit.picture(cv, "GEOBORD.SCR", 256, PANEL_ART_Y, 64, 200 - PANEL_ART_Y)
 	var c: Dictionary = state.clock.now()
-	var lines := [["$" + _thousands(state.funds), 73], ["%02d:%02d:%02d" % [c.hour, c.minute, c.second], 80],
-		[GeoClock.WEEKDAYS[c.weekday], 87], ["%d %s" % [c.day, GeoClock.MONTHS[c.month - 1].left(3)], 94],
-		[str(c.year), 101]]
-	for l in lines:
-		_panel_art.text(px, l[0], 288 - _panel_art.text_width(l[0]) / 2, l[1])
+	Kit.button(cv, 257, 72, 63, 39, _panel.colour, "", true) # the readout's box, a plate pushed in
+	var lines := [Kit.money(state.funds), "%02d:%02d:%02d" % [c.hour, c.minute, c.second], GeoClock.WEEKDAYS[c.weekday],
+		"%d %s" % [c.day, GeoClock.MONTHS[c.month - 1].left(3)], str(c.year)]
+	for i in lines.size():
+		Kit.text(cv, 257, 73.5 + i * 7, 63, 9, lines[i], _panel.colour, false, 1)
 
 func _on_panel(id: String) -> void:
 	if id.begins_with("speed"):
@@ -399,11 +403,10 @@ func _window(lines: Array, choices: Array) -> void:
 	state.clock.paused = true
 	var h := 24 + lines.size() * 10 + choices.size() * 18
 	var y0 := 100 - h / 2
-	var back: PackedByteArray = _menu_art.screen("BACK13.SCR")
-	_dialog.paint = func(px: PackedByteArray) -> void:
-		GeoArt.window(px, back, 32, y0, 256, h)
+	_dialog.paint = func(cv) -> void:
+		Kit.window(cv, 32, y0, 256, h, _dialog.colour, "BACK13.SCR")
 		for i in lines.size():
-			_menu_art.text(px, lines[i], 160 - _menu_art.text_width(lines[i]) / 2, y0 + 12 + i * 10)
+			Kit.text(cv, 32, y0 + 12 + i * 10, 256, 9, lines[i], _dialog.colour, false, 1)
 	_dialog.clear_buttons()
 	_dialog_actions.clear()
 	for i in choices.size():
@@ -445,11 +448,3 @@ func _to_base() -> void:
 
 func _to_menu() -> void:
 	get_tree().change_scene_to_file(MENU_SCENE)
-
-static func _thousands(n: int) -> String:
-	var s := str(absi(n))
-	var out := ""
-	while s.length() > 3:
-		out = "," + s.right(3) + out
-		s = s.left(s.length() - 3)
-	return ("-" if n < 0 else "") + s + out
