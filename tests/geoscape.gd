@@ -29,6 +29,7 @@ func _initialize() -> void:
 	_chase()
 	_base_life()
 	await _panel()
+	await _new_base()
 	print("FAILS=", _fails)
 	quit(_fails)
 
@@ -280,3 +281,129 @@ func _panel() -> void:
 	await _frames(20)
 	_check(current_scene != null and current_scene.scene_file_path == "res://basescape/basescape.tscn",
 		"Bases opens the base screens")
+
+## Build New Base, the globe's side: the base screens set Engine's "tftd_new_base" and open the Geoscape, which asks for
+## a site, refuses land and whatever the base rules refuse, shows the cost and the area, and founds the base.
+const GEO_SCENE := "res://geoscape/geoscape.tscn"
+const BASE_SCENE := "res://basescape/basescape.tscn"
+
+func _open_picking(s) -> Object:
+	Engine.set_meta("tftd_geo_state", s)
+	Engine.set_meta("tftd_base_id", int(s.bases[0].id))
+	Engine.set_meta("tftd_new_base", true)
+	change_scene_to_file(GEO_SCENE)
+	await _frames(10)
+	return current_scene
+
+func _in_scene(path: String) -> bool:
+	return current_scene != null and current_scene.scene_file_path == path
+
+## A click on the globe at a point of the Earth, as the mouse makes it: the globe turned to face it, the point's place
+## on the screen found, and the press and the release sent into the window.
+func _click_globe(g, lat: float, lon: float, button := MOUSE_BUTTON_LEFT) -> void:
+	g._look_at(lat, lon)
+	await _frames(1)
+	var at: Vector2 = g._cam.unproject_position(GeoMath.to_vector(lat, lon))
+	var back: Vector2 = g.pick(at)
+	_check(_near(back.x, lat, 0.5) and _near(fposmod(back.y - lon + 180.0, 360.0), 180.0, 0.5),
+		"the screen point %s is over %.1f, %.1f (%s)" % [at, lat, lon, back])
+	var mv := InputEventMouseMotion.new()
+	mv.position = at
+	root.push_input(mv)
+	for down in [true, false]:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = button
+		ev.pressed = down
+		ev.position = at
+		root.push_input(ev)
+	await _frames(1)
+
+func _new_base() -> void:
+	var Kit = load("res://basescape/ui_kit.gd")
+	if not Kit.load_files() or not DirAccess.dir_exists_absolute(TFTD_ROOT):
+		print("SKIP: no game files for Build New Base")
+		return
+	var s = GeoState.new_game()
+	var first_id := int(s.bases[0].id)
+	var g = await _open_picking(s)
+	_check(g != null and g.picking, "the Geoscape opens asking for a site")
+	if g == null:
+		return
+	var d = g._dialog
+	var p = g._panel
+	_check(g._bar.visible and _words(g._bar).has("SELECT SITE FOR NEW BASE") and _words(g._bar).has("CANCEL"),
+		"the bar: SELECT SITE FOR NEW BASE, and Cancel (%s)" % [_words(g._bar)])
+	var t: int = s.clock.seconds
+	await _frames(10)
+	_check(s.clock.paused and s.clock.seconds == t, "the clock stands while a site is picked")
+	_press(p, "intercept")
+	_press(p, "speed3")
+	_check(not d.visible and s.clock.speed == 0 and s.clock.paused, "the panel's buttons do nothing meanwhile")
+	# land: the Sahara
+	await _click_globe(g, 23.0, 12.0)
+	_check(d.visible and _words(d).has("BASE CANNOT BE BUILT HERE"), "a click on land is refused (%s)" % [_words(d)])
+	_check(g._site_mark != null and g._site_mark.visible, "the mouse's mark is on the globe")
+	_press(d, d.button_ids().back())
+	_check(not d.visible and g.picking and s.bases.size() == 1, "OK, and the site is still to be picked")
+	# the sea: the mid-Atlantic, the North Atlantic at $800,000
+	await _click_globe(g, 35.0, 320.0)
+	_check(d.visible and _words(d).has("COST> $800,000") and _words(d).has("AREA> North Atlantic"),
+		"a click at sea shows the cost and the area (%s)" % [_words(d)])
+	_check(s.clock.paused, "the clock still stands")
+	_press(d, d.button_ids().back()) # Cancel on the cost: back to picking
+	_check(not d.visible and g.picking and s.bases.size() == 1 and s.funds == 5000000,
+		"Cancel on the cost picks again, nothing paid")
+	# the bar's Cancel: back to the base screens, to the base they showed
+	_press(g._bar, "cancel")
+	await _frames(10)
+	_check(not Engine.has_meta("tftd_new_base") and _in_scene(BASE_SCENE), "Cancel goes back to the base screens")
+	_check(int(Engine.get_meta("tftd_base_id", -1)) == first_id and s.bases.size() == 1, "to the same base, none founded")
+	# Esc
+	g = await _open_picking(s)
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	root.push_input(esc)
+	await _frames(10)
+	_check(not Engine.has_meta("tftd_new_base") and _in_scene(BASE_SCENE), "Esc cancels")
+	# the right button
+	g = await _open_picking(s)
+	await _click_globe(g, 35.0, 320.0, MOUSE_BUTTON_RIGHT)
+	await _frames(10)
+	_check(not Engine.has_meta("tftd_new_base") and _in_scene(BASE_SCENE) and s.bases.size() == 1,
+		"the right button cancels")
+	# not enough money
+	g = await _open_picking(s)
+	s.funds = 100000
+	await _click_globe(g, 35.0, 320.0)
+	_check(g._dialog.visible and _words(g._dialog).has("NOT ENOUGH MONEY!"), "too poor: refused (%s)" % [_words(g._dialog)])
+	_press(g._dialog, g._dialog.button_ids().back())
+	s.funds = 5000000
+	# eight bases already
+	var extra := []
+	for i in 7:
+		var b := {"id": s.take_id(), "name": "Extra %d" % i, "lat": -50.0, "lon": float(i * 10)}
+		extra.append(b)
+		s.bases.append(b)
+	await _click_globe(g, 35.0, 320.0)
+	_check(g._dialog.visible and _words(g._dialog).has("MAXIMUM NUMBER OF BASES REACHED"),
+		"eight bases: refused (%s)" % [_words(g._dialog)])
+	_press(g._dialog, g._dialog.button_ids().back())
+	for b in extra:
+		s.bases.erase(b)
+	# confirmed: founded, paid for, and the base screens to it
+	await _click_globe(g, 35.0, 320.0)
+	_press(g._dialog, g._dialog.button_ids()[0])
+	await _frames(10)
+	_check(s.funds == 5000000 - 800000, "the base is paid for (%d)" % s.funds)
+	_check(s.bases.size() == 2, "a second base")
+	var nb: Dictionary = s.bases.back()
+	_check(_near(nb.lat, 35.0, 0.5) and _near(nb.lon, 320.0, 0.5), "where it was clicked (%.1f, %.1f)" % [nb.lat, nb.lon])
+	_check(int(Engine.get_meta("tftd_base_id", -1)) == int(nb.id) and not Engine.has_meta("tftd_new_base"),
+		"the base screens are told the new base, the mode over")
+	_check(_in_scene(BASE_SCENE), "and open")
+	# and the globe shows it
+	change_scene_to_file(GEO_SCENE)
+	await _frames(10)
+	g = current_scene
+	_check(g != null and not g.picking and g._marks.has("base:%d" % int(nb.id)), "the globe marks the new base")

@@ -37,6 +37,10 @@ var _panel_art: RefCounted # geo_art.gd: the deep behind the globe
 var _arrived: Dictionary = {}
 var _panel_dirty := true
 var _music: AudioStreamPlayer # geo_music.gd
+var picking := false # Build New Base: a site for the new base to be clicked on the globe
+var _bar: Control # kit_screen.gd: the bar over the globe while a site is picked, "SELECT SITE FOR NEW BASE"
+var _site := Vector2(NAN, NAN) # the site clicked, its cost being asked
+var _site_mark: Node3D # where the base would go, under the mouse while picking
 
 func _ready() -> void:
 	state = Engine.get_meta("tftd_geo_state") if Engine.has_meta("tftd_geo_state") else GeoState.new_game()
@@ -52,6 +56,8 @@ func _ready() -> void:
 	_geo_music()
 	var b: Dictionary = state.bases[0] if not state.bases.is_empty() else {"lat": 0.0, "lon": 0.0}
 	_look_at(b.lat, b.lon)
+	if Engine.has_meta("tftd_new_base") and Engine.get_meta("tftd_new_base"): # Build New Base, from the base screens
+		_begin_new_base()
 
 # ---- the globe ----
 
@@ -111,6 +117,14 @@ func pick(screen: Vector2) -> Vector2:
 	return GeoMath.to_lat_lon(o + d * (-b - sqrt(disc)))
 
 func _unhandled_input(event: InputEvent) -> void:
+	if picking and not _dialog.visible:
+		if (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE) \
+				or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT):
+			get_viewport().set_input_as_handled()
+			cancel_new_base()
+			return
+		if event is InputEventMouseMotion:
+			_hover_site(event.position)
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
 			_dist = maxf(1.35, _dist * 0.9)
@@ -134,9 +148,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		_pitch = clampf(_pitch + event.relative.y * k, -85.0, 85.0)
 		_place_camera()
 
-func _clicked(screen: Vector2) -> void: # where on Earth: for now only told in the log
+func _clicked(screen: Vector2) -> void: # where on Earth: the new base's site, else only told in the log
 	var p := pick(screen)
 	if is_nan(p.x):
+		return
+	if picking:
+		pick_site(p.x, p.y)
 		return
 	var tex := world.get_texture_at(p.x, p.y) if world else -1
 	print("Geoscape: %.2f, %.2f %s" % [p.x, p.y, "sea %d" % tex if tex >= 0 else "land"])
@@ -301,6 +318,90 @@ func _recall(craft_id: int) -> void:
 		c.status = "back"
 		state.clock.paused = false
 
+# ---- Build New Base ----
+
+const BAR := Rect2i(0, 0, 256, 28) # the game's bar over the globe, "SELECT SITE FOR NEW BASE" and Cancel
+
+## Build New Base, asked on the base screens (Engine's "tftd_new_base"): the clock stops, the panel's buttons rest, and
+## the bar asks for a site on the globe; a click there is refused on land or wherever the game refuses a base (its
+## message shown), else the cost and the area are shown to be confirmed. Cancel, Esc or the right button go back to
+## the base screens.
+func _begin_new_base() -> void:
+	picking = true
+	state.clock.paused = true
+	_bar.visible = true
+	_bar.redraw()
+	_panel_dirty = true
+
+## A site clicked while picking (lat north, lon east 0..360, as GeoMath and the base rules both have them).
+func pick_site(lat: float, lon: float) -> void:
+	var why := site_refused(lat, lon)
+	if why != "":
+		_window([why], [["OK", func(): pass]])
+		return
+	_site = Vector2(lat, fposmod(lon, 360.0))
+	_window(["COST> %s" % Kit.money(BaseOps.base_cost(lat, lon)), "AREA> %s" % BaseOps.region_at(lat, lon)],
+		[["OK", confirm_new_base], ["Cancel", func(): _site = Vector2(NAN, NAN)]])
+
+## Why no base may go here ("" if it may): land, then whatever the base rules refuse (no sea region, the money, the
+## number of bases).
+func site_refused(lat: float, lon: float) -> String:
+	if world and world.get_polygon_count() > 0 and world.get_texture_at(lat, lon) < 0:
+		return "BASE CANNOT BE BUILT HERE"
+	return BaseOps.why_not_found(state, lat, lon)
+
+## OK on the cost: the base founded (paid for), and the base screens to it, which ask its name and its air lock's spot.
+func confirm_new_base() -> void:
+	if is_nan(_site.x):
+		return
+	var base: Dictionary = BaseOps.found_base(state, "", _site.x, _site.y)
+	if base.is_empty():
+		_window([BaseOps.why_not_found(state, _site.x, _site.y)], [["OK", func(): pass]])
+		return
+	_end_new_base()
+	Engine.set_meta("tftd_base_id", int(base.id))
+	Engine.set_meta("tftd_geo_state", state)
+	get_tree().change_scene_to_file(BASE_SCENE)
+
+## Cancel: back to the base screens, to the base they showed.
+func cancel_new_base() -> void:
+	_end_new_base()
+	get_tree().change_scene_to_file(BASE_SCENE)
+
+func _end_new_base() -> void:
+	picking = false
+	_site = Vector2(NAN, NAN)
+	if Engine.has_meta("tftd_new_base"):
+		Engine.remove_meta("tftd_new_base")
+	_bar.visible = false
+	if _site_mark:
+		_site_mark.visible = false
+
+## Where the base would go, under the mouse while picking: a mark on the globe, green at sea, red where refused.
+func _hover_site(screen: Vector2) -> void:
+	var p := pick(screen)
+	if _site_mark == null:
+		_site_mark = MeshInstance3D.new()
+		var ring := TorusMesh.new()
+		ring.inner_radius = 0.018
+		ring.outer_radius = 0.026
+		ring.rings = 24
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		ring.material = mat
+		_site_mark.mesh = ring
+		add_child(_site_mark)
+	if is_nan(p.x):
+		_site_mark.visible = false
+		return
+	var v := GeoMath.to_vector(p.x, p.y)
+	_site_mark.visible = true
+	_site_mark.position = v * 1.004
+	_site_mark.basis = Basis.looking_at(v, Vector3.UP if absf(v.y) < 0.99 else Vector3.FORWARD) \
+		* Basis(Vector3.RIGHT, PI / 2.0) # the ring's axis along the globe's up there: lying flat on the sea
+	var ok := site_refused(p.x, p.y) == ""
+	(_site_mark.mesh.material as StandardMaterial3D).albedo_color = MARK_COLOURS.base if ok else MARK_COLOURS.uso
+
 # ---- the panel ----
 
 ## The panel: the right 64 x 200 of the game's screen, against the right of the window and as tall as it, drawn as the
@@ -345,6 +446,21 @@ func _build_hud() -> void:
 	_panel.pressed.connect(_on_panel)
 	layer.add_child(_panel)
 	_panel.set_lit("speed%d" % state.clock.speed, true)
+	# The bar over the globe while a site for a new base is picked: the whole screen placed as the panel is (so that
+	# the bar sits over the globe, beside the panel), taking clicks only on the bar itself.
+	_bar = KitScreen.new(Rect2i(0, 0, Kit.W, Kit.H), Kit.PAL_GEOSCAPE, 4)
+	_bar.align_right = true
+	_bar.active = BAR
+	_bar.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_bar.paint = func(cv) -> void:
+		Kit.window(cv, BAR.position.x, BAR.position.y, BAR.size.x, BAR.size.y, _bar.colour, "BACK13.SCR")
+		Kit.text(cv, 8, 6, 180, 16, "SELECT SITE FOR NEW BASE", _bar.colour, true, 0, 1)
+	_bar.add_button("cancel", Rect2i(186, 8, 54, 12), "CANCEL")
+	_bar.pressed.connect(func(id: String) -> void:
+		if id == "cancel":
+			cancel_new_base())
+	_bar.visible = false
+	layer.add_child(_bar)
 	_dialog = KitScreen.new(Rect2i(0, 0, Kit.W, Kit.H), Kit.PAL_GEOSCAPE, 4) # the windows' palette: BACK13's colours
 	_dialog.modal = true
 	_dialog.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -364,6 +480,8 @@ func _paint_panel(cv) -> void:
 		Kit.text(cv, 257, 73.5 + i * 9, 63, 9, lines[i], _panel.colour, false, 1)
 
 func _on_panel(id: String) -> void:
+	if picking: # the panel's buttons do nothing while a site is picked, as the game's
+		return
 	if id.begins_with("speed"):
 		var i := int(id.trim_prefix("speed"))
 		for j in GeoClock.SPEEDS.size():
