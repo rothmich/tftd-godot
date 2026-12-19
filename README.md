@@ -145,6 +145,13 @@ squad, the Hammerhead (HAMMER) and the Leviathan (LEVIATH), built the same way. 
 (`craft = "blender"` on the map, or `-- --craft=triton` for the Triton built in code). **Ship** on the map node, or
 `-- --ship=hammerhead` / `--ship=leviathan` / `--ship=triton`, chooses which craft brought the squad.
 
+The two interceptors, the Barracuda and the Manta, never carry a squad, so the battle has no map for them; they are
+modelled at their real size in metres for the base's sub pens by `tools/blender/craft` (one script each,
+`Barracuda.py` and `Manta.py`, on `craft_kit.py`), built into the git-ignored `cache/base/models/Craft_<TYPE>.glb` by
+`blender -b --factory-startup --python tools/blender/craft/build_craft.py -- cache/base/models` (add `BARRACUDA` or
+`MANTA` for one of them, `render=DIR` for pictures of each to set beside the UFOpaedia's). The base shows them beside
+the other three at one scale (`docs/base_operations.md`, "The craft in its pen").
+
 ## Wounds, winces and doors
 
 Fatal wounds follow the original (`docs/original_damage.md`): only the squad's people get them, from damage that got

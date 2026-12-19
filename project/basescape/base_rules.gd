@@ -110,7 +110,7 @@ const PERSONNEL_HOURS := 72
 
 ## Craft that can be bought, and their monthly rent; the others are built by X-COM once the aliens' secrets are known.
 const CRAFT_BUY := {"TRITON": {"cost": 500000, "rent": 500000, "hours": 72}}
-const CRAFT_PICTURE := {"TRITON": 33, "BARRACUDA": 34, "MANTA": 35, "HAMMER": 36, "LEVIATH": 37} # BASEBITS frames
+const CRAFT_PICTURE := {"TRITON": 33, "HAMMER": 34, "LEVIATH": 35, "BARRACUDA": 36, "MANTA": 37} # BASEBITS frames
 const CRAFT_ITEMS_MAX := {"TRITON": 80, "HAMMER": 80, "LEVIATH": 80}
 
 ## The armour an aquanaut can wear, and the item it is kept as in the stores.
