@@ -29,7 +29,7 @@ original game (as OpenXcom gives them for Terror from the Deep: its `interfaces.
 
 | Button | Screen | What works |
 |---|---|---|
-| (the base) | the base in 3D (below), name, area, funds, the other bases | hover names a facility; click flies in to it (its panel: what it does, BACK, DISMANTLE if allowed); right click goes to what it is for; right drag turns the view, the wheel zooms; the small bases switch base |
+| (the base) | the base in 3D (below), name, area, funds, the other bases | hover names a facility; click flies in to it (its panel: what it does, BACK, DISMANTLE if allowed); right click goes to what it is for; right drag turns the view, the wheel zooms, R puts the tops of the modules on or off; the small bases switch base |
 | Build New Base | | a message: choosing the site on the Geoscape is still to come |
 | Base Information | people, room, defence, sonar, as numbers and bars | Transfers, Stores and Monthly Costs open their screens |
 | Aquanauts | the list; each one's sheet (stats as bars, rank badge, armour, sack); memorial | armour from the stores, sack |
@@ -81,8 +81,11 @@ stopped otherwise).
   sun) coming in; the water up to the base is taken lightly so the base reads from above, and beyond what the
   camera looks at it closes in to the dark of the deep. Lamp masts at the base's corners and Godot's volumetric fog
   give the lit water round the base.
-- **Camera**: from the south-east, 3/4 from above; a right drag turns it (and tilts it), the wheel zooms (40 to
-  150 m out). A click on a room flies in to it (its roof fades, a frame lights round it, its staff come out as
+- **Camera**: as the game's base view: straight down, north up, the 6 x 6 cells filling the square where the game
+  draws its grid, through a long lens (24 degrees) so that it looks nearly flat; the tops of all the modules are off
+  (`roofs_open`, R puts them back on and takes them off again), the lamps under them dimmed, so every room is seen
+  into from above. A right drag turns and tilts it (the lens widening as it tilts away from straight down), the
+  wheel zooms (40 to 240 m out). A click on a room flies in to it (its roof fades, a frame lights round it, its staff come out as
   figures at its spots: one for every three of its people, idling, looking round, now and then walking to another
   spot); the page shows its panel (name, what it does: scientists or engineers at work, people living there, the
   stores' use, the craft in the pen, the sonar's range, the defence's strength, days left if building; its upkeep)

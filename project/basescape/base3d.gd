@@ -34,6 +34,9 @@ const VOLUMETRIC := true # Godot's volumetric fog for the glow round the lamps a
 const LIGHT_GAIN := 2.0 # a room light's energy: its Blender watts / 60, times this
 const OCC := 0.2 # the staff's walking grid, metres a square
 const GRID_BOX := AABB(Vector3(0, 0, 0), Vector3(60, 7, 60)) # the base's 6 x 6 cells and the tallest room on them
+const TOP_BOX := AABB(Vector3(0, 0, 0), Vector3(60, 0.5, 60)) # the base's 6 x 6 cells at floor height
+const FOV_ROOM := 42.0 # the camera's lens when flown in to a room
+const FOV_TOP := 24.0 # and for the view from above: long, so the base looks nearly flat, as the game draws it
 
 var state
 var base: Dictionary = {}
@@ -44,12 +47,15 @@ var subs: Array = [] # {craft, node}
 var camera: Camera3D
 var selected: Dictionary = {} # the room (an entry of rooms) flown in to
 var hovered: Dictionary = {}
+## The tops of the modules off, so that every room is seen into from above, as the game's base view shows them;
+## false puts the roofs back on (only the room flown in to is then opened).
+var roofs_open := true
 
 var _world := false
 var _content: Node3D
 var _sig := ""
 var _life_sig := ""
-var _cam := {"yaw": deg_to_rad(42.0), "pitch": deg_to_rad(50.0), "dist": 92.0, "target": Vector3(30, 0, 30), "lift": 0.0}
+var _cam := {"yaw": 0.0, "pitch": deg_to_rad(90.0), "dist": 150.0, "target": Vector3(30, 0, 30), "lift": 0.0, "fov": FOV_TOP}
 var _goal := {}
 var _workers: Array = []
 var _spinners: Array = []
@@ -266,6 +272,7 @@ func build(st, b: Dictionary) -> void:
 			if m != null:
 				if r.f.type == "Laboratory":
 					_lab_life(room, m)
+			_set_roof(room, roof_goal(room)) # as it should be from the start: no roofs coming off at every rebuild
 		rooms.append(room)
 	for t in p.tunnels:
 		var tn := _tunnel(t.along_x)
@@ -499,12 +506,15 @@ static func _show_numbered(nodes: Array, n: int) -> void:
 
 # ---- the camera ----
 
-## The whole base in view: from the south-east, far enough that all its 6 x 6 cells are in the picture.
+## The whole base in view as the game's base view has it: straight down, north up, its 6 x 6 cells filling the
+## square where the game draws its grid (the view's 192 x 192 pixels), through a long lens so that it looks flat.
 func overview(at_once := false) -> void:
-	_goal.pitch = deg_to_rad(50.0)
+	_goal.yaw = 0.0
+	_goal.pitch = deg_to_rad(90.0)
+	_goal.fov = FOV_TOP
 	_goal.lift = 0.0
 	_pan = Vector3.ZERO
-	var fit := fit_view(GRID_BOX.grow(1.5), _goal.yaw, _goal.pitch, _aspect())
+	var fit := fit_view(TOP_BOX, _goal.yaw, _goal.pitch, _aspect(), FOV_TOP)
 	_goal.target = fit.target
 	_goal.dist = fit.dist
 	if at_once:
@@ -521,12 +531,14 @@ func _aspect() -> float:
 
 ## Where to look from, and from how far, so that a box is wholly in a view turned to yaw and pitch: the box's
 ## corners measured across the view, the look moved to their middle, then drawn back until the widest fits.
-func fit_view(box: AABB, yaw: float, pitch: float, aspect: float) -> Dictionary:
+func fit_view(box: AABB, yaw: float, pitch: float, aspect: float, fov := -1.0) -> Dictionary:
 	var c := cos(pitch)
 	var back := Vector3(sin(yaw) * c, sin(pitch), cos(yaw) * c)
-	var right := Vector3.UP.cross(back).normalized()
+	var right := Vector3(cos(yaw), 0, -sin(yaw)) # level, whatever the pitch (straight down too)
 	var up := back.cross(right)
-	var tv := tan(deg_to_rad((camera.fov if camera else 42.0) * 0.5))
+	if fov <= 0.0:
+		fov = camera.fov if camera else FOV_ROOM
+	var tv := tan(deg_to_rad(fov * 0.5))
 	var th := tv * aspect
 	var target := box.get_center()
 	var dist := 60.0
@@ -547,17 +559,19 @@ func fit_view(box: AABB, yaw: float, pitch: float, aspect: float) -> Dictionary:
 		# move the look to the middle of what is seen
 		var mid := (lo + hi) * 0.5 * dist
 		target += right * mid.x + up * mid.y
-	return {"target": target, "dist": dist * 1.04}
+	return {"target": target, "dist": dist * 1.01}
 
 func orbit(dx: float, dy: float) -> void:
 	_goal.yaw -= dx * 0.008
-	_goal.pitch = clampf(_goal.pitch + dy * 0.005, deg_to_rad(28.0), deg_to_rad(80.0))
+	_goal.pitch = clampf(_goal.pitch + dy * 0.005, deg_to_rad(28.0), deg_to_rad(90.0))
+	if selected.is_empty(): # turned away from the top view: the wider lens, for a look across the base
+		_goal.fov = lerpf(FOV_ROOM, FOV_TOP, clampf((_goal.pitch - deg_to_rad(70.0)) / deg_to_rad(20.0), 0.0, 1.0))
 
 ## Nearer (steps < 0) or farther. Inside a room, nearer goes toward what the room holds, or toward the point under
 ## the mouse (uv: where in the view, 0..1) when there is one.
 func zoom(steps: float, uv := Vector2(-1, -1)) -> void:
 	var lo := 40.0
-	var hi := 150.0
+	var hi := 240.0
 	if not selected.is_empty():
 		lo = 7.0 * selected.size
 		hi = 30.0 * selected.size
@@ -601,7 +615,10 @@ func _place_camera() -> void:
 		return
 	var c: float = cos(_cam.pitch)
 	var off := Vector3(sin(_cam.yaw) * c, sin(_cam.pitch), cos(_cam.yaw) * c) * float(_cam.dist)
-	camera.transform = Transform3D(Basis.looking_at(-off, Vector3.UP), _cam.target + off)
+	# up on the screen is the way the camera faces across the sea bed (north, from the top view); also straight down
+	var ahead := Vector3(-sin(_cam.yaw), 0, -cos(_cam.yaw))
+	camera.transform = Transform3D(Basis.looking_at(-off, ahead), _cam.target + off)
+	camera.fov = float(_cam.get("fov", FOV_ROOM))
 	camera.v_offset = -float(_cam.lift) * float(_cam.dist)
 
 # ---- choosing ----
@@ -711,6 +728,7 @@ func select(f: Dictionary) -> void:
 	_goal.target = r.center + Vector3(0, 0.6, 0)
 	_goal.dist = 15.0 * r.size if not r.building else 15.0 * r.size + 9.0
 	_goal.pitch = deg_to_rad(60.0)
+	_goal.fov = FOV_ROOM
 	_goal.lift = 0.11 # the room shown above the page's panel, which covers the view's lower quarter
 	if not r.building and not r.has("focus"):
 		r.focus = _occupancy(r).focus
@@ -1355,6 +1373,7 @@ func _process(delta: float) -> void:
 	_cam.dist = lerpf(_cam.dist, _goal.dist, k)
 	_cam.target = (_cam.target as Vector3).lerp(_goal.target, k)
 	_cam.lift = lerpf(_cam.lift, _goal.lift, k)
+	_cam.fov = lerpf(float(_cam.fov), float(_goal.fov), k)
 	_place_camera()
 	if _post_mat:
 		var water := [_post_mat, _pool] if _pool else [_post_mat]
@@ -1364,16 +1383,9 @@ func _process(delta: float) -> void:
 			m.set_shader_parameter("reach", maxf(30.0, float(_cam.dist) * 0.6))
 	var fronts := _in_front()
 	for r in rooms:
-		var a := 0.0 if is_same(r, selected) else (0.18 if fronts.has(r.node) else 1.0)
-		if is_equal_approx(r.roof_a, a):
-			continue
-		r.roof_a = move_toward(r.roof_a, a, delta * 1.6)
-		for m in r.roof:
-			var mi := m as MeshInstance3D
-			mi.transparency = 1.0 - r.roof_a
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if r.roof_a <= 0.0 \
-				else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		_look_in(r, r.roof_a < 0.98)
+		var a := roof_goal(r, fronts)
+		if not is_equal_approx(r.roof_a, a):
+			_set_roof(r, move_toward(r.roof_a, a, delta * 1.6))
 	_cut_walls()
 	for r in frames: # the days left over a scaffold: not while flown in to it (the panel says them)
 		var lab: Node3D = r.node.find_child("DaysLeft", true, false)
@@ -1404,6 +1416,35 @@ func _process(delta: float) -> void:
 		_snow_far.global_position = _cam.target + Vector3(0, 10, 0)
 
 # ---- the water and the sea bed ----
+
+## How much of a room's roof shows: none with the roofs open or when flown in to it; a little for the rooms between
+## the camera and the room flown in to; else all of it.
+func roof_goal(r: Dictionary, fronts := {}) -> float:
+	if roofs_open or is_same(r, selected):
+		return 0.0
+	return 0.18 if fronts.has(r.node) else 1.0
+
+## A room's roof shown to a = 0..1. Gone, it still casts its shadow while the room is flown in to with the roofs on
+## (the room lit by its own lamps); with all the roofs open the light from above falls in. A room's own lights come
+## on only while it is flown in to, or while its roof is off with the others on.
+func _set_roof(r: Dictionary, a: float) -> void:
+	r.roof_a = a
+	for m in r.roof:
+		var mi := m as MeshInstance3D
+		mi.transparency = 1.0 - a
+		mi.visible = a > 0.0 or not roofs_open
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if a > 0.0 \
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+	_look_in(r, is_same(r, selected) or (a < 0.98 and not roofs_open))
+	_dim_lamps(r, a < 0.98)
+
+## Opens (true) or closes the tops of all the modules.
+func set_roofs_open(on: bool) -> void:
+	if on == roofs_open:
+		return
+	roofs_open = on
+	for r in rooms:
+		_set_roof(r, r.roof_a)
 
 ## The rooms whose roofs stand between the camera and the room flown in to (their node -> true): half faded.
 func _in_front() -> Dictionary:
@@ -1437,8 +1478,9 @@ func _cut_walls() -> void:
 		if is_same(r, selected):
 			cut = Lab.sides_to_cut(camera.global_position - r.center, CELL * r.size * 0.5 - 0.7)
 		var a := clampf((float(r.roof_a) - 0.35) / 0.6, 0.0, 1.0)
-		if a >= 1.0 and not is_same(r, selected):
+		if not is_same(r, selected):
 			cut = {}
+			a = 1.0
 		if cut == r.cut and is_equal_approx(a, float(r.wall_a)):
 			continue
 		for side in r.walls:
@@ -1465,6 +1507,12 @@ func _look_in(r: Dictionary, on: bool) -> void:
 	r.inside = on
 	for l in r.get("lights", []):
 		(l as Light3D).visible = on
+
+## The lamps high on a room's walls dimmed while it is open from above, so that they do not blaze in the eye.
+func _dim_lamps(r: Dictionary, on: bool) -> void:
+	if r.get("dimmed", false) == on:
+		return
+	r.dimmed = on
 	for e in r.get("lamps", []):
 		var mi: MeshInstance3D = e[0]
 		var mat: BaseMaterial3D = e[2]

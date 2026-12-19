@@ -184,6 +184,9 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion:
 		if top.has_method("hover"):
 			top.hover(_to_screen(event.position))
+	elif event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_R \
+			and world and _box3d.visible:
+		world.set_roofs_open(not world.roofs_open) # R: the tops of the modules on or off
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		if top.has_method("escape") and top.escape():
 			redraw()
