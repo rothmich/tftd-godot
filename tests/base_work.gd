@@ -10,6 +10,7 @@ const Tech := preload("res://basescape/tech_rules.gd")
 const Research := preload("res://basescape/base_research.gd")
 const Production := preload("res://basescape/base_production.gd")
 const Move := preload("res://basescape/base_transfer.gd")
+const Text := preload("res://basescape/game_text.gd")
 
 var _fails := 0
 
@@ -24,6 +25,7 @@ func _initialize() -> void:
 	_transfers()
 	_time()
 	_training()
+	_text()
 	print("FAILS=", _fails)
 	quit(_fails)
 
@@ -237,3 +239,25 @@ func _training() -> void:
 	for i in Ops.soldiers_of(s, b).size():
 		Ops.toggle_training(s, b, Ops.soldiers_of(s, b)[i])
 	_check(int(Ops.used(s, b, "psi")) <= 10, "training: no more than the lab's ten places")
+
+## The game's own words, from the player's ENGLISH.DAT: names, research topics as its lists show them, messages.
+func _text() -> void:
+	if not Text.ok():
+		print("(no game files: the words are the English fallbacks)")
+		_check(Text.name("Air Lock") == "Air Lock" and Text.line(57, "BUILD NEW BASE") == "BUILD NEW BASE", "text: fallbacks")
+		return
+	_check(Text.line(57) == "BUILD NEW BASE" and Text.line(59) == "EQUIP SUBMARINE", "text: the base view's buttons")
+	_check(Text.name("Air Lock") == "Air-Lock" and Text.name("Engineers") == "Technicians", "text: the game's names")
+	_check(Text.name("No Such Thing") == "No Such Thing", "text: a name the game lacks, as it is")
+	_check(Text.topic("M.C. Lab") == "M.C.-Lab" and Text.name("M.C. Lab") != "M.C.-Lab", "text: a topic as the research list has it")
+	_check(Text.topic("Aquatoid Soldier") == "Aquatoid Soldier" and Text.topic("Aquatoid autopsy") == "Aquatoid autopsy",
+		"text: live aliens and autopsies built as the game builds them (%s, %s)" % [Text.topic("Aquatoid Soldier"),
+		Text.topic("Aquatoid autopsy")])
+	var m := Text.message(253)
+	_check(m[0].begins_with("NO FREE SUB PENS") and m[1] != "", "text: a message's title and its text")
+	_check(Text.shown("NOT ENOUGH MONEY!").begins_with("NOT ENOUGH MONEY") and Text.shown("ODD") == "ODD", "text: the rules' messages")
+	var research_named := 0
+	for name in Tech.RESEARCH:
+		if Text.topic(name) != name or Text.NAMES.has(name) or Text.TOPICS.has(name):
+			research_named += 1
+	_check(research_named >= 90, "text: most research topics have the game's name (%d)" % research_named)

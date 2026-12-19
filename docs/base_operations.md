@@ -22,6 +22,15 @@ and letters are our own crisp drawing (the letters in a squarish technical face,
 text's shades); the game's pictures are shown with their pixels kept square and sharp (enlarged four times as
 squares, then drawn on whole screen pixels so neighbouring pieces meet without a seam), not smoothed.
 
+The words are the game's own, read each run from the player's `GEODATA/ENGLISH.DAT` by `game_text.gd` (the string's
+number in the file, with the English to show if the file is not there): titles, labels, buttons, column headings,
+the progress words; names of facilities, items, research topics, regions, craft, ranks by the `NAMES` table (the
+research lists' own spellings by `TOPICS`; a live alien or an autopsy built as the game builds it, the race and then
+its rank or " autopsy"); the rules' messages by `MESSAGES`, shown as the game shows them, a big title over a small
+text. So the game says "EQUIP SUBMARINE", "Technicians", "Air-Lock", "HJ-AP Ammo". Nothing of the file is kept in
+the project. A few of our words have no string in the game (a message the game does not give, "IN BASE") and stay
+English.
+
 The places of every window, button, list and column, the colours of each screen and its background block follow the
 original game (as OpenXcom gives them for Terror from the Deep: its `interfaces.rul` and its screens' layouts).
 
@@ -227,7 +236,6 @@ Kept in the saved game (`geo_state.gd`), added by `base_ops.gd ensure` to a base
 - The 3D base: all 17 rooms are modelled (`tools/blender/base`, built into the git-ignored `cache/base`).
 - The battle placing the crew by name, armour and stats, and with the loaded equipment.
 - Craft weapons, fuel and repair; HWPs on a craft.
-- Text in the game's own language files (`GEODATA/ENGLISH.DAT`); the words are written out here for now.
 - The Geoscape's own panel is not yet drawn like the game.
 
 ## Life in the base
