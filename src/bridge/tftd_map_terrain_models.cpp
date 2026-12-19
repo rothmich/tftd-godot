@@ -164,7 +164,8 @@ void TftdMapNode::load_terrain_models() {
             const String name = m->get_name();
             if (painted && !glows && name.find("@flat") < 0) {
                 // Painted: the colour's ramp and place, how far it walks down the ramp as a face turns from the
-                // light ("@w" in its name, steps) and how much darker an upright face's foot is ("@f").
+                // light ("@w" in its name, steps), how much darker an upright face's foot is ("@f") and how wide its checks
+                // between two steps are ("@d", of a step).
                 const Color c = m->get_albedo();
                 const auto [ramp, pos] = on_ramp(c.r * 255.0f, c.g * 255.0f, c.b * 255.0f);
                 Ref<ShaderMaterial> p;
@@ -176,6 +177,7 @@ void TftdMapNode::load_terrain_models() {
                 p->set_shader_parameter("ramp_pos", ramp >= 0 ? pos : 0.0f);
                 p->set_shader_parameter("walk", name_tag(name, "@w", 3.0f));
                 p->set_shader_parameter("foot", name_tag(name, "@f", 1.5f));
+                p->set_shader_parameter("dither", name_tag(name, "@d", 0.25f));
                 p->set_shader_parameter("rough", std::max(m->get_roughness(), 0.6f));
                 p->set_shader_parameter("metal", std::min(m->get_metallic(), 0.12f));
                 mesh->surface_set_material(s, p);

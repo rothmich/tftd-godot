@@ -10,10 +10,10 @@ E, S = 0.70, 0.62 # the post
 
 def build(k):
     materials(k)
-    k.material("cushion", (20, 186, 180), 0.1, 0.55)
-    k.material("cushion_hi", (30, 214, 196), 0.1, 0.5)
-    k.material("shell", (88, 86, 132), 0.4, 0.4)
-    k.material("chrome", (120, 200, 226), 0.8, 0.22)
+    k.paint("cushion", "seagreen", 4, walk=1.5, foot=0.5) # the seats' sea-green
+    k.paint("cushion_hi", "seagreen", 3.5, walk=1.5, foot=0.5)
+    k.paint("shell", "mauve", 9, walk=1, foot=0.5)
+    k.paint("chrome", "ice", 6, walk=1.5, foot=0)
     # the base and post
     k.turned(E, S, [(0.0, 0.07), (0.015, 0.07), (0.025, 0.05), (0.03, 0.0)], "navy", name="base")
     k.column(E, S, 0.018, 0.0, 0.26, "chrome", 16, 0.0, "post")

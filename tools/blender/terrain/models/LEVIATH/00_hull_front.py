@@ -1,6 +1,6 @@
 """The Leviathan's hull across its front (a north wall on map tiles (4..5, 11)): the fat rounded section bulging out
-from the bay's line, cream over the shoulder to deep blue under the belly, a framed and louvred intake sunk into its
-face, and the bay's lockers inside."""
+from the bay's line, cream over the shoulder to deep blue under the belly, a plain dark intake slot with a pale rim sunk
+into its face, a pale frame at the tile line, and the bay's lockers inside."""
 import importlib.util, os
 
 _spec = importlib.util.spec_from_file_location(

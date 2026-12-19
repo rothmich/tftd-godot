@@ -40,6 +40,7 @@ LIN = 0.04 # tiles: the cabin's lining, inside the hull's inner face
 CAB = (PX0 - LIN, 4.0 - LIN, PX1 + LIN, PY1 + LIN) # the cabin's room, out to the hull's inner faces
 POD_Y = PY1 + LIN # the pods' flat backs
 POD_R = 0.52 # tiles: how far a pod bulges south of its back
+BACK = 0.016 # tiles: the tube's flat back stands this far into the cabin: before the lining's plate, behind its lockers
 
 # The wings' outline in plan, west round to east: the west wing (X 0 to 2), the nose's front (Y 1.7) and the east wing
 # swept back to its tip (X 9.2), its trailing edge back along Y 5.4 to 5.9 to the cabin.
@@ -51,43 +52,105 @@ WINGS = [(0.0, 5.25), (0.0, 2.8), (0.35, 2.4), (0.7, 2.08), (1.3, 1.93), (2.0, 1
 
 
 def materials(k):
-    # the hull's skin, by how a face is turned (see BANDS): the cream top a little lit from within, as the game's
-    # pictures have it brighter than any light would make paint
-    k.material("hh_top", (255, 252, 204), 0.15, 0.42, 0.14)
-    k.material("hh_pale", (236, 238, 192), 0.15, 0.42, 0.08)
-    k.material("hh_light", (150, 196, 192), 0.2, 0.44)
-    k.material("hh_mid", (98, 172, 184), 0.22, 0.45)
-    k.material("hh_deep", (52, 124, 168), 0.25, 0.48)
-    k.material("hh_under", (0, 44, 160), 0.25, 0.5)
-    k.material("hh_line", (186, 204, 184), 0.2, 0.5)
-    k.material("hh_seam", (60, 120, 150), 0.2, 0.55)
-    k.material("hh_slot", (6, 24, 86), 0.2, 0.6)
-    k.material("hh_rib", (150, 200, 206), 0.3, 0.4)
-    # the lining
-    k.material("ln_base", (84, 158, 172), 0.3, 0.45)
-    k.material("ln_panel", (116, 180, 184), 0.3, 0.42)
-    k.material("ln_pale", (196, 214, 190), 0.3, 0.4)
-    k.material("ln_cream", (248, 246, 196), 0.25, 0.4, 0.06)
-    k.material("ln_dark", (40, 106, 150), 0.3, 0.5)
-    k.material("ln_deep", (20, 62, 128), 0.3, 0.55)
+    """The craft's paint, from the battlescape palette's ramps (kit.RAMPS), each at the step it shows on a face lit
+    from straight above; the game walks it down its ramp as a face turns from the light (see kit.Kit.paint). The hull
+    is one skin, the "sub" ramp, painted cream on the crest and darker on the wings by where a face lies (hull_step);
+    its curve from roof to side bands it cream, sage, teal, blue as the game's pictures do."""
+    hull_mat(k, 0.0) # the crest, the roof plates
+    # the wings' own edges and the walls where a tile cuts them: the game's soft teal falling to blue (HAMMER_15, 19,
+    # 36), not the deep blue the hull's sides walk to
+    k.paint("hh_edge", "sub", 2.0, walk=6, foot=4, dither=0.5)
+    k.paint("hh_under", "sub", 13, walk=1, foot=0.5) # the door's sill
+    k.paint("hh_cap", "ice", 0, walk=4, foot=0, dither=0) # the tube's cut ends, as the game paints them: pale cyan
+    k.paint("hh_port", "sub", 7, walk=1, foot=0) # the two little ports in a cut end
+    k.paint("hh_seam", "sub", 12, walk=1, foot=0.5) # the door hatch's outline on its pod
+    k.paint("hh_slot", "night", 11, flat=True) # the pods' slits, the grip, deep recesses
+    k.paint("hh_vent", "sub", 12, walk=1, foot=0.5) # the slots under the east wing's root
+    k.paint("hh_rib", "sub", 5, walk=2, foot=1) # the lip over a pod's slit
+    k.paint("hh_light", "sub", 2, walk=2, foot=1) # the bright slots in the vent bay under the east wing's root
+    # the lining: teal and sage, a cream rail; walked a little (it stands upright, out of the light)
+    for name, step, walk in (("ln_base", 4.5, 2), ("ln_panel", 3.5, 2), ("ln_pale", 1.5, 2), ("ln_cream", 0, 2),
+                             ("ln_dark", 8, 2), ("ln_deep", 11, 1)):
+        k.paint(name, "sub", step, walk=walk, foot=1, dither=0.5)
 
 
-BANDS = ((0.965, "hh_top"), (0.9, "hh_pale"), (0.76, "hh_light"), (0.5, "hh_mid"), (0.2, "hh_deep"),
-         (-2.0, "hh_under"))
+HULL_WALK, HULL_FOOT, HULL_DITHER = 11, 1.5, 0.5 # the sides reach sub 12..13 at their foot, as the game's do
+
+
+def hull_mat(k, step, tube=False):
+    """The hull's skin at a step (halves: a half step is the game's 50% checkerboard of the two). The round tube about
+    the cabin's back half is banded cleaner in the game's pictures (HAMMER_00, 01, 09): little checker between its
+    steps."""
+    name = ("hh_t%g" if tube else "hh_s%g") % step
+    if name not in k._mats:
+        k.paint(name, "sub", step, walk=HULL_WALK, foot=HULL_FOOT, dither=0.2 if tube else HULL_DITHER)
+    return k.mat(name)
+
+
+def wing_mat(k, step):
+    """A wing's top at a step: walked barely (the wings lie nearly flat; the slope alone would set the whole wing on
+    one half step), so its paint is its place's step, banded (wing_step)."""
+    name = "hh_w%g" % step
+    if name not in k._mats:
+        k.paint(name, "sub", step, walk=2, foot=0, dither=0.5)
+    return k.mat(name)
+
+
+def wing_step(X, Y):
+    """The step of a wing's top at (X, Y): cream toward its trailing edge, sage, then teal toward its leading edge and
+    in a rim along its outline, in whole and half steps so that it bands toward its edges (HAMMER_15..22, 37..43): a
+    half step is the game's checker between two, a band of it between two solid ones."""
+    inside = max(0.0, -sd_poly(X, Y, WINGS)) # tiles in from the outline
+    lead = 4.5 if X > 6.0 else 3.7 # north of this the wing darkens toward its leading edge
+    s = 1.0 + 1.2 * max(0.0, lead - Y) + 2.0 * (1.0 - smoothstep(0.0, 0.45, inside))
+    if X > 6.0: # the east wing is sage, a step darker than the west, cream only at its south-out tip
+        s += 1.0 + 0.6 * smoothstep(0.5, 0.0, X - 6.0) - 1.5 * smoothstep(7.0, 8.6, X) * smoothstep(3.8, 5.0, Y)
+    return max(0.0, min(5.0, round(s * 2.0) / 2.0))
+
+
+def hull_step(X, Y, U):
+    """The step of the sub ramp the game paints the hull's top with at (X, Y, U), before its slope walks it down: the
+    crest cream; the wings sage, darker toward their leading edge and their roots, cream at their south-out tips
+    (measured from HAMMER_15..23 and 36..43). Halves are dither."""
+    if X > 6.0:
+        out = min(1.5, max(0.0, 8.6 - X))
+    elif X < 3.0:
+        out = min(1.5, max(0.0, X - 0.4))
+    else:
+        out = 1.5
+    s = 1.0 + 1.5 * max(0.0, 4.4 - Y) + 0.8 * out
+    s *= 1.0 - smoothstep(0.45, 0.8, U) # the crest and the nose's brow: cream, the walk shades their fall
+    return max(0.0, min(6.0, round(s * 2.0) / 2.0))
 
 
 def band(k, obj):
-    """Colours a hull mesh face by face, by how far up each looks."""
+    """Paints a hull mesh face by face: the step its place on the craft calls for (hull_step). One skin: how a face
+    is turned is left to the game's walk. The east wing's tip edge is a rounded lip in the game's pictures, teal; it
+    gets a gentler walk."""
     mesh = obj.data
     mesh.materials.clear()
-    for _, name in BANDS:
-        mesh.materials.append(k.mat(name))
+    index = {}
+    mw = obj.matrix_world
+    tube = obj.name.startswith("tube")
     for poly in mesh.polygons:
-        nz = poly.normal.z
-        for i, (lim, _) in enumerate(BANDS):
-            if nz >= lim:
-                poly.material_index = i
-                break
+        c = mw @ poly.center
+        X, Y, U = c.x / 2.0, -c.y / 2.0, c.z / 2.4
+        n = poly.normal
+        wing = (X > 6.05 or X < 2.95) and U < 0.62 and not tube
+        cutwall = abs(n.z) < 0.3 and (abs(X - round(X)) < 2e-3 and abs(n.x) > 0.95 or
+                                      abs(Y - round(Y)) < 2e-3 and abs(n.y) > 0.95)
+        if wing and (abs(n.z) < 0.3 or cutwall):
+            m = k.mat("hh_edge") # a wing's edge, or the wall where a tile cuts it (seen where a neighbour lies lower)
+        elif wing and n.z > 0.9:
+            m = wing_mat(k, wing_step(X, Y))
+        elif tube and abs(n.z) < 0.1 and min(abs(X - CAB[0] - BACK), abs(X - CAB[2] + BACK), abs(Y - POD_Y + BACK)) < 0.004:
+            m = k.mat("ln_base") # the tube's flat back, inside the cabin: the lining's plate, its lockers before it
+        else:
+            m = hull_mat(k, hull_step(X, Y, U), tube)
+        if m.name not in index:
+            index[m.name] = len(mesh.materials)
+            mesh.materials.append(m)
+        poly.material_index = index[m.name]
 
 
 # --- the hull's top ------------------------------------------------------------------------------------------------
@@ -330,7 +393,7 @@ def loft(k, rings, mat=None, name="loft", caps=True):
             bm.faces.new((a[j], a[jj], b[jj], b[j]))
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    obj = k._obj(name, bm, mat or "hh_top", True, 0.0)
+    obj = k._obj(name, bm, mat or hull_mat(k, 0.0), True, 0.0)
     try:
         obj.data.set_sharp_from_angle(angle=math.radians(50))
     except Exception:
@@ -389,14 +452,14 @@ def ring(k):
         Y -= 0.1
     rings = []
     for X, Y, (nx, ny), b, c in stations:
-        pts = [(X - nx * 0.03, Y - ny * 0.03, 0.0)]
+        pts = [(X - nx * BACK, Y - ny * BACK, 0.0)] # its flat back, painted as the lining (see band)
         for i in range(15):
             th = -math.pi / 2 + math.pi * i / 14
             r = b * math.cos(th)
             pts.append((X + nx * r, Y + ny * r, R * c + R * (c if th < 0 else 1.0 - c) * math.sin(th)))
         pts[1] = (X, Y, 0.0)
         pts[-1] = (X, Y, R)
-        pts.append((X - nx * 0.03, Y - ny * 0.03, R))
+        pts.append((X - nx * BACK, Y - ny * BACK, R))
         rings.append(pts)
     loft(k, rings, None, "tube")
 
@@ -476,22 +539,13 @@ def _band_along(k, pts, th, mat, w=0.008, h=0.006):
 # --- the vents and seams on the outside -----------------------------------------------------------------------------
 
 def vents(k):
-    """Ribbed vents in the face under the east wing's root, and fine ribs along its trailing edge."""
-    # the root's vent bay: dark slots between pale ribs, set in the shoulder's south face
-    for i in range(7):
-        X = 6.33 + i * 0.075
+    """The vent bay in the face under the east wing's root: four short bright slots on the dark hull, as the game
+    paints them (HAMMER_10, 19). The trailing edge itself is plain."""
+    for i in range(4):
+        X = 6.36 + i * 0.13
         Y = _trail_y(X)
-        top = max(0.08, wings_h(X, Y - 0.02) - 0.08)
-        box(k, X, Y - 0.03, 0.04, X + 0.045, Y + 0.008, top, "hh_slot", 0.0, "vent")
-        box(k, X + 0.045, Y - 0.02, 0.04, X + 0.075, Y + 0.016, top + 0.02, "hh_rib", 0.004, "vent_rib")
-    # fine ribs along the trailing edge, out to the tip
-    X = 6.65
-    while X < 8.9:
-        Y = _trail_y(X)
-        top = wings_h(X, Y - 0.02) - 0.05
-        if top > 0.1:
-            box(k, X, Y - 0.006, 0.04, X + 0.02, Y + 0.008, top, "hh_deep", 0.0, "rib")
-        X += 0.09
+        top = max(0.12, min(0.34, wings_h(X, Y - 0.02) - 0.12))
+        box(k, X, Y - 0.02, 0.1, X + 0.05, Y + 0.008, top, "hh_light", 0.004, "vent")
 
 
 def _trail_y(X):
@@ -504,16 +558,11 @@ def _trail_y(X):
 
 
 def seams(k):
-    """Panel seams over the hull, faint as the game's: two across the east wing, one across the west wing, and a
-    raised hatch on the nose's north-east shoulder, pale, as the game shows one there."""
-    def inside(pts):
-        return [p for p in pts if field(p[0], p[1])[0] < -0.03]
-    for Y0 in (3.05, 4.4):
-        surface_strip(k, inside([(6.4 + i * 0.1, Y0 - 0.06 * i) for i in range(29)]), 0.012, "hh_line", 0.0, "seam")
-    surface_strip(k, inside([(0.05 + i * 0.1, 3.9) for i in range(20)]), 0.012, "hh_line", 0.0, "seam")
-    for X0, Y0, X1, Y1, mat, h in ((5.05, 2.0, 5.65, 2.3, "hh_light", 0.016), (5.1, 2.05, 5.6, 2.25, "hh_top", 0.022)):
+    """The raised hatch on the nose's north-east shoulder, as the game shows one there: a rim two steps darker than
+    the cream round a cream lid. (The game's wings carry no panel lines: their tops are its dithered sage alone.)"""
+    for X0, Y0, X1, Y1, step, h in ((5.05, 2.0, 5.65, 2.3, 2.5, 0.016), (5.1, 2.05, 5.6, 2.25, 0.0, 0.022)):
         pts = [(X0 + (X1 - X0) * i / 8, (Y0 + Y1) / 2) for i in range(9)]
-        surface_strip(k, pts, Y1 - Y0, mat, 0.0, "hatch", h)
+        surface_strip(k, pts, Y1 - Y0, hull_mat(k, step), 0.0, "hatch", h)
 
 
 # --- the cabin's lining ---------------------------------------------------------------------------------------------
@@ -574,11 +623,11 @@ def linings(k):
 # --- the roof -----------------------------------------------------------------------------------------------------
 
 def roof_plate(k, x, y):
-    """A roof plate on tile (x, y) of the level above: cream, a fine seam along its north and west edges."""
-    e0, s0, e1, s1 = x + 0.0005, y + 0.0005, x + 0.9995, y + 0.9995
-    box(k, e0, s0, 1.0, e1, s1, R, "hh_top", 0.004, "roof")
-    for a0, b0, a1, b1 in ((e0, s0, e1, s0 + 0.01), (e0, s0, e0 + 0.01, s1)):
-        box(k, a0, b0, R - 0.002, a1, b1, R + 0.0012, "hh_pale", 0.0, "seam")
+    """A roof plate on tile (x, y) of the level above: plain cream, as the game paints every one (HAMMER_03: one colour,
+    no seam; the plates read as one roof)."""
+    # edge to edge with its neighbours, unbevelled, and its own paint not walked: no groove or dark hairline between
+    # the plates or round the roof (the game's rim is light)
+    box(k, x, y, 1.0, x + 1.0, y + 1.0, R, k.paint("hh_roof", "sub", 0, walk=0, foot=0, dither=0.5), 0.0, "roof")
 
 
 # --- cutting a piece out -------------------------------------------------------------------------------------------
@@ -630,6 +679,53 @@ def cut(k, lo, hi, offset):
     return keep
 
 
+def caps(k):
+    """The tube's ends where a tile cuts it (after cut(): tile coordinates), painted as the game paints them: pale cyan
+    with two little teal ports one over the other (HAMMER_00, 01, 05, 06, 08, 09). Seen where a neighbour has gone:
+    the pods either side of the open door."""
+    dg = bpy.context.evaluated_depsgraph_get()
+    cap = k.mat("hh_cap")
+    for obj in list(k.parts):
+        if not obj.name.startswith("tube"):
+            continue
+        mesh = bpy.data.meshes.new_from_object(obj.evaluated_get(dg))
+        obj.modifiers.clear()
+        obj.data = mesh
+        names = [m.name if m else "" for m in mesh.materials]
+        if cap.name not in names:
+            mesh.materials.append(cap)
+            names.append(cap.name)
+        ci = names.index(cap.name)
+        mw = obj.matrix_world
+        planes = {} # (axis, side) -> [area, sum of centre e or s along the plane, min u, max u]
+        for poly in mesh.polygons:
+            c = mw @ poly.center
+            e, s, u = c.x / 2.0, -c.y / 2.0, c.z / 2.4
+            n = poly.normal
+            for axis, along, val in ((0, s, e), (1, e, s)):
+                if abs(n[axis]) > 0.98 and min(abs(val), abs(val - 1.0)) < 2e-3:
+                    poly.material_index = ci
+                    p = planes.setdefault((axis, round(val)), [0.0, 0.0, 9.0, -9.0])
+                    p[0] += poly.area
+                    p[1] += poly.area * along
+                    vs = [(mw @ mesh.vertices[i].co).z / 2.4 for i in poly.vertices]
+                    p[2], p[3] = min(p[2], min(vs)), max(p[3], max(vs))
+        for (axis, side), (area, sum_along, u0, u1) in planes.items():
+            if area < 0.02 or u1 - u0 < 0.5:
+                continue
+            a = sum_along / area
+            w, hu = 0.03, 0.03 * 2.0 / 2.4 # a port's half size (tiles, levels)
+            out = 0.004 if side else -0.004
+            for f in (0.45, 0.6):
+                um = u0 + (u1 - u0) * f
+                if axis == 0:
+                    k.block(min(side, side + out), a - w, um - hu, max(side, side + out), a + w, um + hu, "hh_port",
+                            0.0, "port")
+                else:
+                    k.block(a - w, min(side, side + out), um - hu, a + w, max(side, side + out), um + hu, "hh_port",
+                            0.0, "port")
+
+
 def piece(k, x, y, level=0, floor=False):
     """The hull's piece on tile (x, y, level): what of the craft lies in that tile, in the tile's own coordinates. A
     floor (a roof plate) is built a lift low, as the game lifts it."""
@@ -652,5 +748,7 @@ def piece(k, x, y, level=0, floor=False):
                                                                                  max(lo.z, hi.z)))
     offset = -k.to3(x, y, level) - Vector((0.0, 0.0, LIFT if floor else 0.0))
     cut(k, lo, hi, offset)
+    if not floor:
+        caps(k)
     top = max((_bounds(o)[1].z for o in k.parts), default=0.0)
     print("piece", x, y, level, "parts", len(k.parts), "top %.3f" % top)
