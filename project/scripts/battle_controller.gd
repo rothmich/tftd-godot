@@ -946,25 +946,40 @@ func _play_shot_sounds(shooter: TftdUnitNode, result: Dictionary) -> void:
 
 const StrikeSound := preload("res://scripts/strike_sound.gd")
 
-# The vibro blade buzzes through its cut; a thermic lance's point burns while it is held in.
+# The vibro blade drills: its motor from the aim to the pull-out, the main noise of the blow. The tazer crackles
+# while it is pressed on; a thermic lance's point burns while it is held in.
 func _strike_noises(result: Dictionary, at: Vector3) -> void:
 	var strike: String = result.strike
-	if strike != "slash" and strike != "thrust" and strike != "ram":
+	if not strike in ["drill", "tazer", "thrust", "ram"]:
 		return
 	var flight: float = result.get("flight_time", 0.2)
+	var hold: float = result.get("hold", 0.3)
+	var victim: Variant = result.get("unit", null)
+	if strike in ["drill", "tazer"] and victim is TftdUnitNode and is_instance_valid(victim) and not victim.is_alive():
+		hold = minf(hold, ShotEffects.KILLED_HOLD) # he drops off the point: the drill runs free, the tazer has nothing to bite
 	var wet := int(_map.depth) > 0
-	var start := flight * 0.45 if strike == "slash" else flight
-	var length := flight * 0.55 + 0.12 if strike == "slash" else float(result.get("hold", 0.3)) + 0.25
-	await get_tree().create_timer(start).timeout
-	if not is_inside_tree():
-		return
-	var sound := StrikeSound.player("buzz" if strike == "slash" else "sizzle", snappedf(length, 0.05))
+	var sound: AudioStreamPlayer3D
+	if strike == "drill":
+		var held := hold if result.get("hit_type", 0) != 0 else minf(hold, 0.14) # a miss skids off at once
+		sound = StrikeSound.player("", 0.0, StrikeSound.drill(snappedf(flight, 0.02), snappedf(held, 0.02)))
+		sound.volume_db = 4.0
+	else:
+		var start := flight - 0.02 if strike == "tazer" else flight
+		await get_tree().create_timer(start).timeout
+		if not is_inside_tree():
+			return
+		if strike == "tazer":
+			var held := hold if result.get("hit_type", 0) != 0 else 0.08
+			sound = StrikeSound.player("", 0.0, StrikeSound.tazer(snappedf(held, 0.02)))
+			sound.volume_db = 2.0
+		else:
+			sound = StrikeSound.player("sizzle", snappedf(hold + 0.25, 0.05))
+			if strike == "ram":
+				sound.volume_db = 3.0
 	add_child(sound)
 	sound.global_position = at
-	if wet:
+	if wet and (strike == "thrust" or strike == "ram"): # the drill and the tazer are timed to the blow: not slowed
 		sound.pitch_scale = 0.8
-	if strike == "ram":
-		sound.volume_db = 3.0
 	sound.play()
 
 func _refresh_hud() -> void:

@@ -44,7 +44,7 @@ private:
     bool _two_handed = false;
     float _aim_timer = 0.0f;
     // A blow by hand (see tftd_unit_strike.cpp): which, how far into it, how long it takes, when it lands.
-    enum class Strike : uint8_t { None, Slash, Thrust, Ram, Punch, Claw, Grab, Lash, Slam, Lunge };
+    enum class Strike : uint8_t { None, Slash, Thrust, Ram, Punch, Claw, Grab, Lash, Slam, Lunge, Tazer }; // Slash: the vibro blade's drill
     struct StrikePose {
         Vector3 right, left, dir;            // hand targets from each shoulder, in arm lengths; where the blade points
         float lean = 0.0f, twist = 0.0f, roll = 0.0f, step = 0.0f, drop = 0.0f, tentacles = 0.0f;
@@ -57,6 +57,10 @@ private:
     Strike choose_strike() const;
     bool striking() const { return _strike != Strike::None && _strike_clock < _strike_time; }
     StrikePose strike_pose() const;
+    bool _strike_skid = false; // the blow misses: the point skids off instead of going in
+    float _shudder_timer = 0.0f, _shudder_strength = 0.0f; // shaking under a blow that holds on him (the tazer's charge, the drill)
+    Vector3 shudder_rotation() const;
+    static void bind_strike_methods();
     float _flinch_timer = 0.0f, _flinch_delay = 0.0f, _flinch_side = 1.0f; // wincing at a shot that passed close by; side: +1 it passed on his right
     float flinch_amount() const; // 0..1, quick in and slow out
     // The pulse glove: the free hand held out toward a throw's target, then the kick of the water jet from its palm.
@@ -215,6 +219,8 @@ public:
     String get_strike_name() const;
     float get_strike_time() const { return _strike_time + _strike_lead; } // from the call: the turn to face, then the blow
     float get_strike_hold() const { return _strike_hold; } // how long the point stays in after it lands
+    void set_strike_skid(bool skid) { _strike_skid = skid; } // the blow that was just begun misses
+    void shudder(float seconds, float strength); // he shakes where he stands (a charge through him)
     bool is_striking() const { return striking(); }
     Vector3 get_weapon_tip() const;  // in the world: the blade's point, or the striking hand
     Vector3 get_weapon_grip() const; // where the hand holds it

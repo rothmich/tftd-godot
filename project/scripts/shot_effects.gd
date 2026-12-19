@@ -260,24 +260,37 @@ func _strike(kind: int, at: Vector3, dir: Vector3, wet: bool) -> void:
 
 
 # --- blows by hand ---
-# The striker's own animation (tftd_unit_strike.cpp) says how the blow goes; here what it leaves: the vibro blade's
-# buzzing edge and the arc it cuts, the thermic lances' point flaring white-hot where it goes in (boiling the water
-# round it, or throwing sparks in air), the tazer's crackle, the snap of a claw. All of it lands at "flight_time".
+# The striker's own animation (tftd_unit_strike.cpp) says how the blow goes; here what it leaves: the vibro blade
+# boring in (its edge buzzing, sparks and a churn of bubbles and silt thrown out from the point, or sparks and smoke in
+# air), the tazer's arcs crackling from the electrode onto him, the thermic lances' point flaring white-hot where it
+# goes in (boiling the water round it, or throwing sparks in air), the snap of a claw. All of it lands at
+# "flight_time"; what holds on stays "hold" seconds.
+
+const DRILL_EDGE := Color(0.35, 0.95, 1.0)
+const ARC := Color(0.45, 0.65, 1.0)
+const KILLED_HOLD := 0.16 # how long a drill or a tazer still bites into one it has killed (battle_controller.gd too)
 
 func _begin_blow(r: Dictionary, kind: int, from: Vector3, to: Vector3, struck: bool) -> void:
 	var striker: Variant = r.get("attacker", null)
-	var b := {"strike": String(r.strike), "kind": kind, "striker": striker if is_instance_valid(striker) else null,
-		"from": from, "to": to, "struck": struck, "wet": r.get("underwater", true), "clock": 0.0,
+	if not is_instance_valid(striker):
+		striker = null
+	var victim: Variant = r.get("unit", null)
+	var b := {"strike": String(r.strike), "kind": kind, "striker": striker, "victim": victim if is_instance_valid(victim) else null,
+		"from": from, "to": to, "struck": struck, "wet": r.get("underwater", true), "clock": 0.0, "frame": 0,
 		"impact": float(r.get("flight_time", 0.2)), "hold": float(r.get("hold", 0.0)), "time": float(r.get("strike_time", 0.6)),
-		"landed": false, "trail": [], "glow": null, "lamp": null}
+		"landed": false, "glow": null, "lamp": null, "spin": randf() * TAU}
+	if not struck and striker != null and b.strike in ["drill", "tazer"]:
+		striker.set_strike_skid(true) # it glances off: the point is not held in
+		b.hold = 0.12 if b.strike == "drill" else 0.08
+	elif struck and b.strike in ["drill", "tazer"] and is_instance_valid(victim) and not victim.is_alive():
+		b.hold = minf(b.hold, KILLED_HOLD) # he drops off the point as it goes in: nothing left to bore into or burn
 	var ribbon := MeshInstance3D.new()
 	ribbon.mesh = ImmediateMesh.new()
-	var edge := Color(0.30, 0.95, 1.0) if b.strike == "slash" else Color(1.0, 0.85, 0.45)
+	var edge := ARC if b.strike == "tazer" else DRILL_EDGE if b.strike == "drill" else Color(1.0, 0.85, 0.45)
 	ribbon.material_override = _glow_material(edge, edge, 2)
 	ribbon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ribbon.extra_cull_margin = 100.0
 	ribbon.top_level = true
-	ribbon.set_instance_shader_parameter("strength", 0.45)
 	add_child(ribbon)
 	ribbon.global_transform = Transform3D.IDENTITY
 	b.ribbon = ribbon
@@ -293,6 +306,7 @@ func _blade(b: Dictionary) -> Array: # [grip, tip] in the world, now
 
 func _follow_blow(b: Dictionary, delta: float) -> bool:
 	b.clock += delta
+	b.frame += 1
 	var blade := _blade(b)
 	var grip: Vector3 = blade[0]
 	var tip: Vector3 = blade[1]
@@ -300,18 +314,11 @@ func _follow_blow(b: Dictionary, delta: float) -> bool:
 	var dir: Vector3 = (b.to - b.from).normalized()
 	var lance := strike == "thrust" or strike == "ram"
 	var big := 1.6 if strike == "ram" else 1.0
-	# The arc the blade cuts: only the stroke in front of him, from just before it lands to just after (the wind-up
-	# behind his head leaves nothing); _draw_swing bends it through the samples.
-	if strike == "slash" and b.clock > b.impact - 0.07 and b.clock < b.impact + 0.07:
-		var flat := Vector3(dir.x, 0.0, dir.z).normalized()
-		var s: Variant = b.striker
-		var base: Vector3 = s.global_position if s != null and is_instance_valid(s) else b.from
-		if (tip - base).dot(flat) > 0.25:
-			b.trail.append({"a": grip.lerp(tip, 0.80), "b": tip, "t": b.clock})
-	_draw_swing(b)
-	if strike == "slash" and b.clock < b.impact + 0.12: # the buzz: a shimmer of light running on the edge
-		for i in 2:
-			_burst(grip.lerp(tip, randf_range(0.35, 1.0)) + _jitter(0.02), 1, 0.5, 0.10, 0.011, Color(0.55, 0.95, 1.0), Vector3.ZERO, 0.0)
+	(b.ribbon.mesh as ImmediateMesh).clear_surfaces()
+	if strike == "drill":
+		_follow_drill(b, grip, tip, dir)
+	elif strike == "tazer":
+		_follow_tazer(b, grip, tip, dir)
 	# The thermic point: hot as it goes in, white at the moment it lands, burning while it is held there.
 	if lance:
 		var heat := clampf((b.clock - (b.impact - 0.12)) / 0.12, 0.0, 1.0)
@@ -320,10 +327,7 @@ func _follow_blow(b: Dictionary, delta: float) -> bool:
 		if heat > 0.0 and fade > 0.0 and b.glow == null:
 			b.glow = _glow_mesh(_ball(), Color(1.0, 0.95, 0.75), Color(1.0, 0.42, 0.05), Vector3.ONE * 0.1)
 			add_child(b.glow)
-			b.lamp = OmniLight3D.new()
-			b.lamp.light_color = Color(1.0, 0.55, 0.2)
-			b.lamp.omni_range = 2.2 * big
-			add_child(b.lamp)
+			b.lamp = _lamp(Color(1.0, 0.55, 0.2), 2.2 * big)
 		if b.glow != null:
 			var size := (0.07 + (0.10 if burning else 0.0) * (0.8 + 0.2 * sin(b.clock * 60.0))) * big * heat * fade
 			b.glow.global_position = tip
@@ -348,30 +352,193 @@ func _follow_blow(b: Dictionary, delta: float) -> bool:
 		b.ribbon.queue_free()
 		if b.glow != null:
 			b.glow.queue_free()
+		if b.lamp != null:
 			b.lamp.queue_free()
 		return false
 	return true
+
+
+func _lamp(color: Color, reach: float) -> OmniLight3D:
+	var lamp := OmniLight3D.new()
+	lamp.light_color = color
+	lamp.omni_range = reach
+	lamp.light_energy = 0.0
+	add_child(lamp)
+	return lamp
+
+
+# The vibro blade: from the aim to the pull-out its edge is a bright line with a thread of light spinning round it
+# (the blade turning); while it bores in, sparks spray back off the point and, under water, a churn of bubbles and a
+# cloud of silt and shreds is flung out to the sides; in air the sparks fall and a thin smoke rises.
+func _follow_drill(b: Dictionary, grip: Vector3, tip: Vector3, dir: Vector3) -> void:
+	var into: float = b.clock - b.impact
+	var held: bool = into >= 0.0 and into < b.hold
+	var running: bool = b.clock < b.impact + b.hold + 0.18
+	var axis := tip - grip
+	if axis.length() < 0.02:
+		axis = dir * 0.3
+	var along := axis.normalized()
+	var side := along.cross(Vector3.UP if absf(along.y) < 0.9 else Vector3.RIGHT).normalized()
+	var up := side.cross(along).normalized()
+	if running:
+		var flick := randf_range(0.55, 1.0) * (1.0 if held else 0.7)
+		var root := grip.lerp(tip, 0.30)
+		var j := (side * randf_range(-1.0, 1.0) + up * randf_range(-1.0, 1.0)) * 0.003
+		_strip(b, PackedVector3Array([root + j, tip + j]), 0.016, 1.3 * flick)
+		# the spin: a thread of light wound round the blade, turning fast
+		b.spin += 2.4 + randf() * 0.6
+		var helix := PackedVector3Array()
+		for k in 13:
+			var u := k / 12.0
+			var a: float = b.spin + u * TAU * 2.5
+			helix.append(root.lerp(tip, u) + (side * cos(a) + up * sin(a)) * 0.022 * (1.0 - 0.6 * u))
+		_strip(b, helix, 0.010, 0.9 * flick)
+	if b.lamp == null and b.clock > b.impact - 0.15:
+		b.lamp = _lamp(Color(0.45, 0.9, 1.0), 1.3) # small: a near wall must not light up
+	if b.lamp != null:
+		b.lamp.global_position = tip - dir * 0.12
+		b.lamp.light_energy = (randf_range(0.35, 0.75) if held and b.struck else 0.15 if running else 0.0)
+	_glare(b, tip, Color(0.45, 0.95, 1.0), randf_range(0.09, 0.16) if held and b.struck else 0.05 if held else 0.0)
+	if not held or not b.struck:
+		if held and b.frame % 2 == 0: # skidding: a few sparks scraped off
+			_burst(tip, 2, 2.4, 0.18, 0.011, Color(0.6, 0.95, 1.0), side * randf_range(-2.0, 2.0) - dir, 4.0 if b.wet else 8.0)
+		return
+	var flat_side := dir.cross(Vector3.UP).normalized()
+	_burst(tip - dir * 0.02, 3, 2.8, 0.22, 0.011, Color(0.65, 0.97, 1.0),
+		-dir * 1.4 + flat_side * randf_range(-1.8, 1.8) + Vector3.UP * 0.5, 2.0 if b.wet else 9.0)
+	if b.wet:
+		for i in 2:
+			bubble_moving(tip + _jitter(0.03), flat_side * randf_range(-1.4, 1.4) - dir * 0.4 + Vector3.UP * randf_range(0.2, 0.7), randf_range(0.015, 0.03))
+		if b.frame % 2 == 0:
+			_silt(tip, flat_side, dir)
+	elif b.frame % 3 == 0:
+		_smoke(tip + Vector3.UP * 0.03)
+
+
+# Shreds and silt churned up by the drill: dull specks flung out to both sides, slowed fast by the water.
+func _silt(at: Vector3, side: Vector3, dir: Vector3) -> void:
+	var specks := []
+	for i in 7:
+		var s := 1.0 if randf() < 0.5 else -1.0
+		specks.append({"p": at + _jitter(0.02), "v": side * s * randf_range(1.4, 3.0) - dir * randf_range(0.0, 0.8) + _jitter(0.5),
+			"life": randf_range(0.7, 1.3), "size": randf_range(0.012, 0.030)})
+	_add_cloud(specks, _lump(), _solid("silt", Color(0.50, 0.58, 0.40), 0.0, 1.0), -0.15, 4.0, false)
+
+
+func _smoke(at: Vector3) -> void:
+	var puff := _halo(Color(0.55, 0.57, 0.60), 0.5) # a soft grey wisp, not a ring
+	_grow(puff, at, 0.06, 0.32, 0.6)
+	var tw := puff.create_tween()
+	tw.tween_property(puff, "global_position", at + Vector3.UP * 0.4 + _jitter(0.08), 0.6)
+
+
+# The thermal tazer: a crackle at the electrode as it comes in, and while it is pressed on him arcs jumping from the
+# point over him and back to the collar, new ones every frame, a blue flicker of light, sparks, a fizz in the water.
+func _follow_tazer(b: Dictionary, grip: Vector3, tip: Vector3, dir: Vector3) -> void:
+	var into: float = b.clock - b.impact
+	var held: bool = into >= 0.0 and into < b.hold
+	var collar := grip.lerp(tip, 0.86)
+	if b.lamp == null and b.clock > b.impact - 0.2:
+		b.lamp = _lamp(Color(0.5, 0.7, 1.0), 1.5) # small: a near wall must not light up
+	var charging := into > -0.2 and into < 0.0
+	if b.lamp != null:
+		b.lamp.global_position = tip - dir * 0.1
+		b.lamp.light_energy = randf_range(0.4, 1.3) if held and b.struck else randf_range(0.05, 0.35) if held or charging else 0.0
+	_glare(b, tip, Color(0.5, 0.7, 1.0), randf_range(0.10, 0.20) if held and b.struck else randf_range(0.03, 0.07) if held or charging else 0.0)
+	if charging and b.frame % 2 == 0: # charging: a short spark dances at the point
+		_strip(b, _bolt(collar, tip + _jitter(0.03), 4, 0.35), 0.010, 1.0)
+	if not held:
+		return
+	var reach: Vector3 = tip + dir * 0.05 # where it is pressed on him
+	if b.struck:
+		for i in randi_range(3, 5): # onto him, spreading over him from the point
+			var on := reach + _jitter(0.22) + dir * randf_range(0.0, 0.1)
+			_strip(b, _bolt(tip, on, 7, 0.35), randf_range(0.015, 0.024), randf_range(1.0, 1.6))
+		_strip(b, _bolt(collar, tip, 4, 0.5), 0.012, 1.2) # back along the rod
+		if randf() < 0.7: # crawling over him
+			var a := reach + _jitter(0.25)
+			_strip(b, _bolt(a, a + _jitter(0.3), 5, 0.4), 0.010, 1.0)
+		if b.frame % 2 == 0:
+			_burst(tip, 3, 2.6, 0.16, 0.010, Color(0.6, 0.8, 1.0), -dir * 0.8, 3.0 if b.wet else 8.0)
+	else: # nothing to hold it: one arc snaps between the collar and the point and into the water
+		_strip(b, _bolt(collar, tip + _jitter(0.08), 5, 0.4), 0.012, 1.1)
+	if b.wet:
+		for i in (2 if b.struck else 1):
+			_boil(tip + _jitter(0.05))
+
+
+# A soft glow round the point, its size set each frame (0: gone).
+func _glare(b: Dictionary, at: Vector3, color: Color, radius: float) -> void:
+	if b.glow == null:
+		if radius <= 0.0:
+			return
+		b.glow = _halo(color, 0.5)
+		add_child(b.glow)
+	b.glow.visible = radius > 0.0
+	b.glow.global_position = at
+	b.glow.scale = Vector3.ONE * maxf(radius, 0.001) * 2.0
+
+
+# A jagged line from a to c: `n` pieces, each bend thrown out sideways by up to `rough` of the length.
+static func _bolt(a: Vector3, c: Vector3, n: int, rough: float) -> PackedVector3Array:
+	var pts := PackedVector3Array([a])
+	var span := (c - a).length()
+	for k in range(1, n):
+		var u := k / float(n)
+		var off := _jitter(1.0) * span * rough * sin(u * PI) * 0.5
+		pts.append(a.lerp(c, u) + off)
+	pts.append(c)
+	return pts
+
+
+# A bright line through the points, turned to the camera, on the blow's ribbon for this frame.
+func _strip(b: Dictionary, pts: PackedVector3Array, width: float, bright: float) -> void:
+	if pts.size() < 2:
+		return
+	var cam := get_viewport().get_camera_3d()
+	var eye: Vector3 = cam.global_position if cam else pts[0] + Vector3.UP * 10.0
+	var mesh: ImmediateMesh = b.ribbon.mesh
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for k in pts.size():
+		var d := pts[mini(k + 1, pts.size() - 1)] - pts[maxi(k - 1, 0)]
+		var w := d.cross(eye - pts[k]).normalized() * width
+		mesh.surface_set_uv(Vector2(0.0, bright))
+		mesh.surface_add_vertex(pts[k] - w)
+		mesh.surface_set_uv(Vector2(1.0, bright))
+		mesh.surface_add_vertex(pts[k] + w)
+	mesh.surface_end()
 
 
 func _blow_lands(b: Dictionary, tip: Vector3, dir: Vector3) -> void:
 	var at: Vector3 = b.to - dir * 0.04
 	var strike: String = b.strike
 	var wet: bool = b.wet
+	var victim: Variant = b.victim
 	match strike:
-		"slash":
+		"drill":
 			if b.struck:
-				_flash(at, Color(0.4, 0.95, 1.0), 1.6, 1.8, 0.14)
-				_burst(at, 18, 3.0, 0.32, 0.020, Color(0.45, 0.95, 1.0), -dir * 1.0, 3.0)
-			else: # the whiff: the water swirls in behind the edge (in air, a faint shimmer along the cut)
-				var along: Array = b.trail.map(func(p: Dictionary) -> Vector3: return p.b)
-				if along.is_empty():
-					along = [tip]
-				for i in (14 if wet else 6):
-					var p: Vector3 = along[randi() % along.size()].lerp(tip, randf() * 0.5)
-					if wet:
-						_bubble(p + _jitter(0.06), randf() < 0.3)
-					else:
-						_burst(p, 1, 0.6, 0.18, 0.010, Color(0.6, 0.95, 1.0), Vector3.ZERO, 0.0)
+				_flash(tip, Color(0.4, 0.95, 1.0), 0.9, 1.3, 0.12)
+				_burst(tip, 14, 3.0, 0.28, 0.016, Color(0.55, 0.97, 1.0), -dir * 1.2, 3.0 if wet else 8.0)
+				if victim != null and is_instance_valid(victim) and victim.is_alive():
+					victim.shudder(b.hold, 0.6)
+			else: # the point skids off him: a scrape of sparks thrown aside
+				var side := dir.cross(Vector3.UP).normalized()
+				_burst(tip, 7, 2.6, 0.22, 0.012, Color(0.6, 0.95, 1.0), side * 1.6 - dir * 0.6, 3.0 if wet else 8.0)
+			if wet:
+				for i in (6 if b.struck else 4):
+					_bubble(tip + _jitter(0.06), randf() < 0.3)
+		"tazer":
+			if b.struck:
+				_flash(tip, Color(0.55, 0.72, 1.0), 1.2, 1.5, 0.14)
+				_burst(tip, 18, 4.0, 0.20, 0.012, Color(0.6, 0.8, 1.0), -dir * 0.6, 3.0 if wet else 8.0)
+				if victim != null and is_instance_valid(victim) and victim.is_alive():
+					victim.shudder(b.hold + 0.05, 1.0)
+			else:
+				_flash(tip, Color(0.55, 0.72, 1.0), 0.6, 1.2, 0.10)
+				_burst(tip, 6, 3.0, 0.14, 0.010, Color(0.6, 0.8, 1.0), Vector3.ZERO, 3.0 if wet else 8.0)
+			if wet:
+				for i in 5:
+					_boil(tip + _jitter(0.08))
 		"thrust", "ram":
 			var big := 1.6 if strike == "ram" else 1.0
 			_flash(tip, Color(1.0, 0.75, 0.35), 1.6 * big, 3.0 * big, 0.25)
@@ -382,11 +549,7 @@ func _blow_lands(b: Dictionary, tip: Vector3, dir: Vector3) -> void:
 				for i in int(6 * big):
 					_boil(tip + _jitter(0.10 * big))
 		"punch":
-			if b.kind == Shot.SONIC: # the tazer's charge
-				_flash(at, Color(0.55, 0.75, 1.0), 2.2, 2.0, 0.18)
-				_puff(at, Color(0.85, 0.95, 1.0), Color(0.25, 0.45, 1.0), 0.05, 0.22, 0.10)
-				_burst(at, 22, 4.5, 0.22, 0.014, Color(0.55, 0.75, 1.0), Vector3.ZERO, 0.0)
-			elif b.struck:
+			if b.struck:
 				_shock_ring(at, Color(0.9, 0.9, 0.8), 0.45, 0.20)
 				_burst(at, 8, 2.0, 0.25, 0.020, Color(1.0, 0.92, 0.55), -dir * 0.8, 3.0)
 		_:
@@ -401,38 +564,6 @@ func _blow_lands(b: Dictionary, tip: Vector3, dir: Vector3) -> void:
 	if wet and strike in ["slam", "lash", "lunge", "claw", "grab"]: # the water it drives before it
 		for i in (24 if strike == "slam" else 10):
 			_bubble(at + _jitter(0.35), strike == "slam")
-
-
-# The swept band between the blade's middle and its point over the last tenth of a second, brightest at the edge.
-func _draw_swing(b: Dictionary) -> void:
-	var mesh: ImmediateMesh = b.ribbon.mesh
-	mesh.clear_surfaces()
-	var keep: Array = b.trail.filter(func(p: Dictionary) -> bool: return b.clock - p.t < 0.08)
-	if keep.size() < 2:
-		return
-	# Catmull-Rom through the samples, several steps between each two: the blade swings round, it does not jump
-	# from one frame's place to the next in a straight line.
-	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
-	var n: int = keep.size()
-	for i in n - 1:
-		var p0: Dictionary = keep[maxi(i - 1, 0)]
-		var p1: Dictionary = keep[i]
-		var p2: Dictionary = keep[i + 1]
-		var p3: Dictionary = keep[mini(i + 2, n - 1)]
-		var steps := 6
-		for j in (steps + 1 if i == n - 2 else steps):
-			var u := j / float(steps)
-			var t: float = lerpf(p1.t, p2.t, u)
-			var k: float = 1.0 - (b.clock - t) / 0.08
-			mesh.surface_set_uv(Vector2(0.0, k))
-			mesh.surface_add_vertex(_spline(p0.a, p1.a, p2.a, p3.a, u))
-			mesh.surface_set_uv(Vector2(0.5, k))
-			mesh.surface_add_vertex(_spline(p0.b, p1.b, p2.b, p3.b, u))
-	mesh.surface_end()
-
-
-static func _spline(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, u: float) -> Vector3:
-	return p1.cubic_interpolate(p2, p0, p3, u)
 
 
 # A ball of fire that the water swallows: a white flash, fire, two waves running out, dirt and a cloud of bubbles.

@@ -21,6 +21,7 @@ static float wrap_angle(float a) {
 
 void TftdUnitNode::_bind_methods() {
     bind_gesture_methods();
+    bind_strike_methods();
     ClassDB::bind_method(D_METHOD("set_facing", "dir"), &TftdUnitNode::set_facing);
     ClassDB::bind_method(D_METHOD("set_look", "number"), &TftdUnitNode::set_look);
     ClassDB::bind_method(D_METHOD("get_look"), &TftdUnitNode::get_look);
@@ -486,6 +487,7 @@ void TftdUnitNode::animate(float dt) {
     _present_timer = std::max(0.0f, _present_timer - dt);
     _present_in += dt;
     _kick_timer = std::max(0.0f, _kick_timer - dt);
+    _shudder_timer = std::max(0.0f, _shudder_timer - dt);
     tick_gesture(dt);
     if (_flinch_delay > 0.0f) {
         _flinch_delay -= dt;
@@ -507,9 +509,11 @@ void TftdUnitNode::animate(float dt) {
         const float e = flinch_amount(); // ducks forward and leans away from the shot
         const float kick = _kick_timer > 0.0f ? std::sin((1.0f - _kick_timer / KICK_TIME) * PI_F) * 0.10f : 0.0f; // the jet pushes back
         _body_pivot->set_rotation(Vector3(-0.20f * e + kick + sp.lean, _current_yaw + sp.twist, _flinch_side * 0.26f * e + sp.roll));
+        if (_shudder_timer > 0.0f) _body_pivot->set_rotation(_body_pivot->get_rotation() + shudder_rotation()); // tftd_unit_strike.cpp
         if (!(_rig && _rig->knees)) _body_pivot->set_position(strike_shift);
     } else {
         pose_special(dt);
+        if (_shudder_timer > 0.0f) _body_pivot->set_rotation(_body_pivot->get_rotation() + shudder_rotation()); // tftd_unit_strike.cpp
         if (_type->gait != tftd::Gait::AllFours) return;
     }
 
