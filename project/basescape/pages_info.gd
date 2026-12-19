@@ -1,8 +1,10 @@
 extends RefCounted
-## Base Information (and its Stores and Monthly Costs), Research and Manufacture: the game's screens, at the game's
-## places on its 320 x 200 screen. Research and manufacture are only shown: nothing works them yet.
+## Base Information (and its Stores, Transfers and Monthly Costs): the game's screens, at the game's places on its
+## 320 x 200 screen. Research and Manufacture are in pages_work.gd.
 
 const Draw := preload("res://basescape/base_draw.gd")
+const Research := preload("res://basescape/base_research.gd")
+const Production := preload("res://basescape/base_production.gd")
 
 ## Base Information: people, room, defence and sonar, each as a number and a bar; the base's name.
 class BaseInfo extends "res://basescape/page.gd":
@@ -19,10 +21,10 @@ class BaseInfo extends "res://basescape/page.gd":
 		var free := soldiers.filter(func(s): return int(s.get("craft", -1)) < 0 or state.find(state.crafts, int(s.craft)).get("status", "home") == "home").size()
 		_row(px, 41, "Aquanauts", "%d:%d" % [free, soldiers.size()], free, soldiers.size(), 1.0, 123, 124)
 		var eng := int(base.engineers)
-		var busy_eng := Ops.used(state, base, "workshops")
+		var busy_eng: int = Production.engineers_on(state, base)
 		_row(px, 51, "Engineers", "%d:%d" % [eng - busy_eng, eng], eng - busy_eng, eng, 1.0, 123, 124)
 		var sci := int(base.scientists)
-		var busy_sci := Ops.used(state, base, "labs")
+		var busy_sci: int = Research.scientists_on(state, base)
 		_row(px, 61, "Scientists", "%d:%d" % [sci - busy_sci, sci], sci - busy_sci, sci, 1.0, 123, 124)
 		Kit.text(px, 8, 72, 300, 9, "SPACE USED> SPACE AVAILABLE>", 1)
 		var y := 83
@@ -114,133 +116,3 @@ class Transfers extends "res://basescape/page.gd":
 		var rows: Array = base.transfers.map(func(t): return [t.what, str(t.count), str(ceili(float(t.hours)))])
 		list(px, 8, 44, 288, 128, [[10, 150, 0], [170, 50, 0], [240, 60, 0]], rows, 244, Callable(), Callable(), true)
 		btn(px, 8, 176, 304, 16, "OK", back)
-
-## Current research: the scientists, the room in the laboratories, the projects under way.
-class Research extends "res://basescape/page.gd":
-	func _init(h) -> void:
-		super(h)
-		pal = Kit.PAL_GEOSCAPE
-		backpal = 0
-
-	func paint(px) -> void:
-		Kit.window(px, 0, 0, 320, 200, 1, "BACK05.SCR")
-		Kit.text(px, 5, 8, 310, 17, "CURRENT RESEARCH", 1, true, 1)
-		var sci := int(base.scientists)
-		var labs := Ops.capacity(base, "labs")
-		var on := 0
-		for r in state.research:
-			if int(r.get("base", base.id)) == int(base.id):
-				on += int(r.get("scientists", 0))
-		Kit.text(px, 10, 24, 150, 9, "Scientists Available> %d" % (sci - on), 1)
-		Kit.text(px, 160, 24, 150, 9, "Scientists Allocated> %d" % on, 1)
-		Kit.text(px, 10, 34, 300, 9, "Laboratory Space Available> %d" % (labs - on), 1)
-		Kit.text_wrapped(px, 10, 44, 110, "RESEARCH PROJECT", 1)
-		Kit.text_wrapped(px, 120, 44, 106, "SCIENTISTS ALLOCATED", 1)
-		Kit.text(px, 226, 44, 84, 9, "PROGRESS", 1)
-		var rows: Array = _mine().map(func(r): return [r.get("topic", "?"), str(r.get("scientists", 0)),
-			"Good" if int(r.get("scientists", 0)) > 0 else "-"])
-		list(px, 8, 62, 288, 112, [[16, 158, 0], [174, 58, 0], [232, 70, 0]], rows, 239, _more, _less)
-		Kit.text(px, 10, 166, 300, 9, "Click a project: one more scientist; right click: one fewer.", 1)
-		btn(px, 8, 176, 148, 16, "NEW PROJECT", _new_project)
-		btn(px, 164, 176, 148, 16, "OK", back)
-
-	## Projects to start for now, until research is worked out: the first things the game offers.
-	const TOPICS := ["Aquatoid Corpse", "Gillman Corpse", "Sonic Pistol", "Alien Sub Construction", "Zrbite",
-		"Aqua Plastics", "Alien Origins"]
-
-	func _mine() -> Array:
-		return state.research.filter(func(r): return int(r.get("base", base.id)) == int(base.id))
-
-	func _free() -> int:
-		var on := 0
-		for r in _mine():
-			on += int(r.get("scientists", 0))
-		return mini(int(base.scientists), Ops.capacity(base, "labs")) - on
-
-	func _new_project() -> void:
-		var taken := _mine().map(func(r): return r.topic)
-		for t in TOPICS:
-			if not t in taken:
-				state.research.append({"topic": t, "scientists": 0, "base": int(base.id)})
-				return
-		message = "Nothing more to research for now."
-
-	func _more(i: int) -> void:
-		var r: Dictionary = _mine()[i] if i < _mine().size() else {}
-		if r.is_empty():
-			return
-		if _free() <= 0:
-			message = "No more scientists or laboratory space free."
-			return
-		r.scientists = int(r.scientists) + 1
-
-	func _less(i: int) -> void:
-		var r: Dictionary = _mine()[i] if i < _mine().size() else {}
-		if not r.is_empty() and int(r.scientists) > 0:
-			r.scientists = int(r.scientists) - 1
-
-## Current production: the engineers, the room in the workshops, what is being made.
-class Manufacture extends "res://basescape/page.gd":
-	func _init(h) -> void:
-		super(h)
-		pal = Kit.PAL_GEOSCAPE
-		backpal = 2
-
-	func paint(px) -> void:
-		Kit.window(px, 0, 0, 320, 200, 1, "BACK17.SCR")
-		Kit.text(px, 5, 8, 310, 17, "CURRENT PRODUCTION", 1, true, 1)
-		var eng := int(base.engineers)
-		var on := 0
-		for m in state.manufacture:
-			if int(m.get("base", base.id)) == int(base.id):
-				on += int(m.get("engineers", 0))
-		Kit.text(px, 8, 24, 150, 9, "Engineers Available> %d" % (eng - on), 1)
-		Kit.text(px, 160, 24, 150, 9, "Engineers Allocated> %d" % on, 1)
-		Kit.text(px, 8, 34, 150, 9, "Workshop Space Available> %d" % (Ops.capacity(base, "workshops") - on), 1)
-		Kit.text(px, 160, 34, 150, 9, "Current Funds> " + Kit.money(state.funds), 1)
-		Kit.text(px, 10, 53, 80, 9, "ITEM", 1)
-		Kit.text_wrapped(px, 112, 44, 56, "ENGINEERS ALLOCATED", 1)
-		Kit.text_wrapped(px, 168, 44, 56, "UNITS PRODUCED", 1)
-		Kit.text_wrapped(px, 220, 44, 34, "COST PER UNIT", 1)
-		Kit.text_wrapped(px, 262, 44, 44, "DAYS/ HOURS LEFT", 1)
-		var rows: Array = _mine().map(func(m): return [m.get("item", "?"), str(m.get("engineers", 0)),
-			"0/%d" % int(m.get("count", 1)), "-", "-"])
-		list(px, 8, 80, 288, 88, [[16, 115, 0], [131, 15, 0], [146, 52, 0], [198, 56, 0], [254, 48, 0]], rows, 244,
-			_more, _less)
-		Kit.text(px, 10, 166, 300, 9, "Click an item: one more engineer; right click: one fewer.", 1)
-		btn(px, 8, 176, 148, 16, "NEW PRODUCTION", _new_item)
-		btn(px, 164, 176, 148, 16, "OK", back)
-
-	## Things to make for now, until production is worked out: what the stores can take.
-	const MAKE := ["Dart Gun", "Jet Harpoon", "Gas Cannon", "Torpedo Launcher", "Magna-Blast Grenade", "Chemical Flare"]
-
-	func _mine() -> Array:
-		return state.manufacture.filter(func(m): return int(m.get("base", base.id)) == int(base.id))
-
-	func _free() -> int:
-		var on := 0
-		for m in _mine():
-			on += int(m.get("engineers", 0))
-		return mini(int(base.engineers), Ops.capacity(base, "workshops")) - on
-
-	func _new_item() -> void:
-		var taken := _mine().map(func(m): return m.item)
-		for t in MAKE:
-			if not t in taken:
-				state.manufacture.append({"item": t, "engineers": 0, "count": 1, "base": int(base.id)})
-				return
-		message = "Nothing more to make for now."
-
-	func _more(i: int) -> void:
-		var m: Dictionary = _mine()[i] if i < _mine().size() else {}
-		if m.is_empty():
-			return
-		if _free() <= 0:
-			message = "No more engineers or workshop space free."
-			return
-		m.engineers = int(m.engineers) + 1
-
-	func _less(i: int) -> void:
-		var m: Dictionary = _mine()[i] if i < _mine().size() else {}
-		if not m.is_empty() and int(m.engineers) > 0:
-			m.engineers = int(m.engineers) - 1

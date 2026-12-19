@@ -13,6 +13,7 @@ const Rules := preload("res://basescape/base_rules.gd")
 const Kit := preload("res://basescape/ui_kit.gd")
 const Trade := preload("res://basescape/pages_trade.gd")
 const Pages := preload("res://basescape/pages_base.gd")
+const UiClick := preload("res://scripts/ui_click.gd")
 
 var _fails := 0
 
@@ -425,13 +426,13 @@ func _presses(host) -> void:
 	for h in host.stack.back().hot:
 		if h.id == "PURCHASE/RECRUIT":
 			spot = h.r
+	UiClick.last_entry = -1
 	_mouse(host, spot.get_center(), "down")
 	host._paint()
 	var pressed: Array = host.snapshot().cmds.filter(func(c): return c[0] == "button" and c[3])
 	_check(host.stack.size() == 1 and host.stack.back().pressed_id == "PURCHASE/RECRUIT" and pressed.size() == 1,
 		"press: a button held down is pressed in, and has not worked yet")
-	var snd: AudioStreamPlayer = host.find_child("UiSound", true, false)
-	_check(snd != null and snd.stream != null and snd.stream.data.size() > 4000, "press: it clicks, the game's own click")
+	_check(UiClick.last_entry == UiClick.CLICK and UiClick.played > 0, "press: it clicks, the game's own click")
 	_mouse(host, spot.get_center(), "up")
 	_check(await _until(func(): return host.stack.size() == 2, 2.0), "press: let go, it works")
 	var buy = host.stack.back()
@@ -443,8 +444,9 @@ func _presses(host) -> void:
 			arrow = h
 	_check(not arrow.is_empty(), "press: the purchase list's rows have arrows")
 	var name: String = buy._names[0]
+	UiClick.last_entry = -1
 	_mouse(host, arrow.r.get_center(), "down")
-	_check(int(buy.order.get(name, 0)) == 1, "press: an arrow works at once")
+	_check(int(buy.order.get(name, 0)) == 1 and UiClick.last_entry == -1, "press: an arrow works at once, silently")
 	await _until(func(): return false, 0.4)
 	_check(int(buy.order.get(name, 0)) > 2 or buy.message != "", "press: held, it works again and again (%d)" % int(buy.order.get(name, 0)))
 	_mouse(host, arrow.r.get_center(), "up")
