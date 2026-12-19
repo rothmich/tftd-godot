@@ -37,15 +37,22 @@ func take_id() -> int:
 static func new_game() -> RefCounted:
 	var s = load("res://geoscape/geo_state.gd").new()
 	s.funds = 5000000
+	# The starting base as the game lays it out (OpenXcom's xcom2 startingBase): a Sub Pen fills 2 x 2 cells.
 	var facilities := []
 	for r in 6:
 		facilities.append(["", "", "", "", "", ""])
-	facilities[2][2] = "Access Lift"
-	facilities[2][3] = "Living Quarters"
-	facilities[3][2] = "General Stores"
-	facilities[3][3] = "Sub Pen"
+	for f in [["Air Lock", 2, 2], ["Living Quarters", 3, 2], ["General Stores", 2, 3], ["Laboratory", 3, 3],
+			["Workshop", 4, 3], ["Standard Sonar", 1, 3]]:
+		facilities[f[2]][f[1]] = f[0]
+	for p in [[2, 0], [0, 4], [4, 4]]:
+		for i in 4:
+			facilities[p[1] + i / 2][p[0] + i % 2] = "Sub Pen"
 	var base := {"id": s.take_id(), "name": "Atlantis", "lat": 38.0, "lon": 332.0, "facilities": facilities,
-		"stores": {"GAUSS_RIFLE": 4, "DART_GUN": 8, "MAGNA_BLAST_GRENADE": 10}}
+		"stores": {"Hydro-Jet Cannon": 1, "HJC-AP Shells": 6, "Gas Cannon": 1, "GC-AP Bolts": 6, "Dart Gun": 2,
+			"Dart Clip": 8, "Jet Harpoon": 2, "Harpoon Clip": 8, "Torpedo Launcher": 1, "Small Torpedo": 4,
+			"Magna-Blast Grenade": 5, "Dye Grenade": 5, "Ajax Launcher": 1, "Ajax Torpedoes": 25,
+			"D.U.P. Head Launcher": 1, "D.U.P. Head Torpedoes": 10, "Craft Gas Cannon": 2, "Gas Cannon Rounds (x50)": 1},
+		"scientists": 10, "engineers": 10}
 	s.bases.append(base)
 	var craft := {"id": s.take_id(), "type": "TRITON", "name": "Triton-1", "base": base.id, "lat": base.lat,
 		"lon": base.lon, "status": "home", "fuel": CRAFT_TYPES.TRITON.fuel, "target": {}}
@@ -190,7 +197,12 @@ func mission_for(craft: Dictionary) -> Dictionary:
 	return {"craft_id": craft.id, "site_id": site.get("id", -1), "terrain": site.get("terrain", "CORAL"),
 		"ship": craft.type, "seed": int(clock.seconds) % 999983 + 1,
 		"hour": GeoMath.local_hour(utc, site.get("lon", 0.0)), "depth": 0 if site.get("kind", "") == "terror" else 1,
-		"squad": soldiers.filter(func(s): return int(s.craft) == int(craft.id) and not s.dead).size()}
+		"squad": soldiers.filter(func(s): return int(s.craft) == int(craft.id) and not s.dead).size(),
+		# who goes and what they take, as chosen on the base's Equip Craft screens (basescape/)
+		"crew": soldiers.filter(func(s): return int(s.craft) == int(craft.id) and not s.dead).map(
+			func(s): return {"id": s.id, "name": s.name, "rank": s.rank, "armour": s.get("armour", "Diving Suit"),
+				"stats": s.get("stats", {})}),
+		"loadout": (craft.get("items", {}) as Dictionary).duplicate()}
 
 ## What a battle came back with: the site is done, the craft goes home, the dead are marked (stub: the first ones).
 func apply_result(result: Dictionary) -> void:

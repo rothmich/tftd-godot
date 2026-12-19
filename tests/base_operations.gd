@@ -1,0 +1,192 @@
+extends SceneTree
+# The base operations: placing facilities by the game's rule (next to a finished one, on empty cells, inside the base,
+# paid for), taking them down only when nothing is cut off from the air lock, building a day at a time, buying with
+# its limits (money, quarters, sub pens, stores) and what arrives, selling, choosing a craft's crew and loading it,
+# what goes into the battle, a saved game keeping all of it; and every base screen drawn and reached by its button.
+# godot --path project --headless --script ../tests/base_operations.gd
+
+const GeoState := preload("res://geoscape/geo_state.gd")
+const Ops := preload("res://basescape/base_ops.gd")
+const Rules := preload("res://basescape/base_rules.gd")
+const Kit := preload("res://basescape/ui_kit.gd")
+
+var _fails := 0
+
+func _check(cond: bool, msg: String) -> void:
+	if not cond:
+		print("FAIL: ", msg)
+		_fails += 1
+
+func _initialize() -> void:
+	_facilities()
+	_trade()
+	_crew()
+	_saved()
+	await _screens()
+	print("FAILS=", _fails)
+	quit(_fails)
+
+## A base as the first saves had it (a small grid of names, the stores under their old names): these checks were
+## written for it, and it also tries how an old base is brought up to date. A new game now starts with the game's
+## own starting base (tests/geoscape.gd).
+func _new() -> Array:
+	var s = GeoState.new_game()
+	var b: Dictionary = s.bases[0]
+	var grid := []
+	for r in 6:
+		grid.append(["", "", "", "", "", ""])
+	grid[2][2] = "Access Lift"
+	grid[2][3] = "Living Quarters"
+	grid[3][2] = "General Stores"
+	grid[3][3] = "Sub Pen"
+	b.facilities = grid
+	b.stores = {"GAUSS_RIFLE": 4, "DART_GUN": 8, "MAGNA_BLAST_GRENADE": 10}
+	for key in ["fac", "scientists", "engineers"]:
+		b.erase(key)
+	Ops.ensure(s, b)
+	return [s, b]
+
+func _facilities() -> void:
+	var sb := _new()
+	var s = sb[0]
+	var b: Dictionary = sb[1]
+	_check(b.fac.size() == 4 and not Ops.at(b, 2, 2).is_empty() and Ops.at(b, 2, 2).type == "Air Lock",
+		"an old base's grid becomes its facility list, the access lift an air lock")
+	_check(not Ops.can_place(b, "Laboratory", 0, 0), "not cut off from the rest")
+	_check(Ops.can_place(b, "Laboratory", 1, 2), "next to the air lock")
+	_check(not Ops.can_place(b, "Laboratory", 2, 2), "not on a facility")
+	_check(not Ops.can_place(b, "Sub Pen", 5, 2), "a sub pen does not hang over the edge")
+	_check(Ops.can_place(b, "Sub Pen", 0, 1), "a sub pen with a side against a facility")
+	var funds: int = s.funds
+	_check(Ops.build(s, b, "Laboratory", 1, 2) == "", "building a laboratory")
+	_check(s.funds == funds - 750000, "it is paid for at once")
+	_check(Ops.at(b, 1, 2).days == 26, "it takes 26 days")
+	_check(not Ops.can_place(b, "Workshop", 0, 2), "not next to one still being built (the game's rule)")
+	_check(Ops.capacity(b, "labs") == 0, "a laboratory still being built gives no room")
+	s.funds = 100
+	_check(Ops.build(s, b, "Workshop", 2, 1) == "NOT ENOUGH MONEY!", "no money, no workshop")
+	s.funds = 5000000
+	# a day at a time
+	s.clock.seconds += 25 * 86400
+	Ops.advance(s, 25 * 86400)
+	_check(int(Ops.at(b, 1, 2).days) == 1, "25 days on, a day left (%d)" % int(Ops.at(b, 1, 2).days))
+	s.clock.seconds += 86400
+	Ops.advance(s, 86400)
+	_check(int(Ops.at(b, 1, 2).days) == 0 and Ops.capacity(b, "labs") == 50, "finished, its 50 places count")
+	# taking down
+	var lift := Ops.at(b, 2, 2)
+	_check(Ops.why_not_dismantle(s, b, lift) != "", "the air lock may not go while anything hangs on it")
+	_check(Ops.build(s, b, "General Stores", 0, 2) == "", "stores beyond the laboratory")
+	s.clock.seconds += 10 * 86400
+	Ops.advance(s, 10 * 86400)
+	_check(Ops.why_not_dismantle(s, b, Ops.at(b, 1, 2)).begins_with("CANNOT DISMANTLE"), "the laboratory holds the stores on")
+	_check(Ops.why_not_dismantle(s, b, Ops.at(b, 0, 2)) == "", "the stores at the end may go")
+	_check(Ops.dismantle(s, b, Ops.at(b, 0, 2)) == "" and Ops.at(b, 0, 2).is_empty(), "taken down")
+	_check(Ops.why_not_dismantle(s, b, Ops.at(b, 2, 3)) == "FACILITY IN USE", "the only stores, full of things, may not go")
+	_check(b.facilities[2][1] == "Laboratory" and b.facilities[2][0] == "", "the grid of names follows")
+
+func _trade() -> void:
+	var sb := _new()
+	var s = sb[0]
+	var b: Dictionary = sb[1]
+	var funds: int = s.funds
+	_check(Ops.purchase(s, b, "Dart Gun", 5) == "", "buying dart guns")
+	_check(s.funds == funds - 4000, "paid")
+	_check(int(b.stores.get("Dart Gun", 0)) == 8, "they are not here yet")
+	s.clock.seconds += 24 * 3600
+	Ops.advance(s, 24 * 3600)
+	_check(int(b.stores.get("Dart Gun", 0)) == 13, "a day later they are (%d)" % int(b.stores.get("Dart Gun", 0)))
+	_check(Ops.purchase(s, b, "Coelacanth/Gas Cannon", 9) == "NOT ENOUGH STORE SPACE!", "the stores hold 50")
+	_check(Ops.purchase(s, b, "Aquanaut", 50) == "NOT ENOUGH LIVING SPACE!", "the quarters hold 50 with 28 in")
+	_check(Ops.purchase(s, b, "TRITON", 1) == "NO FREE SUB PENS FOR PURCHASE!", "the one pen is taken")
+	s.funds = 10
+	_check(Ops.purchase(s, b, "Aquanaut", 1) == "NOT ENOUGH MONEY!", "no money")
+	s.funds = 1000000
+	var before: int = s.soldiers.size()
+	_check(Ops.purchase(s, b, "Aquanaut", 2) == "", "recruiting two")
+	s.clock.seconds += 72 * 3600
+	Ops.advance(s, 72 * 3600)
+	_check(s.soldiers.size() == before + 2, "they come three days later")
+	funds = s.funds
+	_check(Ops.sell(s, b, "Dart Gun", 3) == "" and s.funds == funds + 1800, "selling three dart guns for $600 each")
+	_check(Ops.sell(s, b, "Dart Gun", 99) != "", "not more than there are")
+	var costs := Ops.monthly_costs(s, b)
+	_check(costs.total == costs.crafts + costs.soldiers + costs.engineers + costs.scientists + costs.facilities,
+		"the month's bill adds up")
+	_check(costs.facilities == 4000 + 10000 + 5000 + 25000, "upkeep of the four facilities")
+
+func _crew() -> void:
+	var sb := _new()
+	var s = sb[0]
+	var b: Dictionary = sb[1]
+	var c: Dictionary = s.crafts[0]
+	var first: Dictionary = s.soldiers[0]
+	_check(Ops.crew_of(s, c).size() == 8, "eight aboard at the start")
+	_check(Ops.toggle_crew(s, c, first) == "" and int(first.craft) == -1, "one taken off")
+	_check(Ops.toggle_crew(s, c, first) == "" and int(first.craft) == int(c.id), "and put back")
+	for i in 10:
+		Ops.new_soldier(s, b)
+	var refused := ""
+	for x in Ops.soldiers_of(s, b):
+		if int(x.craft) != int(c.id):
+			var why := Ops.toggle_crew(s, c, x)
+			if why != "":
+				refused = why
+	_check(Ops.crew_of(s, c).size() == 14 and refused == "NO MORE SPACE ON CRAFT!", "a Triton takes fourteen")
+	_check(Ops.load_craft(b, c, "Dart Gun", 3) == 3 and int(c.items["Dart Gun"]) == 3 and int(b.stores["Dart Gun"]) == 5,
+		"three dart guns from the stores onto the craft")
+	_check(Ops.load_craft(b, c, "Dart Gun", 99) == 5, "no more than the stores hold")
+	_check(Ops.load_craft(b, c, "Dart Gun", -2) == -2 and int(b.stores["Dart Gun"]) == 2, "two back")
+	c.target = {"kind": "site", "id": s.sites[0].id}
+	var m: Dictionary = s.mission_for(c)
+	_check(m.squad == 14 and m.crew.size() == 14, "the battle gets the fourteen aboard")
+	_check(int(m.loadout.get("Dart Gun", 0)) == 6, "and what they load (%s)" % str(m.loadout))
+	c.status = "out"
+	var off: Dictionary = Ops.crew_of(s, c)[0]
+	_check(Ops.toggle_crew(s, c, off) == "CRAFT IS OUT!", "the crew of a craft that is out stays as it is")
+
+func _saved() -> void:
+	var sb := _new()
+	var s = sb[0]
+	var b: Dictionary = sb[1]
+	Ops.build(s, b, "Living Quarters", 1, 2)
+	Ops.purchase(s, b, "Jet Harpoon", 2)
+	Ops.load_craft(b, s.crafts[0], "Magna-Blast Grenade", 4)
+	var again = GeoState.from_json(s.to_json())
+	var b2: Dictionary = again.bases[0]
+	_check(again.to_json() == s.to_json(), "a saved game comes back unchanged")
+	_check(Ops.at(b2, 1, 2).type == "Living Quarters" and int(Ops.at(b2, 1, 2).days) == 16, "the facility being built")
+	_check(b2.transfers.size() == 1 and b2.transfers[0].what == "Jet Harpoon", "the order on its way")
+	_check(int(again.crafts[0].items["Magna-Blast Grenade"]) == 4, "the craft's load")
+
+func _screens() -> void:
+	if not Kit.load_files():
+		print("(no game files: the screens are not drawn)")
+		return
+	Engine.set_meta("tftd_geo_state", GeoState.new_game())
+	var host = load("res://basescape/basescape.tscn").instantiate()
+	root.add_child(host)
+	await process_frame
+	var labels := ["BASE INFORMATION", "AQUANAUTS", "EQUIP CRAFT", "BUILD FACILITIES", "RESEARCH", "MANUFACTURE",
+		"TRANSFER", "PURCHASE/RECRUIT", "SELL/SACK"]
+	for label in labels:
+		host._paint()
+		var spot := Rect2i()
+		for h in host.stack.back().hot:
+			if h.id == label:
+				spot = h.r
+		_check(spot.size != Vector2i.ZERO, "the base view has a %s button" % label)
+		host.click_at(spot.get_center().x, spot.get_center().y)
+		_check(host.stack.size() == 2, "%s opens its screen" % label)
+		var img: Image = host.snapshot()
+		_check(img.get_width() == 320 and not img.is_invisible(), "%s is drawn" % label)
+		host.pop()
+	# placing a facility by clicks: Build Facilities, the first in the list, a cell next to the air lock
+	host.click_at(256, 116) # BUILD FACILITIES
+	host.click_at(220, 66) # the first line: Living Quarters
+	var page = host.stack.back()
+	_check(page.get("type") == "Living Quarters", "picking a facility goes to placing it")
+	page._cell = Vector2i(1, 2)
+	host.click_at(48, 80)
+	_check(not Ops.at(host.base, 1, 2).is_empty(), "a click on a free cell beside the air lock builds it")
+	host.queue_free()
