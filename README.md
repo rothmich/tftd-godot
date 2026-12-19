@@ -88,6 +88,12 @@ weapon and unit is in `weapon_types.h` and `unit_types.h`.
 The 8-bit, 11 kHz originals are cleaned up in memory (`tftd_sound_enhance.cpp`: clicks, clipping, hiss, missing highs);
 **Enhanced sound** in the battle panel switches back to the untouched originals.
 
+Buttons click as the game's do (`docs/original_button_sounds.md`, worked out from a decompile of the game): on the
+strategy screens a text button plays the game's sound 120 when the left button goes down on it (the right button
+does nothing) and a window opening with the zoom plays 98; the Geoscape's side menu, time and globe buttons, list rows
+and arrows, the base map and the whole battle (panel, its windows, the inventory) stay silent, as in the game.
+`scripts/ui_click.gd` does it for any screen: `UiClick.hook(button)`, `UiClick.hook_all(screen)`, or
+`UiClick.click(self)` / `UiClick.window_open(self)` for buttons drawn by hand.
 ## Music
 
 The battle tunes are the original ones, note for note: they are read from `SOUND/GM.CAT` in your own game folder
@@ -229,6 +235,7 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 | `sounds.gd` | Sound archive and numbering, sounds of every unit, footsteps, loudness of a shot |
 | `textures.gd` | Enlarged tile pictures: colours kept, seams after terrain breaks, the switch |
 | `music.gd` | Both battle tunes: recorded in the background, length, level, loop, the switch |
+| `button_clicks.gd` | The strategy screens' click and window sounds load from the game's files; a hooked button clicks on a left press only, its action on release; silenced buttons and the battle stay silent |
 | `sounds_enhanced.gd` | Format, length and ends of the cleaned-up sounds |
 | `model_viewer.gd` | Opens a window to look at every unit model by hand |
 | `unit_gallery.gd -- <screenshot-prefix> [type ...]` | All unit types side by side, front and back |

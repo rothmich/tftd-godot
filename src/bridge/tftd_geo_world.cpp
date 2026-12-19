@@ -1,5 +1,6 @@
 #include "bridge/tftd_geo_world.h"
 #include "bridge/tftd_music_bank.h"
+#include "bridge/tftd_sound_bank.h"
 
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -15,6 +16,8 @@ void TftdGeoWorld::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_texture_at", "lat", "lon"), &TftdGeoWorld::get_texture_at);
     ClassDB::bind_method(D_METHOD("get_polygon", "index"), &TftdGeoWorld::get_polygon);
     ClassDB::bind_method(D_METHOD("get_music", "tune"), &TftdGeoWorld::get_music);
+    ClassDB::bind_static_method("TftdGeoWorld", D_METHOD("get_sound", "tftd_root", "entry", "enhanced"),
+                                &TftdGeoWorld::get_sound, DEFVAL(true));
 }
 
 bool TftdGeoWorld::load(const String &tftd_root) {
@@ -102,6 +105,11 @@ PackedVector2Array TftdGeoWorld::get_polygon(int i) const {
     if (i < 0 || i >= static_cast<int>(_polygons.size())) return out;
     for (int c = 0; c < _polygons[i].corners; ++c) out.push_back(Vector2(_polygons[i].lon[c], _polygons[i].lat[c]));
     return out;
+}
+
+Ref<AudioStreamWAV> TftdGeoWorld::get_sound(const String &tftd_root, int entry, bool enhanced) {
+    if (tftd_root.is_empty()) return {};
+    return tftd::get_battle_sound(tftd_root.utf8().get_data(), entry, enhanced);
 }
 
 Ref<AudioStreamWAV> TftdGeoWorld::get_music(int tune) const {
