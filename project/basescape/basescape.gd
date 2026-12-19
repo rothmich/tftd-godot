@@ -1,8 +1,8 @@
 extends Control
 ## The base screens, as the game has them: the base itself (its 6 x 6 facilities, its name, the funds, the other
 ## bases) and its buttons, each leading to the game's screen for it. Everything is drawn on the game's 320 x 200
-## screen in the game's palettes, letters and pictures, read from the player's own game files (ui_kit.gd), and shown
-## enlarged with its edges kept to fill the window at the game's shape.
+## screen's layout in the game's palettes, with the game's pictures read from the player's own game files and our
+## own frames, buttons and letters drawn crisp at the window's size (ui_kit.gd), at the game's shape (8:5).
 ##
 ## Pages (page.gd) are kept on a stack: the base view at the bottom, a screen or a popup over it. The state is the
 ## Geoscape's (geoscape/geo_state.gd, in Engine's metadata), so whatever is done here is in the saved game; the base
@@ -12,14 +12,15 @@ const Kit := preload("res://basescape/ui_kit.gd")
 const Ops := preload("res://basescape/base_ops.gd")
 const GeoState := preload("res://geoscape/geo_state.gd")
 const Pages := preload("res://basescape/pages_base.gd")
-const SHADER := preload("res://basescape/scale4x.gdshader")
 const GEOSCAPE := "res://geoscape/geoscape.tscn"
 
 var state
 var base: Dictionary
 var stack: Array = []
-var _view: TextureRect
-var _tex: ImageTexture
+var _view: Control
+var _canvas = null # the top page's drawing (ui_kit.gd Canvas)
+var _pal := PackedColorArray()
+var _pal_key := ""
 var _dirty := true
 
 func _ready() -> void:
@@ -30,13 +31,10 @@ func _ready() -> void:
 	black.set_anchors_preset(Control.PRESET_FULL_RECT)
 	black.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(black)
-	_view = TextureRect.new()
+	_view = Control.new()
 	_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_view.stretch_mode = TextureRect.STRETCH_SCALE
-	var mat := ShaderMaterial.new()
-	mat.shader = SHADER
-	_view.material = mat
+	_view.clip_contents = true
+	_view.draw.connect(_draw_view)
 	add_child(_view)
 	resized.connect(_layout)
 	_layout()
@@ -85,28 +83,22 @@ func _process(_delta: float) -> void:
 		_paint()
 
 func _paint() -> void:
-	var px := Kit.blank()
-	var first := stack.size() - 1
-	while first > 0 and not stack[first].full:
-		first -= 1
-	for i in range(first, stack.size()):
-		stack[i].hot.clear()
-		stack[i].paint(px)
+	_canvas = _last_px()
 	var top = stack.back()
-	top.paint_message(px)
-	var img := Kit.to_image(px, Kit.palette(top.pal, top.backpal))
-	if _tex == null:
-		_tex = ImageTexture.create_from_image(img)
-	else:
-		_tex.update(img)
-	_view.texture = _tex
-	(_view.material as ShaderMaterial).set_shader_parameter("screen_tex", _tex)
+	_pal_key = "%d:%d" % [top.pal, top.backpal]
+	_pal = Kit.palette(top.pal, top.backpal)
+	_view.queue_redraw()
+
+func _draw_view() -> void:
+	if _canvas != null:
+		Kit.draw_canvas(_view, _canvas, _pal, _pal_key, Vector2.ZERO, _view.size.x / Kit.W)
 
 ## The screen at the game's shape (8:5), as large as the window allows, in the middle.
 func _layout() -> void:
 	var s := minf(size.x / Kit.W, size.y / Kit.H)
 	_view.size = Vector2(Kit.W, Kit.H) * s
-	_view.position = (size - _view.size) / 2.0
+	_view.position = ((size - _view.size) / 2.0).floor()
+	_view.queue_redraw()
 
 func _to_screen(p: Vector2) -> Vector2i:
 	var q := (p - _view.position) / _view.size * Vector2(Kit.W, Kit.H)
@@ -147,12 +139,12 @@ func click_at(x: int, y: int, right := false) -> void:
 	top.click(Vector2i(x, y), right)
 	_paint()
 
-## Tests: a picture of the screen as it is now.
-func snapshot() -> Image:
+## Tests: what the screen draws now (ui_kit.gd Canvas).
+func snapshot():
 	_paint()
-	return Kit.to_image(_last_px(), Kit.palette(stack.back().pal, stack.back().backpal))
+	return _canvas
 
-func _last_px() -> PackedByteArray:
+func _last_px():
 	var px := Kit.blank()
 	var first := stack.size() - 1
 	while first > 0 and not stack[first].full:

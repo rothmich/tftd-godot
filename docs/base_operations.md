@@ -16,11 +16,11 @@ from the player's own game folder:
 - the base's pieces (`GEOGRAPH/BASEBITS.PCK`: cell floor, facility outlines, their outlines while being built,
   joins, the facilities' pictures, the craft, the small-base square, the rank badges).
 
-Every screen is drawn as the game does into 320 x 200 colour numbers: windows framed in five lines (colour +3 +2 +1
-+2 +3 from the outside in) with their picture inside, buttons lit above and left and dark below and right, letters
-coloured by adding to a base colour, bars as frames with the value filled. The screen is then shown at the window's
-size by `scale4x.gdshader`, which enlarges it as Scale2x twice, so the game's pixels keep their edges instead of
-turning into squares or a blur.
+Every screen is laid out on the game's 320 x 200 screen, in the game's places and colours (shades found, as the game
+finds them, by adding to a base colour), and drawn by us at the window's full resolution: the frames, buttons, bars
+and letters are our own crisp drawing (the letters in a squarish technical face, Bahnschrift, lit and edged in the
+text's shades); the game's pictures are shown with their pixels kept square and sharp (enlarged four times as
+squares, then drawn on whole screen pixels so neighbouring pieces meet without a seam), not smoothed.
 
 The places of every window, button, list and column, the colours of each screen and its background block follow the
 original game (as OpenXcom gives them for Terror from the Deep: its `interfaces.rul` and its screens' layouts).

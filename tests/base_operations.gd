@@ -164,8 +164,8 @@ func _screens() -> void:
 		_check(spot.size != Vector2i.ZERO, "the base view has a %s button" % label)
 		host.click_at(spot.get_center().x, spot.get_center().y)
 		_check(host.stack.size() == 2, "%s opens its screen" % label)
-		var img: Image = host.snapshot()
-		_check(img.get_width() == 320 and not img.is_invisible(), "%s is drawn" % label)
+		var drawn = host.snapshot()
+		_check(drawn.cmds.size() > 10, "%s is drawn" % label)
 		host.pop()
 	# placing a facility by clicks: Build Facilities, the first in the list, a cell next to the air lock
 	host.click_at(256, 116) # BUILD FACILITIES

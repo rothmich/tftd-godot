@@ -26,8 +26,9 @@ painted from the game's own world map and textures, day and night, the clock at 
 craft that can be sent to an alien crash site, and the battle that follows and the way back. It is a framework: much
 is a stand-in for now. See `docs/geoscape.md`.
 
-**Bases** on the Geoscape opens the base screens, drawn as the game draws them from the player's own game files
-(palettes, fonts, pictures, the base's pieces), enlarged with their edges kept: the base with its facilities, Base
+**Bases** on the Geoscape opens the base screens, with the game's pictures read from the player's own game files
+in the game's layout and colours, our own frames, buttons and letters drawn crisp at full size and the game's pictures
+(backgrounds, the base's pieces) kept sharp: the base with its facilities, Base
 Information, the aquanauts, equipping craft (crew and load, handed to the battle), building facilities by the
 game's rules, purchase and sale, and research and manufacture as screens only. The main menu is drawn the same way.
 See `docs/base_operations.md`.

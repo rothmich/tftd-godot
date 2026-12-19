@@ -26,7 +26,7 @@ func _init(h = null) -> void:
 
 # ---- for the pages to fill in ----
 
-func paint(_px: PackedByteArray) -> void:
+func paint(_px) -> void:
 	pass
 
 func wheel(_up: bool) -> void:
@@ -42,7 +42,7 @@ func add_hot(x: int, y: int, w: int, h: int, f: Callable, id := "", rf := Callab
 	hot.append({"r": Rect2i(x, y, w, h), "f": f, "rf": rf, "id": id})
 
 ## A button that does f when clicked.
-func btn(px: PackedByteArray, x: int, y: int, w: int, h: int, label: String, f: Callable, c := 1) -> void:
+func btn(px, x: int, y: int, w: int, h: int, label: String, f: Callable, c := 1) -> void:
 	Kit.button(px, x, y, w, h, c, label, pressed_id == label)
 	add_hot(x, y, w, h, f, label)
 
@@ -61,15 +61,17 @@ func click(p: Vector2i, right: bool) -> bool:
 				return true
 	return false
 
-## The game's error box: a small window in the middle with the message and an OK.
-func paint_message(px: PackedByteArray) -> void:
+## The game's error box: a window in the middle, as tall as its message needs, the message and an OK below it.
+func paint_message(px) -> void:
 	if message == "":
 		return
-	Kit.window(px, 40, 64, 240, 72, 1, "BACK13.SCR")
-	var lines := _wrap(message, 220)
+	var lines := _wrap(message, 200)
+	var h := 40 + lines.size() * 16
+	var y := 100 - h / 2
+	Kit.window(px, 40, y, 240, h, 1, "BACK13.SCR")
 	for i in lines.size():
-		Kit.text(px, 50, 76 + i * 16, 220, 16, lines[i], 1, true, 1)
-	Kit.button(px, 120, 112, 80, 16, 1, "OK")
+		Kit.text(px, 50, y + 10 + i * 16, 220, 16, lines[i], 1, true, 1)
+	Kit.button(px, 120, y + h - 24, 80, 16, 1, "OK")
 
 static func _wrap(s: String, w: int) -> Array:
 	var out := []
@@ -87,7 +89,7 @@ static func _wrap(s: String, w: int) -> Array:
 
 ## A list as the game draws one: rows of 8 pixels, columns of text, scrolled; clicking a row calls f(index), a right
 ## click rf(index). cols: [[x, width, align], ...]; rows: arrays of strings; colours per row (or one for all).
-func list(px: PackedByteArray, x: int, y: int, w: int, h: int, cols: Array, rows: Array, colour, f := Callable(),
+func list(px, x: int, y: int, w: int, h: int, cols: Array, rows: Array, colour, f := Callable(),
 		rf := Callable()) -> void:
 	var visible := h / 8
 	scroll = clampi(scroll, 0, maxi(0, rows.size() - visible))
@@ -101,11 +103,11 @@ func list(px: PackedByteArray, x: int, y: int, w: int, h: int, cols: Array, rows
 			Kit.text(px, int(col[0]), y + i * 8, int(col[1]), 8, str(rows[r][k]), c, false, int(col[2]) if col.size() > 2 else 0)
 		if f.is_valid() or rf.is_valid():
 			add_hot(x, y + i * 8, w, 8, f.bind(r) if f.is_valid() else Callable(), "", rf.bind(r) if rf.is_valid() else Callable())
-	if rows.size() > visible: # the scroll arrows, at the list's right edge
-		Kit.button(px, x + w - 10, y, 10, 10, 1, "^")
-		add_hot(x + w - 10, y, 10, 10, func(): scroll -= visible / 2; host.redraw())
-		Kit.button(px, x + w - 10, y + h - 10, 10, 10, 1, "v")
-		add_hot(x + w - 10, y + h - 10, 10, 10, func(): scroll += visible / 2; host.redraw())
+	if rows.size() > visible: # the scroll arrows, at the list's right edge outside its columns
+		Kit.arrow_button(px, x + w + 2, y, 9, 10, 1, "up")
+		add_hot(x + w + 2, y, 9, 10, func(): scroll -= visible / 2; host.redraw())
+		Kit.arrow_button(px, x + w + 2, y + h - 10, 9, 10, 1, "down")
+		add_hot(x + w + 2, y + h - 10, 9, 10, func(): scroll += visible / 2; host.redraw())
 
 func back() -> void:
 	host.pop()

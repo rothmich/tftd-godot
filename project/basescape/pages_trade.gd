@@ -33,25 +33,26 @@ class Purchase extends "res://basescape/page.gd":
 			return Ops.crafts_of(state, base).filter(func(c): return c.type == w).size()
 		return int(base.stores.get(w, 0))
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.window(px, 0, 0, 320, 200, 1, "BACK13.SCR")
 		Kit.text(px, 5, 8, 310, 17, "PURCHASE/HIRE PERSONNEL", 1, true, 1)
 		Kit.text(px, 10, 24, 150, 9, "Current Funds> " + Kit.money(state.funds), 1)
 		Kit.text(px, 160, 24, 150, 9, "Cost of Purchases> " + Kit.money(_total()), 1)
-		Kit.text(px, 152, 44, 102, 9, "COST PER UNIT", 1)
+		Kit.text(px, 152, 44, 70, 9, "COST PER UNIT", 1)
+		Kit.text(px, 221, 44, 30, 9, "IN BASE", 1, false, 2)
 		Kit.text(px, 256, 44, 60, 9, "QUANTITY", 1)
 		var rows := _names.map(func(w): return [_label(w), Kit.money(Ops.buy_price(w)), str(_held(w)), str(order.get(w, 0))])
 		var colours := _names.map(func(w): return 239 if int(order.get(w, 0)) > 0 else 244)
-		list(px, 8, 54, 287, 120, [[16, 150, 0], [166, 55, 2], [221, 30, 2], [271, 32, 2]], rows, colours)
+		list(px, 8, 54, 287, 120, [[16, 150, 0], [166, 55, 2], [221, 28, 2], [271, 30, 2]], rows, colours)
 		for k in 15:
 			var r := k + scroll
 			if r >= _names.size():
 				break
 			var w: String = _names[r]
-			Kit.button(px, 255, 54 + k * 8, 7, 8, 1, "+")
-			add_hot(255, 54 + k * 8, 7, 8, func(): _more(w, 1), "", func(): _more(w, 10))
-			Kit.button(px, 263, 54 + k * 8, 7, 8, 1, "-")
-			add_hot(263, 54 + k * 8, 7, 8, func(): _more(w, -1), "", func(): _more(w, -10))
+			Kit.arrow_button(px, 254, 54 + k * 8, 7, 7, 1, "up")
+			add_hot(254, 54 + k * 8, 7, 8, func(): _more(w, 1), "", func(): _more(w, 10))
+			Kit.arrow_button(px, 262, 54 + k * 8, 7, 7, 1, "down")
+			add_hot(262, 54 + k * 8, 7, 8, func(): _more(w, -1), "", func(): _more(w, -10))
 		btn(px, 8, 176, 148, 16, "OK", _ok)
 		btn(px, 164, 176, 148, 16, "CANCEL", back)
 
@@ -121,7 +122,7 @@ class Sell extends "res://basescape/page.gd":
 			t += int(Rules.item(w).get("sell", 0)) * int(order[w]) if w != "Scientist" and w != "Engineer" else 0
 		return t
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.window(px, 0, 0, 320, 200, 1, "BACK13.SCR")
 		Kit.text(px, 5, 8, 310, 17, "SELL ITEMS/SACK PERSONNEL", 1, true, 1)
 		Kit.text(px, 10, 24, 150, 9, "Value of Sales> " + Kit.money(_value()), 1)
@@ -140,10 +141,10 @@ class Sell extends "res://basescape/page.gd":
 				break
 			var w: String = names[r]
 			var y := 54 + k * 8
-			Kit.button(px, 205, y, 7, 8, 1, "+")
+			Kit.arrow_button(px, 205, y, 7, 7, 1, "up")
 			add_hot(205, y, 7, 8, func(): order[w] = mini(_held(w), int(order.get(w, 0)) + 1), "",
 				func(): order[w] = _held(w))
-			Kit.button(px, 213, y, 7, 8, 1, "-")
+			Kit.arrow_button(px, 213, y, 7, 7, 1, "down")
 			add_hot(213, y, 7, 8, func(): order[w] = maxi(0, int(order.get(w, 0)) - 1), "", func(): order[w] = 0)
 		btn(px, 8, 176, 148, 16, "SELL/SACK", _ok)
 		btn(px, 164, 176, 148, 16, "CANCEL", back)
@@ -162,12 +163,12 @@ class TransferBase extends "res://basescape/page.gd":
 		pal = Kit.PAL_GEOSCAPE
 		backpal = 6
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.window(px, 20, 30, 280, 140, 1, "BACK13.SCR")
 		Kit.text(px, 25, 38, 270, 17, "SELECT DESTINATION BASE", 1, true, 1)
 		Kit.text(px, 30, 54, 250, 9, "CURRENT FUNDS> " + Kit.money(state.funds), 1)
-		Kit.text(px, 28, 64, 130, 17, "NAME", 1, true)
-		Kit.text(px, 160, 64, 130, 17, "AREA", 1, true)
+		Kit.text(px, 30, 70, 130, 9, "NAME", 1)
+		Kit.text(px, 160, 70, 130, 9, "AREA", 1)
 		var others: Array = state.bases.filter(func(b): return int(b.id) != int(base.id))
 		list(px, 28, 80, 248, 64, [[30, 130, 0], [160, 116, 0]], others.map(func(b): return [b.name, "-"]), 244,
 			func(i): message = "Transfers between bases are still to come.")

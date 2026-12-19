@@ -20,7 +20,7 @@ class BaseView extends "res://basescape/page.gd":
 		super(h)
 		pal = Kit.PAL_BASESCAPE
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Draw.draw_grid(px, self, base, state)
 		Kit.text(px, 0, 0, 192, 9, _hover, 1)
 		Kit.text(px, 193, 0, 127, 17, str(base.get("name", "")), 244, true)
@@ -121,7 +121,7 @@ class BuildFacilities extends "res://basescape/page.gd":
 			out.append(name)
 		return out
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.window(px, 192, 40, 128, 160, 1, "BACK05.SCR")
 		Kit.text(px, 197, 48, 118, 17, "INSTALLATION", 1, true, 1)
 		var names := _names()
@@ -144,7 +144,7 @@ class PlaceFacility extends "res://basescape/page.gd":
 		pal = Kit.PAL_BASESCAPE
 		backpal = 0
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Draw.draw_grid(px, self, base, state, type, _cell)
 		Kit.window(px, 192, 40, 128, 160, 1, "BACK01.SCR")
 		var r := Rules.facility(type)
@@ -182,7 +182,7 @@ class Dismantle extends "res://basescape/page.gd":
 		pal = Kit.PAL_BASESCAPE
 		backpal = 6
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.window(px, 20, 60, 152, 80, 1, "BACK13.SCR")
 		Kit.text(px, 25, 75, 142, 9, "DISMANTLE", 1, false, 1)
 		Kit.text(px, 25, 85, 142, 9, f.type, 1, false, 1)

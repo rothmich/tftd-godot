@@ -23,7 +23,7 @@ class MenuPage extends "res://basescape/page.gd":
 		pal = Kit.PAL_GEOSCAPE
 		backpal = 4
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.window(px, 32, 20, 256, 160, 1, "BACK01.SCR")
 		Kit.text(px, 32, 45, 256, 17, "X-COM", 1, true, 1)
 		Kit.text(px, 32, 62, 256, 17, "Terror from the Deep", 1, true, 1)
