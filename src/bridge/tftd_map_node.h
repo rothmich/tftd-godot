@@ -147,6 +147,8 @@ private:
     void show_original_craft();
     bool _craft_fit_told = false;
     bool _model_only = false; // build_craft_model's map: shown for its models only, no sounds or bubbles
+    bool _model_pictures = false; // and build_uso_model's: the parts that have no model drawn from their pictures, as the battle does
+    static Node3D *join_models(TftdMapNode *map, const String &name); // the map's pieces in one mesh, the map freed
     std::vector<uint8_t> _craft_roles; // "generated": what each craft part is by the rules (tftd::CraftRole)
     std::vector<std::vector<uint8_t>> _craft_big; // the craft parts' pictures, enlarged
     static constexpr int KNEEL_TU = 4, STAND_UP_TU = 8, STAND_BUTTON_TU = 6; // standing up for a walk costs 8, by the button 6, as in the game
@@ -308,7 +310,17 @@ public:
     static Node3D *build_craft_model(const String &tftd_root, const String &craft);
     // The tiles a craft's map fills, in the battle's units (x across, y along), read with the battle's own load_map;
     // zero if it cannot be read. tftd_map_craft.cpp
+    // Also an alien sub's (a USO type or its map's name: uso_map).
     static Vector2 craft_footprint(const String &tftd_root, const String &craft);
+    // An alien sub as the battle draws it on its own map (UFO01..UFO08: docs/interception.md, "The alien subs' battle
+    // maps"), alone: as build_craft_model, the bow (the map's north) along -Z; the parts the battle draws from their
+    // pictures (no Blender model) drawn so here too, in model space. Null if the game's files are missing.
+    // Each built once: a second build is a new node on the same mesh (meta "cached" true).
+    static Node3D *build_uso_model(const String &tftd_root, const String &uso_type);
+    static void clear_uso_cache(); // the meshes kept (register_types: before the engine goes)
+    // The map a USO type ("Survey Ship", "STR_SURVEY_SHIP", "SURVEY_SHIP" or the map's own name "UFO01") is fought
+    // on; "" if none.
+    static String uso_map(const String &uso_type);
     // The models built in code or sculpted are of the Triton's footprint only: any other craft is generated from the rules.
     bool craft_is_generated() const { return _craft_model == "generated" || (_craft_model != "original" && _craft_model != "blender" && _squad_craft != "TRITON"); }
     void set_xcom_armour(const String &key) { _xcom_armour = key; }

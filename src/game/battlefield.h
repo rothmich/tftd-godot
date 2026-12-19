@@ -37,4 +37,8 @@ Battlefield make_battlefield(
 // The squad's craft alone, as a battlefield sets it down: BLANKS and its own set, its map at the origin.
 Battlefield craft_alone(const std::string &tftd_root, const std::string &craft);
 
+// An alien sub alone, as a battlefield sets it down: BLANKS and the alien subs' sets, its map (MAPS/<map_name>.MAP,
+// UFO01..UFO08) at the origin, nothing marked as the squad's craft.
+Battlefield uso_alone(const std::string &tftd_root, const std::string &map_name);
+
 } // namespace tftd

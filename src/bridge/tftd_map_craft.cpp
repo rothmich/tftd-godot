@@ -21,6 +21,7 @@
 #include <godot_cpp/classes/property_tweener.hpp>
 
 #include <algorithm>
+#include <map>
 #include <cstring>
 
 using namespace godot;
@@ -420,7 +421,10 @@ namespace {
 String paint_key(const Ref<Material> &m) {
     if (const Ref<ShaderMaterial> sm = m; sm.is_valid()) {
         String key = "paint";
-        for (const char *p : {"base", "ramp", "ramp_pos", "walk", "foot", "dither", "rough", "metal"}) key += "|" + String(sm->get_shader_parameter(p));
+        key += String(sm->get_shader().is_valid() ? sm->get_shader()->get_path() : String());
+        for (const char *p : {"base", "ramp", "ramp_pos", "walk", "foot", "dither", "rough", "metal", "dark", "light", "role", "mottle", "outside", "deck", "wet"}) {
+            key += "|" + String(sm->get_shader_parameter(p));
+        }
         return key;
     }
     if (const Ref<BaseMaterial3D> bm = m; bm.is_valid()) {
@@ -450,43 +454,141 @@ Node3D *TftdMapNode::build_craft_model(const String &tftd_root, const String &cr
     map->_field = std::move(field);
     map->_model_only = true;
     map->show_map(tftd_root, map->_field.sets, std::move(map->_field.map), 1, craft);
-    // the placed pieces, where they stand in the map
-    std::vector<std::pair<Ref<Mesh>, Transform3D>> parts;
+    return join_models(map, craft);
+}
+
+// The map an alien sub is fought on, by its type (OpenXcom's xcom2 ufos.rul, battlescapeTerrainData; every one of them
+// counts BLANKS, UEXT2, UEXT3, UINT1, UINT2, UINT3).
+String TftdMapNode::uso_map(const String &uso_type) {
+    String key = uso_type.strip_edges().to_upper().replace(" ", "_");
+    if (key.begins_with("STR_")) key = key.substr(4);
+    static const char *const MAPS[][2] = {
+        {"SURVEY_SHIP", "UFO01"}, {"ESCORT", "UFO02"}, {"CRUISER", "UFO03"}, {"HEAVY_CRUISER", "UFO04"},
+        {"HUNTER", "UFO05"}, {"BATTLESHIP", "UFO06"}, {"DREADNOUGHT", "UFO07"}, {"FLEET_SUPPLY_CRUISER", "UFO08"},
+    };
+    for (const auto &m : MAPS) {
+        if (key == m[0] || key == m[1]) return m[1];
+    }
+    return String();
+}
+
+// An alien sub alone, for the interception: a map of nothing but the sub (its map as the battle sets it down, with the
+// battle's sets), shown as the battle shows it - its Blender pieces with the battle's worn paint and glowing lamps, and
+// the few parts that have no model (UINT3 11 and 12, the hull's slanted corners) from their pictures with the battle's
+// own terrain shader - all joined into one mesh as build_craft_model does. Its bow is the map's north (-Z as the battle
+// lays its maps out, so it is not turned): the Cruiser's long nose, the Hunter's arrowhead and the Survey Ship's spike
+// point there, their fins and the wide hull to the south.
+namespace {
+struct UsoKept { Ref<Mesh> mesh; Vector3 size; int64_t parts = 0; };
+std::map<std::string, UsoKept> &uso_kept() {
+    static std::map<std::string, UsoKept> kept; // the game's folder and the map -> its model's mesh
+    return kept;
+}
+} // namespace
+
+void TftdMapNode::clear_uso_cache() { uso_kept().clear(); }
+
+Node3D *TftdMapNode::build_uso_model(const String &tftd_root, const String &uso_type) {
+    const String map_name = uso_map(uso_type);
+    if (map_name.is_empty()) {
+        UtilityFunctions::push_warning("No alien sub of the type '", uso_type, "'");
+        return nullptr;
+    }
+    const std::string cache_key = std::string((tftd_root + String("|") + map_name).utf8().get_data());
+    if (const auto it = uso_kept().find(cache_key); it != uso_kept().end()) {
+        auto *out = memnew(Node3D);
+        out->set_name(map_name);
+        auto *hull = memnew(MeshInstance3D);
+        hull->set_name("Hull");
+        hull->set_mesh(it->second.mesh);
+        out->add_child(hull);
+        out->set_meta("size", it->second.size);
+        out->set_meta("parts", it->second.parts);
+        out->set_meta("map", map_name);
+        out->set_meta("cached", true);
+        return out;
+    }
+    tftd::Battlefield field;
+    try {
+        field = tftd::uso_alone(tftd_root.utf8().get_data(), map_name.utf8().get_data());
+    } catch (const std::exception &e) {
+        UtilityFunctions::push_warning("No alien sub '", map_name, "' under ", tftd_root, ": ", e.what());
+        return nullptr;
+    }
+    auto *map = memnew(TftdMapNode);
+    map->_craft_model = "blender";
+    map->_field = std::move(field);
+    map->_model_only = true;
+    map->_model_pictures = true;
+    map->show_map(tftd_root, map->_field.sets, std::move(map->_field.map), 1, map_name);
+    Node3D *out = join_models(map, map_name);
+    if (!out) return nullptr;
+    out->set_meta("map", map_name);
+    out->set_meta("cached", false);
+    auto *hull = Object::cast_to<MeshInstance3D>(out->get_node_or_null(NodePath("Hull")));
+    if (hull) uso_kept()[cache_key] = {hull->get_mesh(), out->get_meta("size"), out->get_meta("parts")};
+    return out;
+}
+
+// The pieces a model-only map placed (and with _model_pictures the tiles' pictures' chunks), where they stand in it,
+// taken out and joined into one mesh (a surface for each paint: a few dozen draws instead of hundreds); the map freed.
+Node3D *TftdMapNode::join_models(TftdMapNode *map, const String &name) {
+    struct Part { Ref<Mesh> mesh; Transform3D at; Vector3i tile; bool pictures; };
+    std::vector<Part> parts;
     AABB box;
+    int pieces = 0;
     for (Node3D *level : map->_level_roots) {
         if (!level) continue;
         for (int i = 0; i < level->get_child_count(); ++i) {
-            auto *models = Object::cast_to<Node3D>(level->get_child(i));
-            if (!models || !String(models->get_name()).begins_with("Models_")) continue;
-            for (int k = 0; k < models->get_child_count(); ++k) {
-                auto *part = Object::cast_to<MeshInstance3D>(models->get_child(k));
+            auto *child = Object::cast_to<Node3D>(level->get_child(i));
+            if (!child) continue;
+            const String kind = child->get_name();
+            if (map->_model_pictures && kind.begins_with("Chunk_")) { // the parts drawn from their pictures
+                auto *chunk = Object::cast_to<MeshInstance3D>(child);
+                if (!chunk || chunk->get_mesh().is_null() || chunk->get_mesh()->get_surface_count() == 0) continue;
+                const Transform3D xf = level->get_transform() * chunk->get_transform();
+                const AABB b = xf.xform(chunk->get_mesh()->get_aabb());
+                box = parts.empty() ? b : box.merge(b);
+                parts.push_back({chunk->get_mesh(), xf, Vector3i(), true});
+                continue;
+            }
+            if (!kind.begins_with("Models_")) continue;
+            for (int k = 0; k < child->get_child_count(); ++k) {
+                auto *part = Object::cast_to<MeshInstance3D>(child->get_child(k));
                 if (!part || part->get_mesh().is_null()) continue;
-                const Transform3D xf = level->get_transform() * models->get_transform() * part->get_transform();
+                const Transform3D xf = level->get_transform() * child->get_transform() * part->get_transform();
                 const AABB b = xf.xform(part->get_mesh()->get_aabb());
                 box = parts.empty() ? b : box.merge(b);
-                parts.emplace_back(part->get_mesh(), xf);
+                parts.push_back({part->get_mesh(), xf, Vector3i(part->get_meta("tile", Vector3i())), false});
+                ++pieces;
             }
         }
     }
+    const Ref<ShaderMaterial> pictures = map->_terrain_mat;
     memdelete(map);
-    if (parts.empty()) {
-        UtilityFunctions::push_warning("No Blender models of the craft '", craft, "' (cache/terrain/models)");
+    if (pieces == 0) {
+        UtilityFunctions::push_warning("No Blender models of '", name, "' (cache/terrain/models)");
         return nullptr;
     }
     // Joined, its footprint's middle at the origin, its keel at y 0. Each paint's parts in one surface, each vertex
-    // keeping its height in its own piece in UV2.x, and the paint a copy of the battle's with own_checks on
-    // (shaders/terrain_model.gdshader): the checks laid on the model's own coordinates, so they stay put on a craft that
-    // bobs and rolls, and an upright face's darker foot measured in its own piece as the battle has it.
-    const Transform3D shift(Basis(), Vector3(-(box.position.x + box.size.x * 0.5f), -box.position.y, -(box.position.z + box.size.z * 0.5f)));
-    struct Paint { String key; Ref<Material> mat; PackedVector3Array v, n; PackedVector2Array uv, uv2; PackedInt32Array idx; };
+    // keeping its height in its own piece in UV2.x and its tile in UV2.y (x + 256 y + 65536 level), and each paint a
+    // copy of the battle's that lays what it lays by place on the model's own coordinates instead of the world's
+    // (own_checks; own_space for the pictures; the grain triplanar in model space): it stays put on a model that moves,
+    // and shrinks with it, so the model shows the battle's colours and pattern, smaller. `own_offset` takes a vertex
+    // back to where it lay on the map: the paint's tiles, plates and checks fall as in the battle.
+    const Vector3 middle(box.position.x + box.size.x * 0.5f, box.position.y, box.position.z + box.size.z * 0.5f);
+    const Transform3D shift(Basis(), -middle);
+    struct Paint { String key; Ref<Material> mat; PackedVector3Array v, n; PackedVector2Array uv, uv2; PackedColorArray col; PackedInt32Array idx; };
     std::vector<Paint> by_paint;
-    for (const auto &[mesh, at] : parts) {
-        const Transform3D xf = shift * at;
+    for (const Part &part : parts) {
+        const Ref<Mesh> &mesh = part.mesh;
+        const Transform3D xf = shift * part.at;
         const Basis nb = xf.basis.inverse().transposed();
+        const float code = static_cast<float>(part.tile.x + 256 * part.tile.y + 65536 * part.tile.z);
         for (int s = 0; s < mesh->get_surface_count(); ++s) {
             if (const Ref<ArrayMesh> am = mesh; am.is_valid() && am->surface_get_primitive_type(s) != Mesh::PRIMITIVE_TRIANGLES) continue;
-            const Ref<Material> mat = mesh->surface_get_material(s);
-            const String key = paint_key(mat);
+            const Ref<Material> mat = part.pictures ? Ref<Material>(pictures) : mesh->surface_get_material(s);
+            const String key = part.pictures ? String("pictures") : paint_key(mat);
             Paint *p = nullptr;
             for (Paint &q : by_paint) {
                 if (q.key == key) p = &q;
@@ -495,7 +597,12 @@ Node3D *TftdMapNode::build_craft_model(const String &tftd_root, const String &cr
                 Ref<Material> own = mat;
                 if (const Ref<ShaderMaterial> sm = mat; sm.is_valid()) {
                     Ref<ShaderMaterial> c = sm->duplicate();
-                    c->set_shader_parameter("own_checks", true);
+                    c->set_shader_parameter(part.pictures ? "own_space" : "own_checks", true);
+                    c->set_shader_parameter("own_offset", middle);
+                    own = c;
+                } else if (const Ref<BaseMaterial3D> bm = mat; bm.is_valid() && bm->get_flag(BaseMaterial3D::FLAG_UV1_USE_WORLD_TRIPLANAR)) {
+                    Ref<BaseMaterial3D> c = bm->duplicate();
+                    c->set_flag(BaseMaterial3D::FLAG_UV1_USE_WORLD_TRIPLANAR, false);
                     own = c;
                 }
                 by_paint.push_back({key, own});
@@ -505,13 +612,15 @@ Node3D *TftdMapNode::build_craft_model(const String &tftd_root, const String &cr
             const PackedVector3Array v = arrays[Mesh::ARRAY_VERTEX];
             const PackedVector3Array n = arrays[Mesh::ARRAY_NORMAL];
             const PackedVector2Array uv = arrays[Mesh::ARRAY_TEX_UV];
+            const PackedColorArray col = arrays[Mesh::ARRAY_COLOR];
             const PackedInt32Array idx = arrays[Mesh::ARRAY_INDEX];
             const int32_t first = static_cast<int32_t>(p->v.size());
             for (int64_t i = 0; i < v.size(); ++i) {
                 p->v.push_back(xf.xform(v[i]));
                 p->n.push_back(i < n.size() ? nb.xform(n[i]).normalized() : Vector3(0, 1, 0));
                 p->uv.push_back(i < uv.size() ? uv[i] : Vector2());
-                p->uv2.push_back(Vector2(v[i].y, 0.0f));
+                p->uv2.push_back(Vector2(v[i].y, code));
+                p->col.push_back(i < col.size() ? col[i] : Color(0, 0, 0, 1)); // the pictures: which part a face is of
             }
             if (idx.is_empty()) {
                 for (int64_t i = 0; i < v.size(); ++i) p->idx.push_back(first + static_cast<int32_t>(i));
@@ -530,27 +639,30 @@ Node3D *TftdMapNode::build_craft_model(const String &tftd_root, const String &cr
         arrays[Mesh::ARRAY_NORMAL] = p.n;
         arrays[Mesh::ARRAY_TEX_UV] = p.uv;
         arrays[Mesh::ARRAY_TEX_UV2] = p.uv2;
+        if (p.key == "pictures") arrays[Mesh::ARRAY_COLOR] = p.col;
         arrays[Mesh::ARRAY_INDEX] = p.idx;
         joined->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, arrays);
         joined->surface_set_material(joined->get_surface_count() - 1, p.mat);
     }
     auto *out = memnew(Node3D);
-    out->set_name(craft);
+    out->set_name(name);
     auto *hull = memnew(MeshInstance3D);
     hull->set_name("Hull");
     hull->set_mesh(joined);
     out->add_child(hull);
     out->set_meta("size", box.size);
-    out->set_meta("parts", static_cast<int64_t>(parts.size()));
+    out->set_meta("parts", static_cast<int64_t>(pieces));
     return out;
 }
 
 // The tiles a craft's map fills (MAPS/<craft>.MAP, anything but the two blanks every map counts first), in the battle's
-// units: x across (its columns), y along (its rows). Zero if the map cannot be read.
+// units: x across (its columns), y along (its rows). Zero if the map cannot be read. An alien sub's by its type too.
 Vector2 TftdMapNode::craft_footprint(const String &tftd_root, const String &craft) {
+    const String sub = uso_map(craft);
+    const String file = sub.is_empty() ? craft : sub;
     tftd::MapData m;
     try {
-        m = tftd::load_map((tftd_root + String("/MAPS/") + craft + String(".MAP")).utf8().get_data());
+        m = tftd::load_map((tftd_root + String("/MAPS/") + file + String(".MAP")).utf8().get_data());
     } catch (const std::exception &) {
         return Vector2();
     }

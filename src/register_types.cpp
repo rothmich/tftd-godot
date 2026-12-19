@@ -30,6 +30,7 @@ void uninitialize_tftd_module(ModuleInitializationLevel p_level) {
     tftd::clear_item_model_cache();
     tftd::clear_sound_cache();
     tftd::clear_music_cache();
+    TftdMapNode::clear_uso_cache();
 }
 
 extern "C" {

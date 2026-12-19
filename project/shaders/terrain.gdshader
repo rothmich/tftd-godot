@@ -11,6 +11,10 @@ uniform sampler2D grain_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform int map_cols = 20;
 uniform int map_rows = 20;
 uniform int map_levels = 3;
+// A model of a whole sub joined into one mesh (TftdMapNode.build_uso_model): the pictures laid on the model's own
+// coordinates (a vertex plus own_offset is where it lay on the map), every part seen, no unit in front.
+uniform bool own_space = false;
+uniform vec3 own_offset = vec3(0.0);
 #include "res://shaders/terrain_glow.gdshaderinc"
 #include "res://shaders/terrain_seen.gdshaderinc"
 #include "res://shaders/unit_front.gdshaderinc"
@@ -27,8 +31,8 @@ varying vec2 v_px;
 varying flat int v_part; // terrain_seen.gdshaderinc
 
 void vertex() {
-	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	v_world_normal = MODEL_NORMAL_MATRIX * NORMAL;
+	v_world_pos = own_space ? VERTEX + own_offset : (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_world_normal = own_space ? NORMAL : MODEL_NORMAL_MATRIX * NORMAL;
 	v_part = int(round(COLOR.r * 255.0));
 	// All corners of a face lie well inside one picture.
 	vec2 px = UV * vec2(textureSize(albedo_tex, 0));
@@ -58,8 +62,8 @@ void fragment() {
 	int ty = clamp(int(floor(p.z / 2.0)), 0, map_rows - 1);
 	int tz = clamp(int(floor(p.y / 2.4)), 0, map_levels - 1);
 	// The game draws a unit over its own tile's object (unit_front.gdshaderinc).
-	DEPTH = unit_front_depth(p, v_part, ivec3(tx, ty, tz), CAMERA_POSITION_WORLD, -INV_VIEW_MATRIX[2].xyz, PROJECTION_MATRIX[3][3] == 1.0, VIEW_MATRIX, PROJECTION_MATRIX, FRAGCOORD.z);
-	float vis = tile_part_seen(ivec2(tx, ty), tz, map_rows, v_part); // seen: in its colours; not: black
+	DEPTH = own_space ? FRAGCOORD.z : unit_front_depth(p, v_part, ivec3(tx, ty, tz), CAMERA_POSITION_WORLD, -INV_VIEW_MATRIX[2].xyz, PROJECTION_MATRIX[3][3] == 1.0, VIEW_MATRIX, PROJECTION_MATRIX, FRAGCOORD.z);
+	float vis = own_space ? 1.0 : tile_part_seen(ivec2(tx, ty), tz, map_rows, v_part); // seen: in its colours; not: black
 
 	vec4 info = texelFetch(info_tex, ivec2(0, v_sprite), 0);
 	vec2 uv = (v_px - v_corner) / CELL;
@@ -114,7 +118,11 @@ void fragment() {
 
 	slope -= n * dot(slope, n);
 	slope *= min(1.0, 0.9 / max(length(slope), 1e-4));
-	NORMAL = normalize((VIEW_MATRIX * vec4(normalize(n - slope), 0.0)).xyz);
+	vec3 bent = normalize(n - slope);
+	if (own_space) {
+		bent = normalize((MODEL_MATRIX * vec4(bent, 0.0)).xyz); // worked out on the model's axes
+	}
+	NORMAL = normalize((VIEW_MATRIX * vec4(bent, 0.0)).xyz);
 
 	ALBEDO = col * mix(1.0, 0.60 + 0.95 * bump, info.g) * vis;
 	ROUGHNESS = info.b;

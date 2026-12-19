@@ -25,6 +25,11 @@ uniform vec3 silt : source_color = vec3(0.62, 0.58, 0.42); // the sea bed's khak
 uniform sampler2D bumps : hint_normal, filter_linear_mipmap, repeat_enable; // the grain all terrain models share
 uniform sampler2D shine : hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform float check_size = 0.125; // a check: a voxel, the original pictures' pixel
+// A model of a whole sub joined into one mesh (TftdMapNode.build_uso_model): all of it laid on the model's own
+// coordinates, so it stays put as the model moves and shrinks with it. Its vertices lie where they lay on the map less
+// own_offset; each keeps its height in its own piece in UV2.x and its tile in UV2.y (x + 256 y + 65536 level).
+uniform bool own_checks = false;
+uniform vec3 own_offset = vec3(0.0);
 
 varying vec3 v_pos; // where the point is on the map: the tile's corner plus the model's own place
 varying vec3 v_world;
@@ -40,6 +45,15 @@ void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_wnormal = normalize(MODEL_NORMAL_MATRIX * NORMAL);
 	v_up = clamp(VERTEX.y / 2.4, 0.0, 1.0);
+	if (own_checks) {
+		float code = UV2.y + 0.5;
+		float level = floor(code / 65536.0);
+		float ty = floor((code - level * 65536.0) / 256.0);
+		v_tile = vec3(floor(code - level * 65536.0 - ty * 256.0), level, ty);
+		v_pos = VERTEX + own_offset;
+		v_wnormal = NORMAL;
+		v_up = clamp(UV2.x / 2.4, 0.0, 1.0);
+	}
 }
 
 float hash2(vec2 p) {
@@ -147,6 +161,9 @@ void fragment() {
 	vec2 wob = vec2(vnoise(on * 0.9 + plate * 11.0), vnoise(on * 0.9 + plate * 11.0 + 9.2)) - 0.5;
 	vec3 wobble = axis == 1 ? vec3(wob.x, 0.0, wob.y) : (axis == 0 ? vec3(0.0, wob.y, wob.x) : vec3(wob.x, wob.y, 0.0));
 	vec3 nw = normalize(n + tilt * bs * 0.5 + wobble * 0.12 * w * (role == 0 ? 1.0 : 0.3));
+	if (own_checks) {
+		nw = normalize((MODEL_MATRIX * vec4(nw, 0.0)).xyz); // worked out on the model's axes
+	}
 	NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
 
 	float sh = tw.x * texture(shine, tp.zy).r + tw.y * texture(shine, tp.xz).r + tw.z * texture(shine, tp.xy).r;

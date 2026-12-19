@@ -27,6 +27,8 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("spawn_demo_units", "map_name"), &TftdMapNode::spawn_demo_units);
     ClassDB::bind_static_method("TftdMapNode", D_METHOD("build_craft_model", "tftd_root", "craft"), &TftdMapNode::build_craft_model);
     ClassDB::bind_static_method("TftdMapNode", D_METHOD("craft_footprint", "tftd_root", "craft"), &TftdMapNode::craft_footprint);
+    ClassDB::bind_static_method("TftdMapNode", D_METHOD("build_uso_model", "tftd_root", "uso_type"), &TftdMapNode::build_uso_model);
+    ClassDB::bind_static_method("TftdMapNode", D_METHOD("uso_map", "uso_type"), &TftdMapNode::uso_map);
     ClassDB::bind_method(D_METHOD("set_visible_level", "max_level"), &TftdMapNode::set_visible_level);
     ClassDB::bind_method(D_METHOD("get_visible_level"), &TftdMapNode::get_visible_level);
     ClassDB::bind_method(D_METHOD("get_level_count"), &TftdMapNode::get_level_count);
@@ -284,7 +286,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
         _terrain_mat->set_shader_parameter("map_cols", static_cast<int>(_map_data.cols));
         _terrain_mat->set_shader_parameter("map_rows", static_cast<int>(_map_data.rows));
         _terrain_mat->set_shader_parameter("map_levels", static_cast<int>(_map_data.levels));
-        if (!_model_only) { // the tiles' pictures: build_craft_model takes only the Blender models
+        if (!_model_only || _model_pictures) { // the tiles' pictures: build_craft_model takes only the Blender models
             make_tile_art(all_sprites, set_of_sprite);
             make_glow(all_sprites); // what shines (tftd_map_glow.cpp; its lights: scripts/terrain_glow.gd)
             apply_terrain_shader();

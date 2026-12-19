@@ -14,6 +14,8 @@ namespace {
 
 constexpr int BLOCK = 10; // tiles
 constexpr int BLANKS = 2; // every map file counts these two records of BLANKS.MCD first, then its own sets
+// The sets every alien sub's map (UFO01..UFO08) counts after BLANKS, in this order (docs/interception.md).
+const std::vector<std::string> ALIEN_SUB_SETS = {"UEXT2", "UEXT3", "UINT1", "UINT2", "UINT3"};
 
 struct Place {
     std::string name;
@@ -43,9 +45,10 @@ public:
         if (_small.empty() && !terrain.empty()) throw std::runtime_error("no map blocks named " + terrain);
     }
 
-    // The craft alone, set down as on a battlefield (its tiles numbered after BLANKS, its first tile at the origin),
-    // with no ground round it.
-    Battlefield craft_alone() {
+    // A vessel alone, set down as on a battlefield (its tiles numbered after BLANKS, its first tile at the origin), with
+    // no ground round it: the squad's craft (its own set; the craft's tiles and deck as the battle marks them), or an
+    // alien sub (`sets`: the sets its map counts, as place_vessels gives them; no craft on it).
+    Battlefield alone(const std::vector<std::string> &sets, bool craft) {
         const MapData own = load_map(_root + "/MAPS/" + _craft + ".MAP");
         _out.craft_cols = own.cols;
         _out.craft_rows = own.rows;
@@ -53,13 +56,14 @@ public:
         _out.map.rows = own.rows;
         _out.map.levels = own.levels;
         _out.map.tiles.assign(static_cast<size_t>(own.cols) * own.rows * own.levels, MapTile{0, 0, 0, 0});
-        const uint16_t first = add_sets({_craft.c_str()});
+        const uint16_t first = add_sets(sets);
         set_down(own, 0, 0, first);
+        _out.plan = _craft + "@0,0";
+        if (!craft) return std::move(_out);
         find_deck(own, 0, 0);
         _out.triton = Vector3i(0, 0, 0);
         _out.triton_first = first;
         _out.triton_last = static_cast<uint16_t>(first + load_mcd(_root + "/TERRAIN/" + _craft + ".MCD").size() - 1);
-        _out.plan = _craft + "@0,0";
         return std::move(_out);
     }
 
@@ -205,17 +209,17 @@ private:
         _out.craft_rows = own.rows;
         place_somewhere(_craft.c_str(), std::max(1, own.cols / BLOCK), std::max(1, own.rows / BLOCK), Place::TRITON);
         const Place triton = _places.back();
-        static const std::array<const char *, 4> subs = {"UFO01", "UFO02", "UFO03", "UFO04"};
+        static const std::array<const char *, 4> subs = {"UFO01", "UFO02", "UFO03", "UFO04"}; // their sets: ALIEN_SUB_SETS
         const int n = pick(_rng, _bx >= 4 && _by >= 4 ? 4 : 2);
         const int size = n < 2 ? 1 : 2;
         if (!place_somewhere(subs[n], size, size, Place::ALIEN_SUB, &triton)) place_somewhere(subs[0], 1, 1, Place::ALIEN_SUB, &triton);
     }
 
     // Number of the first record of a vessel's own sets.
-    uint16_t add_sets(std::initializer_list<const char *> names) {
+    uint16_t add_sets(const std::vector<std::string> &names) {
         size_t count = 0;
         for (const std::string &s : _out.sets) count += load_mcd(_root + "/TERRAIN/" + s + ".MCD").size();
-        for (const char *n : names) _out.sets.push_back(n);
+        for (const std::string &n : names) _out.sets.push_back(n);
         return static_cast<uint16_t>(count);
     }
 
@@ -248,7 +252,7 @@ private:
                 copy(other ? load_map(_root + "/MAPS/" + second + ".MAP") : bare, (p.x + b % p.w) * BLOCK, (p.y + b / p.w) * BLOCK);
             }
             const bool triton = p.kind == Place::TRITON;
-            const uint16_t first = triton ? add_sets({_craft.c_str()}) : add_sets({"UEXT2", "UEXT3", "UINT1", "UINT2", "UINT3"});
+            const uint16_t first = triton ? add_sets({_craft}) : add_sets(ALIEN_SUB_SETS);
             set_down(maps[i], p.x * BLOCK, p.y * BLOCK, first);
             if (triton) {
                 find_deck(maps[i], p.x * BLOCK, p.y * BLOCK);
@@ -362,7 +366,11 @@ Battlefield make_battlefield(
 }
 
 Battlefield craft_alone(const std::string &tftd_root, const std::string &craft) {
-    return Builder(tftd_root, "", {"BLANKS"}, 1, 1, 1, craft).craft_alone();
+    return Builder(tftd_root, "", {"BLANKS"}, 1, 1, 1, craft).alone({craft}, true);
+}
+
+Battlefield uso_alone(const std::string &tftd_root, const std::string &map_name) {
+    return Builder(tftd_root, "", {"BLANKS"}, 1, 1, 1, map_name).alone(ALIEN_SUB_SETS, false);
 }
 
 } // namespace tftd

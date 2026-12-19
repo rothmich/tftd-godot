@@ -802,3 +802,26 @@ static func craft_forced_back(damage: int, damage_max: int) -> bool:
 static func craft_lost(damage: int, damage_max: int) -> bool:
 	return damage > damage_max
 ```
+
+## The alien subs' battle maps
+
+Each USO in the 3D interception is its own battle map's model (`TftdMapNode.build_uso_model(tftd_root, uso_type)`,
+src/bridge/tftd_map_craft.cpp): the map set down alone by the battle's own code (`tftd::uso_alone`, battlefield.cpp),
+its Blender pieces (cache/terrain/models) in the battle's worn paint joined into one mesh, centred, keel at y 0, the
+map's north (the Cruiser's long nose, the Hunter's arrowhead) as the bow along -Z. `craft_footprint` takes the types
+too. From OpenXcom's xcom2 ufos.rul (battlescapeTerrainData); every map counts the same sets, in this order: BLANKS,
+UEXT2, UEXT3, UINT1, UINT2, UINT3 (as `place_vessels` sets them down).
+
+| USO type | Map | Map size (cols x rows x levels) | Tiles filled (units) |
+|---|---|---|---|
+| Survey Ship | UFO01 | 10 x 10 x 2 | 18 x 20 |
+| Escort | UFO02 | 10 x 10 x 2 | 16 x 16 |
+| Cruiser | UFO03 | 20 x 20 x 4 | 36 x 36 |
+| Heavy Cruiser | UFO04 | 20 x 20 x 3 | 36 x 40 |
+| Hunter | UFO05 | 20 x 20 x 4 | 40 x 38 |
+| Battleship | UFO06 | 20 x 30 x 4 | 38 x 56 |
+| Dreadnought | UFO07 | 30 x 30 x 4 | 60 x 60 |
+| Fleet Supply Cruiser | UFO08 | 20 x 30 x 4 | 40 x 58 |
+
+Every part on these maps has a Blender model but UINT3 11 to 13, which the battle draws as nothing too (their
+pictures and shapes are empty); a part without a model would be drawn from its picture, as the battle does.
