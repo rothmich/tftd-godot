@@ -1032,15 +1032,43 @@ bool TftdMapNode::any_unit_moving() const {
     return false;
 }
 
-// Nearest living unit whose body box the ray hits, so clicking a head does not pick the tile behind.
+// Nearest living unit whose body box the ray hits, so clicking a head does not pick the tile behind; but only where
+// nothing drawn on the levels on show is in front of it: a unit under a roof (the squad in the Triton's cabin while
+// its roof is shown) or behind a wall is not what the pointer is on.
 Vector3i TftdMapNode::pick_unit(const Vector3 &ray_origin, const Vector3 &ray_dir) const {
     Vector3i best(-1, -1, -1);
     float best_t = 1e9f;
+    const float top = static_cast<float>(_visible_level + 1) * tftd::TILE_Z; // nothing above the level on show is drawn
+    // Solid by the part's drawn shape or by the game's own collision layers (the craft's model overhangs its shapes a
+    // little at the hull's edges, and a craft drawn by its own model keeps no shapes at all).
+    auto solid = [&](const Vector3 &at) {
+        const int vx = static_cast<int>(std::floor(at.x * 16.0f / tftd::TILE_XY)), vy = static_cast<int>(std::floor(at.z * 16.0f / tftd::TILE_XY));
+        const int vz = static_cast<int>(std::floor(at.y / tftd::VOXEL_Z));
+        if (vx < 0 || vy < 0 || vz < 0 || vx / 16 >= _map_data.cols || vy / 16 >= _map_data.rows || vz / 12 >= _map_data.levels) return false;
+        const int lx = vx % 16, ly = vy % 16, lz = vz % 12;
+        const tftd::MapTile &tile = _map_data.at(vx / 16, vy / 16, vz / 12);
+        for (const uint16_t part : {tile.floor, tile.west_wall, tile.north_wall, tile.object}) {
+            if (!part || part >= _tile_shapes.size()) continue;
+            if (_tile_shapes[part].at(lx, ly, lz) != tftd::TileShape::EMPTY) return true;
+            const uint8_t loft = part < _mcd_table.size() ? _mcd_table[part].rec.loft[lz] : 0;
+            if (loft != 0 && loft < _loftemps.size() && _loftemps[loft].is_solid(lx, ly)) return true;
+        }
+        return false;
+    };
+    auto hidden_before = [&](float t_end) {
+        float t = 0.0f;
+        if (ray_origin.y > top && ray_dir.y < -1e-6f) t = (top - ray_origin.y) / ray_dir.y;
+        for (t_end -= 0.02f; t < t_end; t += 0.04f) {
+            const Vector3 at = ray_origin + ray_dir * t;
+            if (at.y < top && solid(at)) return true;
+        }
+        return false;
+    };
     for (const TftdUnitNode *u : _units) {
         if (!u || !u->is_alive() || !u->is_visible() || u->get_grid_pos().z > _visible_level) continue;
-        const float half = u->get_size() > 1 ? 1.5f : 0.6f;
+        const float half = u->get_size() > 1 ? 1.5f : 0.45f; // about the drawn body: arms, weapon and all
         const Vector3 lo = u->get_global_position() - Vector3(half, 0.0f, half);
-        const Vector3 hi = lo + Vector3(half * 2.0f, 2.2f, half * 2.0f);
+        const Vector3 hi = lo + Vector3(half * 2.0f, 2.1f, half * 2.0f);
         float t0 = 0.0f, t1 = best_t;
         for (int a = 0; a < 3 && t0 <= t1; ++a) {
             if (std::abs(ray_dir[a]) < 1e-6f) {
@@ -1052,7 +1080,17 @@ Vector3i TftdMapNode::pick_unit(const Vector3 &ray_origin, const Vector3 &ray_di
             t0 = std::max(t0, std::min(ta, tb));
             t1 = std::min(t1, std::max(ta, tb));
         }
-        if (t0 <= t1) {
+        if (t0 > t1 && u->get_size() == 1) { // the gun held out past the box: a rod from grip to muzzle
+            const Vector3 g = u->get_weapon_grip(), w = u->get_weapon_tip() - g, r = ray_origin - g;
+            const float ww = w.length_squared(), wd = w.dot(ray_dir), den = ww - wd * wd; // ray_dir is unit length
+            if (ww > 1e-6f && den > 1e-9f) {
+                const float s = std::clamp((w.dot(r) - wd * ray_dir.dot(r)) / den, 0.0f, 1.0f);
+                const Vector3 on_rod = g + w * s;
+                const float t = (on_rod - ray_origin).dot(ray_dir);
+                if (t > 0.0f && t < best_t && (ray_origin + ray_dir * t).distance_to(on_rod) < 0.1f) t0 = t1 = t;
+            }
+        }
+        if (t0 <= t1 && !hidden_before(t0)) {
             best_t = t0;
             best = u->get_grid_pos();
         }

@@ -54,7 +54,11 @@ From the decompile (TACTICAL), for behaviour only.
 
 ### Where we depart
 
-- A unit under the pointer catches the cursor first (`pick_unit`), so a head is that unit's tile.
+- A unit under the pointer catches the cursor first (`pick_unit`), so a head is that unit's tile. Its catch is a box
+  about its drawn body (0.9 x 2.1 x 0.9 units for one tile) plus a thin rod along the gun it holds out past the box
+  (grip to muzzle), and only where nothing drawn on the levels on show (by
+  the part's shape or the game's collision layers) is in front of it: with the Triton's roof shown, the squad in the
+  cabin under it does not steal the roof tiles from the cursor, and a unit behind a wall is not picked through it.
 - In the game's own view the plane is taken twice: the level's floor, then the height one stands at on the tile found
   there (ramps, the craft's wings).
 - **Closed doors in front.** Unlike rule 2, in the game's view a closed door of the level on show, when it is the
