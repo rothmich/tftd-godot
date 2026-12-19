@@ -66,8 +66,16 @@ private:
     bool is_tile_passable(int x, int y, int z) const;
     bool tile_has_support(const godot::Vector3i &pos) const;
     bool strike_open(const godot::Vector3i &from, const godot::Vector3i &to) const;
-    int tile_step_cost(const godot::Vector3i &from, const godot::Vector3i &to) const;
-    int step_tu_cost(const godot::Vector3i &from, const godot::Vector3i &to, const OccupiedSet &occupied) const;
+    // The part a unit stands on, as the game picks it: the object if there is one, else the floor (null: none, which
+    // the game takes for its blank record: no floor, height 0, 4 TU).
+    const McdRecord *part_at(int x, int y, int z) const;
+    bool lifts(const godot::Vector3i &pos) const; // standing here, the game puts the unit on the level above
+    godot::Vector3i lifted(godot::Vector3i pos) const;
+    // One tile of a unit taking a step in a direction: where it ends up (up a level, or fallen) and the TU, -1: no.
+    int tile_step(const godot::Vector3i &from, int dx, int dy, godot::Vector3i &land) const;
+    int vertical_cost(const godot::Vector3i &from, int dz) const; // grav lifts, and swimming up or down
+    // The whole unit taking a step in a direction (dir 0..7) or straight up (8) or down (9): -1 if it cannot.
+    int unit_step(const godot::Vector3i &from, int dir, const OccupiedSet &occupied, godot::Vector3i &to) const;
 };
 
 } // namespace tftd

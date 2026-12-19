@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <godot_cpp/classes/cpu_particles3d.hpp>
+#include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/classes/omni_light3d.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
@@ -69,6 +70,7 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_reachable_tiles"), &TftdMapNode::get_reachable_tiles);
     ClassDB::bind_method(D_METHOD("preview_path", "dest"), &TftdMapNode::preview_path);
     ClassDB::bind_method(D_METHOD("order_move", "dest"), &TftdMapNode::order_move);
+    ClassDB::bind_method(D_METHOD("debug_place_unit", "unit", "tile"), &TftdMapNode::debug_place_unit);
     ClassDB::bind_method(D_METHOD("order_move_toward", "dest", "keep_tu"), &TftdMapNode::order_move_toward);
     ClassDB::bind_method(D_METHOD("end_turn"), &TftdMapNode::end_turn);
     ClassDB::bind_method(D_METHOD("get_turn_number"), &TftdMapNode::get_turn_number);
@@ -328,16 +330,22 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
     }
 }
 
+// An aquanaut's key with an L at the end ("TDXCOM_0L", "TDXCOM_1FL"): the same unit without the helmet, for battles
+// above water (meshes/creatures/tdxcom_0l_near.bin ...); without that model, the one with the helmet.
 TftdUnitNode *TftdMapNode::create_unit(const String &key, const Vector3i &tile, int facing) {
-    const tftd::UnitType *type = tftd::find_unit_type(key.utf8().get_data());
+    const bool bare = key.begins_with("TDXCOM_") && key.length() > 8 && key.ends_with("L");
+    const String type_key = bare ? key.substr(0, key.length() - 1) : key;
+    const tftd::UnitType *type = tftd::find_unit_type(type_key.utf8().get_data());
     if (!type) {
         UtilityFunctions::push_error("Unknown unit type: ", key);
         return nullptr;
     }
+    std::string model_key = type->key;
+    if (bare && FileAccess::file_exists(String("res://meshes/creatures/") + key.to_lower() + String("_near.bin"))) model_key = key.utf8().get_data();
     static const std::vector<tftd::Sprite32x40> no_sprites; // all types are sculpted
     auto *unit = memnew(TftdUnitNode);
     unit->set_name(type->name);
-    unit->setup_from_model(tftd::get_cached_unit_model(type->key, no_sprites, false), tile, facing, *type);
+    unit->setup_from_model(tftd::get_cached_unit_model(model_key, no_sprites, false), tile, facing, *type);
     if (type->faction == 0) unit->set_look(0);
     if (*type->item) {
         if (const auto *item = item_model(type->item)) unit->set_held_item(*item);
@@ -442,7 +450,7 @@ void TftdMapNode::spawn_squads(const std::vector<Vector3i> &xcom, const std::vec
             if (number >= count) break;
             String key = is_xcom ? _xcom_armour : _alien_race;
             const bool aquanaut = key.begins_with("TDXCOM_");
-            if (aquanaut && is_xcom) key = key.substr(0, 8) + (number % 2 ? "F" : ""); // men and women by turns
+            if (aquanaut && is_xcom) key = key.substr(0, 8) + (number % 2 ? "F" : "") + (_depth == 0 ? "L" : ""); // men and women by turns; above water without helmets
             TftdUnitNode *unit = create_unit(key, tile, is_xcom ? 4 : 7); // the squad faces south, as the game sets it down
             if (!unit) break;
             if (aquanaut) unit->set_look(number / 2 + _squads * 2); // the next battle brings the other four faces
@@ -776,14 +784,24 @@ Dictionary TftdMapNode::preview_path(const Vector3i &dest) const {
     );
 
     if (!res.valid) return d;
-    Array arr;
+    Array arr, costs;
     for (const auto &t : res.tiles) {
         arr.push_back(t);
     }
+    for (const int c : res.costs) costs.push_back(c);
     d["valid"] = true;
     d["cost"] = res.total_tu;
     d["tiles"] = arr;
+    d["costs"] = costs; // TU of each step
     return d;
+}
+
+void TftdMapNode::debug_place_unit(TftdUnitNode *unit, const Vector3i &tile) {
+    if (!unit || unit->is_moving() || tile.x < 0 || tile.y < 0 || tile.z < 0 || tile.x >= _map_data.cols ||
+        tile.y >= _map_data.rows || tile.z >= _map_data.levels) return;
+    unit->set_grid_pos(tile);
+    show_place(unit);
+    update_visibility();
 }
 
 bool TftdMapNode::order_move(const Vector3i &dest) {

@@ -42,7 +42,7 @@ func _initialize() -> void:
 				if t.z != u.get_grid_pos().z: multi += 1
 				for i in range(1, p.tiles.size()):
 					var q: Vector3i = p.tiles[i] - p.tiles[i-1]
-					ck(absi(q.x) <= 1 and absi(q.y) <= 1 and absi(q.z) <= 1, name + " step")
+					ck(absi(q.x) <= 1 and absi(q.y) <= 1 and q.z <= 1, name + " step") # one level up at most; a fall goes down any way
 					ck(map.is_standable(p.tiles[i]), name + " standable")
 					for o in us: ck(o == u or not o.visible or o.get_grid_pos() != p.tiles[i], name + " through visible unit")
 		print(name, " units=", us.size(), " reachable(total)=", tot, " other-level=", multi)

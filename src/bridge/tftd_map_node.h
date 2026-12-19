@@ -266,6 +266,7 @@ public:
     TftdUnitNode *get_selected_unit() const { return _selected_unit; }
     Array get_reachable_tiles() const;
     Dictionary preview_path(const Vector3i &dest) const;
+    void debug_place_unit(TftdUnitNode *unit, const Vector3i &tile); // tests: puts a unit anywhere
     bool order_move(const Vector3i &dest);
     // The player's walk: as far toward `dest` as the rules allow. Out of reach, the unit stops where its time units
     // (less `keep_tu`) run out; with no way there at all it heads for the reachable tile nearest to it.

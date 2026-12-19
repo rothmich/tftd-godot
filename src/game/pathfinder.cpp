@@ -42,13 +42,37 @@ bool Pathfinder::in_bounds(int x, int y, int z) const {
            z >= 0 && z < _map.levels;
 }
 
+// The game takes a missing part for its blank record: no floor, height 0.
+static bool floored(const McdRecord *m) { return m != nullptr && m->no_floor == 0; }
+static int t_of(const McdRecord *m) { return m ? static_cast<int>(m->t_level) : 0; }
+
+const McdRecord *Pathfinder::part_at(int x, int y, int z) const {
+    const MapTile &t = _map.at(x, y, z);
+    if (const McdRecord *obj = get_mcd(t.object)) return obj;
+    return get_mcd(t.floor);
+}
+
+// How high a unit stands on the tile, as the game reckons it: the height of the object if there is one, else of the
+// floor (not the higher of the two).
 int Pathfinder::tile_t_level(const Vector3i &pos) const {
     if (!in_bounds(pos.x, pos.y, pos.z)) return 0;
-    const MapTile &t = _map.at(pos.x, pos.y, pos.z);
-    int level = 0;
-    if (const McdRecord *obj = get_mcd(t.object)) level = std::min(level, static_cast<int>(obj->t_level));
-    if (const McdRecord *flr = get_mcd(t.floor)) level = std::min(level, static_cast<int>(flr->t_level));
-    return level;
+    return t_of(part_at(pos.x, pos.y, pos.z));
+}
+
+// The game's walk, on arriving: a unit standing 16 voxels up or more goes onto the level above if that has a floor
+// there, and one on top of a part as tall as the level (24) always does.
+bool Pathfinder::lifts(const Vector3i &pos) const {
+    if (!in_bounds(pos.x, pos.y, pos.z + 1)) return false;
+    const McdRecord *p = part_at(pos.x, pos.y, pos.z);
+    if (!floored(p) || p->t_level > -16) return false;
+    const MapTile &above = _map.at(pos.x, pos.y, pos.z + 1);
+    const McdRecord *up = (above.floor == 0 || above.object == 0) ? get_mcd(above.floor) : get_mcd(above.object);
+    return p->t_level <= -24 || floored(up);
+}
+
+Vector3i Pathfinder::lifted(Vector3i pos) const {
+    while (lifts(pos)) ++pos.z;
+    return pos;
 }
 
 bool Pathfinder::is_tile_passable(int x, int y, int z) const {
@@ -59,7 +83,7 @@ bool Pathfinder::is_tile_passable(int x, int y, int z) const {
         if (flr->tu_walk == 255) return false;
     }
     if (const McdRecord *obj = get_mcd(t.object)) {
-        if (obj->tu_walk == 255) return false; // big_wall only blocks diagonals, see step_tu_cost
+        if (obj->tu_walk == 255) return false; // big_wall only adds to a step on the slant, see tile_step
     }
     return true;
 }
@@ -70,6 +94,7 @@ bool Pathfinder::is_standable(const Vector3i &pos) const {
         for (int x = 0; x < _size; ++x) {
             const Vector3i t(pos.x + x, pos.y + y, pos.z);
             if (!is_tile_passable(t.x, t.y, t.z) || !(_flies || tile_has_support(t))) return false;
+            if (lifts(t)) return false; // nobody stays there: the unit is on the level above
             low = std::min(low, tile_t_level(t));
             high = std::max(high, tile_t_level(t));
             // Nothing may stand between the tiles of a large unit.
@@ -95,12 +120,12 @@ bool Pathfinder::has_support(const Vector3i &pos) const {
     return false;
 }
 
+// Something that carries a unit: a part with a floor (an object counts), or the top of a part as tall as the level below.
 bool Pathfinder::tile_has_support(const Vector3i &pos) const {
-    const MapTile &t = _map.at(pos.x, pos.y, pos.z);
-    const McdRecord *flr = get_mcd(t.floor);
-    if (flr != nullptr && flr->no_floor == 0) return true;
-    // No floor of its own: the top of a full-height object below also carries a unit.
-    return pos.z > 0 && tile_t_level(Vector3i(pos.x, pos.y, pos.z - 1)) <= -24;
+    if (floored(part_at(pos.x, pos.y, pos.z))) return true;
+    if (pos.z == 0) return false;
+    const McdRecord *below = part_at(pos.x, pos.y, pos.z - 1);
+    return floored(below) && below->t_level <= -24;
 }
 
 bool Pathfinder::can_strike(const Vector3i &from, const Vector3i &to, int target_size) const {
@@ -142,109 +167,131 @@ bool Pathfinder::is_wall_blocked(int x, int y, int z, int dx, int dy, int doors_
     return false;
 }
 
-int Pathfinder::step_tu_cost(const Vector3i &from, const Vector3i &to, const OccupiedSet &occupied) const {
-    if (!is_standable(to)) return -1;
-    int total = 0, door = 0;
-    for (int i = 0; i < _size * _size; ++i) {
-        const Vector3i part(i % _size, i / _size, 0);
-        if (occupied.find(to + part) != occupied.end()) return -1;
-        const int cost = tile_step_cost(from + part, to + part);
-        if (cost < 0) return -1;
-        total += cost;
-        door = std::max(door, DoorKeeper::crossing_cost(_map, _mcd, from + part, to + part));
+// One tile of a unit stepping to the next tile on its level, by the game's step test, then where it ends up: one level
+// up from an object at -16 or higher toward a tile with a floor above; down, as far as the first part with a floor,
+// off anything without one; and up again on top of a part that lifts (see lifts).
+int Pathfinder::tile_step(const Vector3i &from, int dx, int dy, Vector3i &land) const {
+    const Vector3i to(from.x + dx, from.y + dy, from.z);
+    if (!in_bounds(to.x, to.y, to.z) || !in_bounds(from.x, from.y, from.z)) return -1;
+    const MapTile &src = _map.at(from.x, from.y, from.z);
+    const MapTile &dst = _map.at(to.x, to.y, to.z);
+    const int start_t = tile_t_level(from);
+    const McdRecord *dest = part_at(to.x, to.y, to.z);
+
+    land = to;
+    const McdRecord *src_obj = get_mcd(src.object);
+    if (src_obj && src_obj->t_level <= -16 && in_bounds(to.x, to.y, to.z + 1)) {
+        const MapTile &above = _map.at(to.x, to.y, to.z + 1);
+        if (floored((above.floor == 0 || above.object == 0) ? get_mcd(above.floor) : get_mcd(above.object))) land.z = to.z + 1;
     }
-    return door + (total + _size * _size - 1) / (_size * _size); // the tiles of a large unit share the cost
+    if (!_flies && (!floored(dest) || t_of(dest) >= 16)) { // walks off: falls, at no extra cost
+        land.z = to.z - 1;
+        if (!floored(dest)) {
+            while (land.z >= 0 && !floored(part_at(to.x, to.y, land.z))) --land.z;
+        }
+        if (land.z < 0) return -1;
+    }
+    land = lifted(land);
+    const int dz = land.z - from.z;
+
+    // Walls on the level one sets off on; from high on a part (-16 or higher) a wall there may be passed on the level
+    // above, as in the game.
+    const bool diagonal = dx != 0 && dy != 0;
+    auto walls_block = [&](int z) -> bool {
+        if (diagonal) {
+            // As in the game: a sliding door is a wall to a step on the slant (only a straight step opens one); a
+            // hinged one is not, it costs its time and stays shut.
+            const int doors = dz != 0 ? 1 : 2; // 2: sliding doors only
+            return is_wall_blocked(from.x, from.y, z, dx, 0, doors) || is_wall_blocked(from.x, from.y, z, 0, dy, doors) ||
+                   is_wall_blocked(from.x + dx, from.y, z, 0, dy, doors) || is_wall_blocked(from.x, from.y + dy, z, dx, 0, doors);
+        }
+        return is_wall_blocked(from.x, from.y, z, dx, dy, dz != 0); // doors open on the level only
+    };
+    if (walls_block(from.z) && !(start_t <= -16 && in_bounds(from.x, from.y, from.z + 1) && !walls_block(from.z + 1))) return -1;
+
+    // The time: the floor of the next tile on the level (4 without one), and its object; 255 is no way.
+    const McdRecord *flr = get_mcd(dst.floor);
+    int cost = flr ? flr->tu_walk : 4;
+    if (cost == 255) return -1;
+    if (const McdRecord *obj = get_mcd(dst.object)) {
+        if (obj->tu_walk == 255) return -1;
+        cost += obj->tu_walk;
+    }
+    // Up at most 8 voxels from the height of the part one stands on to that of the next, if that has a floor of its
+    // own; down any way.
+    if (floored(flr) && start_t - t_of(dest) > 8) return -1;
+    if (diagonal) { // a big part on a corner one cuts adds its time; one that takes 255 is in the way
+        for (const Vector3i side : {Vector3i(to.x, from.y, from.z), Vector3i(from.x, to.y, from.z)}) {
+            const McdRecord *obj = get_mcd(_map.at(side.x, side.y, side.z).object);
+            if (obj == nullptr || obj->big_wall == 0) continue;
+            if (obj->tu_walk == 255) return -1;
+            cost += obj->tu_walk;
+        }
+    }
+    if (cost <= 0) cost = 4;
+    return diagonal ? cost + cost / 2 : cost;
 }
 
-int Pathfinder::tile_step_cost(const Vector3i &from, const Vector3i &to) const {
+// Straight up or down: by grav lift (both floors are one), or swimming, through no floor up, and down only from where
+// there is no floor onto nothing higher than 2 voxels.
+int Pathfinder::vertical_cost(const Vector3i &from, int dz) const {
+    const Vector3i to(from.x, from.y, from.z + dz);
     if (!in_bounds(to.x, to.y, to.z) || !in_bounds(from.x, from.y, from.z)) return -1;
-    const int dx = to.x - from.x;
-    const int dy = to.y - from.y;
-    const int dz = to.z - from.z;
+    const McdRecord *f_from = get_mcd(_map.at(from.x, from.y, from.z).floor);
+    const McdRecord *f_to = get_mcd(_map.at(to.x, to.y, to.z).floor);
+    if (f_from && f_to && f_from->grav_lift != 0 && f_to->grav_lift != 0) return 8;
+    if (!_flies) return -1;
+    if (dz > 0) return floored(f_to) ? -1 : 8;
+    if (floored(f_from) || tile_t_level(to) < -2) return -1;
+    return 8;
+}
 
-    // Vertical grav-lift step
-    if (dx == 0 && dy == 0 && std::abs(dz) == 1) {
-        const McdRecord *f_from = get_mcd(_map.at(from.x, from.y, from.z).floor);
-        const McdRecord *f_to   = get_mcd(_map.at(to.x, to.y, to.z).floor);
-        if (f_from && f_to && f_from->grav_lift != 0 && f_to->grav_lift != 0) {
-            return 8;
-        }
-        // Swimming up or down through an open ceiling.
-        const McdRecord *between = dz > 0 ? f_to : f_from;
-        if (_flies && (!between || between->no_floor != 0)) return 8;
-        return -1;
-    }
-
-    if (std::abs(dx) > 1 || std::abs(dy) > 1 || std::abs(dz) > 1) return -1;
-
-    // Level change via stairs/slopes (t_level)
-    if (dz == 1) {
-        if (tile_t_level(from) > -16) return -1;
-    } else if (dz == -1) {
-        if (tile_t_level(to) > -12) return -1;
-    }
-
-    // A unit can step up at most 8 voxels (a third of a level), as in OpenXcom.
-    const int rise = (to.z * 24 - tile_t_level(to)) - (from.z * 24 - tile_t_level(from));
-    if (rise > 8 && !_flies) return -1;
-    // Changing level needs an open ceiling above the lower tile.
-    if (dz != 0) {
-        const Vector3i &low = (dz == 1) ? from : to;
-        const McdRecord *ceiling = get_mcd(_map.at(low.x, low.y, low.z + 1).floor);
-        if (ceiling && ceiling->no_floor == 0) return -1;
-    }
-
-    // Wall and diagonal corner-cutting checks on the movement plane
-    const int check_z = std::max(from.z, to.z); // level changes happen on the upper level
-    if (dx != 0 && dy != 0) {
-        auto big_wall = [&](int x, int y) -> bool {
-            const McdRecord *obj = get_mcd(_map.at(x, y, check_z).object);
-            return obj != nullptr && obj->big_wall != 0;
-        };
-        if (big_wall(from.x + dx, from.y) || big_wall(from.x, from.y + dy)) {
-            return -1;
-        }
-        // As in the game: a sliding door is a wall to a step on the slant (only a straight step opens one); a hinged
-        // one is not, it costs its time and stays shut.
-        const int doors = dz != 0 ? 1 : 2; // 2: sliding doors only
-        if (is_wall_blocked(from.x, from.y, check_z, dx, 0, doors) ||
-            is_wall_blocked(from.x, from.y, check_z, 0, dy, doors) ||
-            is_wall_blocked(from.x + dx, from.y, check_z, 0, dy, doors) ||
-            is_wall_blocked(from.x, from.y + dy, check_z, dx, 0, doors)) {
-            return -1;
+int Pathfinder::unit_step(const Vector3i &from, int dir, const OccupiedSet &occupied, Vector3i &to) const {
+    const int n = _size * _size;
+    int total = 0, door = 0;
+    if (dir >= 8) {
+        const int dz = dir == 8 ? 1 : -1;
+        to = from + Vector3i(0, 0, dz);
+        for (int i = 0; i < n; ++i) {
+            const int cost = vertical_cost(from + Vector3i(i % _size, i / _size, 0), dz);
+            if (cost < 0) return -1;
+            total += cost;
         }
     } else {
-        if (is_wall_blocked(from.x, from.y, check_z, dx, dy, dz != 0)) { // doors open on the level only
-            return -1;
+        // Every tile of a large unit takes the step; the unit goes as high as the highest of them gets.
+        Vector3i land;
+        int top = -1;
+        for (int i = 0; i < n; ++i) {
+            const int cost = tile_step(from + Vector3i(i % _size, i / _size, 0), DIR_DX[dir], DIR_DY[dir], land);
+            if (cost < 0) return -1;
+            total += cost;
+            top = std::max(top, land.z);
+        }
+        to = Vector3i(from.x + DIR_DX[dir], from.y + DIR_DY[dir], top);
+        if (top == from.z) {
+            for (int i = 0; i < n; ++i) {
+                const Vector3i part(i % _size, i / _size, 0);
+                door = std::max(door, DoorKeeper::crossing_cost(_map, _mcd, from + part, to + part));
+            }
         }
     }
-
-    const MapTile &dest = _map.at(to.x, to.y, to.z);
-    int base_cost = 4; // Fallback if floor MCD is 0
-    if (const McdRecord *flr = get_mcd(dest.floor)) {
-        base_cost = flr->tu_walk;
+    if (!is_standable(to)) return -1;
+    for (int i = 0; i < n; ++i) {
+        if (occupied.find(to + Vector3i(i % _size, i / _size, 0)) != occupied.end()) return -1;
     }
-    if (dz == 0) {
-        if (const McdRecord *obj = get_mcd(dest.object)) base_cost += obj->tu_walk;
-    } else if (dz == 1) {
-        ++base_cost; // climbing a level costs one extra
-    }
-    if (base_cost <= 0) base_cost = 4;
-
-    if (dx != 0 && dy != 0) {
-        base_cost = (base_cost * 3) / 2; // Diagonals x1.5
-    }
-    return base_cost;
+    return door + (total + n - 1) / n; // the tiles of a large unit share the cost
 }
 
 PathResult Pathfinder::find_path(
     const Vector3i &start,
     int start_facing,
-    const Vector3i &goal,
+    const Vector3i &goal_tile,
     int max_tu,
     const OccupiedSet &occupied
 ) const {
     PathResult result;
+    // The top of a part that lifts a unit is reached on the level above.
+    const Vector3i goal = (in_bounds(goal_tile.x, goal_tile.y, goal_tile.z) && !is_standable(goal_tile)) ? lifted(goal_tile) : goal_tile;
     if (start == goal) {
         result.tiles.push_back(start);
         result.total_tu = 0;
@@ -263,16 +310,14 @@ PathResult Pathfinder::find_path(
         bool operator>(const OpenNode &o) const { return f > o.f; }
     };
 
+    // Every step costs at least 1 TU and moves at most one tile across (a fall goes down any number of levels).
     auto heuristic = [&](const Vector3i &a, const Vector3i &b) -> int {
-        const int dx = std::abs(a.x - b.x);
-        const int dy = std::abs(a.y - b.y);
-        const int dz = std::abs(a.z - b.z);
-        return std::max({dx, dy, dz}); // some terrain costs as little as 1 TU
+        return std::max(std::abs(a.x - b.x), std::abs(a.y - b.y));
     };
 
     std::priority_queue<OpenNode, std::vector<OpenNode>, std::greater<OpenNode>> open;
     std::unordered_map<Vector3i, int, Vec3iHash> best_g;
-    std::unordered_map<Vector3i, Vector3i, Vec3iHash> came_from;
+    std::unordered_map<Vector3i, std::pair<Vector3i, int>, Vec3iHash> came_from; // and the step's TU
 
     best_g[start] = 0;
     open.push({heuristic(start, goal), 0, start, start_facing});
@@ -286,43 +331,36 @@ PathResult Pathfinder::find_path(
             result.valid = true;
             Vector3i p = goal;
             while (p != start) {
+                const auto &prev = came_from[p];
                 result.tiles.push_back(p);
-                p = came_from[p];
+                result.costs.push_back(prev.second);
+                p = prev.first;
             }
             result.tiles.push_back(start);
             std::reverse(result.tiles.begin(), result.tiles.end());
-            for (size_t i = 1; i < result.tiles.size(); ++i) {
-                result.costs.push_back(step_tu_cost(result.tiles[i - 1], result.tiles[i], occupied));
-            }
+            std::reverse(result.costs.begin(), result.costs.end());
             return result;
         }
 
         auto it = best_g.find(cur.pos);
         if (it != best_g.end() && cur.g > it->second) continue;
 
-        auto try_neighbor = [&](const Vector3i &next, int next_dir) {
-            const int move_cost = step_tu_cost(cur.pos, next, occupied);
-            if (move_cost < 0) return;
+        // The game's ten ways on: the eight directions on the level (up or down as the ground takes the unit), straight
+        // up and straight down.
+        for (int d = 0; d < 10; ++d) {
+            Vector3i next;
+            const int move_cost = unit_step(cur.pos, d, occupied, next);
+            if (move_cost < 0) continue;
             const int ng = cur.g + move_cost; // turning while walking is free in X-COM
-            if (max_tu >= 0 && ng > max_tu) return;
+            if (max_tu >= 0 && ng > max_tu) continue;
 
             auto nit = best_g.find(next);
             if (nit == best_g.end() || ng < nit->second) {
                 best_g[next] = ng;
-                came_from[next] = cur.pos;
-                open.push({ng + heuristic(next, goal), ng, next, next_dir});
-            }
-        };
-
-        // 8 horizontal directions (+ optional +/-1 level via stairs/slopes)
-        for (int d = 0; d < 8; ++d) {
-            for (int dz = -1; dz <= 1; ++dz) {
-                try_neighbor(Vector3i(cur.pos.x + DIR_DX[d], cur.pos.y + DIR_DY[d], cur.pos.z + dz), d);
+                came_from[next] = {cur.pos, move_cost};
+                open.push({ng + heuristic(next, goal), ng, next, d < 8 ? d : cur.dir});
             }
         }
-        // Vertical grav lifts
-        try_neighbor(Vector3i(cur.pos.x, cur.pos.y, cur.pos.z + 1), cur.dir);
-        try_neighbor(Vector3i(cur.pos.x, cur.pos.y, cur.pos.z - 1), cur.dir);
     }
 
     return result;
@@ -353,26 +391,19 @@ std::vector<Vector3i> Pathfinder::get_reachable_tiles(
         auto it = best_g.find(cur.pos);
         if (it != best_g.end() && cur.g > it->second) continue;
 
-        auto try_neighbor = [&](const Vector3i &next, int next_dir) {
-            const int move_cost = step_tu_cost(cur.pos, next, occupied);
-            if (move_cost < 0) return;
+        for (int d = 0; d < 10; ++d) {
+            Vector3i next;
+            const int move_cost = unit_step(cur.pos, d, occupied, next);
+            if (move_cost < 0) continue;
             const int ng = cur.g + move_cost; // turning while walking is free in X-COM
-            if (ng > max_tu) return;
+            if (ng > max_tu) continue;
 
             auto nit = best_g.find(next);
             if (nit == best_g.end() || ng < nit->second) {
                 best_g[next] = ng;
-                open.push({ng, next, next_dir});
-            }
-        };
-
-        for (int d = 0; d < 8; ++d) {
-            for (int dz = -1; dz <= 1; ++dz) {
-                try_neighbor(Vector3i(cur.pos.x + DIR_DX[d], cur.pos.y + DIR_DY[d], cur.pos.z + dz), d);
+                open.push({ng, next, d < 8 ? d : cur.dir});
             }
         }
-        try_neighbor(Vector3i(cur.pos.x, cur.pos.y, cur.pos.z + 1), cur.dir);
-        try_neighbor(Vector3i(cur.pos.x, cur.pos.y, cur.pos.z - 1), cur.dir);
     }
 
     std::vector<Vector3i> reachable;
