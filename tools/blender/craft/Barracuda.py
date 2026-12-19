@@ -56,10 +56,13 @@ def fore_params(y):
     return max(hw, 0.12), top, bot
 
 
+GROOVE_END = 0.6          # where the spine groove ends, under the rear canopy's frame
+
+
 def fore_half(y):
     hw, top, bot = fore_params(y)
     h = top - bot
-    g = 0.07 * min(1.0, (BOW - y) / 2.5)                       # the spine groove fades out on the nose
+    g = 0.07 * ramp(y, GROOVE_END - 0.45, GROOVE_END, 1.0, 0.0)  # the spine groove ends under the rear canopy's frame
     return [(0.0, top - g), (0.12, top - g), (0.2, top), (hw * 0.7, top), (hw, top - 0.3 * h),
             (hw, bot + 0.42 * h), (hw * 0.62, bot), (0.0, bot - 0.04)]
 
@@ -74,13 +77,18 @@ def forebody(k):
         y += 0.45
         ys.append(min(y, 4.8))
     ys += [5.2, 5.6, 5.95, 6.25, 6.45, 6.62, 6.76, 6.87, 6.94, 6.98, 6.995]
-    body = [y for y in ys if y <= 6.25]
+    ys = sorted(set(ys + [GROOVE_END]))
+    aft = [y for y in ys if y <= GROOVE_END]
+    body = [y for y in ys if GROOVE_END <= y <= 6.25]
     tip = [y for y in ys if y >= 6.25]
-    k.loft([section(fore_half(y), y) for y in body], "hull", ring_mats=ring_materials(FORE_FACES), cap1=False,
+    # the spine groove runs from the block to the rear canopy's frame; ahead of it the deck is whole
+    k.loft([section(fore_half(y), y) for y in aft], "hull", ring_mats=ring_materials(FORE_FACES), cap1=False,
            name="forebody")
+    k.loft([section(fore_half(y), y) for y in body], "hull", cap0=False, cap1=False, name="forebody_fwd",
+           ring_mats=ring_materials(["hull_top"] * 4 + FORE_FACES[4:]))
     # the emitter: the spoon's front glows yellow, its lower lip orange round the edge; its deck stays hull
     k.loft([section(fore_half(y), y) for y in tip], "hull", cap0=False, name="nose_tip", cap_mat="nose_glow",
-           ring_mats=ring_materials(FORE_FACES[:4] + ["nose_edge"] * 3))
+           ring_mats=ring_materials(["hull_top"] * 4 + ["nose_edge"] * 3))
 
 
 # --- the engine block over the aft 40% -------------------------------------------------------------------------------
@@ -93,7 +101,7 @@ def block_half(y):
     r = ramp(y, STERN + 0.12, STERN, 0.0, 1.0)                  # the stern's rounded edge
     W = lerp(2.2, 1.8, t) - 0.1 * r
     T = lerp(2.58, 1.94, t) - 0.1 * r
-    B = lerp(1.18, 1.3, t) + 0.08 * r
+    B = lerp(1.36, 1.3, t) + 0.08 * r          # hung high: the intakes under it are nearly as tall as its flank
     g = 0.08
     return [(0.0, T - g), (0.13, T - g), (0.22, T), (W - 0.34, T), (W - 0.06, T - 0.1), (W, T - 0.36),
             (W, B + 0.2), (W - 0.14, B), (0.0, B)]
@@ -170,13 +178,15 @@ def wings(k):
     k.ball(TIP_X + 0.07, yc - 0.25, z, 0.235, "tip_glow", scale=(1.05, 2.4, 0.95), segs=14, rings=7, mirror=True,
            name="pod_glow")
     # the propulsor vanes: a row of glowing green slats from the wing root up to the block's underside
-    k.box(1.34, -1.9, 0.3, 1.46, -5.7, 1.2, "recess", mirror=True, name="vane_bay")
-    for i in range(5):                                          # fangs: broad at the wing, thin at the block
-        y = -2.2 - i * 0.8
-        x = 1.82
-        k.foil([((x, y + 0.26, 0.3), (x, y - 0.26, 0.3), 0.42, (1, 0, 0)),
-                ((x, y + 0.11, 0.85), (x, y - 0.13, 0.85), 0.26, (1, 0, 0)),
-                ((x, y + 0.04, 1.22), (x, y - 0.06, 1.22), 0.12, (1, 0, 0))], "vane_glow", mirror=True,
+    # three tall intakes a side, as the painting has them: slender bars of nearly even width standing the whole
+    # height from the wing to the block's underside, flared a little at the foot, tucked in under the block's
+    # overhang (outer face at x 2.0, inside the flank at 2.2), with a black bay right behind them so the gaps read dark
+    k.box(1.2, -1.95, 0.2, 1.62, -5.25, 1.35, "recess", mirror=True, name="vane_bay")
+    for y in (-2.55, -3.55, -4.55):
+        k.foil([((1.8, y + 0.32, 0.22), (1.8, y - 0.32, 0.22), 0.4, (1, 0, 0)),
+                ((1.8, y + 0.24, 0.36), (1.8, y - 0.24, 0.36), 0.38, (1, 0, 0)),
+                ((1.8, y + 0.2, 0.6), (1.8, y - 0.2, 0.6), 0.37, (1, 0, 0)),
+                ((1.8, y + 0.18, 1.33), (1.8, y - 0.18, 1.33), 0.36, (1, 0, 0))], "vane_glow", mirror=True,
                name="vane")
 
 
@@ -215,7 +225,7 @@ def keels(k):
 
 # --- canopies and deck details ---------------------------------------------------------------------------------------
 
-CANOPY_X = -0.64          # on the port strake beside the spine, as the painting has them
+CANOPY_X = 0.0           # on the centreline, the spine groove running up to the rear one
 CANOPY_L, CANOPY_W = 1.82, 0.86   # each about 13% of the length, twice as long as wide
 
 
@@ -226,25 +236,31 @@ def teardrop_half(t):
 
 
 def teardrop(k, x, yc, z, length, width, height, mat, name, n=14, segs=10):
-    """A teardrop dome standing on z: rings across it from the bow-ward tip to the aft tip, each a half ellipse."""
+    """A teardrop dome standing on z (a height, or a function of y so it follows a sloping deck): rings across it
+    from the bow-ward tip to the aft tip, each a half ellipse."""
     rings = []
     for i in range(n + 1):
         t = i / n
         hw = max(0.012, width / 2 * teardrop_half(t))
         hh = max(0.008, height * teardrop_half(t))
         y = yc + length / 2 - t * length
-        rings.append([Vector((x + hw * math.cos(math.pi * j / segs), y, z + hh * math.sin(math.pi * j / segs)))
+        zy = z(y) if callable(z) else z
+        rings.append([Vector((x + hw * math.cos(math.pi * j / segs), y, zy + hh * math.sin(math.pi * j / segs)))
                       for j in range(segs + 1)])
     return k.loft(rings, mat, name=name, sharp=50)
 
 
 def canopies(k):
     for yc in (3.3, 1.38):
-        hw, top, bot = fore_params(yc)
-        # the frame: a raised teardrop rim, the well sunk inside it, the glass bulging out of the well
-        teardrop(k, CANOPY_X, yc, top - 0.05, CANOPY_L + 0.3, CANOPY_W + 0.26, 0.13, "hull_top", "canopy_frame")
-        teardrop(k, CANOPY_X, yc, top - 0.04, CANOPY_L + 0.12, CANOPY_W + 0.1, 0.14, "well", "canopy_well")
-        teardrop(k, CANOPY_X, yc, top - 0.04, CANOPY_L, CANOPY_W, 0.4, "canopy", "canopy")
+        # the frame: a low teardrop rim, the dark well inside it, the glass bulging out of the well; all three
+        # follow the deck's slope along their length, so the rim sits evenly on the deck all round
+        def deck(y, d):
+            return fore_params(y)[1] - d
+        teardrop(k, CANOPY_X, yc, lambda y: deck(y, 0.03), CANOPY_L + 0.26, CANOPY_W + 0.22, 0.08, "hull_top",
+                 "canopy_frame")
+        teardrop(k, CANOPY_X, yc, lambda y: deck(y, 0.02), CANOPY_L + 0.1, CANOPY_W + 0.08, 0.12, "well",
+                 "canopy_well")
+        teardrop(k, CANOPY_X, yc, lambda y: deck(y, 0.02), CANOPY_L, CANOPY_W, 0.4, "canopy", "canopy")
     # the dark round port in the nose's deck, as the base picture has it, in a rim
     hw, top, bot = fore_params(5.05)
     k.ball(0.0, 5.05, top - 0.06, 0.44, "pod_rim", scale=(1, 1, 0.3), segs=20, rings=4, zcut=0.0, name="port_rim")
@@ -253,7 +269,7 @@ def canopies(k):
     for y in (4.6, 0.3):
         hw, top, bot = fore_params(y)
         k.box(0.35, y - 0.03, top - 0.01, hw * 0.68, y + 0.03, top + 0.012, "recess", mirror=True, name="seam")
-    k.box(0.45, -0.3, 1.99, 0.95, 0.5, 2.01, "recess", name="hatch")
+    k.box(0.45, -0.35, 1.99, 0.95, 0.2, 2.01, "recess", mirror=True, name="hatch")
     for y0, y1 in ((3.9, 3.2), (2.6, 1.9)):
         hw, top, bot = fore_params((y0 + y1) / 2)
         k.box(hw - 0.01, y1, bot + 0.42 * (top - bot) + 0.05, hw + 0.02, y0, top - 0.32 * (top - bot) - 0.05,
