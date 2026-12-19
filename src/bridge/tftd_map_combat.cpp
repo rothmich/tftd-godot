@@ -916,13 +916,8 @@ bool TftdMapNode::look_before_step(TftdUnitNode *unit, const Vector3i &next) {
 void TftdMapNode::open_doors_ahead(TftdUnitNode *unit) {
     Vector3i next;
     if (!unit->is_alive() || !unit->next_tile(next)) return;
-    if (!open_doors_between(unit, unit->get_grid_pos(), next)) return;
-    // What the open door shows stops the walk in front of it, as in the game.
-    const int spotted = update_visibility();
-    if (unit->get_faction() == 0 && spotted > 0) {
-        unit->cancel_path();
-        emit_signal("enemy_spotted", unit, spotted);
-    }
+    // As the game: the door opens as the step through it begins, and the step is taken; what it shows is seen on arriving.
+    open_doors_between(unit, unit->get_grid_pos(), next);
 }
 
 bool TftdMapNode::open_doors_between(TftdUnitNode *unit, const Vector3i &from, const Vector3i &to) {
@@ -936,19 +931,13 @@ bool TftdMapNode::open_doors_between(TftdUnitNode *unit, const Vector3i &from, c
     return true;
 }
 
-// Opens the door the unit stands in front of and faces, without going through; costs what the door costs to pass.
+// Opens the door the unit stands in front of and faces squarely, without going through. As in the game it costs
+// nothing; a door on the slant does not open.
 bool TftdMapNode::open_door_faced(TftdUnitNode *unit) {
     static constexpr int DX[8] = {0, 1, 1, 1, 0, -1, -1, -1}, DY[8] = {-1, -1, 0, 1, 1, 1, 0, -1};
     const Vector3i from = unit->get_grid_pos();
     const Vector3i to = from + Vector3i(DX[unit->get_facing() & 7], DY[unit->get_facing() & 7], 0);
-    int cost = 0;
-    for (int i = 0; i < unit->get_size() * unit->get_size(); ++i) {
-        const Vector3i part(i % unit->get_size(), i / unit->get_size(), 0);
-        cost = std::max(cost, tftd::DoorKeeper::crossing_cost(_map_data, _mcd_table, from + part, to + part));
-    }
-    if (cost == 0 || cost > unit->get_tu()) return false;
     if (!open_doors_between(unit, from, to)) return false;
-    unit->spend_tu(cost);
     const int spotted = update_visibility();
     if (unit->get_faction() == 0 && spotted > 0) emit_signal("enemy_spotted", unit, spotted);
     check_reaction_fire(unit);
@@ -959,7 +948,7 @@ void TftdMapNode::close_doors() {
     tftd::OccupiedSet living;
     for (const TftdUnitNode *u : _units) {
         for (int i = 0; u->is_alive() && i < u->get_size() * u->get_size(); ++i) {
-            living.insert(u->get_grid_pos() + Vector3i(i % u->get_size(), i / u->get_size(), 0));
+            if (u->get_size() > 1) living.insert(u->get_grid_pos() + Vector3i(i % u->get_size(), i / u->get_size(), 0)); // only a large unit across a door holds it
         }
     }
     const auto closed = _doors.close_all(_map_data, _mcd_table, living);

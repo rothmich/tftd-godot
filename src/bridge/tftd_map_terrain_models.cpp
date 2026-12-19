@@ -18,6 +18,10 @@
 #include <godot_cpp/classes/base_material3d.hpp>
 #include <godot_cpp/classes/fast_noise_lite.hpp>
 #include <godot_cpp/classes/noise_texture2d.hpp>
+#include <godot_cpp/classes/resource_loader.hpp>
+#include <godot_cpp/classes/shader.hpp>
+#include <godot_cpp/classes/shader_material.hpp>
+#include <godot_cpp/variant/packed_vector3_array.hpp>
 
 #include <algorithm>
 
@@ -46,6 +50,88 @@ Ref<NoiseTexture2D> grain(bool as_normal) {
     }
     return tex;
 }
+// The colour ramps the game's battlescape palette paints its craft with, light to dark, 16 steps each (sRGB): typed
+// in as numbers, the way any colour is. Every ramp ends in the sea's deep blue.
+const uint8_t RAMPS[][16][3] = {
+    // 0 the subs' hull: cream, sage, teal, blue (the Hammerhead and the Leviathan)
+    {{255, 255, 199}, {239, 239, 187}, {223, 223, 179}, {195, 207, 179}, {171, 195, 179}, {143, 183, 179}, {111, 171, 175}, {79, 163, 171},
+     {69, 149, 163}, {60, 134, 154}, {50, 120, 146}, {40, 104, 145}, {30, 88, 143}, {20, 72, 142}, {10, 56, 140}, {0, 40, 139}},
+    // 1 steel: the Triton's blue-grey
+    {{203, 211, 215}, {184, 199, 206}, {165, 186, 197}, {146, 174, 187}, {127, 161, 178}, {108, 149, 169}, {98, 139, 161}, {88, 130, 153},
+     {79, 120, 146}, {69, 111, 138}, {59, 101, 130}, {47, 89, 132}, {35, 77, 134}, {24, 64, 135}, {12, 52, 137}, {0, 40, 139}},
+    // 2 ice: pale cyan to blue (the subs' couplers and end caps, lights)
+    {{255, 255, 255}, {223, 247, 251}, {195, 239, 247}, {171, 235, 247}, {143, 227, 243}, {119, 219, 239}, {87, 211, 231}, {59, 195, 223},
+     {52, 177, 208}, {45, 158, 193}, {38, 140, 178}, {30, 120, 170}, {23, 100, 162}, {15, 80, 155}, {8, 60, 147}, {0, 40, 139}},
+    // 3 gold: the yellow trim, going olive, then blue
+    {{255, 251, 15}, {239, 235, 35}, {223, 219, 55}, {211, 207, 71}, {195, 191, 83}, {179, 171, 95}, {163, 155, 103}, {151, 143, 103},
+     {127, 131, 107}, {107, 119, 119}, {87, 107, 127}, {70, 94, 129}, {52, 80, 132}, {35, 67, 134}, {17, 53, 137}, {0, 40, 139}},
+    // 4 lemon: yellow through olive (screens, warning marks)
+    {{255, 219, 0}, {228, 202, 0}, {201, 185, 0}, {173, 169, 0}, {146, 152, 0}, {119, 135, 0}, {103, 123, 0}, {87, 111, 11},
+     {71, 95, 27}, {79, 87, 23}, {63, 79, 55}, {50, 71, 72}, {38, 63, 89}, {25, 56, 105}, {13, 48, 122}, {0, 40, 139}},
+    // 5 sea green: seats, lamps, console lights
+    {{51, 255, 179}, {47, 239, 179}, {43, 223, 179}, {39, 207, 179}, {35, 195, 179}, {31, 191, 179}, {27, 183, 175}, {23, 175, 171},
+     {20, 159, 163}, {18, 143, 154}, {15, 127, 146}, {12, 110, 145}, {9, 92, 143}, {6, 75, 142}, {3, 57, 140}, {0, 40, 139}},
+    // 6 rose to slate violet: the deck grating's violet
+    {{235, 163, 127}, {219, 151, 119}, {207, 143, 115}, {191, 131, 115}, {179, 123, 119}, {163, 123, 127}, {147, 116, 125}, {131, 108, 122},
+     {115, 101, 120}, {99, 93, 118}, {83, 86, 116}, {66, 77, 121}, {50, 68, 125}, {33, 58, 130}, {17, 49, 134}, {0, 40, 139}},
+    // 7 pink to mauve: seat backs, the grating's darks
+    {{243, 163, 187}, {227, 151, 175}, {211, 143, 163}, {199, 135, 155}, {195, 123, 155}, {175, 123, 155}, {155, 119, 155}, {138, 111, 149},
+     {121, 103, 144}, {104, 95, 138}, {87, 87, 132}, {70, 78, 133}, {52, 68, 135}, {35, 59, 136}, {17, 49, 138}, {0, 40, 139}},
+    // 8 night: black to navy (glass, deep recesses, slots)
+    {{0, 0, 7}, {0, 0, 11}, {0, 0, 19}, {0, 0, 27}, {0, 7, 35}, {0, 7, 39}, {0, 11, 47}, {0, 15, 55},
+     {0, 19, 61}, {1, 23, 67}, {0, 27, 79}, {0, 30, 91}, {0, 32, 103}, {0, 35, 115}, {0, 37, 127}, {0, 40, 139}},
+    // 9 khaki to slate
+    {{155, 123, 55}, {143, 119, 63}, {135, 111, 67}, {127, 103, 75}, {119, 99, 87}, {111, 95, 87}, {99, 91, 91}, {91, 99, 87},
+     {80, 93, 89}, {69, 86, 91}, {58, 80, 93}, {46, 72, 102}, {35, 64, 111}, {23, 56, 121}, {12, 48, 130}, {0, 40, 139}},
+    // 10 leaf green to blue
+    {{191, 255, 71}, {179, 239, 71}, {167, 223, 75}, {155, 207, 79}, {143, 195, 83}, {123, 179, 91}, {99, 163, 99}, {88, 150, 100},
+     {77, 137, 100}, {67, 125, 101}, {56, 112, 101}, {45, 98, 109}, {34, 83, 116}, {22, 69, 124}, {11, 54, 131}, {0, 40, 139}},
+};
+const int RAMP_COUNT = sizeof(RAMPS) / sizeof(RAMPS[0]);
+
+// Where a colour (sRGB 0..255) lies on the ramps: the ramp and its place (0..15, between two steps when it is), if it
+// lies within `reach` of one; ramp -1 otherwise. The night ramp only takes colours that are nearly black or navy.
+std::pair<int, float> on_ramp(float r, float g, float b, float reach = 30.0f) {
+    int best = -1;
+    float best_pos = 0.0f, best_d = reach * reach;
+    for (int k = 0; k < RAMP_COUNT; ++k) {
+        for (int i = 0; i + 1 < 16; ++i) {
+            const float ax = RAMPS[k][i][0], ay = RAMPS[k][i][1], az = RAMPS[k][i][2];
+            const float dx = RAMPS[k][i + 1][0] - ax, dy = RAMPS[k][i + 1][1] - ay, dz = RAMPS[k][i + 1][2] - az;
+            const float len2 = dx * dx + dy * dy + dz * dz;
+            float t = len2 > 0.0f ? ((r - ax) * dx + (g - ay) * dy + (b - az) * dz) / len2 : 0.0f;
+            t = std::clamp(t, 0.0f, 1.0f);
+            const float ex = ax + t * dx - r, ey = ay + t * dy - g, ez = az + t * dz - b;
+            const float d = ex * ex + ey * ey + ez * ez;
+            if (d < best_d - 1e-3f) {
+                best_d = d;
+                best = k;
+                best_pos = static_cast<float>(i) + t;
+            }
+        }
+    }
+    return {best, best_pos};
+}
+
+// A number after a tag in a material's name ("hull@w12" - walk 12 steps), or `fallback`.
+float name_tag(const String &name, const String &tag, float fallback) {
+    const int at = name.find(tag);
+    if (at < 0) return fallback;
+    String digits;
+    for (int i = at + tag.length(); i < name.length(); ++i) {
+        const char32_t c = name[i];
+        if ((c >= '0' && c <= '9') || c == '.') digits += String::chr(c);
+        else break;
+    }
+    return digits.is_empty() ? fallback : static_cast<float>(digits.to_float());
+}
+
+bool painted_set(const std::string &part) {
+    for (const char *set : {"TRITON_", "HAMMER_", "LEVIATH_"}) {
+        if (part.rfind(set, 0) == 0) return true;
+    }
+    return false;
+}
 } // namespace
 
 void TftdMapNode::load_terrain_models() {
@@ -54,6 +140,12 @@ void TftdMapNode::load_terrain_models() {
         _grain_shine = grain(false);
     }
     const Ref<Texture2D> &bumps = _grain_bumps, &shine = _grain_shine;
+    // The craft are painted as the game's tiles (shaders/terrain_model.gdshader); other sets keep the worked grain.
+    const Ref<Shader> paint_shader = ResourceLoader::get_singleton()->load("res://shaders/terrain_model.gdshader");
+    PackedVector3Array ramps;
+    for (int k = 0; k < RAMP_COUNT; ++k) {
+        for (int i = 0; i < 16; ++i) ramps.push_back(Vector3(RAMPS[k][i][0], RAMPS[k][i][1], RAMPS[k][i][2]) / 255.0f);
+    }
     _part_models.assign(_mcd_table.size(), Ref<ArrayMesh>());
     _part_lift.assign(_mcd_table.size(), 0.0f);
     const String dir = ProjectSettings::get_singleton()->globalize_path("res://../cache/terrain/models");
@@ -64,13 +156,35 @@ void TftdMapNode::load_terrain_models() {
         if (mesh.is_null()) continue;
         // Under water there is nothing bright for metal to mirror, so a metal surface goes black where the game's
         // painted tiles are bright and flat: the terrain takes its colour from the light instead, as the rest of the map.
+        const bool painted = paint_shader.is_valid() && painted_set(_mcd_names[i]);
         for (int s = 0; s < mesh->get_surface_count(); ++s) {
             Ref<BaseMaterial3D> m = mesh->surface_get_material(s);
             if (m.is_null()) continue;
+            const bool glows = m->get_feature(BaseMaterial3D::FEATURE_EMISSION) && m->get_emission_energy_multiplier() > 0.0f;
+            const String name = m->get_name();
+            if (painted && !glows && name.find("@flat") < 0) {
+                // Painted: the colour's ramp and place, how far it walks down the ramp as a face turns from the
+                // light ("@w" in its name, steps) and how much darker an upright face's foot is ("@f").
+                const Color c = m->get_albedo();
+                const auto [ramp, pos] = on_ramp(c.r * 255.0f, c.g * 255.0f, c.b * 255.0f);
+                Ref<ShaderMaterial> p;
+                p.instantiate();
+                p->set_shader(paint_shader);
+                p->set_shader_parameter("ramps", ramps);
+                p->set_shader_parameter("base", Color(c.r, c.g, c.b));
+                p->set_shader_parameter("ramp", ramp);
+                p->set_shader_parameter("ramp_pos", ramp >= 0 ? pos : 0.0f);
+                p->set_shader_parameter("walk", name_tag(name, "@w", 3.0f));
+                p->set_shader_parameter("foot", name_tag(name, "@f", 1.5f));
+                p->set_shader_parameter("rough", std::max(m->get_roughness(), 0.6f));
+                p->set_shader_parameter("metal", std::min(m->get_metallic(), 0.12f));
+                mesh->surface_set_material(s, p);
+                continue;
+            }
             m = m->duplicate();
             m->set_metallic(std::min(m->get_metallic(), 0.12f));
             m->set_roughness(std::max(m->get_roughness(), 0.5f));
-            if (m->get_emission_energy_multiplier() <= 0.0f || !m->get_feature(BaseMaterial3D::FEATURE_EMISSION)) {
+            if (!glows && !painted) {
                 m->set_feature(BaseMaterial3D::FEATURE_NORMAL_MAPPING, true);
                 m->set_texture(BaseMaterial3D::TEXTURE_NORMAL, bumps);
                 m->set_normal_scale(0.35f);

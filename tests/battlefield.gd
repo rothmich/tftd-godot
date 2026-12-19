@@ -118,7 +118,7 @@ func _initialize() -> void:
 			_check(now > seen, "seed %d: the door lets sight through (%d, %d)" % [s, seen, now])
 			map.end_turn()
 			main._ai.reset_memory() # no alien moves in between
-			_check(map.get_tile_parts_xyz(door).z != closed, "seed %d: stays open with somebody in it" % s)
+			_check(map.get_tile_parts_xyz(door).z == closed, "seed %d: shuts at the turn's end, somebody beside it or not (as the game)" % s)
 			map.end_turn()
 			for step in [Vector3i(2, 0, 0), Vector3i(1, 0, 0), Vector3i(2, 1, 0), Vector3i(1, 1, 0), Vector3i(1, -1, 0)]:
 				if map.unit_move(inside, door + step): break

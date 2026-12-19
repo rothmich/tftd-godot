@@ -62,7 +62,7 @@ private:
 
     const McdRecord *get_mcd(uint16_t idx) const;
     bool in_bounds(int x, int y, int z) const;
-    bool is_wall_blocked(int x, int y, int z, int dx, int dy, bool doors_too) const; // doors_too: closed doors count
+    bool is_wall_blocked(int x, int y, int z, int dx, int dy, int doors_too) const; // doors_too: closed doors count
     bool is_tile_passable(int x, int y, int z) const;
     bool tile_has_support(const godot::Vector3i &pos) const;
     bool strike_open(const godot::Vector3i &from, const godot::Vector3i &to) const;

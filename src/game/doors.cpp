@@ -113,12 +113,13 @@ int DoorKeeper::crossing_cost(
         const uint16_t idx = wall_slot(map.at(x, y, from.z), north);
         return is_closed_door(mcd, idx) ? static_cast<int>(mcd[idx].rec.tu_walk) : 0;
     };
-    // As the game counts it: going north the wall of the tile left, going south that of the tile entered; going
-    // west the wall of the tile left, going east that of the tile entered. A step on the slant pays half.
-    int cost = 0;
-    if (dy != 0) cost += door_tu(dy < 0 ? from.x : to.x, std::max(from.y, to.y), true);
-    if (dx != 0) cost += door_tu(std::max(from.x, to.x), dx < 0 ? from.y : to.y, false);
-    return dx != 0 && dy != 0 ? cost / 2 : cost;
+    if (dx == 0 || dy == 0) {
+        return dy != 0 ? door_tu(from.x, std::max(from.y, to.y), true) : door_tu(std::max(from.x, to.x), from.y, false);
+    }
+    // On the slant no door opens, as in the game: a sliding door there is a wall (the pathfinder's business), a
+    // hinged one only costs its time and stays shut.
+    return door_tu(from.x, std::max(from.y, to.y), true) + door_tu(to.x, std::max(from.y, to.y), true) +
+           door_tu(std::max(from.x, to.x), from.y, false) + door_tu(std::max(from.x, to.x), to.y, false);
 }
 
 std::vector<godot::Vector3i> DoorKeeper::open_for_step(
@@ -134,7 +135,7 @@ std::vector<godot::Vector3i> DoorKeeper::open_for_step(
     }
     const int dx = to.x - from.x;
     const int dy = to.y - from.y;
-    if (std::abs(dx) > 1 || std::abs(dy) > 1 || (dx == 0 && dy == 0)) {
+    if (std::abs(dx) + std::abs(dy) != 1) { // only a straight step opens a door
         return changed;
     }
 
@@ -154,32 +155,22 @@ std::vector<godot::Vector3i> DoorKeeper::open_for_step(
         const int step_x = north_wall ? 1 : 0;
         const int step_y = north_wall ? 0 : 1;
 
-        int lo = 0;
-        while (true) {
-            const int nx = wx + (lo - 1) * step_x;
-            const int ny = wy + (lo - 1) * step_y;
-            if (!in_bounds(map, nx, ny, wz)) {
-                break;
-            }
+        // As the game: the leaf crossed, the next one along the wall (or else the one before), and a third beyond
+        // either: three at most. A hinged door moves alone.
+        auto sliding_at = [&](int k) {
+            const int nx = wx + k * step_x, ny = wy + k * step_y;
+            if (!sliding || !in_bounds(map, nx, ny, wz)) return false;
             const uint16_t nidx = wall_slot(map.at(nx, ny, wz), north_wall);
-            if (!sliding || !is_closed_door(mcd, nidx) || !is_sliding_door(mcd, nidx)) { // only sliding doors open in a row
-                break;
-            }
-            --lo;
-        }
-
-        int hi = 0;
-        while (true) {
-            const int nx = wx + (hi + 1) * step_x;
-            const int ny = wy + (hi + 1) * step_y;
-            if (!in_bounds(map, nx, ny, wz)) {
-                break;
-            }
-            const uint16_t nidx = wall_slot(map.at(nx, ny, wz), north_wall);
-            if (!sliding || !is_closed_door(mcd, nidx) || !is_sliding_door(mcd, nidx)) {
-                break;
-            }
-            ++hi;
+            return is_closed_door(mcd, nidx) && is_sliding_door(mcd, nidx);
+        };
+        int lo = 0, hi = 0;
+        if (sliding_at(1)) {
+            hi = 1;
+            if (sliding_at(2)) hi = 2;
+            else if (sliding_at(-1)) lo = -1;
+        } else if (sliding_at(-1)) {
+            lo = -1;
+            if (sliding_at(-2)) lo = -2;
         }
 
         OpenDoor group;
@@ -246,7 +237,7 @@ std::vector<godot::Vector3i> DoorKeeper::close_all(
             const godot::Vector3i side_b = leaf.north
                 ? godot::Vector3i(leaf.x, leaf.y - 1, leaf.z)
                 : godot::Vector3i(leaf.x - 1, leaf.y, leaf.z);
-            if (living_units.contains(side_a) || living_units.contains(side_b)) {
+            if (living_units.contains(side_a) && living_units.contains(side_b)) { // a large unit across it; nobody else holds it
                 blocked = true;
             }
         }

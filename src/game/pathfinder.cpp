@@ -121,10 +121,10 @@ bool Pathfinder::strike_open(const Vector3i &from, const Vector3i &to) const {
            !is_wall_blocked(to.x, from.y, z, 0, dy, true) && !is_wall_blocked(from.x, to.y, z, dx, 0, true);
 }
 
-bool Pathfinder::is_wall_blocked(int x, int y, int z, int dx, int dy, bool doors_too) const {
+bool Pathfinder::is_wall_blocked(int x, int y, int z, int dx, int dy, int doors_too) const {
     auto blocks = [&](uint16_t mcd_idx) -> bool {
         const McdRecord *m = get_mcd(mcd_idx);
-        return m != nullptr && (m->tu_walk == 255 || (doors_too && DoorKeeper::is_closed_door(_mcd, mcd_idx)));
+        return m != nullptr && (m->tu_walk == 255 || (doors_too && (doors_too == 1 || m->ufo_door != 0) && DoorKeeper::is_closed_door(_mcd, mcd_idx)));
     };
 
     if (dx == -1 && dy == 0) {
@@ -204,8 +204,9 @@ int Pathfinder::tile_step_cost(const Vector3i &from, const Vector3i &to) const {
         if (big_wall(from.x + dx, from.y) || big_wall(from.x, from.y + dy)) {
             return -1;
         }
-        // As in the game a closed door is no wall: it opens to a step on the slant as to a straight one.
-        const bool doors = dz != 0;
+        // As in the game: a sliding door is a wall to a step on the slant (only a straight step opens one); a hinged
+        // one is not, it costs its time and stays shut.
+        const int doors = dz != 0 ? 1 : 2; // 2: sliding doors only
         if (is_wall_blocked(from.x, from.y, check_z, dx, 0, doors) ||
             is_wall_blocked(from.x, from.y, check_z, 0, dy, doors) ||
             is_wall_blocked(from.x + dx, from.y, check_z, 0, dy, doors) ||
