@@ -18,6 +18,10 @@ const GeoState := preload("res://geoscape/geo_state.gd")
 const Pages := preload("res://basescape/pages_base.gd")
 const Base3D := preload("res://basescape/base3d.gd")
 const GeoMusic := preload("res://geoscape/geo_music.gd")
+const Sound := preload("res://basescape/ui_sound.gd")
+const PRESS_HOLD := 0.05 # a button stays pressed in at least this long, as the game holds it (10 of its 5 ms ticks)
+const REPEAT_FIRST := 0.125 # a held arrow works again after this long (25 ticks)...
+const REPEAT_NEXT := 0.03 # ...and then this often (4 ticks and the screen drawn again)
 const GEOSCAPE := "res://geoscape/geoscape.tscn"
 const VIEW_3D := Rect2(0, 8, 192, 192) # where the base is, on the 320 x 200 screen
 
@@ -34,6 +38,7 @@ var _box3d: SubViewportContainer
 var _vp: SubViewport
 var _keys: Button # the note at the 3D view's bottom left: Show/hide roofs, by a click or R
 var clock := 0.0 # seconds the screens have been open, for whatever moves on them
+var _held := {} # the button or arrow held down: {page, p, kind, since, next, f, up (let go)}
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -109,6 +114,8 @@ func set_base(id: int) -> void:
 
 func push(page) -> void:
 	stack.append(page)
+	if not page.full and is_inside_tree():
+		Sound.play(self, Sound.POPUP) # a window opening over the screen, as the game's sweeps open
 	redraw()
 
 func pop() -> void:
@@ -119,6 +126,7 @@ func pop() -> void:
 
 func _exit_tree() -> void:
 	Base3D.forget()
+	Sound.forget()
 
 func to_geoscape() -> void:
 	get_tree().change_scene_to_file(GEOSCAPE)
@@ -128,6 +136,7 @@ func redraw() -> void:
 
 func _process(delta: float) -> void:
 	clock += delta
+	_hold()
 	if _dirty and not stack.is_empty():
 		_dirty = false
 		_paint()
@@ -239,6 +248,9 @@ func _gui_input(event: InputEvent) -> void:
 	if stack.is_empty():
 		return
 	var top = stack.back()
+	if event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT and not _held.is_empty():
+		_held.up = true # let go, wherever the mouse is now (the game does not ask where)
+		_hold()
 	if _box3d.visible and event is InputEventMouse and top.has_method("input_3d"):
 		if top.input_3d(event, _to_screen_f(event.position)):
 			accept_event()
@@ -249,18 +261,63 @@ func _gui_input(event: InputEvent) -> void:
 				top.scroll += -1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1
 				top.wheel(event.button_index == MOUSE_BUTTON_WHEEL_UP)
 				redraw()
-			MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT:
-				var p := _to_screen(event.position)
-				for h in top.hot:
-					if (h.r as Rect2i).has_point(p) and h.id != "":
-						top.pressed_id = h.id
-				_paint() # the button shown pressed for a moment, as the game does
-				top.pressed_id = ""
-				top.click(p, event.button_index == MOUSE_BUTTON_RIGHT)
+			MOUSE_BUTTON_LEFT:
+				_press(top, _to_screen(event.position))
+			MOUSE_BUTTON_RIGHT:
+				top.click(_to_screen(event.position), true)
 				redraw()
 	elif event is InputEventMouseMotion:
+		var p := _to_screen(event.position)
+		if top.track(p):
+			redraw()
 		if top.has_method("hover"):
-			top.hover(_to_screen(event.position))
+			top.hover(p)
+
+## A left press, as the game answers it: a button clicks and is shown pressed in, and works when let go; an arrow is
+## pressed in and works at once and then again while held; a row works at once. The error box's OK is a button too.
+func _press(top, p: Vector2i) -> void:
+	_held = {}
+	var h: Dictionary = top.hot_at(p) if top.message == "" else {"kind": "button", "id": top.MESSAGE_OK}
+	match h.get("kind", ""):
+		"button":
+			Sound.play(self, Sound.BUTTON)
+			top.pressed_id = h.id
+			_held = {"page": top, "p": p, "kind": "button", "since": clock, "up": false}
+		"repeat":
+			top.pressed_id = h.id
+			_held = {"page": top, "p": p, "kind": "repeat", "next": clock + REPEAT_FIRST, "f": h.f, "up": false}
+			top.click(p, false)
+		_:
+			top.click(p, false)
+	redraw()
+
+## What a held button or arrow does as time goes by: a button let go (and held its least) works; an arrow held
+## works again; an arrow let go comes back up.
+func _hold() -> void:
+	if _held.is_empty():
+		return
+	var page = _held.page
+	if stack.is_empty() or stack.back() != page:
+		page.pressed_id = ""
+		_held = {}
+		return
+	match _held.kind:
+		"button":
+			if _held.up and clock - float(_held.since) >= PRESS_HOLD:
+				var p: Vector2i = _held.p
+				page.pressed_id = ""
+				_held = {}
+				page.click(p, false)
+				redraw()
+		"repeat":
+			if _held.up or page.message != "":
+				page.pressed_id = ""
+				_held = {}
+				redraw()
+			elif clock >= float(_held.next):
+				_held.next = clock + REPEAT_NEXT
+				(_held.f as Callable).call()
+				redraw()
 
 ## Tests: click at a point of the 320 x 200 screen as the player would.
 func click_at(x: int, y: int, right := false) -> void:
@@ -280,7 +337,7 @@ func _last_px():
 	while first > 0 and not stack[first].full:
 		first -= 1
 	for i in range(first, stack.size()):
-		stack[i].hot.clear()
+		stack[i].begin_paint()
 		stack[i].paint(px)
 	stack.back().paint_message(px)
 	return px

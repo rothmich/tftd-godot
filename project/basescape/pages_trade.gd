@@ -43,16 +43,14 @@ class Purchase extends "res://basescape/page.gd":
 		Kit.text(px, 256, 44, 60, 9, "QUANTITY", 1)
 		var rows := _names.map(func(w): return [_label(w), Kit.money(Ops.buy_price(w)), str(_held(w)), str(order.get(w, 0))])
 		var colours := _names.map(func(w): return 239 if int(order.get(w, 0)) > 0 else 244)
-		list(px, 8, 54, 287, 120, [[16, 150, 0], [166, 55, 2], [221, 28, 2], [271, 30, 2]], rows, colours)
+		list(px, 8, 54, 287, 120, [[16, 150, 0], [166, 55, 2], [221, 28, 2], [271, 30, 2]], rows, colours, Callable(), Callable(), true)
 		for k in 15:
 			var r := k + scroll
 			if r >= _names.size():
 				break
 			var w: String = _names[r]
-			Kit.arrow_button(px, 254, 54 + k * 8, 7, 7, 1, "up")
-			add_hot(254, 54 + k * 8, 7, 8, func(): _more(w, 1), "", func(): _more(w, 10))
-			Kit.arrow_button(px, 262, 54 + k * 8, 7, 7, 1, "down")
-			add_hot(262, 54 + k * 8, 7, 8, func(): _more(w, -1), "", func(): _more(w, -10))
+			arrow(px, 254, 54 + k * 8, 7, 7, "up", func(): _more(w, 1), func(): _more(w, 10), 1, 8)
+			arrow(px, 262, 54 + k * 8, 7, 7, "down", func(): _more(w, -1), func(): _more(w, -10), 1, 8)
 		btn(px, 8, 176, 148, 16, "OK", _ok)
 		btn(px, 164, 176, 148, 16, "CANCEL", back)
 
@@ -134,18 +132,15 @@ class Sell extends "res://basescape/page.gd":
 		var rows := names.map(func(w): return [w, str(_held(w) - int(order.get(w, 0))), str(order.get(w, 0)),
 			Kit.money(int(Rules.item(w).get("sell", 0)) if w != "Scientist" and w != "Engineer" else 0)])
 		var colours := names.map(func(w): return 239 if int(order.get(w, 0)) > 0 else 244)
-		list(px, 8, 54, 287, 120, [[16, 156, 0], [172, 30, 2], [226, 24, 2], [250, 53, 2]], rows, colours)
+		list(px, 8, 54, 287, 120, [[16, 156, 0], [172, 30, 2], [226, 24, 2], [250, 53, 2]], rows, colours, Callable(), Callable(), true)
 		for k in 15:
 			var r := k + scroll
 			if r >= names.size():
 				break
 			var w: String = names[r]
 			var y := 54 + k * 8
-			Kit.arrow_button(px, 205, y, 7, 7, 1, "up")
-			add_hot(205, y, 7, 8, func(): order[w] = mini(_held(w), int(order.get(w, 0)) + 1), "",
-				func(): order[w] = _held(w))
-			Kit.arrow_button(px, 213, y, 7, 7, 1, "down")
-			add_hot(213, y, 7, 8, func(): order[w] = maxi(0, int(order.get(w, 0)) - 1), "", func(): order[w] = 0)
+			arrow(px, 205, y, 7, 7, "up", func(): order[w] = mini(_held(w), int(order.get(w, 0)) + 1), func(): order[w] = _held(w), 1, 8)
+			arrow(px, 213, y, 7, 7, "down", func(): order[w] = maxi(0, int(order.get(w, 0)) - 1), func(): order[w] = 0, 1, 8)
 		btn(px, 8, 176, 148, 16, "SELL/SACK", _ok)
 		btn(px, 164, 176, 148, 16, "CANCEL", back)
 

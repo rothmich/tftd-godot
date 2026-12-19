@@ -337,7 +337,64 @@ func _screens() -> void:
 	host._paint()
 	_check(host.world.frames.size() == 1, "and its scaffold in the 3D base")
 	await _keys(host)
+	await _presses(host)
 	host.queue_free()
+
+## The mouse at a point of the 320 x 200 screen, through the screen's own input: pressed, let go, or moved.
+func _mouse(host, p: Vector2, how: String) -> void:
+	var at: Vector2 = host._view.position + (p + Vector2(0.5, 0.5)) * host._view.size.x / Kit.W
+	var ev: InputEvent
+	if how == "move":
+		ev = InputEventMouseMotion.new()
+	else:
+		ev = InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.pressed = how == "down"
+	ev.position = at
+	host._gui_input(ev)
+
+## Buttons, arrows and rows as the game answers a press: a button clicks and stays pressed in while held, working when
+## let go; a list's arrow works at once and again while held; the row under the mouse of a list is lit.
+func _presses(host) -> void:
+	while host.stack.size() > 1:
+		host.pop()
+	host._paint()
+	var spot := Rect2i()
+	for h in host.stack.back().hot:
+		if h.id == "PURCHASE/RECRUIT":
+			spot = h.r
+	_mouse(host, spot.get_center(), "down")
+	host._paint()
+	var pressed: Array = host.snapshot().cmds.filter(func(c): return c[0] == "button" and c[3])
+	_check(host.stack.size() == 1 and host.stack.back().pressed_id == "PURCHASE/RECRUIT" and pressed.size() == 1,
+		"press: a button held down is pressed in, and has not worked yet")
+	var snd: AudioStreamPlayer = host.find_child("UiSound", true, false)
+	_check(snd != null and snd.stream != null and snd.stream.data.size() > 4000, "press: it clicks, the game's own click")
+	_mouse(host, spot.get_center(), "up")
+	_check(await _until(func(): return host.stack.size() == 2, 2.0), "press: let go, it works")
+	var buy = host.stack.back()
+	_check(buy.pressed_id == "", "press: and comes back up")
+	host._paint()
+	var arrow := {}
+	for h in buy.hot:
+		if h.kind == "repeat" and arrow.is_empty() and h.r.position.x == 254:
+			arrow = h
+	_check(not arrow.is_empty(), "press: the purchase list's rows have arrows")
+	var name: String = buy._names[0]
+	_mouse(host, arrow.r.get_center(), "down")
+	_check(int(buy.order.get(name, 0)) == 1, "press: an arrow works at once")
+	await _until(func(): return false, 0.4)
+	_check(int(buy.order.get(name, 0)) > 2 or buy.message != "", "press: held, it works again and again (%d)" % int(buy.order.get(name, 0)))
+	_mouse(host, arrow.r.get_center(), "up")
+	await process_frame
+	_check(buy.pressed_id == "", "press: let go, the arrow comes back up")
+	buy.message = ""
+	_mouse(host, Vector2(60, 58), "move")
+	var lit: Array = host.snapshot().cmds.filter(func(c): return c[0] == "lit")
+	_check(lit.size() == 1 and (lit[0][1] as Rect2).has_point(Vector2(60, 58)), "the row under the mouse lit")
+	_mouse(host, Vector2(60, 185), "move")
+	_check(host.snapshot().cmds.filter(func(c): return c[0] == "lit").is_empty(), "and not once it has gone")
+	host.pop()
 
 ## A key pressed as the player does, through Godot's input, nothing having the keyboard's focus.
 func _press(key: Key) -> void:

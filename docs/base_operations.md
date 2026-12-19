@@ -25,6 +25,20 @@ squares, then drawn on whole screen pixels so neighbouring pieces meet without a
 The places of every window, button, list and column, the colours of each screen and its background block follow the
 original game (as OpenXcom gives them for Terror from the Deep: its `interfaces.rul` and its screens' layouts).
 
+A press is answered as the game answers it (`basescape.gd` `_press`/`_hold`, `page.gd`, read from the game's own
+handlers in the decompile):
+
+- **A button** clicks (`SOUND/SAMPLE.CAT` entry 120, at half loudness, read by `ui_sound.gd`) and turns its colours
+  over about its face's while it is held: the light rims dark and the dark light, the label in the dark shades, nothing
+  moved. It works when let go, after at least 50 ms, wherever the mouse is then (the game does not ask). The error
+  box's OK is pressed the same way.
+- **A small arrow** (a list's scroll arrows, the arrows in the rows of Purchase, Sell and Equip Craft) is pressed in and
+  works at once, then again after 125 ms and every 30 ms while held; it makes no sound. A scroll arrow moves a row.
+- **A list's row** works at once, with no sound. The row under the mouse of a list that can be chosen from (and of the
+  stores, transfers, purchase, sell and equipment lists) is lit as the game lights it: the window's picture behind the
+  row ten shades brighter (its colours 224 to 239 run bright to dark; less 10, no brighter than 224), the text as it is.
+- **A window opening** over the screen (a page that is not full-screen) sweeps open with entry 98.
+
 ## The screens
 
 | Button | Screen | What works |

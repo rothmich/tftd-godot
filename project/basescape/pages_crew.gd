@@ -284,7 +284,7 @@ class CraftEquipment extends "res://basescape/page.gd":
 		var rows := names.map(func(n): return [("  " if Rules.item(n).get("ammo", false) else "") + n,
 			str(base.stores.get(n, 0)), str(c.get("items", {}).get(n, 0))])
 		var colours := names.map(func(n): return 239 if int(c.get("items", {}).get(n, 0)) > 0 else 244)
-		list(px, 8, 40, 288, 128, [[16, 156, 0], [172, 30, 2], [255, 41, 0]], rows, colours)
+		list(px, 8, 40, 288, 128, [[16, 156, 0], [172, 30, 2], [255, 41, 0]], rows, colours, Callable(), Callable(), true)
 		var visible := 16
 		for k in visible:
 			var r := k + scroll
@@ -292,8 +292,6 @@ class CraftEquipment extends "res://basescape/page.gd":
 				break
 			var n: String = names[r]
 			var y := 40 + k * 8
-			Kit.arrow_button(px, 203, y, 10, 7, 1, "left")
-			add_hot(203, y, 10, 8, func(): Ops.load_craft(base, c, n, -1), "", func(): Ops.load_craft(base, c, n, -999))
-			Kit.arrow_button(px, 215, y, 10, 7, 1, "right")
-			add_hot(215, y, 10, 8, func(): Ops.load_craft(base, c, n, 1), "", func(): Ops.load_craft(base, c, n, 999))
+			arrow(px, 203, y, 10, 7, "left", func(): Ops.load_craft(base, c, n, -1), func(): Ops.load_craft(base, c, n, -999), 1, 8)
+			arrow(px, 215, y, 10, 7, "right", func(): Ops.load_craft(base, c, n, 1), func(): Ops.load_craft(base, c, n, 999), 1, 8)
 		btn(px, 16, 176, 288, 16, "OK", back)
