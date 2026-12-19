@@ -25,6 +25,8 @@ func _initialize() -> void:
 	_save_round_trip()
 	_world()
 	_mission_round()
+	_chase()
+	_base_life()
 	print("FAILS=", _fails)
 	quit(_fails)
 
@@ -123,3 +125,57 @@ func _mission_round() -> void:
 		if craft.status == "home":
 			break
 	_check(craft.status == "home", "and is home again")
+
+func _chase() -> void:
+	# A craft sent after a moving alien sub catches it up: the Triton is faster than the sub.
+	var s = GeoState.new_game()
+	var craft: Dictionary = s.crafts[0]
+	var u: Dictionary = s.usos[0]
+	s.send_craft(int(craft.id), "uso", int(u.id))
+	var arrived := []
+	for i in 400:
+		arrived = s.move(600)
+		if not arrived.is_empty():
+			break
+	_check(arrived.size() == 1, "the Triton catches the USO")
+	_check(GeoMath.distance_nm(craft.lat, craft.lon, u.lat, u.lon) < 15.0, "and is beside it")
+
+func _base_life() -> void:
+	# The starting base as the game's, and the people drawn in its rooms following the real numbers.
+	var Life = load("res://basescape/base_life.gd")
+	var Ops = load("res://basescape/base_ops.gd")
+	var s = GeoState.new_game()
+	var base: Dictionary = s.bases[0]
+	Ops.ensure(s, base)
+	var kinds := {}
+	for f in base.fac:
+		kinds[f.type] = int(kinds.get(f.type, 0)) + 1
+	_check(kinds.get("Sub Pen", 0) == 3 and kinds.get("Laboratory", 0) == 1 and kinds.get("Workshop", 0) == 1
+		and kinds.get("Air Lock", 0) == 1 and kinds.get("Standard Sonar", 0) == 1, "the game's starting base (%s)" % kinds)
+	_check(int(base.scientists) == 10 and int(base.engineers) == 10, "ten scientists and ten engineers")
+	var lab := -1
+	var shop := -1
+	var quarters := -1
+	for i in base.fac.size():
+		match base.fac[i].type:
+			"Laboratory": lab = i
+			"Workshop": shop = i
+			"Living Quarters": quarters = i
+	var rooms: Dictionary = Life.people(s, base)
+	_check(not rooms.has(lab) and not rooms.has(shop), "nobody at work before anything is started")
+	_check(int(rooms[quarters].get("scientist", 0)) == 10 and int(rooms[quarters].get("engineer", 0)) == 10,
+		"the idle are in their quarters")
+	s.research.append({"topic": "Zrbite", "scientists": 7, "base": int(base.id)})
+	s.manufacture.append({"item": "Dart Gun", "engineers": 4, "count": 1, "base": int(base.id)})
+	rooms = Life.people(s, base)
+	_check(int(rooms[lab].get("scientist", 0)) == 7, "seven scientists in the lab")
+	_check(int(rooms[shop].get("engineer", 0)) == 4, "four engineers in the workshop")
+	_check(int(rooms[quarters].get("scientist", 0)) == 3 and int(rooms[quarters].get("engineer", 0)) == 6,
+		"and the rest in their quarters")
+	var crew := 0
+	for k in rooms:
+		if base.fac[k].type == "Sub Pen":
+			crew += int(rooms[k].get("aquanaut", 0))
+	_check(crew == 8, "the Triton's crew at their craft (%d)" % crew)
+	var back = GeoState.from_json(s.to_json())
+	_check(back.to_json() == s.to_json(), "the base and its work save unchanged")

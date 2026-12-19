@@ -31,6 +31,7 @@ var _dirty := true
 var world # base3d.gd: the base in 3D
 var _box3d: SubViewportContainer
 var _vp: SubViewport
+var clock := 0.0 # seconds the screens have been open, for whatever moves on them
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -102,7 +103,8 @@ func to_geoscape() -> void:
 func redraw() -> void:
 	_dirty = true
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	clock += delta
 	if _dirty and not stack.is_empty():
 		_dirty = false
 		_paint()

@@ -68,7 +68,7 @@ stopped otherwise).
   `Water_<n>` sheets (the Air Lock's shaft, the Sub Pen's moon pool) get the moving pool water (`pool.gdshader`) and
   the sand is cut away under them; `Door_<side>` leaves are hidden where a tunnel joins; `Craft_Dock` is where a
   craft floats, and a pen model's own `Craft_<type>` sub is shown there while a craft is home (else a stand-in sub);
-  `Captive_<n>` show while n aliens are held (`base.aliens_held`), `Trainee_<n>` by the number in M.C. training
+  `Captive_<n>` show while n aliens are held (`base.aliens`), `Trainee_<n>` by the number in M.C. training
   (`base.in_training`); both are 0 until those rules exist. Staff walk on a 0.2 m grid made from each room's own
   triangles, round the furniture.
 - **The water** (`project/basescape/shaders/`): the sea bed is sand in long ripples, dunes and hollows, silt and
@@ -135,3 +135,30 @@ Kept in the saved game (`geo_state.gd`), added by `base_ops.gd ensure` to a base
 - Craft weapons, fuel and repair; HWPs on a craft.
 - Text in the game's own language files (`GEODATA/ENGLISH.DAT`); the words are written out here for now.
 - The Geoscape's own panel is not yet drawn like the game.
+
+## Life in the base
+
+Not in the original: the base view is alive (`project/basescape/base_life.gd`). Drawn at the game's own pixels in its
+palette over the facilities, each kind of room has a loop of its own - screens blinking and a flask bubbling in a
+laboratory, sparks at a workshop's bench and a part moving along its line, water glinting round the craft in a sub
+pen, the sweep of a sonar, lights running down the air lock's shaft, warning lights on the defences - and people
+three pixels wide go between their places of work in it and stop to work at each. Their number is the base's own:
+
+| Room | Who is in it |
+|---|---|
+| Laboratory | the scientists on research projects, 50 to a lab, filled in turn |
+| Workshop | the engineers on production, likewise |
+| Living Quarters | everyone at work on nothing: scientists and engineers not on a project, aquanauts on no craft |
+| Sub Pen | the crew of the craft in it, while the craft is at home |
+| Alien Containment | the live aliens held |
+
+A room shows six people at most (twelve in a sub pen); when it holds more, a number in its corner says how many.
+On the Research and Manufacture screens **New Project** / **New Production** start one (a short list for now), a click
+on a project gives it one more scientist or engineer and a right click takes one away - and the rooms follow.
+
+The new game's base is now the game's own starting base (OpenXcom's `xcom2/startingBase.rul`): an air lock, living
+quarters, general stores, a laboratory, a workshop, a standard sonar and three sub pens, with ten scientists and ten
+engineers. Only the Triton is there; the two Barracudas are not yet.
+
+Only what moves is drawn again, ten times a second, over a copy of the rest; the screen goes to the graphics card as
+colour numbers and `scale4x.gdshader` colours it from the palette.

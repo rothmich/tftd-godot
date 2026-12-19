@@ -5,6 +5,7 @@ extends "res://basescape/basescape.gd"
 ## that battle, so the way the battle has always been started and tested keeps working.
 
 const MenuGeoState := preload("res://geoscape/geo_state.gd")
+const MenuMusic := preload("res://geoscape/geo_music.gd")
 const GEOSCAPE_SCENE := "res://geoscape/geoscape.tscn"
 const BATTLE := "res://scenes/battle.tscn"
 
@@ -16,6 +17,12 @@ func _ready() -> void:
 
 func _start() -> void:
 	push(MenuPage.new(self))
+	var world := TftdGeoWorld.new() # for its music: the game's main-menu tune (geo_music.gd)
+	if world.load(Kit.root()):
+		var music = MenuMusic.new()
+		music.world = world
+		add_child(music)
+		music.play_set(MenuMusic.MENU)
 
 class MenuPage extends "res://basescape/page.gd":
 	func _init(h) -> void:

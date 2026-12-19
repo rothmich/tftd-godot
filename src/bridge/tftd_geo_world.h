@@ -2,6 +2,7 @@
 
 #include "loaders/tftd_geo.h"
 
+#include <godot_cpp/classes/audio_stream_wav.hpp>
 #include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/string.hpp>
@@ -24,6 +25,9 @@ public:
     int get_texture_at(float lat, float lon) const;
     // The corners of polygon i as Vector2(lon, lat) degrees, for drawing outlines.
     PackedVector2Array get_polygon(int i) const;
+    // A tune of the game's GM.CAT played by the project's orchestra (tftd_music_bank): empty while it is being
+    // recorded, so ask again. 2 the main menu, 3 to 8 the Geoscape, 9 to 11 an interception.
+    Ref<AudioStreamWAV> get_music(int tune) const;
 
 protected:
     static void _bind_methods();
@@ -32,4 +36,5 @@ private:
     std::vector<tftd::GeoPolygon> _polygons;
     std::vector<std::array<uint8_t, 1024>> _textures;
     tftd::Palette _palette{};
+    std::string _root;
 };

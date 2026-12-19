@@ -23,6 +23,7 @@ extends Node3D
 
 const Rules := preload("res://basescape/base_rules.gd")
 const Ops := preload("res://basescape/base_ops.gd")
+const Life := preload("res://basescape/base_life.gd")
 const MODELS := "res://../cache/base/models"
 const SH := "res://basescape/shaders/"
 const CELL := 10.0
@@ -398,7 +399,7 @@ func _prepare(room: Dictionary) -> void:
 				_blinkers.append({"node": n, "ph": float(nm.hash() % 100) / 100.0 * TAU})
 		for c in n.get_children():
 			stack.push_back(c)
-	_show_numbered(room.captives, int(base.get("aliens_held", 0)))
+	_show_numbered(room.captives, int(base.get("aliens", 0)))
 	_show_numbered(room.trainees, int(base.get("in_training", 0)))
 	if room.spots.is_empty(): # a model without spots: a ring of them round the middle
 		var n := 4 * int(room.size)
@@ -816,6 +817,27 @@ static func _money(n: int) -> String:
 		s = s.left(s.length() - 3)
 	return "$" + s + out
 
+## The figures in a room, each by its trade: from who is where (base_life.gd's people(): scientists at research,
+## engineers at production, the rest and the free aquanauts in the quarters, a craft's crew in its pen), else from the
+## room's own staff (room_info); one figure for every three people of a trade, no more than `spots` in all.
+static func crowd(st, b: Dictionary, f: Dictionary, spots: int) -> Array:
+	var who: Dictionary = {}
+	for i in b.fac.size():
+		var g: Dictionary = b.fac[i]
+		if int(g.x) == int(f.x) and int(g.y) == int(f.y) and g.type == f.type:
+			who = Life.people(st, b).get(i, {})
+			break
+	var out := []
+	if who.is_empty() or f.type == "Alien Containment":
+		var info := room_info(st, b, f)
+		for k in figures(int(info.staff), spots):
+			out.append(str(info.role))
+		return out
+	for kind in ["scientist", "engineer", "aquanaut"]:
+		for k in figures(int(who.get(kind, 0)), spots - out.size()):
+			out.append(kind)
+	return out
+
 ## How many figures stand in a room for its staff: one for every three, at least one, no more than it has places.
 static func figures(staff: int, spots: int) -> int:
 	if staff <= 0:
@@ -971,17 +993,16 @@ func _places(r: Dictionary) -> Array:
 	return out
 
 func _spawn_workers(r: Dictionary) -> void:
-	var info := room_info(state, base, r.f)
 	var places := _places(r)
-	var n := figures(int(info.staff), places.size())
+	var roles := crowd(state, base, r.f, places.size())
 	var order := range(places.size())
 	order.shuffle()
 	var i := 0
 	for k in order:
-		if i >= n:
+		if i >= roles.size():
 			break
 		var pl: Dictionary = places[k]
-		var w := _worker(str(info.role), i)
+		var w := _worker(str(roles[i]), i)
 		r.node.add_child(w)
 		w.position = pl.at
 		w.rotation.y = pl.face

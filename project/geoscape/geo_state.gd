@@ -37,15 +37,22 @@ func take_id() -> int:
 static func new_game() -> RefCounted:
 	var s = load("res://geoscape/geo_state.gd").new()
 	s.funds = 5000000
+	# The starting base as the game lays it out (OpenXcom's xcom2 startingBase): a Sub Pen fills 2 x 2 cells.
 	var facilities := []
 	for r in 6:
 		facilities.append(["", "", "", "", "", ""])
-	facilities[2][2] = "Access Lift"
-	facilities[2][3] = "Living Quarters"
-	facilities[3][2] = "General Stores"
-	facilities[3][3] = "Sub Pen"
+	for f in [["Air Lock", 2, 2], ["Living Quarters", 3, 2], ["General Stores", 2, 3], ["Laboratory", 3, 3],
+			["Workshop", 4, 3], ["Standard Sonar", 1, 3]]:
+		facilities[f[2]][f[1]] = f[0]
+	for p in [[2, 0], [0, 4], [4, 4]]:
+		for i in 4:
+			facilities[p[1] + i / 2][p[0] + i % 2] = "Sub Pen"
 	var base := {"id": s.take_id(), "name": "Atlantis", "lat": 38.0, "lon": 332.0, "facilities": facilities,
-		"stores": {"GAUSS_RIFLE": 4, "DART_GUN": 8, "MAGNA_BLAST_GRENADE": 10}}
+		"stores": {"Hydro-Jet Cannon": 1, "HJC-AP Shells": 6, "Gas Cannon": 1, "GC-AP Bolts": 6, "Dart Gun": 2,
+			"Dart Clip": 8, "Jet Harpoon": 2, "Harpoon Clip": 8, "Torpedo Launcher": 1, "Small Torpedo": 4,
+			"Magna-Blast Grenade": 5, "Dye Grenade": 5, "Ajax Launcher": 1, "Ajax Torpedoes": 25,
+			"D.U.P. Head Launcher": 1, "D.U.P. Head Torpedoes": 10, "Craft Gas Cannon": 2, "Gas Cannon Rounds (x50)": 1},
+		"scientists": 10, "engineers": 10}
 	s.bases.append(base)
 	var craft := {"id": s.take_id(), "type": "TRITON", "name": "Triton-1", "base": base.id, "lat": base.lat,
 		"lon": base.lon, "status": "home", "fuel": CRAFT_TYPES.TRITON.fuel, "target": {}}
@@ -135,6 +142,14 @@ static func load_slot(slot: String) -> RefCounted:
 func move(game_seconds: int) -> Array:
 	var arrived := []
 	var hours := game_seconds / 3600.0
+	# The subs first, so that a craft chasing one closes on where it is now.
+	for u in usos:
+		var p: Vector2 = GeoMath.move_toward(u.lat, u.lon, u.to_lat, u.to_lon, u.speed * hours)
+		u.lat = p.x
+		u.lon = p.y
+		if GeoMath.distance_nm(u.lat, u.lon, u.to_lat, u.to_lon) < 1.0: # on to somewhere else (a stub patrol)
+			u.to_lat = clampf(u.lat + (20.0 if u.lat < 20.0 else -20.0), -60.0, 60.0)
+			u.to_lon = fposmod(u.lon + 25.0, 360.0)
 	for c in crafts:
 		if c.status != "out" and c.status != "back":
 			continue
@@ -154,13 +169,6 @@ func move(game_seconds: int) -> Array:
 			else:
 				c.status = "there"
 				arrived.append(c)
-	for u in usos:
-		var p: Vector2 = GeoMath.move_toward(u.lat, u.lon, u.to_lat, u.to_lon, u.speed * hours)
-		u.lat = p.x
-		u.lon = p.y
-		if GeoMath.distance_nm(u.lat, u.lon, u.to_lat, u.to_lon) < 1.0: # on to somewhere else (a stub patrol)
-			u.to_lat = clampf(u.lat + (20.0 if u.lat < 20.0 else -20.0), -60.0, 60.0)
-			u.to_lon = fposmod(u.lon + 25.0, 360.0)
 	return arrived
 
 ## Where a craft is heading: its target, or its base on the way back. (1000, 0) if the target is gone.

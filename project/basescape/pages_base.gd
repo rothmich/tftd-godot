@@ -9,6 +9,7 @@ const Info := preload("res://basescape/pages_info.gd")
 const Crew := preload("res://basescape/pages_crew.gd")
 const Trade := preload("res://basescape/pages_trade.gd")
 const Draw := preload("res://basescape/base_draw.gd")
+const Life := preload("res://basescape/base_life.gd")
 
 const CELL := 32 # a facility cell on the screen (base_draw.gd)
 const GRID_X := 0
@@ -105,6 +106,10 @@ class BaseView extends "res://basescape/page.gd":
 		var w = host.world
 		return w.selected.f if w and not w.selected.is_empty() else {}
 
+	func _area() -> String:
+		var lat: float = base.get("lat", 0.0)
+		return "%s Ocean" % ("North Atlantic" if lat >= 0.0 else "South Atlantic")
+
 	## The chosen room's panel: its name, what it is doing, BACK and DISMANTLE.
 	func _panel(px, f: Dictionary) -> void:
 		var info: Dictionary = host.world.room_info(state, base, f)
@@ -197,10 +202,6 @@ class BaseView extends "res://basescape/page.gd":
 			message = why
 			return
 		go(Dismantle.new(host, f))
-
-	func _area() -> String:
-		var lat: float = base.get("lat", 0.0)
-		return "%s Ocean" % ("North Atlantic" if lat >= 0.0 else "South Atlantic")
 
 	## The mouse outside the 3D view: nothing named.
 	func hover(p: Vector2i) -> void:
