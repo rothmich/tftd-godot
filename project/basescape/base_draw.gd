@@ -12,7 +12,7 @@ const GRID_Y := 8
 ## The facilities on their 6 x 6 cells as the game draws them: the floor of every cell, each facility's outline (its
 ## outline only while it is being built, with the days left), its picture, the joins between finished neighbours and
 ## the craft in their pens. placing: the facility being placed and the cell under the mouse, drawn flashing.
-static func draw_grid(px: PackedByteArray, page, base: Dictionary, state, placing := "", at := Vector2i(-1, -1)) -> void:
+static func draw_grid(px, page, base: Dictionary, state, placing := "", at := Vector2i(-1, -1)) -> void:
 	for y in Rules.GRID:
 		for x in Rules.GRID:
 			Kit.draw_bit(px, 0, GRID_X + x * CELL, GRID_Y + y * CELL)
@@ -60,10 +60,11 @@ static func draw_grid(px: PackedByteArray, page, base: Dictionary, state, placin
 		var s: int = Rules.facility(placing).size
 		if at.x + s <= Rules.GRID and at.y + s <= Rules.GRID:
 			var flash := (Time.get_ticks_msec() / 100) % 2 == 0
-			Kit.frame_rect(px, GRID_X + at.x * CELL, GRID_Y + at.y * CELL, s * CELL, s * CELL, 213 if flash else 0)
+			for k in 2: # two of the game's pixels thick, bright, flashing
+				Kit.frame_rect(px, GRID_X + at.x * CELL + k, GRID_Y + at.y * CELL + k, s * CELL - 2 * k, s * CELL - 2 * k, 1 if flash else 213)
 
 ## The other bases in a row of small squares; a click picks one.
-static func draw_mini(px: PackedByteArray, page, state, base: Dictionary, x: int, y: int) -> void:
+static func draw_mini(px, page, state, base: Dictionary, x: int, y: int) -> void:
 	for i in Rules.MAX_BASES:
 		var bx := x + i * 16
 		Kit.draw_bit(px, 41, bx, y)

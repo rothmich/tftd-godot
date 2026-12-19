@@ -1,31 +1,37 @@
 extends Control
 ## The base screens, as the game has them: the base itself (its 6 x 6 facilities, its name, the funds, the other
 ## bases) and its buttons, each leading to the game's screen for it. Everything is drawn on the game's 320 x 200
-## screen in the game's palettes, letters and pictures, read from the player's own game files (ui_kit.gd), and shown
-## enlarged with its edges kept to fill the window at the game's shape.
+## screen's layout in the game's palettes, with the game's pictures read from the player's own game files and our
+## own frames, buttons and letters drawn crisp at the window's size (ui_kit.gd), at the game's shape (8:5).
 ##
 ## Pages (page.gd) are kept on a stack: the base view at the bottom, a screen or a popup over it. The state is the
 ## Geoscape's (geoscape/geo_state.gd, in Engine's metadata), so whatever is done here is in the saved game; the base
 ## shown is Engine's "tftd_base_id", or the first.
+##
+## The base itself is in 3D (base3d.gd), drawn into a SubViewport whose picture sits where the game's 6 x 6 grid was
+## (x 0..192, y 8..200 of the 320 x 200 screen), under our crisp UI. A page that shows it says so (uses_3d) and gets
+## the mouse there first (input_3d).
 
 const Kit := preload("res://basescape/ui_kit.gd")
 const Ops := preload("res://basescape/base_ops.gd")
 const GeoState := preload("res://geoscape/geo_state.gd")
 const Pages := preload("res://basescape/pages_base.gd")
-const SHADER := preload("res://basescape/scale4x.gdshader")
+const Base3D := preload("res://basescape/base3d.gd")
 const GEOSCAPE := "res://geoscape/geoscape.tscn"
+const VIEW_3D := Rect2(0, 8, 192, 192) # where the base is, on the 320 x 200 screen
 
 var state
 var base: Dictionary
 var stack: Array = []
-var _view: TextureRect
-var _tex: ImageTexture
-var _dirty := true
+var _view: Control
+var _canvas = null # the top page's drawing (ui_kit.gd Canvas)
+var _pal := PackedColorArray()
 var _pal_key := ""
-var _still := PackedByteArray() # the base view without its life, while only the life moves
+var _dirty := true
+var world # base3d.gd: the base in 3D
+var _box3d: SubViewportContainer
+var _vp: SubViewport
 var clock := 0.0 # seconds the screens have been open, for whatever moves on them
-var _frame := 0.0
-const FRAME := 0.1 # the rooms' life is drawn ten times a second
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -35,13 +41,23 @@ func _ready() -> void:
 	black.set_anchors_preset(Control.PRESET_FULL_RECT)
 	black.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(black)
-	_view = TextureRect.new()
+	_view = Control.new()
 	_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_view.stretch_mode = TextureRect.STRETCH_SCALE
-	var mat := ShaderMaterial.new()
-	mat.shader = SHADER
-	_view.material = mat
+	_view.clip_contents = true
+	_view.draw.connect(_draw_view)
+	_box3d = SubViewportContainer.new()
+	_box3d.stretch = true
+	_box3d.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_box3d.visible = false
+	add_child(_box3d)
+	_vp = SubViewport.new()
+	_vp.own_world_3d = true
+	_vp.msaa_3d = Viewport.MSAA_2X
+	_vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+	_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_box3d.add_child(_vp)
+	world = Base3D.new()
+	_vp.add_child(world)
 	add_child(_view)
 	resized.connect(_layout)
 	_layout()
@@ -78,6 +94,9 @@ func pop() -> void:
 		stack.back().resumed()
 	redraw()
 
+func _exit_tree() -> void:
+	Base3D.forget()
+
 func to_geoscape() -> void:
 	get_tree().change_scene_to_file(GEOSCAPE)
 
@@ -86,58 +105,54 @@ func redraw() -> void:
 
 func _process(delta: float) -> void:
 	clock += delta
-	_frame += delta
-	if _frame >= FRAME and not stack.is_empty() and stack.back().get("animated") == true:
-		_frame = 0.0
-		if not _dirty and not _still.is_empty(): # only what moves: the rest is kept from the last full paint
-			var px := _still.duplicate()
-			stack.back().paint_life(px)
-			_show(px, stack.back())
 	if _dirty and not stack.is_empty():
 		_dirty = false
 		_paint()
 
 func _paint() -> void:
-	var px := Kit.blank()
-	var first := stack.size() - 1
-	while first > 0 and not stack[first].full:
-		first -= 1
-	for i in range(first, stack.size()):
-		stack[i].hot.clear()
-		stack[i].paint(px)
+	_sync_3d()
+	_canvas = _last_px()
 	var top = stack.back()
-	top.paint_message(px)
-	_still = PackedByteArray()
-	if top.has_method("paint_life") and top.message == "":
-		_still = px.duplicate()
-		top.paint_life(px)
-	_show(px, top)
+	_pal_key = "%d:%d" % [top.pal, top.backpal]
+	_pal = Kit.palette(top.pal, top.backpal)
+	_view.queue_redraw()
 
-func _show(px: PackedByteArray, top) -> void:
-	# The colour numbers go to the card as they are; the shader colours them from the palette (scale4x.gdshader).
-	var img := Image.create_from_data(Kit.W, Kit.H, false, Image.FORMAT_R8, px)
-	if _tex == null:
-		_tex = ImageTexture.create_from_image(img)
-	else:
-		_tex.update(img)
-	var key := "%d/%d" % [top.pal, top.backpal]
-	var mat := _view.material as ShaderMaterial
-	if key != _pal_key:
-		_pal_key = key
-		var colours := Kit.palette(top.pal, top.backpal)
-		var strip := Image.create(256, 1, false, Image.FORMAT_RGBA8)
-		for i in 256:
-			strip.set_pixel(i, 0, colours[i])
-		mat.set_shader_parameter("palette_tex", ImageTexture.create_from_image(strip))
-	_view.texture = _tex
-	mat.set_shader_parameter("indexed", true)
-	mat.set_shader_parameter("screen_tex", _tex)
+func _draw_view() -> void:
+	if _canvas != null:
+		Kit.draw_canvas(_view, _canvas, _pal, _pal_key, Vector2.ZERO, _view.size.x / Kit.W)
 
 ## The screen at the game's shape (8:5), as large as the window allows, in the middle.
 func _layout() -> void:
 	var s := minf(size.x / Kit.W, size.y / Kit.H)
 	_view.size = Vector2(Kit.W, Kit.H) * s
-	_view.position = (size - _view.size) / 2.0
+	_view.position = ((size - _view.size) / 2.0).floor()
+	_view.queue_redraw()
+	if _box3d: # on whole screen pixels, as the canvas puts its pieces
+		var a := (_view.position + VIEW_3D.position * s).round()
+		_box3d.position = a
+		_box3d.size = (_view.position + VIEW_3D.end * s).round() - a
+
+## The 3D base shown while the page at the bottom of what is drawn wants it, built anew when the base changes.
+func _sync_3d() -> void:
+	if world == null or stack.is_empty():
+		return
+	var first := stack.size() - 1
+	while first > 0 and not stack[first].full:
+		first -= 1
+	var on: bool = stack[first].get("uses_3d") == true
+	if on:
+		world.sync(state, base)
+	if on != _box3d.visible:
+		_box3d.visible = on
+		_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if on else SubViewport.UPDATE_DISABLED
+		world.process_mode = Node.PROCESS_MODE_INHERIT if on else Node.PROCESS_MODE_DISABLED
+
+## A point of the 320 x 200 screen in the 3D view, 0..1 across and down.
+func view_uv(p: Vector2) -> Vector2:
+	return (p - VIEW_3D.position) / VIEW_3D.size
+
+func _to_screen_f(p: Vector2) -> Vector2:
+	return (p - _view.position) / _view.size * Vector2(Kit.W, Kit.H)
 
 func _to_screen(p: Vector2) -> Vector2i:
 	var q := (p - _view.position) / _view.size * Vector2(Kit.W, Kit.H)
@@ -147,6 +162,10 @@ func _gui_input(event: InputEvent) -> void:
 	if stack.is_empty():
 		return
 	var top = stack.back()
+	if _box3d.visible and event is InputEventMouse and top.has_method("input_3d"):
+		if top.input_3d(event, _to_screen_f(event.position)):
+			accept_event()
+			return
 	if event is InputEventMouseButton and event.pressed:
 		match event.button_index:
 			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
@@ -166,7 +185,9 @@ func _gui_input(event: InputEvent) -> void:
 		if top.has_method("hover"):
 			top.hover(_to_screen(event.position))
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
-		if stack.size() > 1:
+		if top.has_method("escape") and top.escape():
+			redraw()
+		elif stack.size() > 1:
 			pop()
 		else:
 			to_geoscape()
@@ -178,12 +199,12 @@ func click_at(x: int, y: int, right := false) -> void:
 	top.click(Vector2i(x, y), right)
 	_paint()
 
-## Tests: a picture of the screen as it is now.
-func snapshot() -> Image:
+## Tests: what the screen draws now (ui_kit.gd Canvas).
+func snapshot():
 	_paint()
-	return Kit.to_image(_last_px(), Kit.palette(stack.back().pal, stack.back().backpal))
+	return _canvas
 
-func _last_px() -> PackedByteArray:
+func _last_px():
 	var px := Kit.blank()
 	var first := stack.size() - 1
 	while first > 0 and not stack[first].full:

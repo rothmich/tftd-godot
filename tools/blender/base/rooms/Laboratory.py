@@ -6,18 +6,25 @@ Laid out from the walls in (metres, x east, y north, the inner wall faces at 4.2
     wide viewport to the sea over each;
   - the north wall: three specimen tanks of glowing fluid (north-west) and an analysis bench (north-east), 3 each,
     viewports behind them;
-  - the south wall: the corridor door, open; a big display wall where four stand (south-west); a sample bench of
-    three (south-east);
+  - the south wall: the corridor door, open; a big display wall where four stand (south-west, a part of Wall_S, so
+    that it goes with the wall when the base view cuts it away); a sample bench of three (south-east);
   - in the middle a raised autopsy platform (3.8 x 2.3 m, 0.12 high): the table along x under a big surgical lamp, a
     scanner arm, an instrument trolley, a specimen tray, a scan monitor; eight round the table, nine more watching
     from the free floor and two by the north door.
   - a free ring about 1 m wide round the platform, and a free path from each door to it.
+Outside it looks like every other room (kit_base.py): the hull's plates and a dark skirt on the walls, and a ribbed
+roof sloping up to an octagonal cap with a skylight, two stacks and a beacon.
 The body on the table (an Aquatoid, opened at the chest, a sheet over its legs) is a group of its own, Autopsy_Body,
 and the sheet another, Autopsy_Sheet: the base view can show them, or lay its own Aquatoid on Autopsy_Table.
+
+Built with ../kit.py, not kit_base.py (KIT below: build_rooms.py runs such rooms through that kit and also writes
+Laboratory_spots.json); the Light_n empties carry kit_base's extras (colour, energy, range) for the base view's lights.
 """
 import math
 import numpy as np
 from mathutils import Matrix, Vector
+
+KIT = "kit.py"  # this room is modelled with ../kit.py (see build_rooms.py)
 
 IN, OUT, H = 4.2, 4.4, 3.1  # inner wall face, outer wall face, ceiling
 DOOR, DOOR_H = 0.6, 2.1      # half the door's width, its height
@@ -28,6 +35,9 @@ WALLS = {"N": 0.0, "W": 90.0, "S": 180.0, "E": -90.0}  # each wall's frame: loca
 
 def materials(k, kit):
     k.material("tile", (128, 146, 152), 0.1, 0.4)
+    k.material("hull", (70, 150, 160), 0.55, 0.45)       # the outside, as kit_base.py's rooms
+    k.material("hull_dark", (34, 82, 96), 0.6, 0.5)
+    k.material("hull_rib", (40, 98, 112), 0.65, 0.4)
     k.material("skin_alien", (47, 120, 57), 0.0, 0.55)
     k.material("skin_alien_pale", (113, 154, 76), 0.0, 0.55)
     k.material("nodule", (207, 207, 152), 0.0, 0.5)
@@ -240,66 +250,67 @@ def ceiling(k, lights):
         k.pipe([(0.0, -IN, H - 0.26), (0.0, IN, H - 0.26)], 0.05, "pipe", 2, "ceiling_main")
         roof_top(k)
     for i, (x, y, w, d) in enumerate(lights):
-        k.empty("Light_%d" % (i + 1), x, y, H - 0.11, 0.0, {"size": (w, d)})
+        o = k.empty("Light_%d" % (i + 1), x, y, H - 0.11, 0.0, {"size": (w, d)})
+        o["colour"], o["energy"], o["range"] = [0.85, 0.94, 1.0], 45.0, 5.0  # glTF extras: the base view's light
 
 
 def roof_top(k):
-    """The outside of the roof, as the base view sees it from above: deck plates with seams, a rim, beams, two air
-    plants with fans, pipe runs, a hatch, the lamp's mount."""
+    """The outside of the roof, as the base view sees it from above, in the shape of every other room's (kit_base.py's
+    _roof): a ribbed frustum rising 1.2 m from the square top of the walls to an octagonal cap, and on the cap a glass
+    skylight lit from below, two exhaust stacks and a beacon mast."""
+    import bmesh
     T = H + 0.12
-    k.box(-OUT, -OUT, T, OUT, -OUT + 0.16, T + 0.14, "trim", 0.01, "roof_rim")
-    k.box(-OUT, OUT - 0.16, T, OUT, OUT, T + 0.14, "trim", 0.01, "roof_rim")
-    k.box(-OUT, -OUT + 0.16, T, -OUT + 0.16, OUT - 0.16, T + 0.14, "trim", 0.01, "roof_rim")
-    k.box(OUT - 0.16, -OUT + 0.16, T, OUT, OUT - 0.16, T + 0.14, "trim", 0.01, "roof_rim")
-    edges = [-4.24, -2.12, 0.0, 2.12, 4.24]
+    rise = 1.2
+    z1 = T + rise
+    h = OUT - min(2.2, OUT * 0.45)          # the cap's half-width, as kit_base's
+    c = 1.3 * 0.8                            # its cut corners
+    cap = [(h, -h + c), (h, h - c), (h - c, h), (-h + c, h), (-h, h - c), (-h, -h + c), (-h + c, -h), (h - c, -h)]
+    sq = [(OUT, -OUT), (OUT, OUT), (-OUT, OUT), (-OUT, -OUT)]   # SE, NE, NW, SW
+    bm = bmesh.new()
+    lo = [bm.verts.new((x, y, T)) for x, y in sq]
+    hi = [bm.verts.new((x, y, z1)) for x, y in cap]
+    bm.faces.new(hi)
+    for i in range(4):     # a side: the wall's top edge up to the cap's straight edge; a corner: a triangle
+        j = (i + 1) % 4
+        bm.faces.new((lo[i], lo[j], hi[2 * i + 1], hi[2 * i]))
+        bm.faces.new((lo[j], hi[(2 * i + 2) % 8], hi[2 * i + 1]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    k._obj("roof", bm, "hull", False, 0.0)
+    # the ribs: up each corner and each side's ends, round the foot and round the cap
     for i in range(4):
-        for j in range(4):
-            m = "wall_panel" if (i + j) % 2 == 0 else "cabinet"
-            k.box(edges[i] + 0.025, edges[j] + 0.025, T, edges[i + 1] - 0.025, edges[j + 1] - 0.025, T + 0.03, m, 0.008,
-                  "roof_plate")
-            for cx in (edges[i] + 0.12, edges[i + 1] - 0.12):  # bolts at the plates' corners
-                for cy in (edges[j] + 0.12, edges[j + 1] - 0.12):
-                    k.cyl(cx, cy, T + 0.03, T + 0.045, 0.025, "steel", 6, name="roof_bolt")
-    for y in (-2.12, 2.12):
-        k.box(-OUT + 0.16, y - 0.1, T, OUT - 0.16, y + 0.1, T + 0.12, "rib", 0.015, "roof_beam")
-    for x in (-2.12, 2.12):
-        k.box(x - 0.1, -OUT + 0.16, T, x + 0.1, OUT - 0.16, T + 0.12, "rib", 0.015, "roof_beam")
-    # air plants: housings, grilles, a fan in each
-    for cx, cy in ((-3.0, 3.0), (3.0, -1.0)):
-        k.box(cx - 0.6, cy - 0.45, T, cx + 0.6, cy + 0.45, T + 0.42, "steel_dark", 0.03, "air_plant")
-        k.cyl(cx - 0.22, cy, T + 0.42, T + 0.46, 0.32, "steel", 24, name="fan_ring")
-        k.cyl(cx - 0.22, cy, T + 0.44, T + 0.465, 0.28, "black", 24, name="fan_well")
-        for a in range(5):
-            ang = a * 2 * math.pi / 5
-            with k.at(cx - 0.22, cy, math.degrees(ang), T + 0.45):
-                k.box(-0.03, 0.02, 0.0, 0.03, 0.25, 0.012, "steel", 0.0, "fan_blade")
-        for g in range(5):
-            k.box(cx + 0.18 + g * 0.08, cy - 0.35, T + 0.42, cx + 0.22 + g * 0.08, cy + 0.35, T + 0.45, "rib", 0.0, "grille")
-        k.box(cx - 0.6, cy - 0.46, T + 0.3, cx + 0.6, cy - 0.44, T + 0.36, "hazard", 0.0, "air_plant_band")
-    # pipe runs on brackets, from the air plants to the walls
-    for pts, r, m in (([(-3.0, 2.55, T + 0.2), (-3.0, 0.5, T + 0.2), (-0.6, 0.5, T + 0.2), (-0.6, -3.6, T + 0.2)], 0.07, "pipe_teal"),
-                      ([(3.0, -0.55, T + 0.18), (3.0, 1.6, T + 0.18), (0.4, 1.6, T + 0.18), (0.4, 4.0, T + 0.18)], 0.06, "pipe"),
-                      ([(-3.6, 3.0, T + 0.15), (-3.6, -3.4, T + 0.15), (3.4, -3.4, T + 0.15)], 0.04, "pipe_red")):
-        k.pipe(pts, r, m, 2, "roof_pipe")
-        for (x0, y0, z0), (x1, y1, _) in zip(pts, pts[1:]):
-            n = max(1, int(math.hypot(x1 - x0, y1 - y0) / 1.2))
-            for t in range(1, n + 1):
-                f = t / (n + 1)
-                bx, by = x0 + (x1 - x0) * f, y0 + (y1 - y0) * f
-                k.box(bx - 0.05, by - 0.05, T + 0.03, bx + 0.05, by + 0.05, z0 - r, "steel_dark", 0.0, "pipe_foot")
-    # the hatch to the roof space, striped
-    hx, hy = 2.9, 2.9
-    k.box(hx - 0.55, hy - 0.55, T, hx + 0.55, hy + 0.55, T + 0.08, "hazard", 0.01, "hatch_frame")
-    k.box(hx - 0.45, hy - 0.45, T + 0.08, hx + 0.45, hy + 0.45, T + 0.11, "steel_dark", 0.01, "hatch")
-    k.cyl(hx, hy, T + 0.11, T + 0.15, 0.12, "steel", 16, name="hatch_wheel")
-    for s in (-1, 1):
-        k.box(hx + s * 0.45 - 0.04, hy - 0.3, T + 0.08, hx + s * 0.45 + 0.04, hy + 0.3, T + 0.14, "steel", 0.0, "hatch_hinge")
-    # the lamp's mount and the light housings' backs, with their cable boxes
-    k.cyl(0, 0, T, T + 0.25, 0.35, "steel_dark", 24, name="mount_housing")
-    k.cyl(0, 0, T + 0.25, T + 0.3, 0.25, "led_amber", 24, name="mount_cap")
-    for x, y in ((-1.6, -1.2), (1.6, 1.2), (-1.6, 3.3), (1.6, -3.3)):
-        k.box(x - 0.25, y - 0.18, T, x + 0.25, y + 0.18, T + 0.16, "cabinet_light", 0.01, "cable_box")
-        k.box(x - 0.18, y - 0.185, T + 0.05, x - 0.1, y - 0.18, T + 0.09, "led_green", 0.0, "cable_led")
+        j = (i + 1) % 4
+        k.bar((*sq[j], T), (*cap[2 * i + 1], z1), 0.1, "hull_rib", 8, name="roof_rib")
+        k.bar((*sq[j], T), (*cap[(2 * i + 2) % 8], z1), 0.1, "hull_rib", 8, name="roof_rib")
+        k.bar((*sq[i], T), (*sq[j], T), 0.11, "hull_rib", 8, name="roof_ring")
+    for i in range(8):
+        k.bar((*cap[i], z1), (*cap[(i + 1) % 8], z1), 0.07, "hull_rib", 8, name="cap_ring")
+    # the skylight: a ring, its glow, a glass dome with ribs over it
+    k.cyl(0, 0, z1, z1 + 0.2, 1.35, "hull_dark", 32, name="sky_ring")
+    k.cyl(0, 0, z1 + 0.2, z1 + 0.22, 1.2, "light_panel", 32, name="sky_glow")
+    k.lathe(0, 0, [(z1 + 0.2 + 0.8 * math.sin(math.radians(t)), 1.2 * math.cos(math.radians(t))) for t in range(0, 91, 10)],
+            "glass", 32, "skylight")
+    for i in range(6):
+        a = i * math.pi / 3
+        pts = [(1.22 * math.cos(math.radians(t)) * math.cos(a), 1.22 * math.cos(math.radians(t)) * math.sin(a),
+                z1 + 0.2 + 0.81 * math.sin(math.radians(t))) for t in range(0, 91, 15)]
+        k.pipe(pts, 0.035, "hull_rib", 2, "sky_rib")
+    # the exhaust stacks from the tanks and the analysers, banded, and the beacon
+    for sx, sy in ((h * 0.7, h * 0.7), (-h * 0.7, h * 0.7)):
+        k.lathe(sx, sy, [(z1, 0.22), (z1 + 0.9, 0.18), (z1 + 0.9, 0.24), (z1 + 1.05, 0.24), (z1 + 1.05, 0.0)], "steel", 14,
+                "stack")
+        k.cyl(sx, sy, z1 + 0.45, z1 + 0.55, 0.215, "hazard", 14, name="stack_band")
+    k.cyl(h * 0.75, -h * 0.75, z1, z1 + 0.9, 0.05, "steel", 8, name="mast")
+    k.ball(h * 0.75, -h * 0.75, z1 + 0.95, 0.09, "led_green", segs=10, name="beacon")
+
+
+def hull(k):
+    """The outside of a wall, in the current wall's frame (it faces +y): the hull's plates either side of the door and
+    over it, a dark skirt along its foot, as on every other room."""
+    for a, b in ((-OUT, -DOOR - 0.18), (DOOR + 0.18, OUT)):
+        k.box(a, OUT, 0.0, b, OUT + 0.02, H + 0.12, "hull", 0.0, "hull")
+        k.box(a, OUT + 0.02, 0.0, b, OUT + 0.06, 0.5, "hull_dark", 0.0, "skirt")
+    k.box(-DOOR - 0.18, OUT, DOOR_H + 0.18, DOOR + 0.18, OUT + 0.02, H + 0.12, "hull", 0.0, "hull")
+    k.box(OUT - 0.14, OUT - 0.14, 0.0, OUT + 0.06, OUT + 0.06, H + 0.12, "hull_rib", 0.02, "corner_rib")
 
 
 def door_leaves(k):
@@ -688,6 +699,7 @@ def build(k):
     for side, yaw in WALLS.items():
         with k.in_group("Wall_" + side), k.at(0, 0, yaw):  # a node each: the base view cuts away the near walls
             wall(k, side)
+            hull(k)
     corner_pipes(k)
     door_leaves(k)
     lights = [(-3.3, 2.4, 1.3, 0.4), (-3.3, -2.4, 1.3, 0.4), (3.3, 2.4, 1.3, 0.4), (3.3, -2.4, 1.3, 0.4),
@@ -741,10 +753,11 @@ def build(k):
         spot(x, 3.15, ("dir", 0, 1), "bench", "analyzer")
     # South wall: the display wall to the west (local x > 0), a sample bench to the east (local x < 0)
     with k.at(0, 0, WALLS["S"]):
-        k.box(0.8, IN - 0.14, 0.85, 2.8, IN, 2.2, "black", 0.015, "display_body")
-        k.screen(1.8, IN - 0.145, 1.52, 1.9, 0.95, 0.0, 0.0, "board", (0, 0, 1, 1), "display_wall")
-        k.box(0.9, IN - 0.35, 0.82, 2.7, IN, 0.88, "steel", 0.008, "display_ledge")
-        k.box(0.95, IN - 0.33, 0.0, 2.65, IN - 0.02, 0.82, "cabinet", 0.012, "display_cabinet")
+        with k.in_group("Wall_S"):  # goes with the wall: cut away, it would stand in the view as a dark slab
+            k.box(0.8, IN - 0.14, 0.85, 2.8, IN, 2.2, "black", 0.015, "display_body")
+            k.screen(1.8, IN - 0.145, 1.52, 1.9, 0.95, 0.0, 0.0, "board", (0, 0, 1, 1), "display_wall")
+            k.box(0.9, IN - 0.35, 0.82, 2.7, IN, 0.88, "steel", 0.008, "display_ledge")
+            k.box(0.95, IN - 0.33, 0.0, 2.65, IN - 0.02, 0.82, "cabinet", 0.012, "display_cabinet")
         bench(k, -2.85, -0.75, shelves=(1.6, 1.95), rng=rng)
         for x, f in ((-2.5, centrifuge), (-1.8, analyzer), (-1.1, microscope)):
             f(k, x, rng, tiles)

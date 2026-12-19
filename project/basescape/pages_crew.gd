@@ -14,7 +14,7 @@ class SoldierList extends "res://basescape/page.gd":
 		pal = Kit.PAL_GEOSCAPE
 		backpal = 2
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.window(px, 0, 0, 320, 200, 1, "BACK02.SCR")
 		Kit.text(px, 5, 8, 310, 17, "AQUANAUT LIST", 1, true, 1)
 		Kit.text(px, 16, 32, 114, 9, "NAME", 1)
@@ -43,7 +43,7 @@ class SoldierInfo extends "res://basescape/page.gd":
 		i = index
 		pal = Kit.PAL_GEOSCAPE
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		if all.is_empty():
 			back()
 			return
@@ -82,7 +82,7 @@ class ArmourChoice extends "res://basescape/page.gd":
 		pal = Kit.PAL_GEOSCAPE
 		backpal = 4
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.window(px, 64, 40, 192, 120, 1, "BACK14.SCR")
 		Kit.text(px, 69, 48, 182, 17, "SELECT ARMOUR", 1, true, 1)
 		var names: Array = Rules.ARMOURS.keys()
@@ -116,7 +116,7 @@ class Sack extends "res://basescape/page.gd":
 		pal = Kit.PAL_GEOSCAPE
 		backpal = 6
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.window(px, 48, 60, 224, 80, 1, "BACK13.SCR")
 		Kit.text(px, 53, 75, 214, 9, "SACK " + str(s.name) + "?", 1, false, 1)
 		btn(px, 64, 110, 80, 16, "OK", _ok)
@@ -135,7 +135,7 @@ class Memorial extends "res://basescape/page.gd":
 		pal = Kit.PAL_BASESCAPE
 		backpal = 1
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.window(px, 0, 0, 320, 200, 1, "BACK02.SCR")
 		Kit.text(px, 5, 8, 310, 17, "MEMORIAL", 1, true, 1)
 		var dead: Array = state.soldiers.filter(func(s): return s.get("dead", false))
@@ -149,7 +149,7 @@ class CraftList extends "res://basescape/page.gd":
 		pal = Kit.PAL_BASESCAPE
 		backpal = 4
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.window(px, 0, 0, 320, 200, 1, "BACK14.SCR")
 		Kit.text(px, 16, 8, 298, 17, "INTERCEPTION CRAFT", 1, true)
 		Kit.text(px, 16, 24, 298, 17, "Base> " + str(base.name), 1, true)
@@ -160,7 +160,7 @@ class CraftList extends "res://basescape/page.gd":
 		Kit.text(px, 268, 40, 46, 9, "HWPs", 1)
 		var crafts := Ops.crafts_of(state, base)
 		var rows := crafts.map(func(c): return [c.name, _status(c), "0/0", str(Ops.crew_of(state, c).size()), "0"])
-		list(px, 8, 58, 288, 118, [[16, 94, 0], [110, 68, 0], [178, 44, 0], [222, 46, 0], [268, 28, 0]], rows, 244,
+		list(px, 8, 58, 288, 118, [[16, 94, 0], [110, 50, 0], [160, 50, 1], [210, 58, 1], [268, 28, 1]], rows, 244,
 			func(i): _open(crafts[i]))
 		btn(px, 16, 176, 288, 16, "OK", back)
 
@@ -189,12 +189,12 @@ class CraftInfo extends "res://basescape/page.gd":
 		pal = Kit.PAL_BASESCAPE
 		backpal = 4
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.window(px, 0, 0, 320, 200, 1, "BACK14.SCR")
 		Kit.text(px, 80, 8, 140, 16, str(c.name), 1, true, 1)
-		Kit.text(px, 14, 24, 100, 17, "Damage>0%", 1)
+		Kit.text(px, 14, 24, 100, 17, "Damage> 0%", 1)
 		var fuel_max: int = {"TRITON": 1400, "HAMMER": 60, "LEVIATH": 50}.get(c.type, 100)
-		Kit.text(px, 228, 24, 82, 17, "Fuel>%d%%" % clampi(int(float(c.get("fuel", fuel_max)) * 100.0 / fuel_max), 0, 100), 1)
+		Kit.text(px, 228, 24, 82, 17, "Fuel> %d%%" % clampi(int(float(c.get("fuel", fuel_max)) * 100.0 / fuel_max), 0, 100), 1)
 		Kit.draw_bit(px, int(Rules.CRAFT_PICTURE.get(c.type, 33)), 144, 52)
 		btn(px, 14, 96, 64, 16, "CREW", func(): go(CraftCrew.new(host, c)))
 		btn(px, 14, 120, 64, 16, "EQUIPMENT", func(): go(CraftEquipment.new(host, c)))
@@ -219,7 +219,7 @@ class CraftCrew extends "res://basescape/page.gd":
 		pal = Kit.PAL_GEOSCAPE
 		backpal = 2
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.window(px, 0, 0, 320, 200, 1, "BACK02.SCR")
 		Kit.text(px, 16, 7, 300, 17, "SELECT SQUAD FOR " + str(c.name), 1, true)
 		var crew := Ops.crew_of(state, c).size()
@@ -268,7 +268,7 @@ class CraftEquipment extends "res://basescape/page.gd":
 			return (ia if ia >= 0 else 999) < (ib if ib >= 0 else 999) or (ia == ib and a < b))
 		return out
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.window(px, 0, 0, 320, 200, 1, "BACK04.SCR")
 		Kit.text(px, 16, 7, 300, 17, "EQUIPMENT FOR " + str(c.name), 1, true)
 		var on := 0
@@ -278,7 +278,8 @@ class CraftEquipment extends "res://basescape/page.gd":
 		Kit.text(px, 130, 24, 110, 9, "SPACE USED> %d" % on, 1)
 		Kit.text(px, 244, 24, 71, 9, "AQUANAUTS> %d" % Ops.crew_of(state, c).size(), 1)
 		Kit.text(px, 16, 32, 144, 9, "ITEM", 1)
-		Kit.text(px, 160, 32, 150, 9, "STORES", 1)
+		Kit.text(px, 160, 32, 42, 9, "STORES", 1, false, 2)
+		Kit.text(px, 245, 32, 50, 9, "CRAFT", 1)
 		var names := _names()
 		var rows := names.map(func(n): return [("  " if Rules.item(n).get("ammo", false) else "") + n,
 			str(base.stores.get(n, 0)), str(c.get("items", {}).get(n, 0))])
@@ -291,8 +292,8 @@ class CraftEquipment extends "res://basescape/page.gd":
 				break
 			var n: String = names[r]
 			var y := 40 + k * 8
-			Kit.button(px, 203, y, 10, 8, 1, "<")
+			Kit.arrow_button(px, 203, y, 10, 7, 1, "left")
 			add_hot(203, y, 10, 8, func(): Ops.load_craft(base, c, n, -1), "", func(): Ops.load_craft(base, c, n, -999))
-			Kit.button(px, 215, y, 10, 8, 1, ">")
+			Kit.arrow_button(px, 215, y, 10, 7, 1, "right")
 			add_hot(215, y, 10, 8, func(): Ops.load_craft(base, c, n, 1), "", func(): Ops.load_craft(base, c, n, 999))
 		btn(px, 16, 176, 288, 16, "OK", back)
