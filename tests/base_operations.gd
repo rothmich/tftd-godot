@@ -20,6 +20,17 @@ func _check(cond: bool, msg: String) -> void:
 		print("FAIL: ", msg)
 		_fails += 1
 
+## Waits frame by frame until cond holds, at most secs seconds of real time (not a frame count: headless frames can be
+## far shorter than a drawn one, and the roofs fade by time). Whether it came true.
+func _until(cond: Callable, secs := 5.0) -> bool:
+	var end := Time.get_ticks_msec() + int(secs * 1000.0)
+	await process_frame # at least one frame, as a wait always was
+	while not cond.call():
+		if Time.get_ticks_msec() > end:
+			return false
+		await process_frame
+	return true
+
 func _initialize() -> void:
 	_facilities()
 	_trade()
@@ -219,9 +230,7 @@ func _base3d() -> void:
 	var want: int = 10 if lab.get("lab") != null else B3.figures(10, lab.spots.size())
 	_check(w._workers.size() == want and w._workers.size() > 0,
 		"its ten scientists as figures (%d of %d)" % [w._workers.size(), want])
-	for i in 90:
-		await process_frame
-	_check(lab.roof_a < 1.0, "its roof fading")
+	_check(await _until(func(): return lab.roof_a < 1.0), "its roof fading")
 	w.deselect()
 	# the tops open by default, as the game's view from above; straight down on the base, north up
 	_check(w.roofs_open and w.rooms.all(func(r): return r.roof_a <= 0.0), "every module's top open")
@@ -231,9 +240,7 @@ func _base3d() -> void:
 	_check(fwd.dot(Vector3.DOWN) > 0.999 and up.dot(Vector3(0, 0, -1)) > 0.999, "the view straight down, north up")
 	_check(w.pick(w.camera.global_position, fwd).cell == Vector2i(3, 3), "the base's middle in the middle of the view")
 	w.set_roofs_open(false)
-	for i in 90:
-		await process_frame
-	_check(w.rooms.all(func(r): return r.building or r.roof_a >= 1.0), "R: the tops back on")
+	_check(await _until(func(): return w.rooms.all(func(r): return r.building or r.roof_a >= 1.0)), "R: the tops back on")
 	w.set_roofs_open(true)
 	_check(w.selected.is_empty() and w._workers.is_empty(), "back out, the figures gone")
 	_check(B3.room_info(s, b, Ops.at(b, 1, 2)).lines[0] == "SCIENTISTS AT WORK> 10 OF 50", "what the laboratory does")

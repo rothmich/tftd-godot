@@ -21,6 +21,17 @@ func _check(cond: bool, msg: String) -> void:
 	if not cond:
 		_fails += 1
 
+## Waits frame by frame until cond holds, at most secs seconds of real time (headless frames can be far shorter than
+## a drawn one, and the roofs fade by time). Whether it came true.
+func _until(cond: Callable, secs := 5.0) -> bool:
+	var end := Time.get_ticks_msec() + int(secs * 1000.0)
+	await process_frame # at least one frame, as a wait always was
+	while not cond.call():
+		if Time.get_ticks_msec() > end:
+			return false
+		await process_frame
+	return true
+
 func _initialize() -> void:
 	await _run()
 	print("FAILS=", _fails)
@@ -71,21 +82,38 @@ func _hull_span(hull: MeshInstance3D, craft: Node3D, bob: float, roll: float) ->
 			grid[k] = Vector2(p.y - grow, p.y + grow) if e == null else Vector2(minf(e.x, p.y - grow), maxf(e.y, p.y + grow))
 	return grid
 
-## How many of a mesh's vertices lie within the hull: over it and between its lowest and highest point there.
-func _verts_in_hull(mi: MeshInstance3D, box: AABB, span: Dictionary) -> int:
+## How many points of a mesh's faces lie within the hull: over it and between its lowest and highest point there.
+## Each triangle near the craft is sampled on a grid finer than CELL, not only at its corners, so a flat pad or gangway
+## face crossing the hull between its corners is caught, and so is a hull poking up into a pad (the pad's underside
+## then lies between the hull's lowest and highest point).
+func _faces_in_hull(mi: MeshInstance3D, box: AABB, span: Dictionary) -> int:
 	if mi.mesh == null or not (mi.global_transform * mi.get_aabb()).intersects(box):
 		return 0
+	var near := box.grow(0.2)
 	var n := 0
 	for si in mi.mesh.get_surface_count():
-		for v in mi.mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX]:
-			var p: Vector3 = mi.global_transform * v
-			if not box.grow(0.2).has_point(p):
+		var arr: Array = mi.mesh.surface_get_arrays(si)
+		var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+		var count := idx.size() if idx.size() > 0 else vs.size()
+		for t in range(0, count - 2, 3):
+			var a: Vector3 = mi.global_transform * vs[idx[t] if idx.size() > 0 else t]
+			var b: Vector3 = mi.global_transform * vs[idx[t + 1] if idx.size() > 0 else t + 1]
+			var c: Vector3 = mi.global_transform * vs[idx[t + 2] if idx.size() > 0 else t + 2]
+			var tb := AABB(a, Vector3.ZERO).expand(b).expand(c)
+			if not tb.intersects(near):
 				continue
-			var e = span.get(Vector2i(floori(p.x / CELL), floori(p.z / CELL)))
-			if e != null and p.y > e.x + 0.01 and p.y < e.y - 0.01:
-				if n < 3:
-					print("  %s at %s, the hull there %s" % [mi.name, p, e])
-				n += 1
+			var k := clampi(ceili(maxf(maxf(a.distance_to(b), b.distance_to(c)), c.distance_to(a)) / (CELL * 0.5)), 1, 400)
+			for i in k + 1:
+				for j in k + 1 - i:
+					var p: Vector3 = a + (b - a) * (float(i) / k) + (c - a) * (float(j) / k)
+					if not near.has_point(p):
+						continue
+					var e = span.get(Vector2i(floori(p.x / CELL), floori(p.z / CELL)))
+					if e != null and p.y > e.x + 0.01 and p.y < e.y - 0.01:
+						if n < 3:
+							print("  %s at %s, the hull there %s" % [mi.name, p, e])
+						n += 1
 	return n
 
 ## Everything about one craft shown by its own model in its pen; its model's scale, or -1.
@@ -120,16 +148,21 @@ func _check_craft(w, s: Dictionary) -> float:
 	var wide := pool.size.x < pool.size.z
 	_check((box.size.z >= box.size.x) == wide or type in ["HAMMER", "MANTA"],
 		"%s: lying along the pool (%s)" % [type, box.size])
-	# the bow toward the pool's far end as the pen's dock has it: the craft's -Z along the pool's long side
+	# the bow toward the pool's far end as the pen's dock has it (the dock empty's +Z), not turned about: north, the
+	# gangway to starboard. Its box can't say this for the Hammerhead and the Manta, as wide as they are long
 	var bow := -node.global_transform.basis.z.normalized()
-	_check(absf(bow.z if wide else bow.x) > 0.99, "%s: its bow along the pool (%s)" % [type, bow])
+	var want := Vector3(0, 0, -1)
+	if pen.get("dock") != null:
+		want = (pen.dock as Node3D).global_transform.basis.z.normalized()
+	_check(absf(bow.z if wide else bow.x) > 0.99 and bow.dot(want) > 0.99 and bow.z < -0.99,
+		"%s: its bow along the pool toward its far end, north (%s, the dock %s)" % [type, bow, want])
 	_check(box.position.y < pool.position.y and box.end.y > pool.position.y + 0.25,
 		"%s: afloat, its keel under the water line, its top above (%.2f..%.2f, water %.2f)" % [type, box.position.y,
 		box.end.y, pool.position.y])
 	if type in ["BARRACUDA", "MANTA"]:
 		var out := (box.end.y - pool.position.y) / box.size.y
 		_check(out > 0.2 and out < 0.5, "%s: about a third of it out of the water (%.2f)" % [type, out])
-	# nothing of the pen but its water reaches into the craft: every vertex of the pen's meshes (its walls, pool,
+	# nothing of the pen but its water reaches into the craft: every face of the pen's meshes, sampled finely, (its walls, pool,
 	# clamps, gangway and railings are all in one, "Room") against the hull's own height span on a fine grid
 	# at the middle of its bob, its span grown by how far it bobs and rolls
 	var bob := {}
@@ -144,10 +177,10 @@ func _check_craft(w, s: Dictionary) -> float:
 	for mi in pen.node.find_children("*", "MeshInstance3D", true, false):
 		if pen.water.has(mi) or (cm != null and (cm == mi or (cm as Node).is_ancestor_of(mi))):
 			continue
-		var n := _verts_in_hull(mi as MeshInstance3D, box, span)
+		var n := _faces_in_hull(mi as MeshInstance3D, box, span)
 		if n > 0:
 			hits[str(mi.name)] = n
-	_check(hits.is_empty(), "%s: clear of the pen's walls and fittings, vertex by vertex %s" % [type, hits])
+	_check(hits.is_empty(), "%s: clear of the pen's walls and fittings, face by face %s" % [type, hits])
 	if type in B3.CRAFT_MODELS:
 		# the paint's checks and the darker foot of its faces: on the model's own coordinates and pieces
 		var own := true
@@ -166,24 +199,13 @@ func _check_craft(w, s: Dictionary) -> float:
 	# drawn while its pen is seen into: with the roofs open (from the start), or flown in to with them on
 	_check(w.roofs_open and node.visible, "%s: drawn with the roofs open, as from the start" % type)
 	w.set_roofs_open(false)
-	for i in 240:
-		await process_frame
-		if not node.visible:
-			break
-	_check(not node.visible, "%s: not drawn under the pen's closed roof" % type)
+	_check(await _until(func(): return not node.visible), "%s: not drawn under the pen's closed roof" % type)
 	w.select(pen.f)
-	for i in 120:
-		await process_frame
-		if node.visible:
-			break
-	_check(node.visible, "%s: drawn once its pen is flown in to, the roofs on" % type)
+	_check(await _until(func(): return node.visible), "%s: drawn once its pen is flown in to, the roofs on" % type)
 	w.deselect()
 	w.set_roofs_open(true)
-	for i in 240: # the roofs fade off again (the next craft's check starts from all of them open)
-		await process_frame
-		if w.rooms.all(func(r): return r.roof_a <= 0.0):
-			break
-	_check(node.visible, "%s: drawn again with the roofs open" % type)
+	# the roofs fade off again (the next craft's check starts from all of them open)
+	_check(await _until(func(): return w.rooms.all(func(r): return r.roof_a <= 0.0)) and node.visible, "%s: drawn again with the roofs open" % type)
 	return sc.x
 
 func _run() -> void:
