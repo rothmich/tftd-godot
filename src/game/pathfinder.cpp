@@ -194,20 +194,33 @@ int Pathfinder::tile_step(const Vector3i &from, int dx, int dy, Vector3i &land) 
     land = lifted(land);
     const int dz = land.z - from.z;
 
-    // Walls on the level one sets off on; from high on a part (-16 or higher) a wall there may be passed on the level
-    // above, as in the game.
+    // Walls on the level one sets off on, and on the slant a big part on either corner tile it cuts (one that takes 255
+    // is in the way, another adds its time); from high on a part (-16 or higher) the same test may be passed on the level
+    // above instead, corners included, as in the game (FUN_0003ed50 called again one level up, 0x3fbbd-0x3fc23).
     const bool diagonal = dx != 0 && dy != 0;
-    auto walls_block = [&](int z) -> bool {
+    auto walls_block = [&](int z, int &corner_tu) -> bool {
+        corner_tu = 0;
         if (diagonal) {
             // As in the game: a sliding door is a wall to a step on the slant (only a straight step opens one); a
             // hinged one is not, it costs its time and stays shut.
             const int doors = dz != 0 ? 1 : 2; // 2: sliding doors only
-            return is_wall_blocked(from.x, from.y, z, dx, 0, doors) || is_wall_blocked(from.x, from.y, z, 0, dy, doors) ||
-                   is_wall_blocked(from.x + dx, from.y, z, 0, dy, doors) || is_wall_blocked(from.x, from.y + dy, z, dx, 0, doors);
+            // The corner tile to the west of a step to the north-west the game looks at on the walking unit's own level.
+            const int zw = (dx < 0 && dy < 0 && _unit_z >= 0 && _unit_z < _map.levels) ? _unit_z : z;
+            if (is_wall_blocked(from.x, from.y, z, dx, 0, doors) || is_wall_blocked(from.x, from.y, z, 0, dy, doors) ||
+                is_wall_blocked(from.x + dx, from.y, zw, 0, dy, doors) || is_wall_blocked(from.x, from.y + dy, z, dx, 0, doors)) return true;
+            for (const Vector3i side : {Vector3i(to.x, from.y, zw), Vector3i(from.x, to.y, z)}) {
+                const McdRecord *obj = get_mcd(_map.at(side.x, side.y, side.z).object);
+                if (obj == nullptr || obj->big_wall == 0) continue;
+                if (obj->tu_walk == 255) return true;
+                corner_tu += obj->tu_walk;
+            }
+            return false;
         }
         return is_wall_blocked(from.x, from.y, z, dx, dy, dz != 0); // doors open on the level only
     };
-    if (walls_block(from.z) && !(start_t <= -16 && in_bounds(from.x, from.y, from.z + 1) && !walls_block(from.z + 1))) return -1;
+    int corner_tu = 0;
+    if (walls_block(from.z, corner_tu) &&
+            !(start_t <= -16 && in_bounds(from.x, from.y, from.z + 1) && !walls_block(from.z + 1, corner_tu))) return -1;
 
     // The time: the floor of the next tile on the level (4 without one), and its object; 255 is no way.
     const McdRecord *flr = get_mcd(dst.floor);
@@ -220,14 +233,7 @@ int Pathfinder::tile_step(const Vector3i &from, int dx, int dy, Vector3i &land) 
     // Up at most 8 voxels from the height of the part one stands on to that of the next, if that has a floor of its
     // own; down any way.
     if (floored(flr) && start_t - t_of(dest) > 8) return -1;
-    if (diagonal) { // a big part on a corner one cuts adds its time; one that takes 255 is in the way
-        for (const Vector3i side : {Vector3i(to.x, from.y, from.z), Vector3i(from.x, to.y, from.z)}) {
-            const McdRecord *obj = get_mcd(_map.at(side.x, side.y, side.z).object);
-            if (obj == nullptr || obj->big_wall == 0) continue;
-            if (obj->tu_walk == 255) return -1;
-            cost += obj->tu_walk;
-        }
-    }
+    cost += corner_tu;
     if (cost <= 0) cost = 4;
     return diagonal ? cost + cost / 2 : cost;
 }
@@ -290,6 +296,7 @@ PathResult Pathfinder::find_path(
     const OccupiedSet &occupied
 ) const {
     PathResult result;
+    _unit_z = start.z;
     // The top of a part that lifts a unit is reached on the level above.
     const Vector3i goal = (in_bounds(goal_tile.x, goal_tile.y, goal_tile.z) && !is_standable(goal_tile)) ? lifted(goal_tile) : goal_tile;
     if (start == goal) {
@@ -379,6 +386,7 @@ std::vector<Vector3i> Pathfinder::get_reachable_tiles(
         bool operator>(const Node &o) const { return g > o.g; }
     };
 
+    _unit_z = start.z;
     std::priority_queue<Node, std::vector<Node>, std::greater<Node>> open;
     std::unordered_map<Vector3i, int, Vec3iHash> best_g;
     best_g[start] = 0;

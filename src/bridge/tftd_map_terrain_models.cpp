@@ -206,7 +206,9 @@ void TftdMapNode::load_terrain_models() {
         for (size_t v = 0; v < _tile_shapes[i].voxels.size(); ++v) {
             if (_tile_shapes[i].voxels[v] != tftd::TileShape::EMPTY) top = std::max(top, static_cast<int>(v / 256));
         }
-        if (top == 0) _part_lift[i] = tftd::VOXEL_Z + 0.012f;
+        // (Only a part modelled thin: the Triton's wings look flat to their pictures, but their models are solid from
+        // the seabed up to where units stand on them, at the game's heights.)
+        if (top == 0 && mesh->get_aabb().size.y < 0.6f) _part_lift[i] = tftd::VOXEL_Z + 0.012f;
         ++found;
     }
     if (found > 0) UtilityFunctions::print("Terrain parts modelled in Blender: ", found);

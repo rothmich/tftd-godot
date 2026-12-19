@@ -1,7 +1,8 @@
 extends SceneTree
 # The craft's model against the rules, tile by tile: where a unit can stand there is room for it and something under
 # its feet; where the craft blocks the way there is something to see. For the Triton built in code, for each
-# sculpted craft in meshes/craft, and for each of the squad's craft generated from the rules.
+# sculpted craft in meshes/craft, and for each of the squad's craft generated from the rules. And for the Triton drawn from
+# its Blender pieces (cache/terrain): where it carries units, its top at their feet, nothing in the way to their knees.
 # godot --path project --script ../tests/craft_model.gd
 
 var fails := 0
@@ -80,8 +81,83 @@ func test(craft: String, squad := "TRITON") -> void:
 	await process_frame
 	await process_frame
 
+func height_at(t: Array, p: Vector2) -> float: # the triangle's height over p (x, z), or NAN outside it
+	var a: Vector3 = t[0]
+	var v0 := Vector2(t[1].x - a.x, t[1].z - a.z)
+	var v1 := Vector2(t[2].x - a.x, t[2].z - a.z)
+	var v2 := Vector2(p.x - a.x, p.y - a.z)
+	var den := v0.x * v1.y - v1.x * v0.y
+	if absf(den) < 1e-9: return NAN
+	var s := (v2.x * v1.y - v1.x * v2.y) / den
+	var r := (v0.x * v2.y - v2.x * v0.y) / den
+	if s < -1e-6 or r < -1e-6 or s + r > 1.0 + 1e-6: return NAN
+	return a.y + s * (t[1].y - a.y) + r * (t[2].y - a.y)
+
+# The Blender pieces, placed on their tiles. Where the craft's part raises a unit (more than half a voxel layer's
+# worth over the level), the model's top at the tile's middle is within 0.3 of its feet; and at the middle and a little
+# round it nothing lies between a bit over its feet (a slope may rise that much) and its knees.
+func test_blender() -> void:
+	var scene = load("res://scenes/battle.tscn").instantiate()
+	var map = scene.get_node("TftdMapNode")
+	map.battle_seed = 4
+	map.craft = "blender"
+	root.add_child(scene)
+	await process_frame
+	map.reveal_map()
+	await process_frame
+	var first := Vector3i(1 << 20, 1 << 20, 0)
+	for y in map.get_map_rows():
+		for x in map.get_map_cols():
+			if map.is_craft_tile(Vector3i(x, y, 0)): first = Vector3i(mini(first.x, x), mini(first.y, y), 0)
+	first = Vector3i(first.x / 10 * 10, first.y / 10 * 10, 0) # the craft is set down on the map's 10-tile blocks
+	var cells := {} # tile (x, y) -> its triangles
+	for mi in map.find_children("*", "MeshInstance3D", true, false):
+		if not mi.has_meta("tile"): continue
+		var at: Vector3i = mi.get_meta("tile")
+		if at.x < first.x - 1 or at.x > first.x + 10 or at.y < first.y - 1 or at.y > first.y + 20: continue
+		var f: PackedVector3Array = mi.mesh.get_faces()
+		var xf: Transform3D = mi.global_transform
+		for i in range(0, f.size(), 3):
+			var t := [xf * f[i], xf * f[i + 1], xf * f[i + 2]]
+			var lo: Vector3 = t[0].min(t[1]).min(t[2])
+			var hi: Vector3 = t[0].max(t[1]).max(t[2])
+			for tx in range(floori(lo.x / 2.0), floori(hi.x / 2.0) + 1):
+				for tz in range(floori(lo.z / 2.0), floori(hi.z / 2.0) + 1):
+					var key := Vector2i(tx, tz)
+					if not cells.has(key): cells[key] = []
+					cells[key].append(t)
+	var before := fails
+	var raised := 0
+	for level in 2:
+		for ty in range(0, 20):
+			for tx in range(0, 10):
+				var tile := first + Vector3i(tx, ty, level)
+				if not map.is_standable(tile): continue
+				var feet: float = map.unit_world_pos(tile).y
+				var c := Vector2(tile.x * 2.0 + 1.0, tile.y * 2.0 + 1.0)
+				var under := -9.0
+				var way := 0
+				for t in cells.get(Vector2i(tile.x, tile.y), []):
+					for o in [Vector2.ZERO, Vector2(0.25, 0), Vector2(-0.25, 0), Vector2(0, 0.25), Vector2(0, -0.25)]:
+						var h := height_at(t, c + o)
+						if is_nan(h): continue
+						if h <= feet + 0.35:
+							if o == Vector2.ZERO: under = maxf(under, h)
+						elif h < feet + 1.0: way += 1
+				var name := "blender: tile (%d, %d) level %d" % [tx, ty, level]
+				if feet - level * 2.4 > 0.5:
+					raised += 1
+					check(absf(under - feet) < 0.3, "%s: feet at %.2f, the model's top at %.2f" % [name, feet, under])
+				check(way == 0, "%s: feet at %.2f, the model in the way (%d)" % [name, feet, way])
+	check(raised >= 14, "blender: the wings and the chamfer's end are stood on (%d raised tiles)" % raised)
+	print("blender: ", fails - before, " differences (", raised, " raised tiles)")
+	scene.queue_free()
+	await process_frame
+	await process_frame
+
 func _initialize() -> void:
 	await test("triton")
+	await test_blender()
 	for squad in ["TRITON", "HAMMER", "LEVIATH"]: await test("generated", squad) # from the rules alone
 	var dir := DirAccess.open("res://meshes/craft")
 	if dir:

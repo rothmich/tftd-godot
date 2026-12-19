@@ -180,20 +180,31 @@ class Plane:
 # --- the craft ---------------------------------------------------------------------------------------------------
 
 def wing_top(d):
-    """The wing's top (levels) d tiles out from the middle line: from the chamfer's foot (d 2.5) to the tip (d 4.5)."""
-    return 0.42 - (d - 2.5) * 0.18
+    """The wing's top (levels) d tiles out from the middle line: from the chamfer's foot (d 2.5) to the tip (d 4.5).
+    Where the game has units stand on it: the inner wing tiles (d 3, TRITON 5-7 and 32-34) at T -10, 10 voxels up (0.42
+    of a level), the outer ones (d 4, 8-10 and 35-37) at T -6 (0.25): the top passes through both at the tiles' middles."""
+    return WING_ROOT - (d - 2.5) / 6.0
+
+
+WING_ROOT = 0.5 # levels: the wing's top at its root, where the chamfer's foot meets it
 
 
 def chamfer_top(d):
-    """The cabin's chamfered side (levels), from the roof's edge (d 1.5) to the wing's root (d 2.5)."""
-    return R + (0.42 - R) * (d - 1.5)
+    """The cabin's chamfered side (levels), from the roof's edge (d 1.5) to the wing's root (d 2.5). At its middle (d 2)
+    0.8 of a level: where the game stands units on the east chamfer's rear end (TRITON 31, T -18: 0.75)."""
+    return R + (WING_ROOT - R) * (d - 1.5)
 
 
 # the wings' leading and trailing edges in plan (Y) at d 2.5 (the root), 3.5 and 4.5 (the tip). As the game has them
-# the west wing's leading edge sweeps forward to its root; the east wing's runs nearly straight.
-WING = {-1: ((2.5, 1.5, 5.12), (3.5, 1.95, 4.74), (4.5, 2.0, 4.36)),
+# the west wing's leading edge sweeps forward to its root; the east wing's runs nearly straight. The west wing lies a row
+# further back than the east, as the game's tiles have it: its pieces on rows 1 to 3 (TRITON 5-11, stood on) and its
+# trailing edge a wall on row 4's north side (4 and 8: one stands under it on the seabed); the east wing's on rows 2 to 4.
+WING = {-1: ((2.5, 1.05, 4.6), (3.5, 1.5, 4.15), (4.5, 1.7, 4.02)),
         1: ((2.5, 1.86, 5.55), (3.5, 2.09, 4.95), (4.5, 2.32, 4.36))}
 CHAMFER = (1.86, 5.96) # the chamfer's ends
+# the east chamfer runs on behind the cabin's rear wall over tile (6, 1): the game's TRITON 31 there is the chamfer's rear
+# end, stood on 18 voxels up (from the roof one steps down onto it, and back up)
+CHAMFER_E = (1.06, 5.96)
 D_IN = 1.505 # the hull's inner faces, a hair inside the cabin's tile line
 D_SLAB = 1.56 # the chamfer's own inner face, behind the cabin's lining
 
@@ -233,16 +244,16 @@ def side(k, sgn):
     """One side of the cabin: its chamfer down from the roof's edge, the wing out to its tip, and on them the plating's
     seams and rivets, the yellow stripe, the wing's hatch and the chamfer's portholes."""
     X = lambda d: XC + sgn * d
-    slab(k, sgn, [(D_SLAB, chamfer_top(D_SLAB), CHAMFER[0], CHAMFER[1]), (2.5, 0.42, CHAMFER[0], CHAMFER[1])],
-         "chamfer")
+    CH = CHAMFER_E if sgn > 0 else CHAMFER
+    slab(k, sgn, [(D_SLAB, chamfer_top(D_SLAB), CH[0], CH[1]), (2.5, WING_ROOT, CH[0], CH[1])], "chamfer")
     # the chamfer's top edge, a rail at the roof's height over the cabin's lining
-    box(k, X(D_IN), CHAMFER[0], chamfer_top(D_SLAB) - 0.03, X(D_SLAB + 0.02), CHAMFER[1], R, "hull_light", 0.006,
+    box(k, X(D_IN), CH[0], chamfer_top(D_SLAB) - 0.03, X(D_SLAB + 0.02), CH[1], R, "hull_light", 0.006,
         "chamfer_rail")
     slab(k, sgn, [(d, wing_top(d)) + wing_edges(d, sgn) for d in (2.5, 3.5, 4.5)], "wing", "wing")
     # the chamfer's face: a along Y (tiles), b from its top edge (0) to its foot (1)
-    ch = Plane(k, (X(D_IN), 0.0, R), (X(D_IN), 1.0, R), (X(2.5), 0.0, 0.42))
+    ch = Plane(k, (X(D_IN), 0.0, R), (X(D_IN), 1.0, R), (X(2.5), 0.0, WING_ROOT))
     if sgn < 0:
-        ch = Plane(k, (X(D_IN), 0.0, R), (X(2.5), 0.0, 0.42), (X(D_IN), 1.0, R))
+        ch = Plane(k, (X(D_IN), 0.0, R), (X(2.5), 0.0, WING_ROOT), (X(D_IN), 1.0, R))
         cha = lambda a, b: (b, a)
     else:
         cha = lambda a, b: (a, b)
@@ -262,7 +273,7 @@ def side(k, sgn):
         p0, p1 = cha(a0, b0), cha(a1, b1)
         return ch.line(p0[0], p0[1], p1[0], p1[1], PX, -0.003, n1, mat, name)
 
-    y0, y1 = CHAMFER[0] + 0.035, CHAMFER[1] - 0.035
+    y0, y1 = CH[0] + 0.035, CH[1] - 0.035
     # a rail along its top edge and a seam along its foot, where the wing meets it
     crect(y0, 0.0, y1, 0.035, -0.003, 0.006, "hull_light", "edge")
     crect(y0, 0.955, y1, 0.97, -0.003, 0.003, "seam", "seam")
@@ -291,10 +302,10 @@ def side(k, sgn):
         arc(4.15, 0.72, 0.75, 0.18, math.pi * 1.08, math.pi * 1.92, 14, "arc") # above it, opening to the foot
     # the wing's top: a along Y (tiles), b across the span from the root (0) to the tip (1)
     root, tip = X(2.5), X(4.5)
-    wg = Plane(k, (root, 0.0, 0.42), (root, 1.0, 0.42), (tip, 0.0, wing_top(4.5)))
+    wg = Plane(k, (root, 0.0, WING_ROOT), (root, 1.0, WING_ROOT), (tip, 0.0, wing_top(4.5)))
     flip = sgn < 0
     if flip:
-        wg = Plane(k, (root, 0.0, 0.42), (tip, 0.0, wing_top(4.5)), (root, 1.0, 0.42))
+        wg = Plane(k, (root, 0.0, WING_ROOT), (tip, 0.0, wing_top(4.5)), (root, 1.0, WING_ROOT))
     sw = lambda a, b: (b, a) if flip else (a, b)
 
     def wedges(b):
@@ -327,7 +338,7 @@ def side(k, sgn):
             e = wedges(b)
             wg.rivet(*sw(e[0] + (e[1] - e[0]) * f + 0.03, b), 0.008)
     # a long hatch in the outer wing, sunk and dark
-    am, bm = (3.55, 0.55) if sgn < 0 else (3.65, 0.425)
+    am, bm = (2.85, 0.55) if sgn < 0 else (3.65, 0.425)
     wpoly([(am - 0.42, bm - 0.045), (am + 0.42, bm - 0.045), (am + 0.42, bm + 0.045), (am - 0.42, bm + 0.045)],
           -0.003, 0.004, "hull_shade", "hatch")
     wpoly([(am - 0.37, bm - 0.025), (am + 0.37, bm - 0.025), (am + 0.37, bm + 0.025), (am - 0.37, bm + 0.025)],
@@ -399,6 +410,8 @@ def D_IN_X(sgn):
 # the nose's sections, as the game's pictures cut them: at each Y the outline (X, U) from the west foot over the top
 # to the east foot. From the cabin's full width at Y 9 a high spine runs on to Y 11 between sides that fall to low
 # ledges; past the windscreen it drops to a blunt nose at Y 12, a little east of the middle line at its cheeks.
+# Past the windscreen the nose is as low as the game stands units on its tip (TRITON 21 on tile (4, 11): 8 voxels,
+# a third of a level, at the tile's middle).
 NOSE = [(9.0, [(3.0, 0.1), (3.0, 0.8), (3.02, R), (3.6, R), (5.4, R), (5.98, R), (6.0, 0.8), (6.0, 0.1)]),
         (9.3, [(3.04, 0.1), (3.04, 0.78), (3.12, 0.92), (3.8, R - 0.03), (5.2, R - 0.03), (5.85, 0.88), (5.96, 0.72),
                (5.97, 0.1)]),
@@ -406,11 +419,11 @@ NOSE = [(9.0, [(3.0, 0.1), (3.0, 0.8), (3.02, R), (3.6, R), (5.4, R), (5.98, R),
                 (5.95, 0.1)]),
         (11.0, [(3.7, 0.1), (3.72, 0.5), (4.08, 0.53), (4.43, 0.93), (4.9, 0.9), (5.08, 0.55), (5.45, 0.47),
                 (5.72, 0.1)]),
-        (11.4, [(3.84, 0.1), (3.86, 0.43), (4.12, 0.47), (4.45, 0.72), (4.95, 0.72), (5.1, 0.48), (5.35, 0.41),
+        (11.4, [(3.84, 0.1), (3.86, 0.31), (4.12, 0.35), (4.45, 0.41), (4.95, 0.41), (5.1, 0.36), (5.35, 0.31),
                 (5.52, 0.1)]),
-        (11.85, [(3.98, 0.1), (4.0, 0.32), (4.2, 0.37), (4.4, 0.42), (4.9, 0.42), (5.0, 0.37), (5.12, 0.31),
+        (11.85, [(3.98, 0.1), (4.0, 0.27), (4.2, 0.31), (4.4, 0.35), (4.9, 0.35), (5.0, 0.31), (5.12, 0.26),
                  (5.14, 0.1)]),
-        (12.0, [(4.06, 0.1), (4.08, 0.26), (4.24, 0.3), (4.42, 0.33), (4.86, 0.33), (4.97, 0.3), (5.04, 0.25),
+        (12.0, [(4.06, 0.1), (4.08, 0.23), (4.24, 0.27), (4.42, 0.3), (4.86, 0.3), (4.97, 0.27), (5.04, 0.22),
                 (5.05, 0.1)])]
 NOSE_MID = (4.55, 0.35) # a point inside every section, to tell out from in
 
@@ -548,7 +561,7 @@ def roof_plate(k, x, y, fan=False):
 def turret(k):
     """The raised block on the roof (X 4 to 5, Y 2 to 4): plated, its top edges chamfered, a fan let into its top at
     the front, three aerials behind, yellow marks and a dark port on its sides, vents along its east face."""
-    b, t = R, R + 0.56
+    b, t = R, R + 0.65 # as tall as the game's collision layers have it: 18 voxels over the roof (TRITON 12)
     xa, xb, ya, yb = 4.04, 4.97, 2.05, 3.96
     c = 0.09 # the top's chamfer
     rings = []

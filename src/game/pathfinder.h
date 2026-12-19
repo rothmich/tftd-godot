@@ -59,6 +59,9 @@ private:
     const std::vector<ResolvedMcd> &_mcd;
     int _size;
     bool _flies;
+    // The level the walking unit stands on when the way is planned (-1: the step's own). The game tests one corner of a
+    // step to the north-west on it, not on the level of the step (TACTICAL.elf 0x3f750).
+    mutable int _unit_z = -1;
 
     const McdRecord *get_mcd(uint16_t idx) const;
     bool in_bounds(int x, int y, int z) const;

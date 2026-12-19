@@ -158,7 +158,15 @@ void TftdMapNode::keep_craft_art(const std::vector<tftd::Sprite32x40> &sprites) 
                 filled = 1;
             }
             if (carries && rec.t_level < 0) {
-                const bool whole = filled == 0; // one stands on it, though nothing is solid: a plate over the tile
+                // One stands on it, though nothing is solid, or nothing under the middle where a unit stands (the
+                // Triton's rear chamfer end, 31: a strip along one edge, T -18): a plate over the whole tile.
+                bool middle = false;
+                for (int z = 0; z < 12 && !middle; ++z) {
+                    for (int k = 0; k < 256 && !middle; ++k) {
+                        middle = k % 16 >= 5 && k % 16 <= 10 && k / 16 >= 5 && k / 16 <= 10 && shape.voxels[z * 256 + k] != tftd::TileShape::EMPTY;
+                    }
+                }
+                const bool whole = filled == 0 || !middle;
                 filled = 1;
                 const int top = std::clamp(-rec.t_level / 2, 1, 12);
                 for (int k = 0; k < 256; ++k) {
