@@ -25,12 +25,26 @@ squares, then drawn on whole screen pixels so neighbouring pieces meet without a
 The places of every window, button, list and column, the colours of each screen and its background block follow the
 original game (as OpenXcom gives them for Terror from the Deep: its `interfaces.rul` and its screens' layouts).
 
+A press is answered as the game answers it (`basescape.gd` `_press`/`_hold`, `page.gd`, read from the game's own
+handlers in the decompile):
+
+- **A button** clicks (`SOUND/SAMPLE.CAT` entry 120, at half loudness, read by `ui_sound.gd`) and turns its colours
+  over about its face's while it is held: the light rims dark and the dark light, the label in the dark shades, nothing
+  moved. It works when let go, after at least 50 ms, wherever the mouse is then (the game does not ask). The error
+  box's OK is pressed the same way.
+- **A small arrow** (a list's scroll arrows, the arrows in the rows of Purchase, Sell and Equip Craft) is pressed in and
+  works at once, then again after 125 ms and every 30 ms while held; it makes no sound. A scroll arrow moves a row.
+- **A list's row** works at once, with no sound. The row under the mouse of a list that can be chosen from (and of the
+  stores, transfers, purchase, sell and equipment lists) is lit as the game lights it: the window's picture behind the
+  row ten shades brighter (its colours 224 to 239 run bright to dark; less 10, no brighter than 224), the text as it is.
+- **A window opening** over the screen (a page that is not full-screen) sweeps open with entry 98.
+
 ## The screens
 
 | Button | Screen | What works |
 |---|---|---|
 | (the base) | the base in 3D (below), name, area, funds, the other bases | hover names a facility; click flies in to it (its panel: what it does, BACK, DISMANTLE if allowed); right click goes to what it is for; right drag turns the view, the wheel zooms, R puts the tops of the modules on or off; the small bases switch base |
-| Build New Base | | a message: choosing the site on the Geoscape is still to come |
+| Build New Base | the site chosen on the Geoscape's globe (`geoscape.gd`); back here, the base's name asked, then its air lock placed | priced by region (`Ops.base_cost`), founded by `Ops.found_base`, the air lock free and ready at once |
 | Base Information | people, room, defence, sonar, as numbers and bars | Transfers, Stores and Monthly Costs open their screens |
 | Aquanauts | the list; each one's sheet (stats as bars, rank badge, armour, sack); memorial | armour from the stores, sack |
 | Equip Craft | the craft; a craft's screen; its crew; its equipment | crew on and off, items loaded and unloaded |
@@ -160,6 +174,10 @@ stopped otherwise).
 - **Selling**: at the selling price; scientists and engineers bring nothing.
 - **Crew**: no more than the craft takes (Triton 14, Hammerhead 12, Leviathan 26); not while the craft is out.
 - **Equipment**: up to 80 items on a craft, from the stores and back.
+- **A new base**: at most eight; under the sea only. Its price is its region's (`base_rules.gd REGIONS`, from
+  OpenXcom's `regions.rul`: North Atlantic $800,000, Mediterranean $1,000,000, ...; the land regions refuse it),
+  paid when founded. It starts empty, with no one in it; its air lock goes first, anywhere on the grid, free and built
+  at once, and everything else is built from it.
 - **Monthly costs**: upkeep of the finished facilities, pay (aquanaut $20,000, engineer $25,000, scientist $30,000),
   and the Triton's rent.
 
@@ -180,7 +198,7 @@ Kept in the saved game (`geo_state.gd`), added by `base_ops.gd ensure` to a base
 
 ## Still to do
 
-- Research and manufacture (screens are there, nothing works them); transfers between bases; building a new base.
+- Research and manufacture (screens are there, nothing works them); transfers between bases.
 - The 3D base: all 17 rooms are modelled (`tools/blender/base`, built into the git-ignored `cache/base`); aliens
   held and M.C. training are not counted yet.
 - The battle placing the crew by name, armour and stats, and with the loaded equipment.

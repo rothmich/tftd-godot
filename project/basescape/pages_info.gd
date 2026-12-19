@@ -66,7 +66,7 @@ class Stores extends "res://basescape/page.gd":
 		var names: Array = base.stores.keys()
 		names.sort()
 		var rows := names.map(func(n): return [n, str(base.stores[n]), "%.1f" % (Rules.item(n).size * int(base.stores[n]))])
-		list(px, 8, 40, 288, 128, [[10, 140, 0], [152, 50, 0], [240, 60, 0]], rows, 244)
+		list(px, 8, 40, 288, 128, [[10, 140, 0], [152, 50, 0], [240, 60, 0]], rows, 244, Callable(), Callable(), true)
 		btn(px, 8, 176, 304, 16, "OK", back)
 
 ## The month's bill for this base, line by line.
@@ -112,7 +112,7 @@ class Transfers extends "res://basescape/page.gd":
 		Kit.text(px, 170, 32, 60, 9, "QUANTITY", 1)
 		Kit.text(px, 240, 32, 70, 9, "ARRIVAL TIME (hours)", 1)
 		var rows: Array = base.transfers.map(func(t): return [t.what, str(t.count), str(ceili(float(t.hours)))])
-		list(px, 8, 44, 288, 128, [[10, 150, 0], [170, 50, 0], [240, 60, 0]], rows, 244)
+		list(px, 8, 44, 288, 128, [[10, 150, 0], [170, 50, 0], [240, 60, 0]], rows, 244, Callable(), Callable(), true)
 		btn(px, 8, 176, 304, 16, "OK", back)
 
 ## Current research: the scientists, the room in the laboratories, the projects under way.

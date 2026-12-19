@@ -106,8 +106,7 @@ class BaseView extends "res://basescape/page.gd":
 		return w.selected.f if w and not w.selected.is_empty() else {}
 
 	func _area() -> String:
-		var lat: float = base.get("lat", 0.0)
-		return "%s Ocean" % ("North Atlantic" if lat >= 0.0 else "South Atlantic")
+		return Ops.region_at(float(base.get("lat", 0.0)), float(base.get("lon", 0.0)))
 
 	## The chosen room's panel: its name, what it is doing, BACK and DISMANTLE.
 	func _panel(px, f: Dictionary) -> void:
@@ -241,8 +240,11 @@ class BaseView extends "res://basescape/page.gd":
 		elif r.get("lift", false) or r.has("radar"):
 			host.to_geoscape()
 
+	## Build New Base: the site is chosen on the Geoscape's globe (geoscape.gd), which founds the base (Ops.found_base)
+	## and comes back here to it: its name asked, then its air lock placed.
 	func _new_base() -> void:
-		message = "Choose the new base's site on the Geoscape (not yet: a later step)."
+		Engine.set_meta("tftd_new_base", true)
+		host.to_geoscape()
 
 ## Build Facilities: the list of what can be built, over the right of the base view.
 class BuildFacilities extends "res://basescape/page.gd":
@@ -339,6 +341,71 @@ class PlaceFacility extends "res://basescape/page.gd":
 			back()
 		else:
 			message = why
+
+## A new base's air lock: placed anywhere on the empty base, free and ready at once; it cannot be put off.
+class PlaceLift extends PlaceFacility:
+	func _init(h) -> void:
+		super(h, "Air Lock")
+
+	func paint(px) -> void:
+		Kit.text(px, 0, 0, 192, 9, "SELECT POSITION FOR AIR LOCK", 1)
+		Kit.window(px, 192, 40, 128, 160, 1, "BACK01.SCR")
+		Kit.text(px, 202, 50, 110, 9, "Air Lock", 1)
+		Kit.text_wrapped(px, 202, 66, 110, "The new base's way in. Click a cell of the base for it.", 1)
+		add_hot(GRID_X, GRID_Y, 192, 192, _place)
+
+	func escape() -> bool:
+		return true # no way out but placing it
+
+	func back() -> void:
+		if not base.fac.is_empty(): # placed: only then may the page go
+			super()
+
+	func _place() -> void:
+		if _cell.x < 0:
+			return
+		if Ops.place_lift(state, base, _cell.x, _cell.y) == "":
+			back()
+
+## The new base's name, typed: letters, Backspace, Enter (OK).
+class NameBase extends "res://basescape/page.gd":
+	var text := ""
+
+	func _init(h) -> void:
+		super(h)
+		full = false
+		pal = Kit.PAL_BASESCAPE
+		backpal = 6
+
+	func paint(px) -> void:
+		Kit.window(px, 32, 60, 192, 80, 1, "BACK13.SCR")
+		Kit.text(px, 37, 70, 182, 17, "BASE NAME?", 1, true, 1)
+		Kit.fill(px, 52, 92, 152, 14, 0)
+		Kit.text(px, 56, 94, 144, 9, text + "_", 244)
+		btn(px, 88, 114, 80, 16, "OK", _ok)
+
+	func escape() -> bool:
+		return true
+
+	## A key typed: true if it was taken.
+	func typed(event: InputEventKey) -> bool:
+		if event.keycode == KEY_BACKSPACE:
+			text = text.left(-1)
+		elif event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER:
+			_ok()
+		elif event.unicode >= 32 and event.unicode < 127 and text.length() < 16:
+			text += char(event.unicode)
+		else:
+			return false
+		host.redraw()
+		return true
+
+	func _ok() -> void:
+		if text.strip_edges() == "":
+			return
+		base.name = text.strip_edges()
+		base.erase("unnamed")
+		back()
 
 ## Taking a facility down, once more asked.
 class Dismantle extends "res://basescape/page.gd":

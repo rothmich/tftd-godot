@@ -81,6 +81,8 @@ static func can_place(base: Dictionary, type: String, x: int, y: int) -> bool:
 	for i in size * size:
 		if not at(base, x + i % size, y + i / size).is_empty():
 			return false
+	if base.get("fac", []).is_empty(): # a new base: its air lock first, anywhere
+		return Rules.facility(type).get("lift", false)
 	for i in size * size:
 		var c := Vector2i(x + i % size, y + i / size)
 		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
@@ -100,6 +102,62 @@ static func build(state, base: Dictionary, type: String, x: int, y: int) -> Stri
 		return "NOT ENOUGH MONEY!"
 	state.funds -= int(r.cost)
 	base.fac.append({"type": type, "x": x, "y": y, "days": int(r.days)})
+	_sync_grid(base)
+	return ""
+
+# ---- a new base ----
+
+const LAND := ["Eurasia", "North America", "Africa"] # the land regions: no base goes there
+
+## The region a point of the globe is in (lat north positive, lon east 0 to 360), or "" for none.
+static func region_at(lat: float, lon: float) -> String:
+	lon = fposmod(lon, 360.0)
+	for name in Rules.REGIONS:
+		for a in Rules.REGIONS[name].areas:
+			var in_lon: bool = (lon >= a[0] and lon < a[1]) if a[0] <= a[1] else (lon >= a[0] or lon < a[1])
+			if in_lon and lat >= a[2] and lat < a[3]:
+				return name
+	return ""
+
+## What a base at this site costs, by its region as the game prices them; -1 where no base may go (no sea region).
+static func base_cost(lat: float, lon: float) -> int:
+	var r := region_at(lat, lon)
+	return -1 if r == "" or r in LAND else int(Rules.REGIONS[r].cost)
+
+## Why a base may not be founded here now ("" if it may): the game's messages.
+static func why_not_found(state, lat: float, lon: float) -> String:
+	if state.bases.size() >= Rules.MAX_BASES:
+		return "MAXIMUM NUMBER OF BASES REACHED"
+	var cost := base_cost(lat, lon)
+	if cost < 0:
+		return "BASE CANNOT BE BUILT HERE"
+	if int(state.funds) < cost:
+		return "NOT ENOUGH MONEY!"
+	return ""
+
+## Founds a base at the site, paid for at once: empty, no one in it, its air lock to be placed next (place_lift).
+## {} if it may not be (see why_not_found). A name "" gives it one for now and has the base screen ask for one.
+static func found_base(state, name: String, lat: float, lon: float) -> Dictionary:
+	if why_not_found(state, lat, lon) != "":
+		return {}
+	state.funds -= base_cost(lat, lon)
+	var grid := []
+	for r in Rules.GRID:
+		grid.append(["", "", "", "", "", ""])
+	var base := {"id": state.take_id(), "name": name, "lat": lat, "lon": fposmod(lon, 360.0), "facilities": grid,
+		"fac": [], "stores": {}, "scientists": 0, "engineers": 0, "transfers": [], "clock": state.clock.seconds}
+	if name == "":
+		base.name = "Base %d" % (state.bases.size() + 1)
+		base.unnamed = true
+	state.bases.append(base)
+	state.add_log("A new base founded in the %s." % region_at(lat, lon))
+	return base
+
+## A new base's air lock, put where the player says: free with the base and ready at once. "" when done, else why not.
+static func place_lift(state, base: Dictionary, x: int, y: int) -> String:
+	if not base.fac.is_empty() or not can_place(base, "Air Lock", x, y):
+		return "CANNOT BUILD HERE!"
+	base.fac.append({"type": "Air Lock", "x": x, "y": y, "days": 0})
 	_sync_grid(base)
 	return ""
 
