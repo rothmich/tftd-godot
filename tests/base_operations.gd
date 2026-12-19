@@ -12,6 +12,8 @@ const Ops := preload("res://basescape/base_ops.gd")
 const Rules := preload("res://basescape/base_rules.gd")
 const Kit := preload("res://basescape/ui_kit.gd")
 const Trade := preload("res://basescape/pages_trade.gd")
+const Pages := preload("res://basescape/pages_base.gd")
+const UiClick := preload("res://scripts/ui_click.gd")
 
 var _fails := 0
 
@@ -20,15 +22,59 @@ func _check(cond: bool, msg: String) -> void:
 		print("FAIL: ", msg)
 		_fails += 1
 
+## Waits frame by frame until cond holds, at most secs seconds of real time (not a frame count: headless frames can be
+## far shorter than a drawn one, and the roofs fade by time). Whether it came true.
+## Waits for cond: for at least secs of real time and at least 60 frames a second's worth of frames, so a machine
+## busy with other Godots (few, slow frames) is not taken for a fault; never longer than a minute.
+func _until(cond: Callable, secs := 5.0) -> bool:
+	var start := Time.get_ticks_msec()
+	var frames := 0
+	await process_frame # at least one frame, as a wait always was
+	while not cond.call():
+		var ms := Time.get_ticks_msec() - start
+		if (ms > secs * 1000.0 and frames > int(secs * 60.0)) or ms > 60000:
+			return false
+		await process_frame
+		frames += 1
+	return true
+
 func _initialize() -> void:
 	_facilities()
 	_trade()
 	_crew()
 	_saved()
+	_new_base()
 	await _base3d()
 	await _screens()
 	print("FAILS=", _fails)
 	quit(_fails)
+
+## A new base: priced by its region, refused on land, beyond eight bases and without the money; founded empty, its air
+## lock placed anywhere first, free and ready at once.
+func _new_base() -> void:
+	var s = GeoState.new_game()
+	_check(Ops.region_at(38.0, 332.0) == "North Atlantic" and Ops.base_cost(38.0, 332.0) == 800000,
+		"the first base's site: the North Atlantic, $800,000")
+	_check(Ops.region_at(35.0, 18.0) == "Mediterranean" and Ops.base_cost(35.0, 18.0) == 1000000, "the Mediterranean")
+	_check(Ops.region_at(10.0, 120.0) == "South China Sea", "the South China Sea")
+	_check(Ops.base_cost(45.0, 80.0) == -1 and Ops.why_not_found(s, 45.0, 80.0) != "", "no base on land")
+	var funds: int = s.funds
+	var b := Ops.found_base(s, "", 35.0, 18.0)
+	_check(not b.is_empty() and s.funds == funds - 1000000 and s.bases.size() == 2, "a base founded, paid for")
+	_check(b.get("unnamed", false) and b.fac.is_empty() and int(b.scientists) == 0, "empty, no one in it, its name to ask")
+	Ops.ensure(s, b)
+	_check(int(b.scientists) == 0 and b.fac.is_empty(), "and kept so when brought up to date")
+	_check(not Ops.can_place(b, "Living Quarters", 0, 0) and Ops.can_place(b, "Air Lock", 5, 5),
+		"its air lock first, anywhere")
+	_check(Ops.place_lift(s, b, 5, 5) == "" and s.funds == funds - 1000000 and int(Ops.at(b, 5, 5).days) == 0,
+		"the air lock free and ready at once")
+	_check(Ops.place_lift(s, b, 0, 0) != "" and Ops.can_place(b, "Living Quarters", 4, 5), "only one; then building on")
+	s.funds = 100000
+	_check(Ops.found_base(s, "Poor", 38.0, 332.0).is_empty(), "not without the money")
+	s.funds = 100000000
+	while s.bases.size() < Rules.MAX_BASES:
+		Ops.found_base(s, "B", 38.0, 332.0)
+	_check(Ops.found_base(s, "Ninth", 38.0, 332.0).is_empty(), "no more than eight bases")
 
 ## A base as the first saves had it (a small grid of names, the stores under their old names): these checks were
 ## written for it, and it also tries how an old base is brought up to date. A new game now starts with the game's
@@ -194,6 +240,35 @@ func _base3d() -> void:
 	s.research.append({"topic": "Sonic Pistol", "scientists": 10, "base": int(b.id)}) # the lab's people: on research
 	Ops.at(b, 1, 2).days = 0
 	_check(w.sync(s, b) and w.frames.is_empty() and w.tunnels.size() == 5, "the laboratory finished: built again, joined")
+	# every tunnel meets an open doorway at both ends (the 2 x 2 sub pen's at each cell's edge, not its middle)
+	var shut := []
+	var pen_doors := 0
+	for t in w.tunnels:
+		for r in w.rooms:
+			if r.building or r.get("doors", []).is_empty():
+				continue
+			var half: float = B3.CELL * r.size * 0.5
+			var rel: Vector3 = t.pos - r.center
+			if absf(rel.x) > half + 1.0 or absf(rel.z) > half + 1.0 or (absf(rel.x) < half - 1.0 and absf(rel.z) < half - 1.0):
+				continue # not at this room's wall
+			var at: Vector3 = t.pos
+			var open: Array = r.doors.filter(func(d): return not d.mi.visible and Vector2(d.at.x - at.x, d.at.z - at.z).length() < 1.5)
+			if open.is_empty():
+				shut.append("%s at %s" % [r.f.type, t.pos])
+			elif r.f.type == "Sub Pen":
+				pen_doors += 1
+	_check(shut.is_empty() and pen_doors >= 2, "every tunnel meets an open door, the sub pen's too (%d; shut: %s)" % [pen_doors, shut])
+	# every modelled room stays on its own cells: nothing of it out across the sea bed or a neighbour's floor
+	var spill := []
+	for r in w.rooms:
+		if r.building or not r.model:
+			continue
+		var half: float = B3.CELL * r.size * 0.5 + 2.0
+		for m in r.node.find_children("*", "MeshInstance3D", true, false):
+			var box: AABB = B3._xf_to(m, r.node) * (m as MeshInstance3D).get_aabb()
+			if box.position.x < -half or box.position.z < -half or box.end.x > half or box.end.z > half:
+				spill.append("%s/%s %s" % [r.f.type, m.name, box])
+	_check(spill.is_empty(), "every room's model inside its own cells (%s)" % [spill])
 	w.select(Ops.at(b, 1, 2))
 	var lab: Dictionary = w.selected
 	_check(not lab.is_empty() and lab.f.type == "Laboratory", "flown in to the laboratory")
@@ -201,9 +276,32 @@ func _base3d() -> void:
 	var want: int = 10 if lab.get("lab") != null else B3.figures(10, lab.spots.size())
 	_check(w._workers.size() == want and w._workers.size() > 0,
 		"its ten scientists as figures (%d of %d)" % [w._workers.size(), want])
-	for i in 90:
-		await process_frame
-	_check(lab.roof_a < 1.0, "its roof fading")
+	_check(await _until(func(): return lab.roof_a < 1.0), "its roof fading")
+	w.deselect()
+	# the tops open by default, as the game's view from above; straight down on the base, north up
+	_check(w.roofs_open and w.rooms.all(func(r): return r.roof_a <= 0.0), "every module's top open")
+	w.overview(true)
+	var fwd: Vector3 = -w.camera.global_basis.z
+	var up: Vector3 = w.camera.global_basis.y
+	_check(fwd.dot(Vector3.DOWN) > 0.999 and up.dot(Vector3(0, 0, -1)) > 0.999, "the view straight down, north up")
+	_check(w.pick(w.camera.global_position, fwd).cell == Vector2i(3, 3), "the base's middle in the middle of the view")
+	w.set_roofs_open(false)
+	_check(await _until(func(): return w.rooms.all(func(r): return r.building or r.roof_a >= 1.0)), "R: the tops back on")
+	w.set_roofs_open(true)
+	# Show/hide roofs (R or the note) in every view: all on, then all off; flown in, the room's own roof too
+	w.toggle_roofs()
+	_check(w.roofs_shown() and await _until(func(): return w.rooms.all(func(r): return r.building or r.roof_a >= 1.0)),
+		"Show/hide roofs from above: every roof on")
+	w.toggle_roofs()
+	var off_ok: bool = not w.roofs_shown() and await _until(func(): return w.rooms.all(func(r): return r.roof_a <= 0.0))
+	if not off_ok:
+		print("  roofs: ", w.rooms.map(func(r): return "%s b=%s a=%.2f goal=%.2f" % [r.f.type, r.building, r.roof_a, w.roof_goal(r)]))
+	_check(off_ok, "Show/hide roofs from above: every roof off")
+	w.select(lab.f)
+	w.toggle_roofs()
+	_check(w.roofs_shown() and await _until(func(): return lab.roof_a >= 1.0), "flown in: its own roof on as well")
+	w.toggle_roofs()
+	_check(not w.roofs_shown() and await _until(func(): return lab.roof_a <= 0.0), "flown in: its roof off again")
 	w.deselect()
 	_check(w.selected.is_empty() and w._workers.is_empty(), "back out, the figures gone")
 	_check(B3.room_info(s, b, Ops.at(b, 1, 2)).lines[0] == "SCIENTISTS AT WORK> 10 OF 50", "what the laboratory does")
@@ -275,4 +373,139 @@ func _screens() -> void:
 	_check(not host.world._ghost.visible, "the ghost gone")
 	host._paint()
 	_check(host.world.frames.size() == 1, "and its scaffold in the 3D base")
+	await _keys(host)
+	await _presses(host)
+	_new_base_screens(host)
 	host.queue_free()
+
+## A base founded on the Geoscape, opened: its name asked (typed), then its air lock placed, nothing else first.
+func _new_base_screens(host) -> void:
+	while host.stack.size() > 1:
+		host.pop()
+	var b := Ops.found_base(host.state, "", 35.0, 18.0)
+	host.set_base(int(b.id))
+	host._new_base_steps()
+	var ask = host.stack.back()
+	_check(ask.has_method("typed"), "a new base: its name asked first")
+	for ch in "Nemo":
+		var ev := InputEventKey.new()
+		ev.pressed = true
+		ev.unicode = ch.unicode_at(0)
+		ask.typed(ev)
+	host.click_at(128, 122) # OK
+	_check(b.name == "Nemo" and not b.has("unnamed"), "named as typed")
+	var lift = host.stack.back()
+	_check(lift is Pages.PlaceLift, "then its air lock to place")
+	lift.escape()
+	lift.back() # not until it is placed
+	_check(host.stack.back() == lift, "and no way round it")
+	lift._cell = Vector2i(1, 4)
+	lift._place()
+	_check(host.stack.size() == 1 and not Ops.at(b, 1, 4).is_empty(), "placed: the new base's view")
+
+## The mouse at a point of the 320 x 200 screen, through the screen's own input: pressed, let go, or moved.
+func _mouse(host, p: Vector2, how: String) -> void:
+	var at: Vector2 = host._view.position + (p + Vector2(0.5, 0.5)) * host._view.size.x / Kit.W
+	var ev: InputEvent
+	if how == "move":
+		ev = InputEventMouseMotion.new()
+	else:
+		ev = InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.pressed = how == "down"
+	ev.position = at
+	host._gui_input(ev)
+
+## Buttons, arrows and rows as the game answers a press: a button clicks and stays pressed in while held, working when
+## let go; a list's arrow works at once and again while held; the row under the mouse of a list is lit.
+func _presses(host) -> void:
+	while host.stack.size() > 1:
+		host.pop()
+	host._paint()
+	var spot := Rect2i()
+	for h in host.stack.back().hot:
+		if h.id == "PURCHASE/RECRUIT":
+			spot = h.r
+	UiClick.last_entry = -1
+	_mouse(host, spot.get_center(), "down")
+	host._paint()
+	var pressed: Array = host.snapshot().cmds.filter(func(c): return c[0] == "button" and c[3])
+	_check(host.stack.size() == 1 and host.stack.back().pressed_id == "PURCHASE/RECRUIT" and pressed.size() == 1,
+		"press: a button held down is pressed in, and has not worked yet")
+	_check(UiClick.last_entry == UiClick.CLICK and UiClick.played > 0, "press: it clicks, the game's own click")
+	_mouse(host, spot.get_center(), "up")
+	_check(await _until(func(): return host.stack.size() == 2, 2.0), "press: let go, it works")
+	var buy = host.stack.back()
+	_check(buy.pressed_id == "", "press: and comes back up")
+	host._paint()
+	var arrow := {}
+	for h in buy.hot:
+		if h.kind == "repeat" and arrow.is_empty() and h.r.position.x == 254:
+			arrow = h
+	_check(not arrow.is_empty(), "press: the purchase list's rows have arrows")
+	var name: String = buy._names[0]
+	UiClick.last_entry = -1
+	_mouse(host, arrow.r.get_center(), "down")
+	_check(int(buy.order.get(name, 0)) == 1 and UiClick.last_entry == -1, "press: an arrow works at once, silently")
+	await _until(func(): return false, 0.4)
+	_check(int(buy.order.get(name, 0)) > 2 or buy.message != "", "press: held, it works again and again (%d)" % int(buy.order.get(name, 0)))
+	_mouse(host, arrow.r.get_center(), "up")
+	await process_frame
+	_check(buy.pressed_id == "", "press: let go, the arrow comes back up")
+	buy.message = ""
+	_mouse(host, Vector2(60, 58), "move")
+	var lit: Array = host.snapshot().cmds.filter(func(c): return c[0] == "lit")
+	_check(lit.size() == 1 and (lit[0][1] as Rect2).has_point(Vector2(60, 58)), "the row under the mouse lit")
+	_mouse(host, Vector2(60, 185), "move")
+	_check(host.snapshot().cmds.filter(func(c): return c[0] == "lit").is_empty(), "and not once it has gone")
+	host.pop()
+
+## A key pressed as the player does, through Godot's input, nothing having the keyboard's focus.
+func _press(key: Key) -> void:
+	for down in [true, false]:
+		var ev := InputEventKey.new()
+		ev.keycode = key
+		ev.physical_keycode = key
+		ev.pressed = down
+		Input.parse_input_event(ev)
+		await process_frame
+	await process_frame
+
+## R and Escape on the base screen without focus: Escape closes a screen, flies out of a room, then goes to the
+## Geoscape; R shows and hides the roofs.
+func _keys(host) -> void:
+	while host.stack.size() > 1:
+		host.pop()
+	host._paint()
+	_check(host.get_viewport().gui_get_focus_owner() == null, "keys: nothing has the keyboard's focus")
+	var shown: bool = host.world.roofs_shown()
+	await _press(KEY_R)
+	_check(host.world.roofs_shown() != shown, "keys: R shows or hides the roofs")
+	await _press(KEY_R)
+	_check(host.world.roofs_shown() == shown, "keys: R again puts them back")
+	var spot := Rect2i()
+	for h in host.stack.back().hot:
+		if h.id == "BASE INFORMATION":
+			spot = h.r
+	host.click_at(spot.get_center().x, spot.get_center().y)
+	_check(host.stack.size() == 2, "keys: a screen open")
+	await _press(KEY_ESCAPE)
+	_check(host.stack.size() == 1, "keys: Escape closes it")
+	var view = host.stack.back()
+	view.point_cell(Vector2i(2, 3))
+	host.click_at(80, 100)
+	_check(not view.chosen().is_empty() and not host.world.selected.is_empty(), "keys: flown in to a room")
+	await _press(KEY_ESCAPE)
+	_check(view.chosen().is_empty() and host.world.selected.is_empty() and host.stack.size() == 1,
+		"keys: Escape flies back out to the whole base")
+	await _press(KEY_ESCAPE)
+	for i in 30:
+		if current_scene != null:
+			break
+		await process_frame
+	_check(current_scene != null and current_scene.scene_file_path == host.GEOSCAPE,
+		"keys: Escape from the base view goes to the Geoscape")
+	if current_scene != null:
+		current_scene.queue_free()
+		await process_frame
+

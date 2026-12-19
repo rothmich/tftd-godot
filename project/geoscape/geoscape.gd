@@ -9,8 +9,10 @@ const GeoClock := preload("res://geoscape/geo_clock.gd")
 const GeoMath := preload("res://geoscape/geo_math.gd")
 const GLOBE_SHADER := preload("res://geoscape/globe.gdshader")
 const GeoArt := preload("res://geoscape/geo_art.gd")
-const ArtScreen := preload("res://geoscape/art_screen.gd")
+const KitScreen := preload("res://geoscape/kit_screen.gd")
+const Kit := preload("res://basescape/ui_kit.gd")
 const GeoMusic := preload("res://geoscape/geo_music.gd")
+const UiClick := preload("res://scripts/ui_click.gd")
 const TFTD_ROOT := "C:/Program Files (x86)/Steam/steamapps/common/X-COM Terror from the Deep/TFD" # as main.tscn has it
 const BATTLE_SCENE := "res://scenes/battle.tscn"
 const MENU_SCENE := "res://geoscape/main_menu.tscn"
@@ -30,14 +32,20 @@ var _dist := 3.2
 var _drag_from := Vector2(-1, -1)
 var _dragged := false
 var _marks := {} # "kind:id" -> Node3D
-var _panel: Control # art_screen.gd: the game's own panel, GEOBORD.SCR's right edge
-var _dialog: Control # art_screen.gd over everything while a window is open
-var _panel_art: RefCounted
-var _menu_art: RefCounted
-var _border := PackedByteArray()
+var _panel: Control # kit_screen.gd: the panel at the right, as the base screens draw their buttons
+var _dialog: Control # kit_screen.gd over everything while a window is open
+var _panel_art: RefCounted # geo_art.gd: the deep behind the globe
 var _arrived: Dictionary = {}
 var _panel_dirty := true
 var _music: AudioStreamPlayer # geo_music.gd
+var picking := false # Build New Base: a site for the new base to be clicked on the globe
+var _bar: Control # kit_screen.gd: the bar over the globe while a site is picked, "SELECT SITE FOR NEW BASE"
+var _site := Vector2(NAN, NAN) # the site clicked, its cost being asked
+var _site_mark: Node3D # where the base would go, under the mouse while picking
+var _hover_at := Vector2(NAN, NAN) # the mouse and the camera when the mark was last placed
+var _hover_cam := Transform3D()
+var _leaving := false # a scene change asked for
+var _news: Array = [] # the popups waiting their turn (research and production news), kept in Engine's "tftd_geo_news"
 
 func _ready() -> void:
 	state = Engine.get_meta("tftd_geo_state") if Engine.has_meta("tftd_geo_state") else GeoState.new_game()
@@ -49,12 +57,18 @@ func _ready() -> void:
 		Engine.remove_meta("tftd_mission_result")
 		state.apply_result(result)
 	state.clock.paused = false
-	_music = GeoMusic.new()
-	_music.world = world
-	add_child(_music)
+	_music = GeoMusic.shared(get_tree()) # the one player, going on from the base screens and into them
 	_geo_music()
 	var b: Dictionary = state.bases[0] if not state.bases.is_empty() else {"lat": 0.0, "lon": 0.0}
 	_look_at(b.lat, b.lon)
+	if Engine.has_meta("tftd_new_base") and Engine.get_meta("tftd_new_base"): # Build New Base, from the base screens
+		_begin_new_base()
+	# news not yet shown when the Geoscape was left (Allocate Research, a battle) go on being shown on coming back
+	var kept: Dictionary = Engine.get_meta("tftd_geo_news", {})
+	if kept.get("of") == state:
+		_news = kept.queue
+	Engine.set_meta("tftd_geo_news", {"of": state, "queue": _news})
+	_next_news.call_deferred()
 
 # ---- the globe ----
 
@@ -114,6 +128,19 @@ func pick(screen: Vector2) -> Vector2:
 	return GeoMath.to_lat_lon(o + d * (-b - sqrt(disc)))
 
 func _unhandled_input(event: InputEvent) -> void:
+	if picking:
+		var esc: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE
+		if _dialog.visible: # Esc on the cost or a refusal is its last choice: Cancel, or OK
+			if esc:
+				get_viewport().set_input_as_handled()
+				_on_dialog(_dialog.button_ids().back())
+				return
+		elif esc or (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT):
+			get_viewport().set_input_as_handled()
+			cancel_new_base()
+			return
+		elif event is InputEventMouseMotion:
+			_hover_site(event.position)
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
 			_dist = maxf(1.35, _dist * 0.9)
@@ -137,9 +164,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		_pitch = clampf(_pitch + event.relative.y * k, -85.0, 85.0)
 		_place_camera()
 
-func _clicked(screen: Vector2) -> void: # where on Earth: for now only told in the log
+func _clicked(screen: Vector2) -> void: # where on Earth: the new base's site, else only told in the log
 	var p := pick(screen)
 	if is_nan(p.x):
+		return
+	if picking:
+		pick_site(p.x, p.y)
 		return
 	var tex := world.get_texture_at(p.x, p.y) if world else -1
 	print("Geoscape: %.2f, %.2f %s" % [p.x, p.y, "sea %d" % tex if tex >= 0 else "land"])
@@ -150,18 +180,43 @@ func _process(delta: float) -> void:
 		_yaw += keys.x * delta * 60.0
 		_pitch = clampf(_pitch + keys.y * delta * 60.0, -85.0, 85.0)
 		_place_camera()
-	var moved: int = state.clock.advance(delta)
-	if moved > 0:
-		for craft in state.move(moved):
-			_arrive(craft)
-		BaseOps.advance(state, moved) # facilities built a day at a time, orders arriving
+	var moved := _run_clock(state.clock.ticks(delta))
 	var c: Dictionary = state.clock.now()
 	var sun: Vector2 = GeoMath.subsolar(c.hour * 3600 + c.minute * 60 + c.second, c.day_of_year)
 	_globe_mat.set_shader_parameter("sun_dir", GeoMath.to_vector(sun.x, sun.y))
 	_update_marks()
+	if picking and not _dialog.visible: # the mark under the mouse, wherever the globe has turned or the mouse gone
+		var at := get_viewport().get_mouse_position()
+		if at != _hover_at or _cam.global_transform != _hover_cam:
+			_hover_at = at
+			_hover_cam = _cam.global_transform
+			_hover_site(at)
 	if moved > 0 or _panel_dirty:
 		_panel_dirty = false
 		_panel.redraw()
+
+## Moves the clock on by the ticks owed, never past an hour's end in one piece, so that the news of the hour
+## (the workshops) and of midnight (the labs) come at their moment. As in the game, time stops there: the first
+## piece that brings a craft to its target or news ends the moving, and the rest of the time owed is dropped.
+## Returns the game seconds moved.
+func _run_clock(ticks: int) -> int:
+	var moved := 0
+	for i in ticks:
+		var left: int = GeoClock.SPEEDS[state.clock.speed][1]
+		while left > 0:
+			var piece := mini(left, 3600 - state.clock.seconds % 3600)
+			left -= piece
+			state.clock.seconds += piece
+			moved += piece
+			var arrived: Array = state.move(piece)
+			for craft in arrived:
+				_arrive(craft)
+			var told: Array = BaseOps.advance(state, piece) # facilities built, research at midnight, the workshops by the hour
+			news(told)
+			if not arrived.is_empty() or not told.is_empty() or state.clock.paused:
+				state.clock.drop()
+				return moved
+	return moved
 
 # ---- what is on the globe ----
 
@@ -235,7 +290,7 @@ func _begin_battle() -> void:
 		return
 	Engine.set_meta("tftd_geo_state", state)
 	Engine.set_meta("tftd_mission", state.mission_for(_arrived))
-	get_tree().change_scene_to_file(BATTLE_SCENE)
+	_go(BATTLE_SCENE)
 
 func _not_now() -> void: # the craft waits over the site; Intercept sends it home
 	state.clock.paused = false
@@ -304,20 +359,128 @@ func _recall(craft_id: int) -> void:
 		c.status = "back"
 		state.clock.paused = false
 
+# ---- Build New Base ----
+
+const BAR := Rect2i(0, 0, 256, 28) # the game's bar over the globe, "SELECT SITE FOR NEW BASE" and Cancel
+
+## Build New Base, asked on the base screens (Engine's "tftd_new_base"): the clock stops, the panel's buttons rest, and
+## the bar asks for a site on the globe; a click there is refused on land or wherever the game refuses a base (its
+## message shown), else the cost and the area are shown to be confirmed. Cancel, Esc or the right button go back to
+## the base screens.
+func _begin_new_base() -> void:
+	picking = true
+	state.clock.paused = true
+	_bar.visible = true
+	_bar.redraw()
+	_panel_dirty = true
+
+## A site clicked while picking (lat north, lon east 0..360, as GeoMath and the base rules both have them).
+func pick_site(lat: float, lon: float) -> void:
+	var why := site_refused(lat, lon)
+	_mark_site(lat, lon, why == "") # the mark stays on the site while the window is up
+	if why != "":
+		_window([why], [["OK", func(): pass]])
+		return
+	_site = Vector2(lat, fposmod(lon, 360.0))
+	_window(["COST> %s" % Kit.money(BaseOps.base_cost(lat, lon)), "AREA> %s" % BaseOps.region_at(lat, lon)],
+		[["OK", confirm_new_base], ["Cancel", func(): _site = Vector2(NAN, NAN)]])
+
+## Why no base may go here ("" if it may): land, then whatever the base rules refuse (no sea region, the money, the
+## number of bases).
+func site_refused(lat: float, lon: float) -> String:
+	if world and world.get_polygon_count() > 0 and world.get_texture_at(lat, lon) < 0:
+		return "BASE CANNOT BE BUILT HERE"
+	return BaseOps.why_not_found(state, lat, lon)
+
+## OK on the cost: the base founded (paid for), and the base screens to it, which ask its name and its air lock's spot.
+func confirm_new_base() -> void:
+	if is_nan(_site.x):
+		return
+	var base: Dictionary = BaseOps.found_base(state, "", _site.x, _site.y)
+	if base.is_empty():
+		_window([BaseOps.why_not_found(state, _site.x, _site.y)], [["OK", func(): pass]])
+		return
+	_end_new_base()
+	Engine.set_meta("tftd_base_id", int(base.id))
+	Engine.set_meta("tftd_geo_state", state)
+	_go(BASE_SCENE)
+
+## Cancel: back to the base screens, to the base they showed.
+func cancel_new_base() -> void:
+	_end_new_base()
+	_go(BASE_SCENE)
+
+func _end_new_base() -> void:
+	picking = false
+	_site = Vector2(NAN, NAN)
+	if Engine.has_meta("tftd_new_base"):
+		Engine.remove_meta("tftd_new_base")
+	_bar.visible = false
+	if _site_mark:
+		_site_mark.visible = false
+
+## Where the base would go, under the mouse while picking: a mark on the globe, green at sea, red where refused.
+func _hover_site(screen: Vector2) -> void:
+	var p := pick(screen)
+	if is_nan(p.x):
+		if _site_mark:
+			_site_mark.visible = false
+		return
+	_mark_site(p.x, p.y, site_refused(p.x, p.y) == "")
+
+func _mark_site(lat: float, lon: float, ok: bool) -> void:
+	if _site_mark == null:
+		_site_mark = MeshInstance3D.new()
+		var ring := TorusMesh.new()
+		ring.inner_radius = 0.018
+		ring.outer_radius = 0.026
+		ring.rings = 24
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		ring.material = mat
+		_site_mark.mesh = ring
+		add_child(_site_mark)
+	var v := GeoMath.to_vector(lat, lon)
+	_site_mark.visible = true
+	_site_mark.position = v * 1.004
+	_site_mark.basis = Basis.looking_at(v, Vector3.UP if absf(v.y) < 0.99 else Vector3.FORWARD) \
+		* Basis(Vector3.RIGHT, PI / 2.0) # the ring's axis along the globe's up there: lying flat on the sea
+	(_site_mark.mesh.material as StandardMaterial3D).albedo_color = MARK_COLOURS.base if ok else MARK_COLOURS.uso
+
+func _on_resized() -> void:
+	_place_camera()
+	_place_bar()
+
+## The bar at the top left of the window, at the panel's scale (as tall as the window is 200 of the game's pixels),
+## smaller only if the panel leaves it less room than that: never under the panel, at any shape of window.
+func _place_bar() -> void:
+	var vp := get_viewport().get_visible_rect().size
+	var s := minf(vp.x / 64.0, vp.y / 200.0) # the panel's scale (kit_screen.gd: as it fits)
+	var free := maxf(vp.x - 64.0 * s, 1.0)
+	s = minf(s, free / BAR.size.x)
+	_bar.position = Vector2.ZERO
+	_bar.size = Vector2(BAR.size) * s
+	_bar.redraw()
+
 # ---- the panel ----
 
-## GEOBORD.SCR's right edge, 64 x 200 of the game's pixels, against the right of the window and as tall as it; its
-## buttons where the game has them (as OpenXcom places them); the clock, the date and the funds in the box between,
-## in the game's small font.
+## The panel: the right 64 x 200 of the game's screen, against the right of the window and as tall as it, drawn as the
+## base screens draw their buttons (basescape/ui_kit.gd, crisp at the window's size, in the Geoscape's palette): the
+## game's buttons where the game has them (as OpenXcom places them), the funds, the clock and the date in the box
+## between, the time speeds, and GEOBORD.SCR's own picture of the globe's turn and zoom buttons at the bottom.
+const PANEL_BUTTONS := [["intercept", "INTERCEPT"], ["bases", "BASES"], ["graphs", "GRAPHS"],
+	["ufopaedia", "UFOPAEDIA"], ["options", "OPTIONS"], ["funding", "FUNDING"]]
+const PANEL_ART_Y := 154 # GEOBORD.SCR's picture of the turn and zoom buttons, from here down
+const SPEED_PX := 7.0 # the speeds' letters, a little smaller than Kit's 8 so that "30 Mins" clears its 31-wide button
+
 func _build_hud() -> void:
 	_panel_art = GeoArt.new()
-	_menu_art = GeoArt.new(4)
-	_border = _panel_art.screen("GEOBORD.SCR")
 	var back := CanvasLayer.new() # behind the globe: the rest of GEOBORD.SCR, the deep
 	back.layer = -1
 	add_child(back)
 	var deep := TextureRect.new()
-	deep.texture = ImageTexture.create_from_image(_panel_art.to_image(_border, false, Rect2i(0, 0, 256, 200)))
+	deep.texture = ImageTexture.create_from_image(_panel_art.to_image(_panel_art.screen("GEOBORD.SCR"), false,
+		Rect2i(0, 0, 256, 200)))
 	deep.set_anchors_preset(Control.PRESET_FULL_RECT)
 	deep.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	deep.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
@@ -325,15 +488,15 @@ func _build_hud() -> void:
 	back.add_child(deep)
 	var layer := CanvasLayer.new()
 	add_child(layer)
-	_panel = ArtScreen.new(_panel_art, Rect2i(256, 0, 64, 200))
+	_panel = KitScreen.new(Rect2i(256, 0, 64, 200))
 	_panel.align_right = true
 	_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_panel.paint = _paint_panel
-	var side := [["intercept", 0], ["bases", 12], ["graphs", 24], ["ufopaedia", 36], ["options", 48], ["funding", 60]]
-	for b in side:
-		_panel.add_button(b[0], Rect2i(257, b[1], 63, 11))
+	for i in PANEL_BUTTONS.size():
+		_panel.add_button(PANEL_BUTTONS[i][0], Rect2i(257, i * 12, 63, 11), PANEL_BUTTONS[i][1])
 	for i in GeoClock.SPEEDS.size():
-		_panel.add_button("speed%d" % i, Rect2i(257 + (i % 2) * 32, 112 + (i / 2) * 14, 31, 13))
+		_panel.add_button("speed%d" % i, Rect2i(257 + (i % 2) * 32, 112 + (i / 2) * 14, 31, 13),
+			GeoClock.SPEEDS[i][0], SPEED_PX) # as the game writes them: "30 Mins" fits its button, "30 MINS" hardly
 	_panel.add_button("left", Rect2i(259, 176, 12, 10))
 	_panel.add_button("right", Rect2i(283, 176, 12, 10))
 	_panel.add_button("up", Rect2i(271, 162, 13, 12))
@@ -343,23 +506,44 @@ func _build_hud() -> void:
 	_panel.pressed.connect(_on_panel)
 	layer.add_child(_panel)
 	_panel.set_lit("speed%d" % state.clock.speed, true)
-	_dialog = ArtScreen.new(_menu_art)
-	_dialog.clear_zero = true
+	# The bar over the globe while a site for a new base is picked: the game's top left 256 x 28, at the panel's scale
+	# and at the top left of what the panel leaves free (_place_bar), whatever the window's shape.
+	_bar = KitScreen.new(BAR, Kit.PAL_GEOSCAPE, 4)
+	_bar.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_bar.paint = func(cv) -> void:
+		Kit.window(cv, BAR.position.x, BAR.position.y, BAR.size.x, BAR.size.y, _bar.colour, "BACK13.SCR")
+		Kit.text(cv, 8, 6, 180, 16, "SELECT SITE FOR NEW BASE", _bar.colour, true, 0, 1)
+	_bar.add_button("cancel", Rect2i(186, 8, 54, 12), "CANCEL")
+	_bar.clicks = true # a text button: the game's click
+	_bar.pressed.connect(func(id: String) -> void:
+		if id == "cancel":
+			cancel_new_base())
+	_bar.visible = false
+	layer.add_child(_bar)
+	_place_bar()
+	get_viewport().size_changed.connect(_on_resized)
+	_dialog = KitScreen.new(Rect2i(0, 0, Kit.W, Kit.H), Kit.PAL_GEOSCAPE, 4) # the windows' palette: BACK13's colours
+	_dialog.clicks = true # its OK, Cancel and other text buttons click, as the game's windows' do
+	_dialog.modal = true
 	_dialog.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_dialog.visible = false
 	_dialog.pressed.connect(_on_dialog)
 	layer.add_child(_dialog)
 
-func _paint_panel(px: PackedByteArray) -> void:
-	GeoArt.copy(px, _border, 256, 0, 64, 200)
+func _paint_panel(cv) -> void:
+	Kit.fill(cv, 256, 0, 64, PANEL_ART_Y, 0)
+	Kit.picture(cv, "GEOBORD.SCR", 256, PANEL_ART_Y, 64, 200 - PANEL_ART_Y)
 	var c: Dictionary = state.clock.now()
-	var lines := [["$" + _thousands(state.funds), 73], ["%02d:%02d:%02d" % [c.hour, c.minute, c.second], 80],
-		[GeoClock.WEEKDAYS[c.weekday], 87], ["%d %s" % [c.day, GeoClock.MONTHS[c.month - 1].left(3)], 94],
-		[str(c.year), 101]]
-	for l in lines:
-		_panel_art.text(px, l[0], 288 - _panel_art.text_width(l[0]) / 2, l[1])
+	Kit.button(cv, 257, 72, 63, 39, _panel.colour, "", true) # the readout's box, a plate pushed in
+	# four lines a full 9 apart, so that letters and their edges do not run into the next line's
+	var lines := [Kit.money(state.funds), "%02d:%02d:%02d" % [c.hour, c.minute, c.second], GeoClock.WEEKDAYS[c.weekday],
+		"%d %s %d" % [c.day, GeoClock.MONTHS[c.month - 1].left(3), c.year]]
+	for i in lines.size():
+		Kit.text(cv, 257, 73.5 + i * 9, 63, 9, lines[i], _panel.colour, false, 1)
 
 func _on_panel(id: String) -> void:
+	if picking: # the panel's buttons do nothing while a site is picked, as the game's
+		return
 	if id.begins_with("speed"):
 		var i := int(id.trim_prefix("speed"))
 		for j in GeoClock.SPEEDS.size():
@@ -401,11 +585,10 @@ func _window(lines: Array, choices: Array) -> void:
 	state.clock.paused = true
 	var h := 24 + lines.size() * 10 + choices.size() * 18
 	var y0 := 100 - h / 2
-	var back: PackedByteArray = _menu_art.screen("BACK13.SCR")
-	_dialog.paint = func(px: PackedByteArray) -> void:
-		GeoArt.window(px, back, 32, y0, 256, h)
+	_dialog.paint = func(cv) -> void:
+		Kit.window(cv, 32, y0, 256, h, _dialog.colour, "BACK13.SCR")
 		for i in lines.size():
-			_menu_art.text(px, lines[i], 160 - _menu_art.text_width(lines[i]) / 2, y0 + 12 + i * 10)
+			Kit.text(cv, 32, y0 + 12 + i * 10, 256, 9, lines[i], _dialog.colour, false, 1)
 	_dialog.clear_buttons()
 	_dialog_actions.clear()
 	for i in choices.size():
@@ -417,12 +600,101 @@ func _window(lines: Array, choices: Array) -> void:
 			act.call()
 	_dialog.visible = true
 	_dialog.redraw()
+	UiClick.window_open(self) # the game's window opening (SAMPLE.CAT 98); its buttons click (_dialog.clicks)
 
 func _on_dialog(id: String) -> void:
 	_dialog.visible = false
 	_panel_dirty = true
 	if _dialog_actions.has(id):
 		_dialog_actions[id].call()
+	_next_news() # the next waiting popup, if the choice opened no window of its own
+
+# ---- research and production news ----
+
+const NEWS_LIST_MAX := 8 # names in a "We can now research" list before "and N more"
+const NEWS_PRODUCE_MAX := 4 # productions in a "We can now produce" list, as the game's (and one facility)
+const NEWS_TEXT_W := 232.0 # a line's width in the window, inside its frame
+
+## The news Ops.advance tells (base_ops.gd), queued as the game's popups: for a research done, "Research Completed",
+## then what may now be researched, then what may now be made; for a production ended, its message. They show one at
+## a time, the clock stopped while one is open, and wait while another window is open or a site is being picked.
+func news(items: Array) -> void:
+	for e in items:
+		match String(e.get("kind", "")):
+			"research":
+				_news.append({"what": "done", "topic": e.topic})
+				if not (e.get("can_research", []) as Array).is_empty():
+					_news.append({"what": "research", "base": int(e.base), "names": e.can_research.duplicate()})
+				var produce: Array = (e.get("can_produce", []) as Array).slice(0, NEWS_PRODUCE_MAX)
+				var facilities: Array = e.get("facilities", [])
+				if not produce.is_empty() or not facilities.is_empty():
+					_news.append({"what": "produce", "base": int(e.base), "names": produce,
+						"facility": facilities[0] if not facilities.is_empty() else ""})
+			"production":
+				_news.append({"what": "production", "base": int(e.base), "item": e.item, "why": e.get("why", "done")})
+	_next_news()
+
+## The first waiting popup, if no window is open and no site is being picked.
+func _next_news() -> void:
+	if _news.is_empty() or _dialog.visible or picking or _leaving or not is_inside_tree():
+		return
+	var n: Dictionary = _news.pop_front()
+	var base_id := int(n.get("base", -1))
+	var ok := ["OK", func(): pass]
+	match n.what:
+		"done":
+			_window(["Research Completed", ""] + _wrap(n.topic), [ok])
+		"research":
+			_window(["We can now research", ""] + _list(n.names),
+				[ok, ["Allocate Research", func(): _allocate(base_id, "research")]])
+		"produce":
+			var names: Array = n.names.duplicate()
+			if n.facility != "":
+				names.append(n.facility)
+			var choices := [ok]
+			if not (n.names as Array).is_empty():
+				choices.append(["Allocate Manufacture", func(): _allocate(base_id, "manufacture")])
+			_window(["We can now produce", ""] + _list(names), choices)
+		"production":
+			var base_name := String(state.find(state.bases, base_id).get("name", ""))
+			var at := " at %s" % base_name if base_name != "" else "" # no base of that id: the item alone
+			var text := "Production of %s%s is complete" % [n.item, at]
+			if n.why == "money":
+				text = "Not enough money to produce %s%s" % [n.item, at]
+			elif n.why == "materials":
+				text = "Not enough special materials to produce %s%s" % [n.item, at]
+			_window(_wrap(text), [ok])
+
+## Names one to a line (each wrapped to the window), no more than will fit: past NEWS_LIST_MAX, "and N more".
+func _list(names: Array) -> Array:
+	var out := []
+	for i in mini(names.size(), NEWS_LIST_MAX):
+		out.append_array(_wrap(String(names[i])))
+	if names.size() > NEWS_LIST_MAX:
+		out.append("and %d more" % (names.size() - NEWS_LIST_MAX))
+	return out
+
+## A text broken at its spaces into lines that fit the window.
+func _wrap(s: String) -> Array:
+	var out := []
+	var line := ""
+	for word in s.split(" "):
+		var t := word if line == "" else line + " " + word
+		if line != "" and Kit.text_width(t) > NEWS_TEXT_W:
+			out.append(line)
+			line = word
+		else:
+			line = t
+	out.append(line)
+	return out
+
+## Allocate Research / Allocate Manufacture: that base's Current Research or Current Production on the base screens;
+## the news still waiting are shown on coming back.
+func _allocate(base_id: int, page: String) -> void:
+	Engine.set_meta("tftd_base_id", base_id)
+	Engine.set_meta("tftd_open", page)
+	Engine.set_meta("tftd_geo_state", state)
+	_go(BASE_SCENE)
 
 func _save() -> void:
 	var ok: bool = state.save("slot1")
@@ -435,6 +707,8 @@ func _load() -> void:
 		return
 	state = s
 	Engine.set_meta("tftd_geo_state", state)
+	_news.clear() # the news were the game left behind
+	Engine.set_meta("tftd_geo_news", {"of": state, "queue": _news})
 	_panel_dirty = true
 
 ## The base screens (basescape/), for the first base; their buttons lead back here.
@@ -443,15 +717,12 @@ func _to_base() -> void:
 		return
 	if not Engine.has_meta("tftd_base_id"):
 		Engine.set_meta("tftd_base_id", int(state.bases[0].id))
-	get_tree().change_scene_to_file(BASE_SCENE)
+	_go(BASE_SCENE)
+
+## Leaves the Geoscape for another scene; no more popups are opened on the way out (they wait in "tftd_geo_news").
+func _go(path: String) -> void:
+	_leaving = true
+	get_tree().change_scene_to_file(path)
 
 func _to_menu() -> void:
-	get_tree().change_scene_to_file(MENU_SCENE)
-
-static func _thousands(n: int) -> String:
-	var s := str(absi(n))
-	var out := ""
-	while s.length() > 3:
-		out = "," + s.right(3) + out
-		s = s.left(s.length() - 3)
-	return ("-" if n < 0 else "") + s + out
+	_go(MENU_SCENE)

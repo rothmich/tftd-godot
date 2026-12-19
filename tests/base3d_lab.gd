@@ -148,6 +148,7 @@ func _run() -> void:
 	_check(team.filter(func(p): return p.get("team", false)).size() == 8, "set to work on the body")
 
 	# the walls: cut on the camera's side while looking in, kept elsewhere and when back out
+	w.set_roofs_open(false) # what follows watches the roofs come off and back on
 	w._goal.yaw = deg_to_rad(42.0)
 	await _wait(func(): return r.roof_a < 0.3)
 	await process_frame

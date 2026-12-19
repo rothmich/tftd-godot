@@ -167,6 +167,13 @@ squad, the Hammerhead (HAMMER) and the Leviathan (LEVIATH), built the same way. 
 (`craft = "blender"` on the map, or `-- --craft=triton` for the Triton built in code). **Ship** on the map node, or
 `-- --ship=hammerhead` / `--ship=leviathan` / `--ship=triton`, chooses which craft brought the squad.
 
+The two interceptors, the Barracuda and the Manta, never carry a squad, so the battle has no map for them; they are
+modelled at their real size in metres for the base's sub pens by `tools/blender/craft` (one script each,
+`Barracuda.py` and `Manta.py`, on `craft_kit.py`), built into the git-ignored `cache/base/models/Craft_<TYPE>.glb` by
+`blender -b --factory-startup --python tools/blender/craft/build_craft.py -- cache/base/models` (add `BARRACUDA` or
+`MANTA` for one of them, `render=DIR` for pictures of each to set beside the UFOpaedia's). The base shows them beside
+the other three at one scale (`docs/base_operations.md`, "The craft in its pen").
+
 ## Wounds, winces and doors
 
 Fatal wounds follow the original (`docs/original_damage.md`): only the squad's people get them, from damage that got
@@ -274,6 +281,7 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 | `model_viewer.gd` | Opens a window to look at every unit model by hand |
 | `unit_gallery.gd -- <screenshot-prefix> [type ...]` | All unit types side by side, front and back |
 | `geoscape.gd` | The Geoscape's clock and calendar, saves to JSON and back, great-circle movement, the world map from the game, a craft into a battle's settings and back |
+| `music_screens.gd` | One tune across the screens: the Geoscape's music going on, begun once, into the base screens, a room and back (its position checked when run in a window, the sound muted); a battle silencing it |
 | `base_operations.gd` | The base screens: facilities placed by the game's rule, taken down only when nothing is cut off, built a day at a time; buying with its limits and arriving; selling; crew and load of a craft into the battle's settings; a saved game keeping it all; every screen drawn and reached by its button; the base in 3D built without rendering (rooms, tunnels, scaffolds, craft), what is under the mouse, flying in to a room, placing by its ghost |
 
 ## Credits

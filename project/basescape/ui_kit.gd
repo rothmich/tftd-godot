@@ -138,29 +138,39 @@ static func window(cv: Canvas, x: float, y: float, w: float, h: float, c: int, b
 		fill(cv, x + 4, y + 4, w - 8, h - 8, 0)
 	cv.cmds.append(["window", Rect2(x, y, w, h), c])
 
-## A button in the shades of colour c: a face lit from above, rimmed; pressed, it is pushed in. Its label centred.
+## A button in the shades of colour c: a face lit from above, rimmed. Pressed, its colours turn over about the face's,
+## as the game turns them: the light rims dark and the dark light, the label in the dark shades, nothing moved.
 static func button(cv: Canvas, x: float, y: float, w: float, h: float, c: int, label: String, pressed := false) -> void:
 	cv.cmds.append(["button", Rect2(x, y, w, h), c, pressed])
-	text(cv, x, y + (0.5 if pressed else 0.0), w, h, label, c, false, 1, 1, pressed)
+	text(cv, x, y, w, h, label, c, false, 1, 1, pressed)
 
-## A small button with an arrow on it: dir "up", "down", "left" or "right".
-static func arrow_button(cv: Canvas, x: float, y: float, w: float, h: float, c: int, dir: String) -> void:
-	cv.cmds.append(["button", Rect2(x, y, w, h), c, false])
-	cv.cmds.append(["arrow", Rect2(x, y, w, h), c, dir])
+## A small button with an arrow on it: dir "up", "down", "left" or "right". Pressed, its colours turn over as a
+## button's do, the arrow dark on it.
+static func arrow_button(cv: Canvas, x: float, y: float, w: float, h: float, c: int, dir: String, pressed := false) -> void:
+	cv.cmds.append(["button", Rect2(x, y, w, h), c, pressed])
+	cv.cmds.append(["arrow", Rect2(x, y, w, h), c + (5 if pressed else 0), dir])
+
+## The row of a list under the mouse, lit as the game lights it: the window's picture behind it ten shades brighter
+## (the pictures' colours, 224 to 239, run from bright to dark; a colour less 10, no brighter than 224).
+static func highlight(cv: Canvas, x: float, y: float, w: float, h: float) -> void:
+	cv.cmds.append(["lit", Rect2(x, y, w, h)])
 
 ## Text, in the small or the big size of the game's two fonts (9 and 16 of its pixels high), in the shades of c.
 ## halign: 0 left, 1 centre, 2 right; valign: 0 top, 1 middle. A line too wide for the big size falls to the small.
+## px, if given, is the letters' size in the game's pixels in place of the small size's (a label in a narrow button).
 static func text(cv: Canvas, x: float, y: float, w: float, h: float, s: String, c: int, big := false, halign := 0,
-		valign := 0, inverted := false) -> void:
+		valign := 0, inverted := false, px := 0.0) -> void:
 	if s == "":
 		return
 	if big and w > 0 and text_width(s, true) > w:
 		big = false
+	if big:
+		px = 0.0
 	var lh := 16.0 if big else 9.0
-	var lw := text_width(s, big)
+	var lw := text_width(s, big) * (px / SMALL_PX if px > 0.0 else 1.0)
 	var tx := x + ((w - lw) / 2.0 if halign == 1 else (w - lw if halign == 2 else 0.0))
 	var ty := y + ((h - lh) / 2.0 if valign == 1 else 0.0)
-	cv.cmds.append(["text", Vector2(tx, ty), s, c, big, inverted])
+	cv.cmds.append(["text", Vector2(tx, ty), s, c, big, inverted, px])
 
 ## Text broken into lines of the box's width at the spaces, in the small size, as the game's column headings.
 static func text_wrapped(cv: Canvas, x: float, y: float, w: float, s: String, c: int, halign := 0) -> void:
@@ -223,8 +233,9 @@ static func _sharp(img: Image) -> Texture2D:
 	img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
 
-static func _scr_tex(file: String, pal: PackedColorArray, key: String) -> Texture2D:
-	var k := "scr:%s:%s" % [file, key]
+## lighter: the shades by which the picture is lit (its colours 224 to 239 that many brighter, as a list's row).
+static func _scr_tex(file: String, pal: PackedColorArray, key: String, lighter := 0) -> Texture2D:
+	var k := "scr:%s:%s:%d" % [file, key, lighter]
 	if not _tex.has(k):
 		var src := scr(file)
 		if src.size() < W * H:
@@ -232,7 +243,10 @@ static func _scr_tex(file: String, pal: PackedColorArray, key: String) -> Textur
 		var img := Image.create(W, H, false, Image.FORMAT_RGBA8)
 		for y in H:
 			for x in W:
-				img.set_pixel(x, y, pal[src[y * W + x]])
+				var v := src[y * W + x]
+				if lighter > 0 and v >= 224 and v <= 239:
+					v = maxi(224, v - lighter)
+				img.set_pixel(x, y, pal[v])
 		_tex[k] = _sharp(img)
 	return _tex[k]
 
@@ -257,6 +271,7 @@ static func draw_canvas(ci: CanvasItem, cv: Canvas, pal: PackedColorArray, pal_k
 		var a := (origin + r.position * s).round()
 		return Rect2(a, (origin + r.end * s).round() - a)
 	var u := maxf(1.0, s) # one of the game's pixels on the screen
+	var pictures: Array = [] # the pictures drawn so far, the last on top: [Rect2, file]
 	for cmd in cv.cmds:
 		match cmd[0]:
 			"fill":
@@ -268,6 +283,19 @@ static func draw_canvas(ci: CanvasItem, cv: Canvas, pal: PackedColorArray, pal_k
 				if t:
 					var r: Rect2 = cmd[1]
 					ci.draw_texture_rect_region(t, R.call(r), Rect2(r.position * 4.0, r.size * 4.0))
+				pictures.append([cmd[1], cmd[2]])
+			"lit":
+				var r: Rect2 = cmd[1]
+				var under := ""
+				for i in range(pictures.size() - 1, -1, -1):
+					if (pictures[i][0] as Rect2).encloses(r):
+						under = pictures[i][1]
+						break
+				var t := _scr_tex(under, pal, pal_key, 10) if under != "" else null
+				if t:
+					ci.draw_texture_rect_region(t, R.call(r), Rect2(r.position * 4.0, r.size * 4.0))
+				else: # no picture behind it: a lighter band
+					ci.draw_rect(R.call(r), Color(1, 1, 1, 0.12))
 			"bit":
 				var b: Dictionary = _bits[cmd[2]]
 				var br: Rect2 = R.call(Rect2(cmd[1], Vector2(b.w, b.h)))
@@ -287,7 +315,7 @@ static func draw_canvas(ci: CanvasItem, cv: Canvas, pal: PackedColorArray, pal_k
 			"arrow":
 				_draw_arrow(ci, R.call(cmd[1]), cmd[2], cmd[3], col)
 			"text":
-				_draw_text(ci, origin + cmd[1] * s, cmd[2], cmd[3], cmd[4], cmd[5], col, s)
+				_draw_text(ci, origin + cmd[1] * s, cmd[2], cmd[3], cmd[4], cmd[5], col, s, cmd[6])
 
 ## The game's frame, drawn crisp: five bands of one of its pixels, colour +3 +2 +1 +2 +3 from the outside in.
 static func _draw_window(ci: CanvasItem, r: Rect2, c: int, col: Callable, u: float) -> void:
@@ -324,8 +352,9 @@ static func _draw_arrow(ci: CanvasItem, r: Rect2, c: int, dir: String, col: Call
 	ci.draw_colored_polygon(pts, col.call(c))
 
 ## Letters in the shades of c, as the game colours its fonts: a light face, a darker edge round each letter.
-static func _draw_text(ci: CanvasItem, at: Vector2, s: String, c: int, big: bool, inverted: bool, col: Callable, scale: float) -> void:
-	var size := int(round((BIG_PX if big else SMALL_PX) * scale))
+static func _draw_text(ci: CanvasItem, at: Vector2, s: String, c: int, big: bool, inverted: bool, col: Callable, scale: float,
+		px := 0.0) -> void:
+	var size := int(round((BIG_PX if big else (px if px > 0.0 else SMALL_PX)) * scale))
 	if size < 4:
 		return
 	var f := font()

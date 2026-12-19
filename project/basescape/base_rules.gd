@@ -3,6 +3,7 @@ extends RefCounted
 ## OpenXcom's rules for Terror from the Deep (bin/standard/xcom2), which follow the original, as a reference; the
 ## names are written out here in English.
 
+const Tech := preload("res://basescape/tech_rules.gd")
 const GRID := 6 # a base is 6 x 6
 const MAX_BASES := 8
 
@@ -110,7 +111,7 @@ const PERSONNEL_HOURS := 72
 
 ## Craft that can be bought, and their monthly rent; the others are built by X-COM once the aliens' secrets are known.
 const CRAFT_BUY := {"TRITON": {"cost": 500000, "rent": 500000, "hours": 72}}
-const CRAFT_PICTURE := {"TRITON": 33, "BARRACUDA": 34, "MANTA": 35, "HAMMER": 36, "LEVIATH": 37} # BASEBITS frames
+const CRAFT_PICTURE := {"TRITON": 33, "HAMMER": 34, "LEVIATH": 35, "BARRACUDA": 36, "MANTA": 37} # BASEBITS frames
 const CRAFT_ITEMS_MAX := {"TRITON": 80, "HAMMER": 80, "LEVIATH": 80}
 
 ## The armour an aquanaut can wear, and the item it is kept as in the stores.
@@ -121,5 +122,28 @@ const RANKS := ["Seaman", "Able Seaman", "Ensign", "Lieutenant", "Commander", "C
 static func facility(name: String) -> Dictionary:
 	return FACILITIES.get(name, {})
 
+## An item's numbers: from ITEMS, else from what research and the workshops bring (tech_rules.gd ITEMS_EXTRA).
 static func item(name: String) -> Dictionary:
-	return ITEMS.get(name, {"size": 0.1, "sell": 0, "kind": "other"})
+	return ITEMS.get(name, Tech.ITEMS_EXTRA.get(name, {"size": 0.1, "sell": 0, "kind": "other"}))
+
+## The regions of the world, as the game divides it, and what a base costs in each: areas as
+## [lon from, lon to (east, 0 to 360; from > to wraps past 0), lat from, lat to (north positive)]. The land regions
+## are here only to say whose land a site is; bases go under the sea. From OpenXcom's regions.rul for Terror from the
+## Deep (its latitudes north negative, turned over here).
+const REGIONS := {
+	"North Atlantic": {"cost": 800000, "areas": [[266, 292, 50, 70], [291, 349, 30, 66], [279.5, 292, 30, 43.5], [349, 355, 30, 42]]},
+	"South Atlantic": {"cost": 950000, "areas": [[300, 347.5, 3, 30], [317.5, 11, -22, 4], [297, 11, -40, -22], [305, 320, -5, 3]]},
+	"North Pacific": {"cost": 900000, "areas": [[142, 230, 20, 70], [230, 243, 30, 57]]},
+	"South Pacific": {"cost": 600000, "areas": [[142, 230, -8, 20], [230, 266, -8, 30], [142, 292, -65, -8]]},
+	"Mediterranean": {"cost": 1000000, "areas": [[1, 40, 30, 48], [353, 1, 32, 41]]},
+	"South China Sea": {"cost": 650000, "areas": [[101, 142, -30, 24], [96, 101, -30, 3]]},
+	"Indian Ocean": {"cost": 550000, "areas": [[54.5, 78, -40.5, 24], [78, 101, 3, 24], [78, 96, -40, 3]]},
+	"Sea of Japan": {"cost": 500000, "areas": [[112, 142, 24, 47.5], [133, 142, 47.5, 50]]},
+	"North Sea": {"cost": 750000, "areas": [[349, 27, 50, 66], [349, 5, 41, 50]]},
+	"Caribbean": {"cost": 800000, "areas": [[266, 301, -8, 30]]},
+	"Antarctic": {"cost": 750000, "areas": [[292, 142, -80, -40], [96, 142, -40, -30], [142, 212, -80, -64], [212, 292, -80, -64]]},
+	"Arctic": {"cost": 600000, "areas": [[0, 360, 70, 80], [292, 40, 66, 70], [27, 40, 58, 68.25]]},
+	"Eurasia": {"cost": 500000, "areas": [[40, 118, 24, 70], [118, 142, 50, 70]]},
+	"North America": {"cost": 500000, "areas": [[230, 266, 57, 70], [240.5, 279.5, 30, 57]]},
+	"Africa": {"cost": 500000, "areas": [[347.5, 11, 3, 30], [11, 40, -40, 30], [40, 55, -40, 24]]},
+}

@@ -29,7 +29,7 @@ godot --path project --headless --script ../tests/geoscape.gd
 | `project/geoscape/geoscape.gd`, `globe.gdshader` | The scene: the globe with day and night, the camera, the markers, the panel |
 | `project/geoscape/main_menu.gd` | The first screen |
 | `project/geoscape/geo_art.gd`, `art_screen.gd` | The game's own look: its 320 x 200 screens (`GEOGRAPH/*.SCR`), the Geoscape palette and the background tints (`GEODATA/BACKPALS.DAT`), its two fonts (`BIGLETS.DAT`, `SMALLSET.DAT`); drawn into one 320 x 200 picture and enlarged with square pixels |
-| `project/geoscape/geo_music.gd` | The game's tunes from `SOUND/GM.CAT`: 2 the main menu, 3 to 8 the Geoscape (3 in the first month), 9 to 11 an interception |
+| `project/geoscape/geo_music.gd` | The game's tunes from `SOUND/GM.CAT`: 2 the main menu, 3 to 8 the Geoscape (3 in the first month), 9 to 11 an interception; one shared player on the tree root, so a tune goes on without a break from the Geoscape into the base screens and back (a battle silences it) |
 
 ### The world map
 

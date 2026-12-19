@@ -29,6 +29,20 @@ func advance(real_delta: float) -> int:
 	seconds += moved
 	return moved
 
+## The ticks owed for the real time passed, without moving the clock (0 while paused): the Geoscape moves the clock
+## itself, a piece at a time, so that it can stop at the moment something happens.
+func ticks(real_delta: float) -> int:
+	if paused:
+		return 0
+	_carry += real_delta
+	var n := int(_carry / TICK)
+	_carry -= n * TICK
+	return n
+
+## Forgets the time owed: the clock stopped for news, and the rest of the frame's ticks are not to be made up.
+func drop() -> void:
+	_carry = 0.0
+
 static func is_leap(year: int) -> bool:
 	return (year % 4 == 0 and year % 100 != 0) or year % 400 == 0
 

@@ -14,6 +14,7 @@ Parts go into named groups, each joined into one top-level node of the glTF:
   "Room"        (the default) the floor, the walls up to the cut-away height (2.8 m) and everything inside;
   "Shell_Roof"  everything that hides the inside when seen from above (upper walls, roof): Godot hides it to look in;
   "Door_N" .. "Door_W"  the closed door leaves of each side's doorway (Godot hides those where a tunnel joins);
+                         a room with several doorways on a side (the 2 x 2 Sub Pen) has Door_N_1, Door_N_2 ...;
   "Water_<n>"   a water surface (a flat sheet facing up): Godot gives it its own moving-water shader.
 Markers are empties: "Spot_<n>" where a worker stands (its -y axis toward the work: put the worker model with the
 spot's transform and it faces the work), "Light_<n>" where Godot puts a small light (colour and energy in its extras).
@@ -623,11 +624,15 @@ class Kit(item_kit.Kit):
         return obj
 
     def shell(self, cells=1, floor="floor_cream", lining="liner", portholes=True, roof=True, deck_lights=True, holes=(),
-              roof_hatch=True):
+              roof_hatch=True, doors_at=(0.0,)):
         """The pressure module: a concrete pad on the sea bed, the floor (top at z = 0), the octagonal walls to the cut
         height with a doorway in each side, door frames and short tunnel collars, closed door leaves (Door_N/E/S/W),
         wall lamps, portholes on the cut corners; and in Shell_Roof the upper walls and the ribbed roof.
-        holes: [(x, y, r)] round holes through the floor (a moon pool). roof_hatch=False leaves the roof's flat cap
+        holes: [(x, y, r)] round holes through the floor (a moon pool). doors_at: where along each side (metres from
+        its middle) its doorways are: the middle for one cell; a 2 x 2 room has one at each cell's edge, (-5, 5), where
+        the tunnels from its one-cell neighbours meet it; each then has its own leaves, Door_<side>_<n> (n from 1,
+        numbered from the west on the N and S sides, from the south on the E and W sides).
+        roof_hatch=False leaves the roof's flat cap
         bare for the room's own roof features (k.roof_z: the cap's height, k.roof_half: its half-width; build them
         inside `with k.group("Shell_Roof"):`).
         Returns the inner half-width (the clear floor is |x|, |y| < that, less the cut corners)."""
@@ -649,12 +654,20 @@ class Kit(item_kit.Kit):
                 d = (vb - va).normalized()
                 mid = (va + vb) / 2
                 half_gap = DOOR_W / 2 + 0.12
-                p1, p2 = mid - d * half_gap, mid + d * half_gap
-                self.wall_segment(a, tuple(p1), 0.0, CUT, "hull", lining)
-                self.wall_segment(tuple(p2), b, 0.0, CUT, "hull", lining)
-                self.wall_segment(tuple(p1), tuple(p2), DOOR_H + 0.12, CUT, "hull", lining, "lintel")
                 side = {0: "E", 2: "N", 4: "W", 6: "S"}[i]
-                self._doorway(side, mid, d)
+                # the doorways along this side, as the outline runs (a -> b); an offset is east on N/S, north on E/W
+                along = Vector((1, 0, 0)) if side in "NS" else Vector((0, 1, 0))
+                ats = sorted(((mid + along * o) - va).dot(d) for o in doors_at)
+                p = Vector(va)
+                for t in ats:
+                    c = va + d * t
+                    p1, p2 = c - d * half_gap, c + d * half_gap
+                    self.wall_segment(tuple(p), tuple(p1), 0.0, CUT, "hull", lining)
+                    self.wall_segment(tuple(p1), tuple(p2), DOOR_H + 0.12, CUT, "hull", lining, "lintel")
+                    p = p2
+                self.wall_segment(tuple(p), b, 0.0, CUT, "hull", lining)
+                for n, o in enumerate(sorted(doors_at)):
+                    self._doorway(side, mid + along * o, d, side if len(doors_at) == 1 else "%s_%d" % (side, n + 1))
                 with self.group("Shell_Roof"):
                     self.wall_segment(a, b, CUT, CUT + 0.5, "hull", lining, "upper")
             else:
@@ -674,7 +687,15 @@ class Kit(item_kit.Kit):
             segs = [(0.0, 1.0)]
             if straight:
                 g = (DOOR_W / 2 + 0.35) / d.length
-                segs = [(0.0, 0.5 - g), (0.5 + g, 1.0)]
+                side = {0: "E", 2: "N", 4: "W", 6: "S"}[i]
+                along = Vector((1, 0, 0)) if side in "NS" else Vector((0, 1, 0))
+                mid = (va + vb) / 2
+                cuts = sorted(((mid + along * o) - va).dot(d) / d.length_squared for o in doors_at)  # fractions of the side
+                segs, s0 = [], 0.0
+                for t in cuts:
+                    segs.append((s0, t - g))
+                    s0 = t + g
+                segs.append((s0, 1.0))
             for s0, s1 in segs:
                 p = va + d * ((s0 + s1) / 2) + n_out * 0.04
                 self.obox(p + Vector((0, 0, 0.25)), (d.length * (s1 - s0), 0.1, 0.5), yaw, "hull_dark", 0.0, "skirt")
@@ -700,9 +721,9 @@ class Kit(item_kit.Kit):
                 self._roof(roof_hatch)
         return I
 
-    def _doorway(self, side, mid, d):
+    def _doorway(self, side, mid, d, name=None):
         """A doorway's frame (a heavy teal frame round it, a hazard sill), its tunnel collar out to the margin, and its
-        closed leaves in the group Door_<side>."""
+        closed leaves in the group Door_<name> (name: the side, or the side and the doorway's number on it)."""
         mid = Vector((mid.x, mid.y, 0))
         n_out = Vector((d.y, -d.x, 0)).normalized()
         yaw = math.degrees(math.atan2(d.y, d.x))
@@ -722,7 +743,7 @@ class Kit(item_kit.Kit):
         # the floor through the doorway
         self.obox(mid - n_out * (WALL_T / 2) + Vector((0, 0, -0.06)), (w, WALL_T + 0.02, 0.12), yaw, "grating", 0.0, "threshold")
         # the leaves: two halves, shut, each with a small window and a hazard band
-        with self.group("Door_" + side):
+        with self.group("Door_" + (name or side)):
             for s in (-1, 1):
                 c = mid - n_out * (WALL_T / 2) + d * s * (w / 4)
                 self.obox(c + Vector((0, 0, DOOR_H / 2)), (w / 2 - 0.01, 0.08, DOOR_H), yaw, "hull_light", 0.01, "leaf")

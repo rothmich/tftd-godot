@@ -11,11 +11,14 @@ extends RefCounted
 ## The 6 x 6 "facilities" grid of names is kept up to date too, for whatever reads it.
 
 const Rules := preload("res://basescape/base_rules.gd")
+const Research := preload("res://basescape/base_research.gd")
+const Production := preload("res://basescape/base_production.gd")
 
 # ---- the base's facilities ----
 
 ## Makes sure a base has everything this file uses; a base from an older save is brought up to date.
 static func ensure(state, base: Dictionary) -> void:
+	_ensure_state(state)
 	if not base.has("fac"):
 		base.fac = []
 		var grid: Array = base.get("facilities", [])
@@ -51,6 +54,31 @@ static func ensure(state, base: Dictionary) -> void:
 			c.items = {}
 	_sync_grid(base)
 
+## The game's research and production brought up to date: projects from the first saves (made before research and
+## production were worked out) start again as the game would have them, or go if the game has no such thing.
+static func _ensure_state(state) -> void:
+	for r in state.research.duplicate():
+		if r.has("left"):
+			continue
+		var t := Research.topic(String(r.get("topic", "")))
+		if t.is_empty() or int(t.get("cost", 0)) <= 0:
+			state.research.erase(r)
+			continue
+		r.cost = int(t.cost)
+		r.left = int(t.cost)
+		r.scientists = int(r.get("scientists", 0))
+	for m in state.manufacture.duplicate():
+		if m.has("total"):
+			continue
+		var p := Production.project(String(m.get("item", "")))
+		if p.is_empty():
+			state.manufacture.erase(m)
+			continue
+		m.hours_left = int(p.hours)
+		m.produced = 0
+		m.total = maxi(1, int(m.get("count", 1)))
+		m.engineers = int(m.get("engineers", 0))
+
 static func _fits(base: Dictionary, x: int, y: int, size: int) -> bool:
 	return x >= 0 and y >= 0 and x + size <= Rules.GRID and y + size <= Rules.GRID
 
@@ -81,6 +109,8 @@ static func can_place(base: Dictionary, type: String, x: int, y: int) -> bool:
 	for i in size * size:
 		if not at(base, x + i % size, y + i / size).is_empty():
 			return false
+	if base.get("fac", []).is_empty(): # a new base: its air lock first, anywhere
+		return Rules.facility(type).get("lift", false)
 	for i in size * size:
 		var c := Vector2i(x + i % size, y + i / size)
 		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
@@ -100,6 +130,62 @@ static func build(state, base: Dictionary, type: String, x: int, y: int) -> Stri
 		return "NOT ENOUGH MONEY!"
 	state.funds -= int(r.cost)
 	base.fac.append({"type": type, "x": x, "y": y, "days": int(r.days)})
+	_sync_grid(base)
+	return ""
+
+# ---- a new base ----
+
+const LAND := ["Eurasia", "North America", "Africa"] # the land regions: no base goes there
+
+## The region a point of the globe is in (lat north positive, lon east 0 to 360), or "" for none.
+static func region_at(lat: float, lon: float) -> String:
+	lon = fposmod(lon, 360.0)
+	for name in Rules.REGIONS:
+		for a in Rules.REGIONS[name].areas:
+			var in_lon: bool = (lon >= a[0] and lon < a[1]) if a[0] <= a[1] else (lon >= a[0] or lon < a[1])
+			if in_lon and lat >= a[2] and lat < a[3]:
+				return name
+	return ""
+
+## What a base at this site costs, by its region as the game prices them; -1 where no base may go (no sea region).
+static func base_cost(lat: float, lon: float) -> int:
+	var r := region_at(lat, lon)
+	return -1 if r == "" or r in LAND else int(Rules.REGIONS[r].cost)
+
+## Why a base may not be founded here now ("" if it may): the game's messages.
+static func why_not_found(state, lat: float, lon: float) -> String:
+	if state.bases.size() >= Rules.MAX_BASES:
+		return "MAXIMUM NUMBER OF BASES REACHED"
+	var cost := base_cost(lat, lon)
+	if cost < 0:
+		return "BASE CANNOT BE BUILT HERE"
+	if int(state.funds) < cost:
+		return "NOT ENOUGH MONEY!"
+	return ""
+
+## Founds a base at the site, paid for at once: empty, no one in it, its air lock to be placed next (place_lift).
+## {} if it may not be (see why_not_found). A name "" gives it one for now and has the base screen ask for one.
+static func found_base(state, name: String, lat: float, lon: float) -> Dictionary:
+	if why_not_found(state, lat, lon) != "":
+		return {}
+	state.funds -= base_cost(lat, lon)
+	var grid := []
+	for r in Rules.GRID:
+		grid.append(["", "", "", "", "", ""])
+	var base := {"id": state.take_id(), "name": name, "lat": lat, "lon": fposmod(lon, 360.0), "facilities": grid,
+		"fac": [], "stores": {}, "scientists": 0, "engineers": 0, "transfers": [], "clock": state.clock.seconds}
+	if name == "":
+		base.name = "Base %d" % (state.bases.size() + 1)
+		base.unnamed = true
+	state.bases.append(base)
+	state.add_log("A new base founded in the %s." % region_at(lat, lon))
+	return base
+
+## A new base's air lock, put where the player says: free with the base and ready at once. "" when done, else why not.
+static func place_lift(state, base: Dictionary, x: int, y: int) -> String:
+	if not base.fac.is_empty() or not can_place(base, "Air Lock", x, y):
+		return "CANNOT BUILD HERE!"
+	base.fac.append({"type": "Air Lock", "x": x, "y": y, "days": 0})
 	_sync_grid(base)
 	return ""
 
@@ -137,12 +223,11 @@ static func why_not_dismantle(state, base: Dictionary, f: Dictionary) -> String:
 	if int(f.days) <= 0:
 		var r := Rules.facility(f.type)
 		var after := {}
-		for k in ["personnel", "storage", "labs", "workshops", "crafts"]:
+		for k in ["personnel", "storage", "labs", "workshops", "crafts", "aliens", "psi"]:
 			after[k] = capacity(base, k) - int(r.get(k, 0))
-		if r.has("personnel") and used(state, base, "personnel") > after.personnel \
-				or r.has("storage") and used(state, base, "storage") > after.storage \
-				or r.has("crafts") and used(state, base, "crafts") > after.crafts:
-			return "FACILITY IN USE"
+		for k in after:
+			if r.has(k) and used(state, base, k) > after[k] + 0.0001:
+				return "FACILITY IN USE"
 	return ""
 
 static func dismantle(state, base: Dictionary, f: Dictionary) -> String:
@@ -181,10 +266,15 @@ static func used(state, base: Dictionary, key: String) -> float:
 			return n
 		"crafts":
 			return crafts_of(state, base).size() + base.transfers.filter(func(t): return t.kind == "craft").size()
-		"labs":
-			return mini(int(base.scientists), capacity(base, "labs"))
-		"workshops":
-			return mini(int(base.engineers), capacity(base, "workshops"))
+		"labs": # the scientists on projects
+			return capacity(base, "labs") - Research.lab_space_free(state, base)
+		"workshops": # the engineers on projects and the space the projects take
+			return capacity(base, "workshops") - Production.space_free(state, base)
+		"aliens":
+			return aliens_held(base) + base.transfers.filter(func(t): return t.kind == "item" \
+				and Rules.item(t.what).get("kind", "") == "live").reduce(func(a, t): return a + int(t.count), 0)
+		"psi":
+			return soldiers_of(state, base).filter(func(x): return x.get("training", false)).size()
 	return 0
 
 static func soldiers_of(state, base: Dictionary) -> Array:
@@ -346,8 +436,25 @@ static func load_craft(base: Dictionary, craft: Dictionary, what: String, count:
 
 # ---- time ----
 
-## Moves the base's life on by game time: facilities get built a day at a time, orders arrive.
-static func advance(state, seconds: int) -> void:
+## Moves the base's life on by game time: facilities get built a day at a time, research goes on at midnight, the
+## workshops and deliveries by the hour. What happened that the game tells the player of, in order:
+## [{kind: "research", topic, base, learnt, can_research, can_produce, facilities}, {kind: "production", item, base,
+## why: "done" / "money" / "materials"}].
+static func advance(state, seconds: int) -> Array:
+	var news := []
+	var hour_before := int(state.clock.seconds - seconds) / 3600
+	var hour_now := int(state.clock.seconds) / 3600
+	for h in range(hour_before + 1, hour_now + 1):
+		for e in Production.hour(state):
+			e.kind = "production"
+			news.append(e)
+		if h % 24 == 0:
+			for e in Research.day(state):
+				e.kind = "research"
+				news.append(e)
+			var GeoClock = load("res://geoscape/geo_clock.gd")
+			if int(GeoClock.calendar(h * 3600).day) == 1: # the month over: its M.C. training
+				train(state)
 	for base in state.bases:
 		ensure(state, base)
 		var day_before := int(base.get("clock", state.clock.seconds - seconds)) / 86400
@@ -365,6 +472,53 @@ static func advance(state, seconds: int) -> void:
 			if float(t.hours) <= 0.0:
 				_arrive(state, base, t)
 				base.transfers.erase(t)
+		refresh_counts(state, base)
+	return news
+
+## An aquanaut in M.C. training, or out of it: in, while the base's M.C. Labs have a place free.
+static func toggle_training(state, base: Dictionary, x: Dictionary) -> String:
+	if x.get("training", false):
+		x.erase("training")
+	elif used(state, base, "psi") >= capacity(base, "psi"):
+		return "NO M.C. TRAINING PLACES FREE!"
+	else:
+		x.training = true
+	refresh_counts(state, base)
+	return ""
+
+## The month's M.C. training, at its end: each aquanaut in training at a base with an M.C. Lab gains M.C. skill, much
+## the first time (16 to 24, which shows the M.C. strength), then 5 to 12 up to 50, then 1 to 3 (OpenXcom's numbers,
+## as the UFOpaedia gives the game's). M.C. strength never changes.
+static func train(state, rng: RandomNumberGenerator = null) -> void:
+	if rng == null:
+		rng = RandomNumberGenerator.new()
+		rng.seed = int(state.clock.seconds)
+	for base in state.bases:
+		if capacity(base, "psi") <= 0:
+			continue
+		for x in soldiers_of(state, base):
+			if not x.get("training", false):
+				continue
+			var st: Dictionary = x.get("stats", {})
+			var skill := int(st.get("psi_skill", 0))
+			var gain := rng.randi_range(16, 24) if skill <= 16 else (rng.randi_range(5, 12) if skill <= 50 else (
+				rng.randi_range(1, 3) if skill < 100 else 0))
+			st.psi_skill = skill + gain
+			x.stats = st
+			x.psi_gain = gain
+
+## The counts the 3D base shows: aliens held, aquanauts in M.C. training.
+static func refresh_counts(state, base: Dictionary) -> void:
+	base.aliens = aliens_held(base)
+	base.in_training = soldiers_of(state, base).filter(func(x): return x.get("training", false)).size()
+
+## Live aliens in the base's stores (each race and rank an item of kind "live").
+static func aliens_held(base: Dictionary) -> int:
+	var n := 0
+	for name in base.get("stores", {}):
+		if Rules.item(name).get("kind", "") == "live":
+			n += int(base.stores[name])
+	return n
 
 static func _arrive(state, base: Dictionary, t: Dictionary) -> void:
 	match t.kind:
@@ -373,14 +527,29 @@ static func _arrive(state, base: Dictionary, t: Dictionary) -> void:
 		"scientist", "engineer":
 			base[t.kind + "s"] = int(base.get(t.kind + "s", 0)) + int(t.count)
 		"soldier":
-			for i in int(t.count):
-				new_soldier(state, base)
+			if t.has("id"): # one sent from another base
+				var x: Dictionary = state.find(state.soldiers, int(t.id))
+				if not x.is_empty():
+					x.base = base.id
+			else:
+				for i in int(t.count):
+					new_soldier(state, base)
 		"craft":
-			var n := crafts_of(state, base).filter(func(c): return c.type == t.what).size() + 1
-			state.crafts.append({"id": state.take_id(), "type": t.what, "name": "%s-%d" % [t.what.capitalize(), n],
-				"base": base.id, "lat": base.lat, "lon": base.lon, "status": "home", "fuel": 1400, "target": {},
-				"items": {}})
-	state.add_log("%d %s arrived at %s." % [int(t.count), t.what, base.name])
+			if t.has("id"): # one sent from another base, with what it carries
+				var c: Dictionary = state.find(state.crafts, int(t.id))
+				if not c.is_empty():
+					c.base = base.id
+					c.status = "home"
+					c.lat = base.lat
+					c.lon = base.lon
+			else:
+				var kind: Dictionary = (state.get_script() as Script).get_script_constant_map().get("CRAFT_TYPES", {}).get(t.what, {})
+				var n: int = state.crafts.filter(func(c): return c.type == t.what).size() + 1
+				state.crafts.append({"id": state.take_id(), "type": t.what, "name": "%s-%d" % [kind.get("name",
+					String(t.what).capitalize()), n], "base": base.id, "lat": base.lat, "lon": base.lon, "status": "home",
+					"fuel": int(kind.get("fuel", 1400)), "target": {}, "items": {}})
+	if not t.get("quiet", false):
+		state.add_log("%d %s arrived at %s." % [int(t.count), t.what, base.name])
 
 const FIRST := ["Ana", "Kenji", "Mara", "Pierre", "Ingrid", "Tomas", "Ada", "Liam", "Sofia", "Yusuf", "Mei", "Ivan",
 	"Nadia", "Carlos", "Freya", "Kwame", "Elena", "Raj", "Hana", "Olaf"]

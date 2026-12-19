@@ -131,6 +131,7 @@ func _load_room() -> void:
 		load_error = "cannot read %s (%d)" % [glb_path(), err]
 		push_error(load_error)
 		return
+	preload("res://basescape/base3d.gd").mipmapped(st)
 	room = doc.generate_scene(st) as Node3D
 	room.name = "Room3D"
 	room.scale = Vector3.ONE * SCALE

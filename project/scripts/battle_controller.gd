@@ -90,6 +90,7 @@ var _palette := PackedColorArray() # of the panel's picture, kept for the bars' 
 var _shots_menu: PopupMenu
 
 func _ready() -> void:
+	preload("res://geoscape/geo_music.gd").silence(get_tree()) # the battle has its own music
 	_map = get_node_or_null(map_node_path) as TftdMapNode
 	_cam = get_node_or_null(camera_path) as Camera3D
 	_build_preview_assets()

@@ -1,7 +1,8 @@
 extends SceneTree
 # The Geoscape's framework: the clock and calendar, a saved game going to JSON and back unchanged, movement along great
 # circles, the world map read from the player's game files, and the round from a craft reaching a site into the
-# battle's settings and back with a result.
+# battle's settings and back with a result; and the Geoscape's panel, drawn as the base screens draw theirs, each of
+# its buttons clicked as the player would.
 # godot --path project --headless --script ../tests/geoscape.gd
 
 const GeoClock := preload("res://geoscape/geo_clock.gd")
@@ -27,6 +28,9 @@ func _initialize() -> void:
 	_mission_round()
 	_chase()
 	_base_life()
+	await _panel()
+	await _new_base()
+	await _news()
 	print("FAILS=", _fails)
 	quit(_fails)
 
@@ -179,3 +183,455 @@ func _base_life() -> void:
 	_check(crew == 8, "the Triton's crew at their craft (%d)" % crew)
 	var back = GeoState.from_json(s.to_json())
 	_check(back.to_json() == s.to_json(), "the base and its work save unchanged")
+
+func _frames(n: int) -> void:
+	for i in n:
+		await process_frame
+
+## A click on a button of a screen (kit_screen.gd) at its middle, pressed and let go as the mouse does.
+func _press(screen, id: String) -> void:
+	var at: Vector2 = screen.from_screen(Vector2(screen.button_rect(id).get_center()))
+	for down in [true, false]:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = MOUSE_BUTTON_LEFT
+		ev.pressed = down
+		ev.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+		ev.position = at
+		screen._gui_input(ev)
+
+## The words a screen draws now.
+func _words(screen) -> Array:
+	var out := []
+	for cmd in screen.snapshot().cmds:
+		if cmd[0] == "text":
+			out.append(cmd[2])
+	return out
+
+func _panel() -> void:
+	var Kit = load("res://basescape/ui_kit.gd")
+	if not Kit.load_files():
+		print("SKIP: no game files for the Geoscape's panel")
+		return
+	Engine.set_meta("tftd_geo_state", GeoState.new_game())
+	change_scene_to_file("res://geoscape/geoscape.tscn")
+	await _frames(10)
+	var g = current_scene
+	_check(g != null and g.scene_file_path == "res://geoscape/geoscape.tscn", "the Geoscape opens")
+	if g == null:
+		return
+	var p = g._panel
+	var d = g._dialog
+	await _frames(2)
+	# drawn as the base screens draw theirs: Kit's buttons with their labels, the readout in Kit's letters
+	var buttons := 0
+	for cmd in p.snapshot().cmds:
+		if cmd[0] == "button":
+			buttons += 1
+	_check(buttons == 13, "the panel's six buttons, six speeds and the readout's box are Kit's (%d)" % buttons)
+	var words := _words(p)
+	for w in ["INTERCEPT", "BASES", "GRAPHS", "UFOPAEDIA", "OPTIONS", "FUNDING", "5 Secs", "1 Day", "$5,000,000",
+			"Sunday", "1 Jan 2040"]:
+		_check(words.has(w), "the panel says %s (%s)" % [w, words])
+	_check(p.is_lit("speed0") and not p.is_lit("speed3"), "5 Secs is the speed at first")
+	# the game's clicks: the side panel, the speeds, turning and zooming are silent; a window opening plays 98 and
+	# its buttons click (120) on the left press
+	var UiClick = load("res://scripts/ui_click.gd")
+	var played: int = UiClick.played
+	for id in ["speed1", "speed0", "left", "zoom_in", "zoom_out"]:
+		_press(p, id)
+	_check(UiClick.played == played, "the speeds, turning and zooming make no click (%d)" % (UiClick.played - played))
+	_press(p, "options")
+	_check(UiClick.played == played + 1 and UiClick.last_entry == UiClick.WINDOW,
+		"Options: no click for the panel's button, the window's opening sound (%d, %d)" % [UiClick.played - played, UiClick.last_entry])
+	_press(d, d.button_ids().back())
+	_check(UiClick.played == played + 2 and UiClick.last_entry == UiClick.CLICK, "the window's Cancel clicks")
+	var right := InputEventMouseButton.new()
+	right.button_index = MOUSE_BUTTON_RIGHT
+	right.pressed = true
+	right.button_mask = MOUSE_BUTTON_MASK_RIGHT
+	right.position = p.from_screen(Vector2(p.button_rect("speed0").get_center()))
+	p._gui_input(right)
+	_check(UiClick.played == played + 2, "a right click is silent")
+	# the speeds
+	_press(p, "speed3")
+	_check(g.state.clock.speed == 3, "30 Mins sets the clock's speed (%d)" % g.state.clock.speed)
+	_check(p.is_lit("speed3") and not p.is_lit("speed0"), "and is shown pushed in, 5 Secs not")
+	_press(p, "speed5")
+	_check(g.state.clock.speed == 5 and p.is_lit("speed5") and not p.is_lit("speed3"), "1 Day likewise")
+	# a click let go off the button does nothing
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.pressed = true
+	ev.position = p.from_screen(Vector2(p.button_rect("speed1").get_center()))
+	p._gui_input(ev)
+	_check(p._held == "speed1", "held, the button is down")
+	ev = ev.duplicate()
+	ev.pressed = false
+	ev.position = p.from_screen(Vector2(10, 10))
+	p._gui_input(ev)
+	_check(g.state.clock.speed == 5, "let go off it, nothing happens")
+	# turning and zooming the globe
+	var yaw: float = g._yaw
+	var dist: float = g._dist
+	_press(p, "left")
+	_check(g._yaw < yaw, "the left arrow turns the globe")
+	_press(p, "zoom_in")
+	_check(g._dist < dist, "zoom in brings it nearer")
+	_press(p, "zoom_out")
+	_check(g._dist > dist * 0.9, "zoom out takes it away")
+	# Intercept: its window, in Kit's letters, the clock stopped; Cancel closes it
+	_press(p, "intercept")
+	_check(d.visible and _words(d).has("Launch Interception"), "Intercept opens its window (%s)" % [_words(d)])
+	_check(g.state.clock.paused, "the clock stops while it is open")
+	var ids: Array = d.button_ids()
+	_check(ids.size() >= 2, "a choice for each craft, and Cancel (%d)" % ids.size())
+	_press(d, ids.back())
+	_check(not d.visible and not g.state.clock.paused, "Cancel closes it, the clock going on")
+	# Options: its window
+	_press(p, "options")
+	_check(d.visible and _words(d).has("Game Options") and d.button_ids().size() == 4, "Options opens its window")
+	_press(d, d.button_ids().back())
+	_check(not d.visible, "and Cancel closes it")
+	# Graphs, UFOpaedia, Funding: not built yet, said so
+	for id in ["graphs", "ufopaedia", "funding"]:
+		_press(p, id)
+		_check(d.visible and _words(d).has("Not built yet."), "%s says it is not built yet" % id)
+		_press(d, d.button_ids().back())
+	# Bases: the base screens
+	_press(p, "bases")
+	await _frames(20)
+	_check(current_scene != null and current_scene.scene_file_path == "res://basescape/basescape.tscn",
+		"Bases opens the base screens")
+
+## Build New Base, the globe's side: the base screens set Engine's "tftd_new_base" and open the Geoscape, which asks for
+## a site, refuses land and whatever the base rules refuse, shows the cost and the area, and founds the base.
+const GEO_SCENE := "res://geoscape/geoscape.tscn"
+const BASE_SCENE := "res://basescape/basescape.tscn"
+
+func _open_picking(s) -> Object:
+	Engine.set_meta("tftd_geo_state", s)
+	Engine.set_meta("tftd_base_id", int(s.bases[0].id))
+	Engine.set_meta("tftd_new_base", true)
+	change_scene_to_file(GEO_SCENE)
+	await _frames(10)
+	return current_scene
+
+func _in_scene(path: String) -> bool:
+	return current_scene != null and current_scene.scene_file_path == path
+
+## A click on the globe at a point of the Earth, as the mouse makes it: the globe turned to face it, the point's place
+## on the screen found, and the press and the release sent into the window.
+func _click_globe(g, lat: float, lon: float, button := MOUSE_BUTTON_LEFT) -> void:
+	g._look_at(lat, lon)
+	await _frames(1)
+	var at: Vector2 = g._cam.unproject_position(GeoMath.to_vector(lat, lon))
+	var back: Vector2 = g.pick(at)
+	_check(_near(back.x, lat, 0.5) and _near(fposmod(back.y - lon + 180.0, 360.0), 180.0, 0.5),
+		"the screen point %s is over %.1f, %.1f (%s)" % [at, lat, lon, back])
+	var mv := InputEventMouseMotion.new()
+	mv.position = at
+	root.push_input(mv)
+	for down in [true, false]:
+		var ev := InputEventMouseButton.new()
+		ev.button_index = button
+		ev.pressed = down
+		ev.position = at
+		root.push_input(ev)
+	await _frames(1)
+
+func _new_base() -> void:
+	var Kit = load("res://basescape/ui_kit.gd")
+	if not Kit.load_files() or not DirAccess.dir_exists_absolute(TFTD_ROOT):
+		print("SKIP: no game files for Build New Base")
+		return
+	var s = GeoState.new_game()
+	var first_id := int(s.bases[0].id)
+	var g = await _open_picking(s)
+	_check(g != null and g.picking, "the Geoscape opens asking for a site")
+	if g == null:
+		return
+	var d = g._dialog
+	var p = g._panel
+	_check(g._bar.visible and _words(g._bar).has("SELECT SITE FOR NEW BASE") and _words(g._bar).has("CANCEL"),
+		"the bar: SELECT SITE FOR NEW BASE, and Cancel (%s)" % [_words(g._bar)])
+	# the bar at the top left, at the panel's scale, never under the panel, whatever the window's shape
+	var was_size: Vector2i = root.size
+	for wh in [Vector2i(1280, 800), Vector2i(1024, 768), Vector2i(1920, 1055), Vector2i(800, 800)]:
+		root.size = wh
+		await _frames(2)
+		var vp: Vector2 = g.get_viewport().get_visible_rect().size
+		var br: Rect2 = g._bar.get_global_rect()
+		var pl: float = p.from_screen(Vector2(256, 0)).x
+		var s_panel := minf(vp.x / 64.0, vp.y / 200.0)
+		_check(br.position == Vector2.ZERO and br.end.x <= pl + 0.5 and _near(br.size.x / 256.0, br.size.y / 28.0, 0.01)
+			and (_near(br.size.y / 28.0, s_panel, 0.01) or _near(br.end.x, pl, 0.5)),
+			"at %s the bar %s is at the top left, beside the panel at %.1f" % [vp, br, pl])
+	root.size = was_size
+	await _frames(2)
+	var t: int = s.clock.seconds
+	await _frames(10)
+	_check(s.clock.paused and s.clock.seconds == t, "the clock stands while a site is picked")
+	_press(p, "intercept")
+	_press(p, "speed3")
+	_check(not d.visible and s.clock.speed == 0 and s.clock.paused, "the panel's buttons do nothing meanwhile")
+	# land: the Sahara
+	await _click_globe(g, 23.0, 12.0)
+	_check(d.visible and _words(d).has("BASE CANNOT BE BUILT HERE"), "a click on land is refused (%s)" % [_words(d)])
+	_check(g._site_mark != null and g._site_mark.visible, "the mouse's mark is on the globe")
+	_press(d, d.button_ids().back())
+	_check(not d.visible and g.picking and s.bases.size() == 1, "OK, and the site is still to be picked")
+	# the sea: the mid-Atlantic, the North Atlantic at $800,000
+	await _click_globe(g, 35.0, 320.0)
+	_check(d.visible and _words(d).has("COST> $800,000") and _words(d).has("AREA> North Atlantic"),
+		"a click at sea shows the cost and the area (%s)" % [_words(d)])
+	_check(s.clock.paused, "the clock still stands")
+	_press(d, d.button_ids().back()) # Cancel on the cost: back to picking
+	_check(not d.visible and g.picking and s.bases.size() == 1 and s.funds == 5000000,
+		"Cancel on the cost picks again, nothing paid")
+	# Esc on the cost is its Cancel, on a refusal its OK: back to picking
+	await _click_globe(g, 35.0, 320.0)
+	var esc0 := InputEventKey.new()
+	esc0.keycode = KEY_ESCAPE
+	esc0.pressed = true
+	root.push_input(esc0)
+	await _frames(2)
+	_check(not d.visible and g.picking and _in_scene(GEO_SCENE) and s.bases.size() == 1,
+		"Esc on the cost picks again, nothing paid")
+	await _click_globe(g, 23.0, 12.0)
+	root.push_input(esc0)
+	await _frames(2)
+	_check(not d.visible and g.picking and _in_scene(GEO_SCENE), "Esc on a refusal picks again")
+	# the mark follows the globe as it turns, not only the mouse
+	var mark_was: Vector3 = g._site_mark.position
+	g._turn(30.0, 0.0)
+	await _frames(2)
+	_check(g._site_mark.position.distance_to(mark_was) > 0.05 or not g._site_mark.visible,
+		"the mark follows the turned globe (%s -> %s)" % [mark_was, g._site_mark.position])
+	# the bar's Cancel: back to the base screens, to the base they showed
+	_press(g._bar, "cancel")
+	await _frames(10)
+	_check(not Engine.has_meta("tftd_new_base") and _in_scene(BASE_SCENE), "Cancel goes back to the base screens")
+	_check(int(Engine.get_meta("tftd_base_id", -1)) == first_id and s.bases.size() == 1, "to the same base, none founded")
+	# Esc
+	g = await _open_picking(s)
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	root.push_input(esc)
+	await _frames(10)
+	_check(not Engine.has_meta("tftd_new_base") and _in_scene(BASE_SCENE), "Esc cancels")
+	# the right button
+	g = await _open_picking(s)
+	await _click_globe(g, 35.0, 320.0, MOUSE_BUTTON_RIGHT)
+	await _frames(10)
+	_check(not Engine.has_meta("tftd_new_base") and _in_scene(BASE_SCENE) and s.bases.size() == 1,
+		"the right button cancels")
+	# not enough money
+	g = await _open_picking(s)
+	s.funds = 100000
+	await _click_globe(g, 35.0, 320.0)
+	_check(g._dialog.visible and _words(g._dialog).has("NOT ENOUGH MONEY!"), "too poor: refused (%s)" % [_words(g._dialog)])
+	_press(g._dialog, g._dialog.button_ids().back())
+	s.funds = 5000000
+	# eight bases already
+	var extra := []
+	for i in 7:
+		var b := {"id": s.take_id(), "name": "Extra %d" % i, "lat": -50.0, "lon": float(i * 10)}
+		extra.append(b)
+		s.bases.append(b)
+	await _click_globe(g, 35.0, 320.0)
+	_check(g._dialog.visible and _words(g._dialog).has("MAXIMUM NUMBER OF BASES REACHED"),
+		"eight bases: refused (%s)" % [_words(g._dialog)])
+	_press(g._dialog, g._dialog.button_ids().back())
+	for b in extra:
+		s.bases.erase(b)
+	# confirmed: founded, paid for, and the base screens to it
+	await _click_globe(g, 35.0, 320.0)
+	_press(g._dialog, g._dialog.button_ids()[0])
+	await _frames(10)
+	_check(s.funds == 5000000 - 800000, "the base is paid for (%d)" % s.funds)
+	_check(s.bases.size() == 2, "a second base")
+	var nb: Dictionary = s.bases.back()
+	_check(_near(nb.lat, 35.0, 0.5) and _near(nb.lon, 320.0, 0.5), "where it was clicked (%.1f, %.1f)" % [nb.lat, nb.lon])
+	_check(int(Engine.get_meta("tftd_base_id", -1)) == int(nb.id) and not Engine.has_meta("tftd_new_base"),
+		"the base screens are told the new base, the mode over")
+	_check(_in_scene(BASE_SCENE), "and open")
+	# and the globe shows it
+	change_scene_to_file(GEO_SCENE)
+	await _frames(10)
+	g = current_scene
+	_check(g != null and not g.picking and g._marks.has("base:%d" % int(nb.id)), "the globe marks the new base")
+
+## Research and production news: Ops.advance's news shown as the game's popups, one at a time, the clock stopped while
+## one is open; Allocate Research / Manufacture to that base's screens; news waiting while another window is open.
+func _open_geo(s) -> Object:
+	Engine.set_meta("tftd_geo_state", s)
+	if Engine.has_meta("tftd_new_base"):
+		Engine.remove_meta("tftd_new_base")
+	change_scene_to_file(GEO_SCENE)
+	await _frames(10)
+	return current_scene
+
+func _ok(d) -> void:
+	_press(d, d.button_ids()[0])
+	await _frames(1)
+
+func _news() -> void:
+	var Kit = load("res://basescape/ui_kit.gd")
+	if not Kit.load_files():
+		print("SKIP: no game files for the news")
+		return
+	var Ops = load("res://basescape/base_ops.gd")
+	var Research = load("res://basescape/base_research.gd")
+	var Work = load("res://basescape/pages_work.gd")
+	var s = GeoState.new_game()
+	var base: Dictionary = s.bases[0]
+	Ops.ensure(s, base)
+	var r: Dictionary = Research.start(s, base, "Gauss Technology")
+	Research.set_scientists(s, base, r, 10)
+	r.left = 1
+	s.clock.seconds = 86400 - 3600 # 23:00
+	var g = await _open_geo(s)
+	var d = g._dialog
+	_check(not d.visible, "news: nothing shown before midnight")
+	s.clock.seconds = 86400 - 3 # 23:59:57: the next tick of 5 seconds crosses midnight
+	s.clock.speed = 0
+	for i in 60:
+		await _frames(1)
+		if d.visible:
+			break
+	_check(Research.known(s, "Gauss Technology"), "news: the research done across midnight")
+	var w := _words(d)
+	_check(d.visible and w.has("Research Completed") and w.has("Gauss Technology") and d.button_ids().size() == 1
+		and d.snapshot().cmds.any(func(c): return c[0] == "button" and c[3] == false), "news: Research Completed, the topic, OK (%s)" % [w])
+	_check(s.clock.paused, "news: the clock stops while it is open")
+	var t: int = s.clock.seconds
+	await _frames(5)
+	_check(s.clock.seconds == t, "news: and stands")
+	await _ok(d)
+	w = _words(d)
+	_check(d.visible and w.has("We can now research") and w.has("Gauss Pistol") and w.has("OK")
+		and w.has("Allocate Research") and d.button_ids().size() == 2, "news: We can now research, OK and Allocate Research (%s)" % [w])
+	_check(s.clock.paused, "news: the clock still stopped for the next")
+	# Allocate Research: that base's Current Research
+	_press(d, d.button_ids()[1])
+	await _frames(10)
+	_check(_in_scene(BASE_SCENE) and int(Engine.get_meta("tftd_base_id", -1)) == int(base.id), "news: Allocate Research opens that base")
+	_check(_in_scene(BASE_SCENE) and current_scene.stack.back().get_script() == Work.CurrentResearch,
+		"news: on its Current Research")
+	# what is left of the news waits for the Geoscape again (a produce list, if the research gave one)
+	var left: Array = Engine.get_meta("tftd_geo_news", {}).get("queue", [])
+	g = await _open_geo(s)
+	d = g._dialog
+	await _frames(2)
+	if not left.is_empty():
+		_check(d.visible and _words(d).has("We can now produce"), "news: the rest shown on coming back (%s)" % [_words(d)])
+		while d.visible:
+			await _ok(d)
+	_check(not d.visible and not s.clock.paused, "news: all seen, the clock goes on")
+	# We can now produce: four productions and a facility in one list; Allocate Manufacture with productions only
+	var bid := int(base.id)
+	g.news([{"kind": "research", "topic": "Test Topic", "base": bid, "learnt": [], "can_research": [],
+		"can_produce": ["Item A", "Item B", "Item C", "Item D", "Item E"], "facilities": ["Facility F", "Facility G"]}])
+	_check(_words(d).has("Research Completed") and _words(d).has("Test Topic"), "news: Research Completed first")
+	await _ok(d)
+	w = _words(d)
+	_check(w.has("We can now produce") and w.has("Item D") and not w.has("Item E") and w.has("Facility F")
+		and not w.has("Facility G") and w.has("Allocate Manufacture") and d.button_ids().size() == 2,
+		"news: four productions and a facility, Allocate Manufacture (%s)" % [w])
+	_check(not w.has("We can now research"), "news: no research list when nothing new to research")
+	_press(d, d.button_ids()[1])
+	await _frames(10)
+	_check(_in_scene(BASE_SCENE) and current_scene.stack.back().get_script() == Work.CurrentProduction,
+		"news: Allocate Manufacture opens Current Production")
+	g = await _open_geo(s)
+	d = g._dialog
+	g.news([{"kind": "research", "topic": "Test Topic", "base": bid, "learnt": [], "can_research": [], "can_produce": [],
+		"facilities": ["Facility F"]}])
+	await _ok(d)
+	w = _words(d)
+	_check(w.has("We can now produce") and w.has("Facility F") and not w.has("Allocate Manufacture")
+		and d.button_ids().size() == 1, "news: a facility alone, OK only (%s)" % [w])
+	await _ok(d)
+	# a long list fits the window
+	var many := []
+	for i in 30:
+		many.append("Topic Number %d" % i)
+	g.news([{"kind": "research", "topic": "A Very Long Research Topic Name That Goes On And On Past The Window", "base": bid,
+		"learnt": [], "can_research": many, "can_produce": [], "facilities": []}])
+	w = _words(d)
+	_check(w.size() >= 3 and w.all(func(x): return Kit.text_width(x) <= 240.0), "news: a long topic wrapped (%s)" % [w])
+	await _ok(d)
+	w = _words(d)
+	var lines: int = w.size() - d.button_ids().size()
+	_check(w.has("We can now research") and lines * 10 + d.button_ids().size() * 18 + 24 <= 200 and w.has("and 22 more"),
+		"news: a long list cut to fit (%s)" % [w])
+	await _ok(d)
+	# production: done, money, materials; two at once, one after the other
+	var bname: String = base.name
+	g.news([{"kind": "production", "item": "Gauss Pistol", "base": bid, "why": "done"},
+		{"kind": "production", "item": "Gauss Rifle", "base": bid, "why": "money"},
+		{"kind": "production", "item": "Sonic Pistol", "base": bid, "why": "materials"}])
+	var seen := []
+	while d.visible:
+		seen.append(" ".join(_words(d).slice(0, _words(d).size() - 1)))
+		_check(s.clock.paused, "news: the clock stopped for each")
+		await _ok(d)
+	_check(seen.size() == 3, "news: three news, three popups (%s)" % [seen])
+	if seen.size() == 3:
+		_check(seen[0] == "Production of Gauss Pistol at %s is complete" % bname, "news: production done (%s)" % seen[0])
+		_check(seen[1] == "Not enough money to produce Gauss Rifle at %s" % bname, "news: no money (%s)" % seen[1])
+		_check(seen[2] == "Not enough special materials to produce Sonic Pistol at %s" % bname, "news: no materials (%s)" % seen[2])
+	_check(not s.clock.paused, "news: the clock going on after the last")
+	# a paused clock stays paused after the news
+	s.clock.paused = true
+	g.news([{"kind": "production", "item": "Gauss Pistol", "base": bid, "why": "done"}])
+	await _ok(d)
+	_check(not d.visible and s.clock.paused, "news: a stopped clock left stopped")
+	s.clock.paused = false
+	# news while Intercept's window is open waits for it to close
+	_press(g._panel, "intercept")
+	_check(d.visible and _words(d).has("Launch Interception"), "news: Intercept open")
+	g.news([{"kind": "production", "item": "Gauss Pistol", "base": bid, "why": "done"}])
+	_check(_words(d).has("Launch Interception"), "news: Intercept's window not replaced by news")
+	_press(d, d.button_ids().back()) # Cancel
+	await _frames(1)
+	_check(d.visible and _words(d).has("Production of Gauss Pistol at %s is complete" % bname), "news: shown once Intercept is closed (%s)" % [_words(d)])
+	_check(s.clock.paused, "news: the clock stopped for it")
+	await _ok(d)
+	_check(not d.visible and not s.clock.paused, "news: and going on after")
+	# news while a site is picked for a new base waits until the picking is over
+	g = await _open_picking(s)
+	d = g._dialog
+	g.news([{"kind": "production", "item": "Gauss Pistol", "base": bid, "why": "done"}])
+	_check(not d.visible and g.picking, "news: none while a site is picked")
+	_press(g._bar, "cancel")
+	await _frames(10)
+	g = await _open_geo(s)
+	await _frames(2)
+	_check(g._dialog.visible and _words(g._dialog).has("Production of Gauss Pistol at %s is complete" % bname), "news: shown back on the Geoscape")
+	await _ok(g._dialog)
+	# at 1 Day the clock stops at the moment of the news, not a tick (or a slow frame's ticks) past it
+	d = g._dialog
+	var open: Array = Research.available(s, base)
+	var r2: Dictionary = Research.start(s, base, String(open[0])) if not open.is_empty() else {}
+	var labs := not r2.is_empty()
+	_check(labs, "news: a topic to research for the 1 Day test (%s)" % [open])
+	if labs:
+		Research.set_scientists(s, base, r2, 10)
+		r2.left = 1
+	s.clock.seconds = 86400 * 3 + 12 * 3600 # noon, 4 January
+	s.clock.speed = 5
+	s.clock.paused = false
+	g._process(GeoClock.TICK * 4.0 + 0.001) # one slow frame: four days owed
+	if labs:
+		_check(d.visible and s.clock.seconds == 86400 * 4, "news: at 1 Day, stopped at midnight on 5 January (%s)" % s.clock.text())
+		while d.visible:
+			await _ok(d)
+	s.clock.paused = false
+	s.clock.seconds = 86400 * 10 + 12 * 3600 + 5 # 12:00:05: with no news, a 1 Hour tick moves its whole hour
+	s.clock.speed = 4
+	g._process(GeoClock.TICK + 0.001)
+	_check(not d.visible and s.clock.seconds == 86400 * 10 + 13 * 3600 + 5, "news: none, the whole tick moved (%s)" % s.clock.text())
+	s.clock.speed = 0
+	Engine.remove_meta("tftd_geo_news")

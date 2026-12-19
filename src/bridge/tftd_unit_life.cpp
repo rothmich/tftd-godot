@@ -34,6 +34,7 @@ TftdUnitNode *TftdUnitNode::make(const String &type_key) {
     auto *unit = memnew(TftdUnitNode);
     unit->set_name(type->name);
     unit->setup_from_model(get_cached_unit_model(type->key, no_sprites, false), Vector3i(), 0, *type);
+    unit->set_scale(Vector3(1.0f, 1.0f, 1.0f)); // its sculpted size: the battlescape's fit under a level's ceiling is not for rooms built in metres
     unit->_lively = true;
     unit->_yaw_free = true;
     unit->_free_yaw = unit->_current_yaw = 0.0f;

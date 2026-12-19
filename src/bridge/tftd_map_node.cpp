@@ -25,6 +25,8 @@ void TftdMapNode::_bind_methods() {
         &TftdMapNode::load_map_block
     );
     ClassDB::bind_method(D_METHOD("spawn_demo_units", "map_name"), &TftdMapNode::spawn_demo_units);
+    ClassDB::bind_static_method("TftdMapNode", D_METHOD("build_craft_model", "tftd_root", "craft"), &TftdMapNode::build_craft_model);
+    ClassDB::bind_static_method("TftdMapNode", D_METHOD("craft_footprint", "tftd_root", "craft"), &TftdMapNode::craft_footprint);
     ClassDB::bind_method(D_METHOD("set_visible_level", "max_level"), &TftdMapNode::set_visible_level);
     ClassDB::bind_method(D_METHOD("get_visible_level"), &TftdMapNode::get_visible_level);
     ClassDB::bind_method(D_METHOD("get_level_count"), &TftdMapNode::get_level_count);
@@ -214,7 +216,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
 
     _tftd_root = tftd_root.utf8().get_data();
     _damage_modifiers = tftd::load_damage_modifiers(_tftd_root + "/UFO2EXE/TACTICAL.EXE");
-    get_sound_count(); // starts cleaning up the sounds
+    if (!_model_only) get_sound_count(); // starts cleaning up the sounds
     const int clamped_depth = std::clamp(depth, 0, 3);
     _depth = clamped_depth;
 
@@ -282,9 +284,11 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
         _terrain_mat->set_shader_parameter("map_cols", static_cast<int>(_map_data.cols));
         _terrain_mat->set_shader_parameter("map_rows", static_cast<int>(_map_data.rows));
         _terrain_mat->set_shader_parameter("map_levels", static_cast<int>(_map_data.levels));
-        make_tile_art(all_sprites, set_of_sprite);
-        make_glow(all_sprites); // what shines (tftd_map_glow.cpp; its lights: scripts/terrain_glow.gd)
-        apply_terrain_shader();
+        if (!_model_only) { // the tiles' pictures: build_craft_model takes only the Blender models
+            make_tile_art(all_sprites, set_of_sprite);
+            make_glow(all_sprites); // what shines (tftd_map_glow.cpp; its lights: scripts/terrain_glow.gd)
+            apply_terrain_shader();
+        }
 
         _chunks_x = built.chunks_x;
         _chunks_y = built.chunks_y;
@@ -325,7 +329,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
 
         // The MCD light sources (built.lights) shine through make_glow and scripts/terrain_glow.gd.
 
-        add_bubble_columns();
+        if (!_model_only) add_bubble_columns();
         add_craft();
         _visible_level = std::max(0, static_cast<int>(_map_data.levels) - 1);
         set_visible_level(_visible_level);

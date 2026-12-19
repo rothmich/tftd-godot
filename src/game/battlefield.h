@@ -34,4 +34,7 @@ Battlefield make_battlefield(
     const std::string &craft = "TRITON" // the squad's craft: the name its map and terrain files share
 );
 
+// The squad's craft alone, as a battlefield sets it down: BLANKS and its own set, its map at the origin.
+Battlefield craft_alone(const std::string &tftd_root, const std::string &craft);
+
 } // namespace tftd

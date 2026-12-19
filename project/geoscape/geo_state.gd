@@ -24,8 +24,9 @@ var soldiers: Array = [] # {id, name, base, craft, rank, armour, stats: {...}, m
 var usos: Array = [] # alien subs: {id, type, lat, lon, to_lat, to_lon, speed, mission}
 var missions: Array = [] # alien missions: {id, kind, race, region, stage} (stub)
 var sites: Array = [] # where a battle can be fought: {id, kind: "crash"|"terror", lat, lon, terrain, uso_type}
-var research: Array = [] # {topic, scientists, hours_left} (stub)
-var manufacture: Array = [] # {item, engineers, hours_left, count} (stub)
+var research: Array = [] # projects under way: {topic, base, scientists, left (scientist-days), cost} (basescape/base_research.gd)
+var manufacture: Array = [] # {item, base, engineers, hours_left, produced, total} (basescape/base_production.gd)
+var researched: Array = [] # the topics known, by name (basescape/tech_rules.gd)
 var log_lines: Array = [] # what happened, newest last
 
 func take_id() -> int:
@@ -103,7 +104,7 @@ static func plain(v: Variant) -> Variant:
 func to_dict() -> Dictionary:
 	return plain({"version": VERSION, "seconds": clock.seconds, "speed": clock.speed, "funds": funds, "next_id": next_id,
 		"bases": bases, "crafts": crafts, "soldiers": soldiers, "usos": usos, "missions": missions, "sites": sites,
-		"research": research, "manufacture": manufacture, "log": log_lines})
+		"research": research, "manufacture": manufacture, "researched": researched, "log": log_lines})
 
 static func from_dict(d: Dictionary) -> RefCounted:
 	d = plain(d)
@@ -112,7 +113,7 @@ static func from_dict(d: Dictionary) -> RefCounted:
 	s.clock.speed = int(d.get("speed", 0))
 	s.funds = int(d.get("funds", 0))
 	s.next_id = int(d.get("next_id", 1))
-	for key in ["bases", "crafts", "soldiers", "usos", "missions", "sites", "research", "manufacture"]:
+	for key in ["bases", "crafts", "soldiers", "usos", "missions", "sites", "research", "manufacture", "researched"]:
 		s.set(key, (d.get(key, []) as Array).duplicate(true))
 	s.log_lines = (d.get("log", []) as Array).duplicate()
 	return s
