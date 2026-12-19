@@ -26,6 +26,12 @@ painted from the game's own world map and textures, day and night, the clock at 
 craft that can be sent to an alien crash site, and the battle that follows and the way back. It is a framework: much
 is a stand-in for now. See `docs/geoscape.md`.
 
+**Bases** on the Geoscape opens the base screens, drawn as the game draws them from the player's own game files
+(palettes, fonts, pictures, the base's pieces), enlarged with their edges kept: the base with its facilities, Base
+Information, the aquanauts, equipping craft (crew and load, handed to the battle), building facilities by the
+game's rules, purchase and sale, and research and manufacture as screens only. The main menu is drawn the same way.
+See `docs/base_operations.md`.
+
 ## Battlefields
 
 The game starts `scenes/battle.tscn`: 4 x 4 map blocks of 10 x 10 tiles, put together by `src/game/battlefield.cpp` from a
@@ -197,6 +203,7 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 | `model_viewer.gd` | Opens a window to look at every unit model by hand |
 | `unit_gallery.gd -- <screenshot-prefix> [type ...]` | All unit types side by side, front and back |
 | `geoscape.gd` | The Geoscape's clock and calendar, saves to JSON and back, great-circle movement, the world map from the game, a craft into a battle's settings and back |
+| `base_operations.gd` | The base screens: facilities placed by the game's rule, taken down only when nothing is cut off, built a day at a time; buying with its limits and arriving; selling; crew and load of a craft into the battle's settings; a saved game keeping it all; every screen drawn and reached by its button |
 
 ## Credits
 

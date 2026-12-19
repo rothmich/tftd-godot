@@ -1,0 +1,402 @@
+extends RefCounted
+## What can be done in a base, by the original's rules (docs/base_operations.md), on the saved game's plain data
+## (geoscape/geo_state.gd). Every function takes the state or a base and changes them in place, so whatever is done
+## here is saved with the game.
+##
+## A base keeps, besides what the Geoscape gave it:
+##   fac: [{type, x, y, days}]  its facilities, days > 0 while still being built
+##   scientists, engineers      people not on a craft
+##   transfers: [{what, kind ("item"|"soldier"|"scientist"|"engineer"|"craft"), count, hours}]  on their way
+## A craft keeps items: {name: count}, what it carries into battle.
+## The 6 x 6 "facilities" grid of names is kept up to date too, for whatever reads it.
+
+const Rules := preload("res://basescape/base_rules.gd")
+
+# ---- the base's facilities ----
+
+## Makes sure a base has everything this file uses; a base from an older save is brought up to date.
+static func ensure(state, base: Dictionary) -> void:
+	if not base.has("fac"):
+		base.fac = []
+		var grid: Array = base.get("facilities", [])
+		var seen := {}
+		for y in grid.size():
+			for x in (grid[y] as Array).size():
+				var name: String = grid[y][x]
+				if name == "" or seen.has(Vector2i(x, y)):
+					continue
+				if name == "Access Lift":
+					name = "Air Lock"
+				if not Rules.FACILITIES.has(name):
+					continue
+				var size: int = Rules.facility(name).size
+				if size > 1 and not _fits(base, x, y, size):
+					continue
+				for i in size * size:
+					seen[Vector2i(x + i % size, y + i / size)] = true
+				base.fac.append({"type": name, "x": x, "y": y, "days": 0})
+	for key in ["scientists", "engineers"]:
+		if not base.has(key):
+			base[key] = 10
+	if not base.has("transfers"):
+		base.transfers = []
+	var stores: Dictionary = base.get("stores", {})
+	for old in Rules.OLD_NAMES:
+		if stores.has(old):
+			stores[Rules.OLD_NAMES[old]] = int(stores.get(Rules.OLD_NAMES[old], 0)) + int(stores[old])
+			stores.erase(old)
+	base.stores = stores
+	for c in state.crafts:
+		if int(c.base) == int(base.id) and not c.has("items"):
+			c.items = {}
+	_sync_grid(base)
+
+static func _fits(base: Dictionary, x: int, y: int, size: int) -> bool:
+	return x >= 0 and y >= 0 and x + size <= Rules.GRID and y + size <= Rules.GRID
+
+## The facility on a cell, or {} for an empty one.
+static func at(base: Dictionary, x: int, y: int) -> Dictionary:
+	for f in base.fac:
+		var s: int = Rules.facility(f.type).get("size", 1)
+		if x >= int(f.x) and x < int(f.x) + s and y >= int(f.y) and y < int(f.y) + s:
+			return f
+	return {}
+
+static func _sync_grid(base: Dictionary) -> void:
+	var grid := []
+	for y in Rules.GRID:
+		var row := []
+		for x in Rules.GRID:
+			var f := at(base, x, y)
+			row.append(f.type if not f.is_empty() else "")
+		grid.append(row)
+	base.facilities = grid
+
+## Whether a facility of this size may go with its corner on (x, y): inside the base, on empty cells, and next to a
+## finished facility on one side or another (as the game: one still being built does not count).
+static func can_place(base: Dictionary, type: String, x: int, y: int) -> bool:
+	var size: int = Rules.facility(type).get("size", 1)
+	if not _fits(base, x, y, size):
+		return false
+	for i in size * size:
+		if not at(base, x + i % size, y + i / size).is_empty():
+			return false
+	for i in size * size:
+		var c := Vector2i(x + i % size, y + i / size)
+		for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var n: Vector2i = c + d
+			if n.x < x or n.x >= x + size or n.y < y or n.y >= y + size:
+				var f := at(base, n.x, n.y)
+				if not f.is_empty() and int(f.days) <= 0:
+					return true
+	return false
+
+## Builds it if it may go there and there is the money: "" when done, else why not (the game's message).
+static func build(state, base: Dictionary, type: String, x: int, y: int) -> String:
+	if not can_place(base, type, x, y):
+		return "CANNOT BUILD HERE!"
+	var r := Rules.facility(type)
+	if state.funds < int(r.cost):
+		return "NOT ENOUGH MONEY!"
+	state.funds -= int(r.cost)
+	base.fac.append({"type": type, "x": x, "y": y, "days": int(r.days)})
+	_sync_grid(base)
+	return ""
+
+## The facilities that would be cut off from the air lock if this one went: as the game finds them, spreading from
+## the air lock through finished facilities (one still being built passes the way on to nothing).
+static func cut_off_by(base: Dictionary, gone: Dictionary) -> Array:
+	var lift := {}
+	for f in base.fac:
+		if Rules.facility(f.type).get("lift", false):
+			lift = f
+	if lift.is_empty():
+		return []
+	if gone == lift:
+		return base.fac.filter(func(f): return f != lift)
+	var reached := {lift: true}
+	var todo := [lift]
+	while not todo.is_empty():
+		var f: Dictionary = todo.pop_back()
+		if int(f.days) > 0:
+			continue
+		var s: int = Rules.facility(f.type).size
+		for i in s * s:
+			var c := Vector2i(int(f.x) + i % s, int(f.y) + i / s)
+			for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var n := at(base, c.x + d.x, c.y + d.y)
+				if not n.is_empty() and n != gone and not reached.has(n):
+					reached[n] = true
+					todo.append(n)
+	return base.fac.filter(func(f): return f != gone and not reached.has(f))
+
+## Why a facility may not be taken down, or "": it is in use, or others would be cut off.
+static func why_not_dismantle(state, base: Dictionary, f: Dictionary) -> String:
+	if not cut_off_by(base, f).is_empty():
+		return "CANNOT DISMANTLE FACILITY! All base modules must be connected to the air lock."
+	if int(f.days) <= 0:
+		var r := Rules.facility(f.type)
+		var after := {}
+		for k in ["personnel", "storage", "labs", "workshops", "crafts"]:
+			after[k] = capacity(base, k) - int(r.get(k, 0))
+		if r.has("personnel") and used(state, base, "personnel") > after.personnel \
+				or r.has("storage") and used(state, base, "storage") > after.storage \
+				or r.has("crafts") and used(state, base, "crafts") > after.crafts:
+			return "FACILITY IN USE"
+	return ""
+
+static func dismantle(state, base: Dictionary, f: Dictionary) -> String:
+	var why := why_not_dismantle(state, base, f)
+	if why != "":
+		return why
+	base.fac.erase(f)
+	_sync_grid(base)
+	return ""
+
+## What the finished facilities give: "personnel", "storage", "labs", "workshops", "crafts", "aliens", "psi", "defense".
+static func capacity(base: Dictionary, key: String) -> int:
+	var n := 0
+	for f in base.fac:
+		if int(f.days) <= 0:
+			n += int(Rules.facility(f.type).get(key, 0))
+	return n
+
+## What is taken of it: people, stores, craft in the pens.
+static func used(state, base: Dictionary, key: String) -> float:
+	match key:
+		"personnel":
+			return soldiers_of(state, base).size() + int(base.scientists) + int(base.engineers) \
+				+ base.transfers.filter(func(t): return t.kind in ["soldier", "scientist", "engineer"]).reduce(
+					func(a, t): return a + int(t.count), 0)
+		"storage":
+			var n := 0.0
+			for name in base.stores:
+				n += Rules.item(name).size * int(base.stores[name])
+			for c in crafts_of(state, base):
+				for name in c.get("items", {}):
+					n += Rules.item(name).size * int(c.items[name])
+			for t in base.transfers:
+				if t.kind == "item":
+					n += Rules.item(t.what).size * int(t.count)
+			return n
+		"crafts":
+			return crafts_of(state, base).size() + base.transfers.filter(func(t): return t.kind == "craft").size()
+		"labs":
+			return mini(int(base.scientists), capacity(base, "labs"))
+		"workshops":
+			return mini(int(base.engineers), capacity(base, "workshops"))
+	return 0
+
+static func soldiers_of(state, base: Dictionary) -> Array:
+	return state.soldiers.filter(func(s): return int(s.base) == int(base.id) and not s.get("dead", false))
+
+static func crafts_of(state, base: Dictionary) -> Array:
+	return state.crafts.filter(func(c): return int(c.base) == int(base.id))
+
+static func defense(base: Dictionary) -> int:
+	return capacity(base, "defense")
+
+## Sonar that reaches the shortest range, and farther.
+static func detection(base: Dictionary) -> Vector2i:
+	var short := 0
+	var long := 0
+	for f in base.fac:
+		var r: int = Rules.facility(f.type).get("radar", 0)
+		if int(f.days) > 0 or r == 0:
+			continue
+		if r == Rules.MIN_RADAR:
+			short += 1
+		else:
+			long += 1
+	return Vector2i(short, long)
+
+## The month's bill: upkeep of the finished facilities, the people's pay and the rent of hired craft.
+static func monthly_costs(state, base: Dictionary) -> Dictionary:
+	var fac := 0
+	for f in base.fac:
+		if int(f.days) <= 0:
+			fac += int(Rules.facility(f.type).monthly)
+	var crafts := 0
+	for c in crafts_of(state, base):
+		crafts += int(Rules.CRAFT_BUY.get(c.type, {}).get("rent", 0))
+	var soldiers := soldiers_of(state, base).size() * Rules.SOLDIER_SALARY
+	var eng := int(base.engineers) * Rules.ENGINEER_SALARY
+	var sci := int(base.scientists) * Rules.SCIENTIST_SALARY
+	return {"crafts": crafts, "soldiers": soldiers, "engineers": eng, "scientists": sci, "facilities": fac,
+		"total": crafts + soldiers + eng + sci + fac}
+
+# ---- buying and selling ----
+
+## The price of one: things at their price, an aquanaut at his, scientists and engineers at twice their pay.
+static func buy_price(what: String) -> int:
+	match what:
+		"Aquanaut":
+			return Rules.SOLDIER_COST
+		"Scientist":
+			return Rules.SCIENTIST_SALARY * 2
+		"Engineer":
+			return Rules.ENGINEER_SALARY * 2
+	if Rules.CRAFT_BUY.has(what):
+		return int(Rules.CRAFT_BUY[what].cost)
+	return int(Rules.item(what).get("buy", 0))
+
+## Orders count of something, as the game checks one at a time: the money, room for people, a free sub pen, room in
+## the stores. "" when ordered (it comes in a few days), else the game's message.
+static func purchase(state, base: Dictionary, what: String, count: int) -> String:
+	if count <= 0:
+		return ""
+	var price := buy_price(what) * count
+	if price > state.funds:
+		return "NOT ENOUGH MONEY!"
+	var kind := "item"
+	var hours := 24
+	match what:
+		"Aquanaut":
+			kind = "soldier"
+		"Scientist":
+			kind = "scientist"
+		"Engineer":
+			kind = "engineer"
+	if kind != "item":
+		hours = Rules.PERSONNEL_HOURS
+		if used(state, base, "personnel") + count > capacity(base, "personnel"):
+			return "NOT ENOUGH LIVING SPACE!"
+	elif Rules.CRAFT_BUY.has(what):
+		kind = "craft"
+		hours = int(Rules.CRAFT_BUY[what].hours)
+		if used(state, base, "crafts") + count > capacity(base, "crafts"):
+			return "NO FREE SUB PENS FOR PURCHASE!"
+	else:
+		hours = int(Rules.item(what).get("hours", 24))
+		if used(state, base, "storage") + Rules.item(what).size * count > capacity(base, "storage") + 0.05:
+			return "NOT ENOUGH STORE SPACE!"
+	state.funds -= price
+	base.transfers.append({"what": what, "kind": kind, "count": count, "hours": hours})
+	return ""
+
+## Sells (or for people, lets go) count of something kept at the base; "" when done.
+static func sell(state, base: Dictionary, what: String, count: int) -> String:
+	if count <= 0:
+		return ""
+	if what == "Scientist" or what == "Engineer":
+		var key := what.to_lower() + "s"
+		if int(base[key]) < count:
+			return "NOT ENOUGH!"
+		base[key] = int(base[key]) - count
+		return ""
+	if int(base.stores.get(what, 0)) < count:
+		return "NOT ENOUGH!"
+	base.stores[what] = int(base.stores[what]) - count
+	if int(base.stores[what]) == 0:
+		base.stores.erase(what)
+	state.funds += int(Rules.item(what).get("sell", 0)) * count
+	return ""
+
+## Lets an aquanaut go: off his craft, his armour back to the stores.
+static func sack(state, base: Dictionary, soldier: Dictionary) -> void:
+	var store_item: String = Rules.ARMOURS.get(soldier.get("armour", ""), "")
+	if store_item != "":
+		base.stores[store_item] = int(base.stores.get(store_item, 0)) + 1
+	state.soldiers.erase(soldier)
+
+# ---- craft ----
+
+## Puts an aquanaut on a craft, or takes him off it: "" when done, else why not.
+static func toggle_crew(state, craft: Dictionary, soldier: Dictionary) -> String:
+	if craft.get("status", "home") != "home":
+		return "CRAFT IS OUT!"
+	if int(soldier.get("craft", -1)) == int(craft.id):
+		soldier.craft = -1
+		return ""
+	var other: Dictionary = state.find(state.crafts, int(soldier.get("craft", -1)))
+	if not other.is_empty() and other.get("status", "home") != "home":
+		return "AQUANAUT IS OUT ON ANOTHER CRAFT!"
+	if crew_of(state, craft).size() >= crew_space(craft):
+		return "NO MORE SPACE ON CRAFT!"
+	soldier.craft = craft.id
+	return ""
+
+static func crew_of(state, craft: Dictionary) -> Array:
+	return state.soldiers.filter(func(s): return int(s.get("craft", -1)) == int(craft.id) and not s.get("dead", false))
+
+static func crew_space(craft: Dictionary) -> int:
+	return int(state_craft_type(craft).get("soldiers", 14))
+
+static func state_craft_type(craft: Dictionary) -> Dictionary:
+	const T := {"TRITON": {"soldiers": 14}, "HAMMER": {"soldiers": 12}, "LEVIATH": {"soldiers": 26}}
+	return T.get(craft.get("type", "TRITON"), {"soldiers": 14})
+
+## Moves count of an item between the stores and a craft (count > 0 onto it, < 0 off it). Returns what moved.
+static func load_craft(base: Dictionary, craft: Dictionary, what: String, count: int) -> int:
+	if not craft.has("items"):
+		craft.items = {}
+	if count > 0:
+		var room: int = Rules.CRAFT_ITEMS_MAX.get(craft.type, 80) - craft.items.values().reduce(func(a, n): return a + int(n), 0)
+		count = mini(mini(count, int(base.stores.get(what, 0))), room)
+	else:
+		count = -mini(-count, int(craft.items.get(what, 0)))
+	if count == 0:
+		return 0
+	base.stores[what] = int(base.stores.get(what, 0)) - count
+	craft.items[what] = int(craft.items.get(what, 0)) + count
+	for d in [base.stores, craft.items]:
+		if int(d.get(what, 0)) == 0:
+			d.erase(what)
+	return count
+
+# ---- time ----
+
+## Moves the base's life on by game time: facilities get built a day at a time, orders arrive.
+static func advance(state, seconds: int) -> void:
+	for base in state.bases:
+		ensure(state, base)
+		var day_before := int(base.get("clock", state.clock.seconds - seconds)) / 86400
+		var day_now := int(state.clock.seconds) / 86400
+		base.clock = state.clock.seconds
+		for i in maxi(0, day_now - day_before):
+			for f in base.fac:
+				if int(f.days) > 0:
+					f.days = int(f.days) - 1
+					if int(f.days) == 0:
+						state.add_log("%s completed at %s." % [f.type, base.name])
+		var hours := seconds / 3600.0
+		for t in base.transfers.duplicate():
+			t.hours = float(t.hours) - hours
+			if float(t.hours) <= 0.0:
+				_arrive(state, base, t)
+				base.transfers.erase(t)
+
+static func _arrive(state, base: Dictionary, t: Dictionary) -> void:
+	match t.kind:
+		"item":
+			base.stores[t.what] = int(base.stores.get(t.what, 0)) + int(t.count)
+		"scientist", "engineer":
+			base[t.kind + "s"] = int(base.get(t.kind + "s", 0)) + int(t.count)
+		"soldier":
+			for i in int(t.count):
+				new_soldier(state, base)
+		"craft":
+			var n := crafts_of(state, base).filter(func(c): return c.type == t.what).size() + 1
+			state.crafts.append({"id": state.take_id(), "type": t.what, "name": "%s-%d" % [t.what.capitalize(), n],
+				"base": base.id, "lat": base.lat, "lon": base.lon, "status": "home", "fuel": 1400, "target": {},
+				"items": {}})
+	state.add_log("%d %s arrived at %s." % [int(t.count), t.what, base.name])
+
+const FIRST := ["Ana", "Kenji", "Mara", "Pierre", "Ingrid", "Tomas", "Ada", "Liam", "Sofia", "Yusuf", "Mei", "Ivan",
+	"Nadia", "Carlos", "Freya", "Kwame", "Elena", "Raj", "Hana", "Olaf"]
+const LAST := ["Ruiz", "Sato", "Olsen", "Dubois", "Berg", "Novak", "Mensah", "Byrne", "Costa", "Demir", "Chen",
+	"Petrov", "Haddad", "Silva", "Lund", "Owusu", "Rossi", "Patel", "Kim", "Larsen"]
+
+## A new aquanaut, with stats in the game's starting ranges.
+static func new_soldier(state, base: Dictionary) -> Dictionary:
+	var n: int = state.take_id()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = n * 7919 + int(state.clock.seconds)
+	var s := {"id": n, "name": "%s %s" % [FIRST[rng.randi() % FIRST.size()], LAST[rng.randi() % LAST.size()]],
+		"base": base.id, "craft": -1, "rank": "Seaman", "armour": "Diving Suit", "missions": 0, "kills": 0,
+		"dead": false, "stats": {"tu": rng.randi_range(50, 60), "stamina": rng.randi_range(40, 70),
+		"health": rng.randi_range(25, 40), "bravery": rng.randi_range(1, 6) * 10, "reactions": rng.randi_range(30, 60),
+		"firing": rng.randi_range(40, 70), "throwing": rng.randi_range(50, 80), "strength": rng.randi_range(20, 40),
+		"melee": rng.randi_range(20, 40), "psi_strength": rng.randi_range(0, 100), "psi_skill": 0}}
+	state.soldiers.append(s)
+	return s

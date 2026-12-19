@@ -190,7 +190,12 @@ func mission_for(craft: Dictionary) -> Dictionary:
 	return {"craft_id": craft.id, "site_id": site.get("id", -1), "terrain": site.get("terrain", "CORAL"),
 		"ship": craft.type, "seed": int(clock.seconds) % 999983 + 1,
 		"hour": GeoMath.local_hour(utc, site.get("lon", 0.0)), "depth": 0 if site.get("kind", "") == "terror" else 1,
-		"squad": soldiers.filter(func(s): return int(s.craft) == int(craft.id) and not s.dead).size()}
+		"squad": soldiers.filter(func(s): return int(s.craft) == int(craft.id) and not s.dead).size(),
+		# who goes and what they take, as chosen on the base's Equip Craft screens (basescape/)
+		"crew": soldiers.filter(func(s): return int(s.craft) == int(craft.id) and not s.dead).map(
+			func(s): return {"id": s.id, "name": s.name, "rank": s.rank, "armour": s.get("armour", "Diving Suit"),
+				"stats": s.get("stats", {})}),
+		"loadout": (craft.get("items", {}) as Dictionary).duplicate()}
 
 ## What a battle came back with: the site is done, the craft goes home, the dead are marked (stub: the first ones).
 func apply_result(result: Dictionary) -> void:

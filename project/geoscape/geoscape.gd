@@ -14,6 +14,8 @@ const GeoMusic := preload("res://geoscape/geo_music.gd")
 const TFTD_ROOT := "C:/Program Files (x86)/Steam/steamapps/common/X-COM Terror from the Deep/TFD" # as main.tscn has it
 const BATTLE_SCENE := "res://scenes/battle.tscn"
 const MENU_SCENE := "res://geoscape/main_menu.tscn"
+const BASE_SCENE := "res://basescape/basescape.tscn"
+const BaseOps := preload("res://basescape/base_ops.gd")
 const MARK_COLOURS := {"base": Color(0.3, 1.0, 0.4), "craft": Color(1.0, 0.9, 0.2), "uso": Color(1.0, 0.25, 0.2),
 	"site": Color(1.0, 0.6, 0.1)}
 
@@ -152,6 +154,7 @@ func _process(delta: float) -> void:
 	if moved > 0:
 		for craft in state.move(moved):
 			_arrive(craft)
+		BaseOps.advance(state, moved) # facilities built a day at a time, orders arriving
 	var c: Dictionary = state.clock.now()
 	var sun: Vector2 = GeoMath.subsolar(c.hour * 3600 + c.minute * 60 + c.second, c.day_of_year)
 	_globe_mat.set_shader_parameter("sun_dir", GeoMath.to_vector(sun.x, sun.y))
@@ -367,6 +370,7 @@ func _on_panel(id: String) -> void:
 		return
 	match id:
 		"intercept": _intercept()
+		"bases": _to_base()
 		"options": _window(["Game Options"], [["Save Game", _save], ["Load Game", _load], ["Abandon Game", _to_menu],
 			["Cancel", func(): pass]])
 		"left": _turn(-15.0, 0.0)
@@ -432,6 +436,14 @@ func _load() -> void:
 	state = s
 	Engine.set_meta("tftd_geo_state", state)
 	_panel_dirty = true
+
+## The base screens (basescape/), for the first base; their buttons lead back here.
+func _to_base() -> void:
+	if state.bases.is_empty():
+		return
+	if not Engine.has_meta("tftd_base_id"):
+		Engine.set_meta("tftd_base_id", int(state.bases[0].id))
+	get_tree().change_scene_to_file(BASE_SCENE)
 
 func _to_menu() -> void:
 	get_tree().change_scene_to_file(MENU_SCENE)
