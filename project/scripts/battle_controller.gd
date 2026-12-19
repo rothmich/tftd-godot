@@ -46,6 +46,10 @@ var _use_panel := false # the game's own panel is on the screen instead
 var _panel: TextureRect
 var _panel_scale := 3.0
 var _panel_picture: ImageTexture
+const HudArt := preload("res://scripts/hud_art.gd")
+var _panel_art: Control # the panel drawn as the project's own art (hud_art.gd), where the game's picture would be
+var _panel_old_art := false # Options: the game's own picture, enlarged, instead
+var _panel_art_item := -1
 var _panel_built := false
 var _hud_root: Control
 var _show_way := false # dots along the way under the mouse (the game shows none)
@@ -337,6 +341,9 @@ func _build_hud() -> void:
 	if _panel:
 		menu.add_check_item("The game's own panel")
 		menu.set_item_checked(4, true)
+		menu.add_check_item("Original panel art")
+		_panel_art_item = menu.item_count - 1
+		menu.set_item_checked(_panel_art_item, _panel_old_art)
 	menu.add_check_item("Show the way before walking")
 	_show_way_item = menu.item_count - 1
 	menu.set_item_checked(_show_way_item, _show_way)
@@ -368,6 +375,9 @@ func _on_option(i: int, menu: PopupMenu) -> void:
 		2: _map.set_sound_enhanced(on)
 		3: _map.set_textures_enhanced(on)
 		4: _set_original_panel(on)
+	if i == _panel_art_item:
+		_panel_old_art = on
+		_apply_panel_art()
 	if i == _view_item:
 		_cam.set_original_view(on)
 	if i == _free_tu_item:
@@ -538,6 +548,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_cost_label.text = str(thrown.message)
 			return
 		if _fire_mode > 0 and _map.get_selected_unit() != null:
+			if _map.get_selected_unit().is_striking():
+				return # still in the last blow: a second click must not cut it off and start it over
 			if not _has_target(tile) and not event.ctrl_pressed:
 				_cost_label.text = "No target: hold Ctrl to fire at it anyway"
 				return
@@ -909,10 +921,20 @@ func _play_shot_sounds(shooter: TftdUnitNode, result: Dictionary) -> void:
 		if victim is TftdUnitNode and is_instance_valid(victim) and not victim.is_alive():
 			cries.append([victim.get_death_sound(), victim.global_position if result.has("victims") else end_world])
 
+	var flight: float = result.get("flight_time", 0.14)
+	if result.get("melee", false) and result.has("strike"):
+		# A blow: the swing is heard as it comes down, not while it is wound back.
+		_strike_noises(result, end_world)
+		var swing := maxf(0.0, flight - 0.14)
+		if swing > 0.0:
+			await get_tree().create_timer(swing).timeout
+			if not is_inside_tree():
+				return
+		flight -= swing
 	if fire_sfx >= 0:
 		_map.play_sound(fire_sfx, start_world)
 
-	await get_tree().create_timer(result.get("flight_time", 0.14)).timeout
+	await get_tree().create_timer(flight).timeout
 	if not is_inside_tree():
 		return
 
@@ -921,6 +943,44 @@ func _play_shot_sounds(shooter: TftdUnitNode, result: Dictionary) -> void:
 	for c in cries.slice(0, 5): # more at once is only noise
 		if c[0] >= 0:
 			_map.play_sound(c[0], c[1])
+
+const StrikeSound := preload("res://scripts/strike_sound.gd")
+
+# The vibro blade drills: its motor from the aim to the pull-out, the main noise of the blow. The tazer crackles
+# while it is pressed on; a thermic lance's point burns while it is held in.
+func _strike_noises(result: Dictionary, at: Vector3) -> void:
+	var strike: String = result.strike
+	if not strike in ["drill", "tazer", "thrust", "ram"]:
+		return
+	var flight: float = result.get("flight_time", 0.2)
+	var hold: float = result.get("hold", 0.3)
+	var victim: Variant = result.get("unit", null)
+	if strike in ["drill", "tazer"] and victim is TftdUnitNode and is_instance_valid(victim) and not victim.is_alive():
+		hold = minf(hold, ShotEffects.KILLED_HOLD) # he drops off the point: the drill runs free, the tazer has nothing to bite
+	var wet := int(_map.depth) > 0
+	var sound: AudioStreamPlayer3D
+	if strike == "drill":
+		var held := hold if result.get("hit_type", 0) != 0 else minf(hold, 0.14) # a miss skids off at once
+		sound = StrikeSound.player("", 0.0, StrikeSound.drill(snappedf(flight, 0.02), snappedf(held, 0.02)))
+		sound.volume_db = 4.0
+	else:
+		var start := flight - 0.02 if strike == "tazer" else flight
+		await get_tree().create_timer(start).timeout
+		if not is_inside_tree():
+			return
+		if strike == "tazer":
+			var held := hold if result.get("hit_type", 0) != 0 else 0.08
+			sound = StrikeSound.player("", 0.0, StrikeSound.tazer(snappedf(held, 0.02)))
+			sound.volume_db = 2.0
+		else:
+			sound = StrikeSound.player("sizzle", snappedf(hold + 0.25, 0.05))
+			if strike == "ram":
+				sound.volume_db = 3.0
+	add_child(sound)
+	sound.global_position = at
+	if wet and (strike == "thrust" or strike == "ram"): # the drill and the tazer are timed to the blow: not slowed
+		sound.pitch_scale = 0.8
+	sound.play()
 
 func _refresh_hud() -> void:
 	if not _map:
@@ -1011,6 +1071,10 @@ func _draw_panel_bars() -> void:
 	if u == null or _palette.size() < 256:
 		return
 	var k := _panel_scale
+	if not _panel_old_art: # the same bars, smooth, over the panel's own art
+		HudArt.draw_bars(_panel_bars, k, [[41, u.get_tu(), u.get_max_tu(), _palette[0x97], _palette[0x94]],
+			[49, u.get_health(), u.get_max_health(), _palette[0x0B], _palette[9]]])
+		return
 	for bar in [[41, u.get_tu(), u.get_max_tu(), 0x97, 0x94], [49, u.get_health(), u.get_max_health(), 0x0B, 9]]:
 		var most := mini(bar[2], 101)
 		var now := clampi(bar[1], 0, most)
@@ -1057,6 +1121,21 @@ func _panel_spot(x: float, y: float, w: float, h: float, tip: String, action: Ca
 	_panel.add_child(b)
 	return b
 
+# The lit, hovered and greyed looks of a small button cover the button as drawn (HudArt.SMALL[i], the game's own
+# rectangle), though the place to click stays the game's click area.
+func _fit_look(b: Button, i: int) -> void:
+	var s: Array = HudArt.SMALL[i]
+	var at := Vector2(s[0], s[1]) * _panel_scale
+	var end := Vector2(s[0] + s[2], s[1] + s[3]) * _panel_scale
+	for state in ["hover", "pressed", "hover_pressed", "disabled"]:
+		var box := b.get_theme_stylebox(state) as StyleBoxFlat
+		if box == null:
+			continue
+		box.expand_margin_left = b.position.x - at.x
+		box.expand_margin_top = b.position.y - at.y
+		box.expand_margin_right = end.x - (b.position.x + b.size.x)
+		box.expand_margin_bottom = end.y - (b.position.y + b.size.y)
+
 func _panel_text(x: float, y: float, w: float, h: float, colour: Color) -> Label:
 	var l := Label.new()
 	l.position = Vector2(x, y) * _panel_scale
@@ -1094,6 +1173,11 @@ func _build_original_panel(root: Control) -> void:
 	_panel.visible = _use_panel or not _panel_built
 	root.add_child(_panel)
 	root.move_child(_panel, 0)
+	_panel_art = HudArt.new() # under everything laid over the panel
+	_panel_art.depth = int(_map.depth)
+	_panel_art.size = _panel.size
+	_panel.add_child(_panel_art)
+	_apply_panel_art()
 	# Two rows of seven buttons, as the picture has them.
 	var top := [
 		["Aquanaut up a level", func(): _unit_level(1)],
@@ -1124,8 +1208,10 @@ func _build_original_panel(root: Control) -> void:
 		var b := _panel_spot(s[0], s[1], s[2], s[3], s[4], _set_reserve.bind(s[5]))
 		b.toggle_mode = true
 		_reserve_btns.append(b)
-	_panel_spot(75, 44, 20, 9, "Auto shot: no weapon in this engine fires one", Callable())
+		_fit_look(b, 1 + s[5])
+	_fit_look(_panel_spot(75, 44, 20, 9, "Auto shot: no weapon in this engine fires one", Callable()), 4)
 	_reserve_kneel_btn = _panel_spot(97, 34, 9, 19, "Keep the time units for kneeling down as well", Callable())
+	_fit_look(_reserve_kneel_btn, 5)
 	_reserve_kneel_btn.disabled = false
 	_reserve_kneel_btn.toggle_mode = true
 	_reserve_kneel_btn.toggled.connect(func(on: bool): _reserve_kneel = on)
@@ -1133,6 +1219,7 @@ func _build_original_panel(root: Control) -> void:
 	# As in the game: a right-click, and only that, gives away the rest of the time units.
 	var spend := _panel_spot(43, 34, 9, 20, "Right-click: give away the rest of the time units", func(): pass)
 	spend.button_mask = MOUSE_BUTTON_MASK_RIGHT
+	_fit_look(spend, 0)
 	spend.pressed.connect(_spend_all)
 	# The hands: walking on the left, the weapon's shots on the right.
 	_panel_spot(8, 4, 32, 48, "Left hand", _show_hand_menu.bind(3))
@@ -1160,11 +1247,14 @@ func _build_original_panel(root: Control) -> void:
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD
 	# The readouts: name, time units and health as numbers and as bars.
-	_panel_name = _panel_text(136, 32.5, 134, 8, Color(0.80, 0.90, 1.0))
-	_panel_tu = _panel_text(133, 40, 14, 7, Color(1.0, 1.0, 0.7))
-	_panel_hp = _panel_text(133, 48, 14, 7, Color(1.0, 0.85, 0.8))
+	_panel_name = _panel_text(136, 32.3, 134, 8, Color(0.80, 0.90, 1.0))
+	_panel_name.add_theme_font_size_override("font_size", int(6.0 * _panel_scale)) # its tails clear the counters at 41
+	_panel_tu = _panel_text(134, 41, 17, 7, Color(1.0, 1.0, 0.7)) # on the counters
+	_panel_hp = _panel_text(134, 49, 17, 7, Color(1.0, 0.85, 0.8))
 	for l in [_panel_tu, _panel_hp]:
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.add_theme_font_size_override("font_size", int(5.6 * _panel_scale)) # the counters are 7 high
+		l.add_theme_constant_override("line_spacing", 0)
 	_panel_bars = Control.new()
 	_panel_bars.size = _panel.size
 	_panel_bars.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1350,155 +1440,101 @@ func _update_lamps() -> void:
 		if on:
 			_flare_lamps[i].global_position = _map.unit_world_pos(flares[i]) + Vector3(0.0, 0.4, 0.0)
 
-# Water is too thick to throw through: what is "thrown" is clipped to a tow-drone, a throwaway little drone that
-# takes it along low over the floor, slower the heavier it is, lets go over the target and is spent. The item sinks
-# the last bit, turning over, and is drawn lying there once it is down.
-const TOW_DRONE := "res://../cache/items/models/tow_drone.glb"
-const DroneSound := preload("res://scripts/drone_sound.gd")
-const TOW_SCALE := 0.56 / 34.0 # the model is in picture pixels, 34 long: a drone 0.56 units long
+# The pulse glove: under water nothing can be thrown by arm, so the aquanaut holds the item out in the free hand and a
+# palm-mounted hydro-jet fires a slug of pressurised water behind it. The item shoots off in a trail of bubbles, the
+# water slows it, and it sinks the last bit, turning over, to lie where it came down. The reach and the time units are
+# the game's own throw (the heavier the shorter). Above water it is a plain throw: the hand comes up and the item
+# arcs over. The item is drawn lying on the floor once it is down.
+const PulseSound := preload("res://scripts/pulse_sound.gd")
+const PRESENT_TIME := 0.38 # the hand held out before the jet fires
 var _towing := 0 # throws under way
 
-func _on_item_thrown(_unit: TftdUnitNode, res: Dictionary) -> void:
+func _on_item_thrown(unit: TftdUnitNode, res: Dictionary) -> void:
 	_refresh_hud()
 	var mesh: Mesh = _map.get_item_type_mesh(res.type)
-	var from: Vector3 = res.from
 	var to: Vector3 = res.to
-	if mesh == null:
+	if mesh == null or unit == null:
 		_map.refresh_ground_items()
 		return
 	_towing += 1
-	var item := MeshInstance3D.new()
-	item.mesh = mesh
-	add_child(item)
-	var drone := _make_tow_drone()
-	add_child(drone)
-	var whir := DroneSound.player()
-	drone.add_child(whir)
-	whir.pitch_scale = 0.5
-	whir.play()
-	var line := MeshInstance3D.new() # the tow line
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.008
-	cyl.bottom_radius = 0.008
-	cyl.height = 1.0
-	cyl.radial_segments = 6
-	var line_mat := StandardMaterial3D.new()
-	line_mat.albedo_color = Color(0.85, 0.9, 0.95)
-	line_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	cyl.material = line_mat
-	line.mesh = cyl
-	add_child(line)
+	var wet := int(_map.depth) > 0
 	var weight := 3
 	var types: Array = _map.get_item_types()
 	if res.type >= 0 and res.type < types.size():
 		weight = int(types[res.type].get("weight", 3))
-	var flat := Vector3(to.x - from.x, 0.0, to.z - from.z)
-	var dist := flat.length()
-	var way := flat.normalized() if dist > 0.01 else Vector3.FORWARD
-	var side := way.cross(Vector3.UP)
-	var speed := clampf(6.0 - weight * 0.35, 2.0, 6.0) # world units a second: heavy loads slow it
-	var time := clampf(0.5 + dist / speed, 0.6, 4.5)
-	var cruise := to.y + 0.9 # the way runs low over the floor
-	var hang := 0.38 # the line's length
-	var phase := randf() * TAU
-	var bubbled := [0.0]
-	var tow := func(t: float) -> void:
-		if not is_instance_valid(drone):
-			return
-		var e := t * t * (3.0 - 2.0 * t) # off and in gently
-		var p := from.lerp(to, e)
-		p.y = lerpf(from.y + 0.15, cruise, minf(t * 3.0, 1.0)) + sin(t * PI) * minf(dist * 0.04, 0.5)
-		p += side * sin(t * TAU * 2.5 + phase) * 0.07 * (1.0 - t) # it wobbles
-		p.y += sin(t * TAU * 4.0 + phase) * 0.03
-		drone.global_position = p
-		drone.look_at(p + way, Vector3.UP)
-		drone.rotate_object_local(Vector3.FORWARD, sin(t * TAU * 2.5 + phase) * 0.25) # and rolls with it
-		var under := p - Vector3(0.0, hang, 0.0) - way * 0.05 * sin(t * PI) # the load trails a little
-		item.global_position = under
-		item.look_at(under + way, Vector3.UP)
-		item.rotate_object_local(Vector3.FORWARD, sin(t * TAU * 1.5 + phase) * 0.3)
-		_place_line(line, p - Vector3(0.0, 0.08, 0.0), under)
-		whir.pitch_scale = lerpf(0.5, 1.0, minf(t * 5.0, 1.0)) + sin(t * TAU * 2.5 + phase) * 0.04 # spins up, strains with the wobble
-		if bubbled[0] < t * time:
-			bubbled[0] += 0.07
-			_effects._bubble(drone.global_position - way * 0.25, false)
-	var sink_from := [Vector3.ZERO, Basis()]
-	var sink := func(t: float) -> void:
+	var item := MeshInstance3D.new()
+	item.mesh = mesh
+	add_child(item)
+	unit.present_hand(to, PRESENT_TIME + 0.45)
+	var sound := PulseSound.player()
+	add_child(sound)
+	if not wet:
+		sound.pitch_scale = 1.9
+		sound.volume_db = -14.0
+	var hold := func(_t: float) -> void: # in the hand, coming up toward the target
+		if is_instance_valid(item) and is_instance_valid(unit):
+			var palm := unit.get_present_palm()
+			var aim := to - palm
+			item.global_position = palm + Vector3(aim.x, 0.0, aim.z).normalized() * 0.09
+			if Vector3(aim.x, 0.0, aim.z).length() > 0.01:
+				item.look_at(item.global_position + Vector3(aim.x, 0.0, aim.z), Vector3.UP)
+	var start := [Vector3.ZERO]
+	var fire := func() -> void:
+		start[0] = item.global_position
+		unit.kick_hand()
+		sound.global_position = start[0]
+		sound.play()
+		if wet:
+			var way: Vector3 = (to - start[0]).normalized()
+			for i in 22: # the jet: a cone of bubbles driven out of the palm
+				var cone := (way + Vector3(randf_range(-0.35, 0.35), randf_range(-0.25, 0.3), randf_range(-0.35, 0.35))).normalized()
+				_effects.bubble_moving(start[0] - way * 0.05, cone * randf_range(1.5, 5.0), 0.028)
+			for i in 6: # and the backwash round the hand
+				_effects.bubble_moving(start[0] - way * 0.12, (-way + Vector3(randf_range(-1, 1), randf_range(-0.2, 1), randf_range(-1, 1))).normalized() * 0.8, 0.022)
+			_effects._shock_ring(start[0] + way * 0.08, Color(0.75, 0.9, 1.0, 0.22), 0.32, 0.16) # the pressure wave, faint
+	var flat := Vector3(to.x - res.from.x, 0.0, to.z - res.from.z)
+	var dist := maxf(flat.length(), 0.3)
+	# Under water the jet starts it fast and the water takes the speed off; in the air it arcs at an even pace.
+	var drag := 2.4 + weight * 0.12 if wet else 0.0
+	var time := clampf(0.30 + dist / (11.0 if wet else 7.0), 0.45, 2.2)
+	var spin := Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)).normalized()
+	var rate := randf_range(5.0, 9.0) / sqrt(float(maxi(weight, 1)))
+	var trail := [Vector3.ZERO, 0.0]
+	var fly := func(t: float) -> void:
 		if not is_instance_valid(item):
 			return
-		var a: Vector3 = sink_from[0]
-		item.global_position = Vector3(a.x, lerpf(a.y, to.y + 0.04, t * t), a.z) + way * 0.15 * t
-		var lying := Basis(Vector3.UP, atan2(-way.x, -way.z)) * Basis(Vector3(0, 0, 1), PI / 2.0)
-		item.basis = (sink_from[1] as Basis).orthonormalized().slerp(lying, t) # turning onto its side
-	var away := func(t: float) -> void: # spent: it floats up, slowing, and fizzles out
-		if not is_instance_valid(drone):
-			return
-		drone.global_position += (Vector3.UP * 1.6 + way * 0.6) * get_process_delta_time() * (1.0 - t)
-		drone.rotate_object_local(Vector3.RIGHT, get_process_delta_time() * 2.0)
-		drone.scale = Vector3.ONE * maxf(0.001, 1.0 - t * t)
-		whir.pitch_scale = lerpf(1.15, 0.35, t) # let go of its load it races, then winds down
-		whir.volume_db = lerpf(-8.0, -30.0, t * t)
-		if randf() < 0.3:
-			_effects._bubble(drone.global_position, false)
+		var a: Vector3 = start[0]
+		var s := t if drag == 0.0 else (1.0 - exp(-drag * t * time)) / (1.0 - exp(-drag * time)) # how far along
+		var p := a.lerp(to, s)
+		if wet:
+			p.y = lerpf(a.y, to.y + 0.04, pow(s, 2.4)) # glides, then sinks as it slows
+		else:
+			p.y = lerpf(a.y, to.y + 0.04, s) + sin(s * PI) * clampf(dist * 0.22, 0.4, 2.4)
+		var spun := (1.0 - exp(-2.0 * t)) * rate * time if wet else t * rate * time * 1.6
+		item.global_position = p
+		item.basis = Basis(spin, spun) * Basis.looking_at(Vector3(flat.x, 0.0, flat.z).normalized() if flat.length() > 0.01 else Vector3.FORWARD, Vector3.UP)
+		if wet: # the wake: bubbles shed along the way, fewer as it slows
+			if (trail[0] as Vector3) == Vector3.ZERO:
+				trail[0] = p
+			var gap := 0.10 + s * 0.25
+			var last: Vector3 = trail[0]
+			while last.distance_to(p) > gap:
+				last = last.move_toward(p, gap)
+				_effects.bubble_moving(last, Vector3(randf_range(-0.2, 0.2), randf_range(0.1, 0.5), randf_range(-0.2, 0.2)), 0.02 + 0.015 * (1.0 - s))
+			trail[0] = last
 	var tween := create_tween()
-	tween.tween_method(tow, 0.0, 1.0, time)
+	tween.tween_method(hold, 0.0, 1.0, PRESENT_TIME)
+	tween.tween_callback(fire)
+	tween.tween_method(fly, 0.0, 1.0, time)
 	tween.tween_callback(func():
-		line.queue_free()
-		sink_from[0] = item.global_position
-		sink_from[1] = item.basis)
-	tween.set_parallel(true)
-	tween.tween_method(sink, 0.0, 1.0, 0.55)
-	tween.tween_method(away, 0.0, 1.0, 1.1)
-	tween.set_parallel(false)
-	tween.tween_callback(func():
+		if wet and is_instance_valid(item): # it settles in a puff of silt and a few bubbles
+			for i in 5:
+				_effects.bubble_moving(to + Vector3(randf_range(-0.15, 0.15), 0.05, randf_range(-0.15, 0.15)), Vector3(0.0, randf_range(0.2, 0.6), 0.0), 0.02)
 		item.queue_free()
-		drone.queue_free()
+		sound.queue_free()
 		_towing -= 1
 		_map.refresh_ground_items()
 		_cost_label.text = "Thrown")
-
-func _place_line(line: MeshInstance3D, a: Vector3, b: Vector3) -> void:
-	var d := b - a
-	if d.length() < 0.001:
-		return
-	line.global_position = (a + b) / 2.0
-	var y := d.normalized()
-	var x := y.cross(Vector3.FORWARD if absf(y.dot(Vector3.FORWARD)) < 0.9 else Vector3.RIGHT).normalized()
-	line.global_basis = Basis(x, y, x.cross(y)).scaled(Vector3(1.0, d.length(), 1.0))
-
-static var _drone_scene: PackedScene = null
-func _make_tow_drone() -> Node3D:
-	var root := Node3D.new()
-	var path := ProjectSettings.globalize_path(TOW_DRONE)
-	var model: Node3D = null
-	if FileAccess.file_exists(path):
-		if _drone_scene == null:
-			var doc := GLTFDocument.new()
-			var state := GLTFState.new()
-			if doc.append_from_file(path, state) == OK:
-				var made := doc.generate_scene(state)
-				if made:
-					_drone_scene = PackedScene.new()
-					_drone_scene.pack(made)
-					made.free()
-		if _drone_scene:
-			model = _drone_scene.instantiate()
-	if model:
-		model.scale = Vector3.ONE * TOW_SCALE
-		model.position = -Vector3(16.0, 0.0, 23.0 - 48.0) * TOW_SCALE # its middle at the root, nose toward -Z
-		root.add_child(model)
-	else: # not rendered yet: an orange capsule
-		var body := MeshInstance3D.new()
-		var cap := CapsuleMesh.new()
-		cap.radius = 0.07
-		cap.height = 0.4
-		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(1.0, 0.47, 0.08)
-		cap.material = m
-		body.mesh = cap
-		body.rotation = Vector3(PI / 2.0, 0.0, 0.0)
-		root.add_child(body)
-	return root
 
 func _wounds_text(u: TftdUnitNode) -> String:
 	var parts: Array[String] = []
@@ -1540,7 +1576,7 @@ func _stop_bleeding(u: TftdUnitNode) -> void:
 
 func _on_item_exploded(res: Dictionary) -> void:
 	var at: Vector3 = res.world
-	_effects.explosion(at + Vector3.UP * 0.4)
+	_effects.explosion(at + Vector3.UP * 0.4, int(_map.depth) > 0) # no bubbles above water
 	_map.play_sound(29, at)
 	var victims: Array = res.get("victims", [])
 	var seen := victims.filter(func(u: Variant) -> bool: return is_instance_valid(u) and u.visible)
@@ -1817,6 +1853,15 @@ func _toggle_map() -> void:
 	box.add_child(picture)
 	_hud_root.add_child(_minimap)
 	_minimap.position = Vector2((screen.x - picture.custom_minimum_size.x) * 0.5 - 8, maxf(8.0, (room.y / 0.86 - picture.custom_minimum_size.y) * 0.5 - 20))
+
+# The panel's art: the project's own drawing, or (Options, "Original panel art") the game's picture enlarged.
+func _apply_panel_art() -> void:
+	if _panel == null or _panel_art == null:
+		return
+	_panel.texture = _panel_picture if _panel_old_art else null
+	_panel_art.visible = not _panel_old_art
+	if _panel_bars:
+		_panel_bars.queue_redraw()
 
 # Which of the two sets of controls is on the screen.
 func _set_original_panel(on: bool) -> void:

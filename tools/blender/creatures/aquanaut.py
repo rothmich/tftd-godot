@@ -1,6 +1,9 @@
 # The aquanauts, after the original's inventory pictures: a man and a woman, each in the diving suit, in Plastic Aqua-Armour and
 # in Ion Armour. Suits are sculpted over the ready-made bodies; the head keeps its own fine mesh behind the glass.
 # The scripts tdxcom_*.py run build_with(). Skin (material SKIN) and hair (CLAW) are painted pale: the game tints them.
+# land: the same suit without its helmet, for battles above water (tdxcom_*l.py), as the inventory pictures show them:
+# the whole head with its hair out in the open, the neck coming out of the suit's collar. The game itself keeps the
+# helmets on in battle everywhere; this look is ours.
 from creature_lib import *
 
 CELL, FAR = 0.0066, 2.9
@@ -283,6 +286,18 @@ def throat(top, r):
     return custom(f, (-r, y0, -r), (r, top, r))
 
 
+def neck_seal(S, color, mat, base=2.165, front=2.243, back=2.262, r0=0.128, r1=0.108):
+    """Without a helmet: a soft ring that closes the suit round the neck, low under the chin, higher at the nape."""
+    zc = -0.034  # the middle of the neck, a little behind the middle of the body
+    def f(P):
+        top = np.interp(P[:, 2], [zc - 0.10, zc + 0.10], [back, front])
+        t = np.clip((P[:, 1] - base) / (front - base), 0, 1)
+        g = np.hypot(P[:, 0], (P[:, 2] - zc) * 1.03) - (r0 + (r1 - r0) * t)
+        h = np.maximum(base - P[:, 1], P[:, 1] - top)
+        return smax(g, h, 0.010)
+    S.add(custom(f, (-r0 - 0.01, base - 0.01, zc - r0 - 0.01), (r0 + 0.01, back + 0.01, zc + r0 + 0.01)), color, mat, 0.012, bone=None)
+
+
 def gloves(p, S, color, mat):
     """Colours the hands to the finger tips."""
     H = S.H
@@ -316,7 +331,7 @@ def folds(p, where, amp=0.009):
     p.relief(f, where)
 
 
-def backpack(S, tank, frame, hose, r=0.062):
+def backpack(S, tank, frame, hose, r=0.062, land=False):
     """Two bottles on a frame, hoses to the helmet."""
     z = S.hit((0, 1.85, -0.6), (0, 0, 1))[0][2]
     S.add(box((0, 1.79, z - 0.022), (0.105, 0.185, 0.030), 0.015), frame, HARD, 0.01, bone=TORSO)
@@ -327,7 +342,7 @@ def backpack(S, tank, frame, hose, r=0.062):
             S.add(torus((s * 0.068, y, z - 0.085), (0, 1, 0), r, 0.007), "#a9b4bb", METAL, 0.002, bone=TORSO)
         S.add(cylinder(b + (0, r - 0.01, 0), b + (0, r + 0.03, 0), 0.018, 0.004), "#a9b4bb", METAL, 0.003, bone=TORSO)
         S.add(sphere(b + (0, r + 0.035, 0), 0.022), "#c8612b", HARD, 0.003, bone=TORSO)
-        S.add(tube([b + (0, r + 0.02, 0), b + (s * 0.045, r + 0.055, 0.015), (s * 0.165, 2.13, z - 0.005), (s * 0.168, 2.235, -0.055)], [0.013] * 4), hose, RUBBER, 0.003, bone=TORSO)
+        S.add(tube([b + (0, r + 0.02, 0), b + (s * 0.045, r + 0.055, 0.015), (s * 0.165, 2.13, z - 0.005), (s * 0.168, 2.195 if land else 2.235, -0.070 if land else -0.055)], [0.013] * 4), hose, RUBBER, 0.003, bone=TORSO)
 
 
 def buckles(S, spots, y, color="#cdd3d6", size=(0.026, 0.021)):
@@ -338,7 +353,7 @@ def buckles(S, spots, y, color="#cdd3d6", size=(0.026, 0.021)):
 
 
 # ---- the diving suit ----
-def diving_suit(cell, woman):
+def diving_suit(cell, woman, land=False):
     BLUE, CYAN, DEEP, TEAL, CREAM, BOOT, HELM = "#1a86b8", "#25b4d6", "#163f7e", "#2cb79c", "#e6e2c6", "#7590ab", "#19b5cc"
     S = Suit(cell, woman, 0.014)
     F, H, w = S.F, S.H, S.w
@@ -362,7 +377,7 @@ def diving_suit(cell, woman):
     S.add(S.hug(ellipsoid(tc + (0.035, 0.01, tz), (0.085, 0.165, 0.10)), 0.011), CYAN, CLOTH, bone=None, both=True)   # thigh pad
     S.add(S.hug(box(tc + (tx, -0.03, -0.01), (0.07, 0.085, 0.060)), 0.030, 0.012), BLUE, CLOTH, bone=THIGH_R, both=True)   # pocket
     S.add(S.hug(box(tc + (tx, 0.030, -0.01), (0.07, 0.030, 0.064)), 0.037, 0.008), DEEP, CLOTH, 0.002, bone=THIGH_R, both=True)
-    backpack(S, TEAL, DEEP, "#20303c")
+    backpack(S, TEAL, DEEP, "#20303c", land=land)
     # belt
     S.add(S.hug(S.band(1.425, 1.485), 0.017, 0.005), DEEP, RUBBER, 0.002, bone=TORSO)
     buckles(S, (0.0, 0.085 * w, -0.085 * w, 0.165 * w, -0.165 * w), 1.455)
@@ -378,6 +393,9 @@ def diving_suit(cell, woman):
         S.add(sphere(q, 0.012), "#c0692f", METAL, 0.001, bone=TORSO)
     # collar ring
     S.add(torus((0, 2.196, 0.004), (0, 1, 0), 0.152, 0.022), "#9fb0b8", METAL, 0.006, bone=TORSO)
+    if land:  # the cream collar of the picture closes round the bare neck
+        neck_seal(S, CREAM, CLOTH)
+        return finish_diving_suit(S, None, None, None, BLUE, CYAN, DEEP, TEAL)
     S.add(torus((0, 2.222, 0.006), (0, 1, 0), 0.158, 0.015), DEEP, RUBBER, 0.003, bone=HEAD)
     # helmet: a ball with a round port
     C, R = V3(0, 2.435, 0.008), 0.238
@@ -398,6 +416,11 @@ def diving_suit(cell, woman):
     S.add(tube([C + (0, 0.232, 0.09), C + (0, 0.245, 0), C + (0, 0.21, -0.12), C + (0, 0.10, -0.225)], [0.010, 0.014, 0.014, 0.010]), "#0f6f92", HARD, 0.010, bone=HEAD)  # crest
     S.add(cone(C + (-R - 0.022, 0.0, -0.035), C + (-R - 0.030, 0.235, -0.065), 0.0080, 0.0060), "#c3ccd0", METAL, 0.002, bone=HEAD)
     S.add(sphere(C + (-R - 0.030, 0.240, -0.066), 0.010), "#d2622a", HARD, 0.001, bone=HEAD)
+    return finish_diving_suit(S, C, R, d, BLUE, CYAN, DEEP, TEAL, port)
+
+
+def finish_diving_suit(S, C, R, d, BLUE, CYAN, DEEP, TEAL, port=0.0):
+    F, H = S.F, S.H
     F.cut(box((0, -0.2, 0), (2, 0.2, 2)), 0.002)
 
     p = F.mesh("skinned", H)
@@ -418,6 +441,8 @@ def diving_suit(cell, woman):
     inner = (1 - arm) * step(0.075, 0.03, np.abs(x - 0.10 * (y < 1.3))) * step(1.32, 1.25, y) * step(0.6, 0.7, y)
     col = mix(col, lin(DEEP), np.clip(inner, 0, 1) * 0.7)
     p.rgb = mix(p.rgb, col, suit)
+    if C is None:  # on land: no glass, and the whole head shows
+        return S, p, None, False, {}, [0.25, 0.55, 0.75], 2.69
     return S, p, glass(ellipsoid(C, (R + 0.006,) * 3).within(cylinder(C, C + d * 0.4, port + 0.004)), 0.010 if not S.far else 0.02), True, {"shell_gloss": 0.7}, [0.25, 0.55, 0.75], 2.69
 
 
@@ -440,7 +465,7 @@ def bubble(S, C, R):
 
 
 # ---- Plastic Aqua-Armour ----
-def plastic_armour(cell, woman):
+def plastic_armour(cell, woman, land=False):
     BLUE, DARK, WHITE, GREY, GOLD = "#1d5896", "#0f2f64", "#cbd8d3", "#7fa3a8", "#d9a51f"
     S = Suit(cell, woman, 0.012)
     F, H, w = S.F, S.H, S.w
@@ -494,6 +519,15 @@ def plastic_armour(cell, woman):
         F.cut(box((0, 1.69 + 0.028 * k, z - 0.10), (0.018, 0.006, 0.02), 0.002), 0.001, "#22303a", HARD)
     # neck ring and bubble
     S.add(throat(2.15, 0.203), WHITE, HARD, 0.03, bone=TORSO)
+    if land:  # the neck ring without the bubble on it, lower, and the bare neck out of it
+        S.add(cylinder((0, 2.12, 0.0), (0, 2.205, 0.0), 0.212, 0.012, 0.192), GREY, METAL, 0.015, bone=TORSO)
+        S.add(torus((0, 2.205, 0.0), (0, 1, 0), 0.170, 0.016), "#eef0df", HARD, 0.003, bone=TORSO)
+        neck_seal(S, DARK, RUBBER, base=2.17)
+        F.cut(box((0, -0.2, 0), (2, 0.2, 2)), 0.002)
+        p = F.mesh("skinned", H)
+        gloves(p, S, WHITE, HARD)
+        undersuit(p, S, BLUE, DARK, 0.062)
+        return S, p, None, False, {}, [0.22, 0.42, 0.80], 2.69
     S.add(cylinder((0, 2.12, 0.0), (0, 2.240, 0.0), 0.212, 0.012, 0.186), GREY, METAL, 0.015, bone=TORSO)
     S.add(torus((0, 2.240, 0.0), (0, 1, 0), 0.188, 0.018), "#eef0df", HARD, 0.003, bone=HEAD)
     F.cut(cylinder((0, 2.10, 0.0), (0, 2.6, 0.02), 0.150), 0.004, "#1a2a3c", RUBBER)
@@ -509,7 +543,7 @@ def plastic_armour(cell, woman):
 
 
 # ---- Ion Armour ----
-def ion_armour(cell, woman):
+def ion_armour(cell, woman, land=False):
     GOLD, LIGHT, BROWN, SILVER, BLUE, DARK = "#dca51a", "#f0c93a", "#7d5a10", "#a9bac4", "#1d5aa0", "#0f2f66"
     S = Suit(cell, woman, 0.013)
     F, H, w = S.F, S.H, S.w
@@ -590,6 +624,15 @@ def ion_armour(cell, woman):
         F.cut(cylinder((s * 0.085 * w, 1.55, z - 0.065), (s * 0.085 * w, 1.64, z - 0.065), 0.038), 0.001, "#15130c", METAL)
     S.add(throat(2.12, 0.213), GOLD, HARD, 0.03, bone=TORSO)
     # collar, and the helmet: a bubble held by a gold shell behind and a rail over the top
+    if land:  # the collar without the bubble and its hood: the gold rises round the bare neck, as in the picture
+        S.add(cylinder((0, 2.09, 0.0), (0, 2.205, 0.0), 0.222, 0.014, 0.194), SILVER, METAL, 0.015, bone=TORSO)
+        S.add(torus((0, 2.205, 0.0), (0, 1, 0), 0.172, 0.018), GOLD, HARD, 0.003, bone=TORSO)
+        neck_seal(S, DARK, RUBBER, base=2.17)
+        F.cut(box((0, -0.2, 0), (2, 0.2, 2)), 0.002)
+        p = F.mesh("skinned", H)
+        gloves(p, S, GOLD, HARD)
+        undersuit(p, S, BLUE, DARK, 0.050)
+        return S, p, None, False, {"lamp_color": [0.15, 0.60, 1.0], "lamp_power": 1.0}, [0.25, 0.60, 0.85], 2.70
     S.add(cylinder((0, 2.09, 0.0), (0, 2.240, 0.0), 0.222, 0.014, 0.188), SILVER, METAL, 0.015, bone=TORSO)
     S.add(torus((0, 2.240, 0.0), (0, 1, 0), 0.190, 0.019), GOLD, HARD, 0.003, bone=HEAD)
     F.cut(cylinder((0, 2.10, 0.0), (0, 2.6, 0.02), 0.150), 0.004, "#1a2a3c", RUBBER)
@@ -614,8 +657,8 @@ def ion_armour(cell, woman):
 BUILD = {"0": diving_suit, "1": plastic_armour, "2": ion_armour}
 
 
-def build_with(cell, armour, woman):
-    S, p, pane, front_only, uniforms, tint, height = BUILD[armour](cell, woman)
+def build_with(cell, armour, woman, land=False):
+    S, p, pane, front_only, uniforms, tint, height = BUILD[armour](cell, woman, land)
     H = S.H
     heads = head(H, S.far, front_only)
     p.shade(heads, reach=0.35)
@@ -626,9 +669,9 @@ def build_with(cell, armour, woman):
     m = H.meta(height=height, hold=[0.17, 1.50, 0.40], two_legs=True, shell_tint=tint,
                uniforms=dict({"gloss": 0.12, "pore_depth": 0.03, "pore_size": 0.007, "skin_glow": 0.05}, **uniforms))
     k = H.tall
-    for q in (body, pane):
+    for q in (body, pane) if pane else (body,):
         q.P = q.P * k
     for key in ("shoulder", "elbow", "palm", "hip", "knee", "neck", "hold"):
         m[key] = [v * k for v in m[key]]
     m["height"] *= k
-    return [body, pane], m
+    return ([body, pane] if pane else [body]), m

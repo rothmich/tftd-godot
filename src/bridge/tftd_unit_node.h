@@ -43,9 +43,40 @@ private:
     Transform3D _weapon_fall_from;
     bool _two_handed = false;
     float _aim_timer = 0.0f;
-    float _lunge_timer = 0.0f;
+    // A blow by hand (see tftd_unit_strike.cpp): which, how far into it, how long it takes, when it lands.
+    enum class Strike : uint8_t { None, Slash, Thrust, Ram, Punch, Claw, Grab, Lash, Slam, Lunge, Tazer }; // Slash: the vibro blade's drill
+    struct StrikePose {
+        Vector3 right, left, dir;            // hand targets from each shoulder, in arm lengths; where the blade points
+        float lean = 0.0f, twist = 0.0f, roll = 0.0f, step = 0.0f, drop = 0.0f, tentacles = 0.0f;
+    };
+    Strike _strike = Strike::None;
+    float _strike_clock = 0.0f, _strike_time = 0.0f, _strike_impact = 0.0f, _strike_hold = 0.0f, _strike_yaw = 0.0f;
+    float _strike_extra = 0.0f; // a farther step, to reach a target that stands farther off
+    float _strike_lead = 0.0f;  // seconds he turns to face the target before the blow starts (the clock runs from -lead)
+    float _strike_gain = 1.0f;  // the whole-body lunges (reach 0): their step scaled to end at the target, not in it
+    Strike choose_strike() const;
+    bool striking() const { return _strike != Strike::None && _strike_clock < _strike_time; }
+    StrikePose strike_pose() const;
+    bool _strike_skid = false; // the blow misses: the point skids off instead of going in
+    float _shudder_timer = 0.0f, _shudder_strength = 0.0f; // shaking under a blow that holds on him (the tazer's charge, the drill)
+    Vector3 shudder_rotation() const;
+    static void bind_strike_methods();
     float _flinch_timer = 0.0f, _flinch_delay = 0.0f, _flinch_side = 1.0f; // wincing at a shot that passed close by; side: +1 it passed on his right
     float flinch_amount() const; // 0..1, quick in and slow out
+    // The pulse glove: the free hand held out toward a throw's target, then the kick of the water jet from its palm.
+    float _present_timer = 0.0f, _present_in = 0.0f, _kick_timer = 0.0f, _present_pitch = 0.0f;
+    static constexpr float KICK_TIME = 0.35f;
+    bool present_left() const { return _weapon != nullptr; } // the hand that holds no weapon
+    // A rude gesture at an alien just seen (tftd_unit_gesture.cpp): the free fist raised and shaken.
+    float _gesture_clock = -1.0f, _gesture_wait = 0.0f, _gesture_yaw = 0.0f;
+    std::vector<uint64_t> _sighted; // the aliens he has had in view (instance ids): one gesture at most for each
+    bool gesturing() const { return _gesture_clock >= 0.0f; }
+    bool gesture_allowed() const;
+    bool gesture_left() const { return _weapon != nullptr; } // the hand without the weapon's grip
+    Vector3 gesture_hand(const Vector3 &shoulder, float arm, bool left) const;
+    float gesture_yaw(float yaw) const;
+    void tick_gesture(float dt);
+    static void bind_gesture_methods();
     float _aim_yaw = 0.0f;
     float _aim_pitch = 0.0f;
     float _bob = 0.0f;
@@ -227,9 +258,22 @@ public:
     int get_melee_skill() const { return _melee_skill; }
     int get_strength() const { return _strength; }
     void set_look(int number); // skin and hair of an aquanaut: 0 to 3
-    void play_lunge();
+    // A blow by hand at what stands there: the kind is chosen from what he holds or what he is. Returns the seconds
+    // until it lands.
+    float play_strike(const Vector3 &world_target);
+    String get_strike_name() const;
+    float get_strike_time() const { return _strike_time + _strike_lead; } // from the call: the turn to face, then the blow
+    float get_strike_hold() const { return _strike_hold; } // how long the point stays in after it lands
+    void set_strike_skid(bool skid) { _strike_skid = skid; } // the blow that was just begun misses
+    void shudder(float seconds, float strength); // he shakes where he stands (a charge through him)
+    bool is_striking() const { return striking(); }
+    Vector3 get_weapon_tip() const;  // in the world: the blade's point, or the striking hand
+    Vector3 get_weapon_grip() const; // where the hand holds it
     // A shot passed by: 'offset' from him to where it came closest, in the world; he winces when it gets there.
     void flinch_from(const Vector3 &offset, float delay);
+    void present_hand(const Vector3 &world_target, float seconds); // holds the free hand out toward it
+    void kick_hand();                                                // the jet fires: the hand and body give back
+    Vector3 get_present_palm() const;                                // where the palm is now, in the world
     // For trying things out: the squad pays no time units, takes no damage.
     static inline bool debug_free_tu = false, debug_invincible = false;
     uint8_t get_loft_id() const { return _loft_id; }
@@ -281,6 +325,15 @@ public:
     bool has_vanished() const { return _vanished; }
     void set_rise_delay(float seconds); // it is seen only then
     float get_death_delay() const { return _death_delay; }
+    // The rude gesture: asks for it toward a place in the world; it starts as soon as he stands free (not walking,
+    // aiming, throwing, striking or getting up) and is dropped if that takes too long. Costs nothing, moves nothing.
+    bool play_gesture(const Vector3 &world_target);
+    bool is_gesturing() const { return gesturing() || _gesture_wait > 0.0f; }
+    bool is_human() const; // a person of the squad (or a civilian): one who would make the gesture
+    bool first_sight_of(uint64_t id); // true the first time, and remembers it
+    bool has_sighted(uint64_t id) const;
+    void forget_sightings() { _sighted.clear(); }
+    static constexpr float GESTURE_TIME = 1.3f;
 };
 
 } // namespace godot

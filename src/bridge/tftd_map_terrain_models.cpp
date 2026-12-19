@@ -150,8 +150,21 @@ void TftdMapNode::load_terrain_models() {
     _part_lift.assign(_mcd_table.size(), 0.0f);
     const String dir = ProjectSettings::get_singleton()->globalize_path("res://../cache/terrain/models");
     int found = 0;
+    // A door's open record: the game draws what is left of the door there (a sliding door's jamb, the end of its leaf,
+    // the sill it ran on), though nothing of it is solid.
+    std::vector<uint8_t> open_door(_mcd_table.size(), 0);
+    for (const auto &m : _mcd_table) {
+        const size_t alt = m.mcd_offset + m.rec.alt_mcd;
+        if ((m.rec.ufo_door || m.rec.door) && alt < open_door.size()) open_door[alt] = 1;
+    }
     for (size_t i = 1; i < _mcd_table.size() && i < _mcd_names.size(); ++i) {
-        if (i >= _tile_shapes.size() || _tile_shapes[i].voxels.empty()) continue; // nothing drawn (or the craft's own)
+        if (i >= _tile_shapes.size()) continue;
+        // Nothing drawn (or the craft's own), unless it is a piece of the craft drawn from its Blender pieces that the
+        // rules raise units on though it has no solid (the Triton's wing slat, TRITON 11, T -4): its model carries them.
+        const bool craft = is_craft_part(static_cast<uint16_t>(i));
+        const bool stood_on = _craft_model == "blender" && craft && _mcd_table[i].rec.t_level < 0;
+        const bool shows_open = open_door[i] && (!craft || _craft_model == "blender");
+        if (_tile_shapes[i].voxels.empty() && !stood_on && !shows_open) continue;
         const Ref<ArrayMesh> mesh = tftd::load_glb_mesh(dir.path_join(String(_mcd_names[i].c_str()) + ".glb"), Transform3D());
         if (mesh.is_null()) continue;
         // Under water there is nothing bright for metal to mirror, so a metal surface goes black where the game's
@@ -164,7 +177,8 @@ void TftdMapNode::load_terrain_models() {
             const String name = m->get_name();
             if (painted && !glows && name.find("@flat") < 0) {
                 // Painted: the colour's ramp and place, how far it walks down the ramp as a face turns from the
-                // light ("@w" in its name, steps) and how much darker an upright face's foot is ("@f").
+                // light ("@w" in its name, steps), how much darker an upright face's foot is ("@f") and how wide its checks
+                // between two steps are ("@d", of a step).
                 const Color c = m->get_albedo();
                 const auto [ramp, pos] = on_ramp(c.r * 255.0f, c.g * 255.0f, c.b * 255.0f);
                 Ref<ShaderMaterial> p;
@@ -176,6 +190,7 @@ void TftdMapNode::load_terrain_models() {
                 p->set_shader_parameter("ramp_pos", ramp >= 0 ? pos : 0.0f);
                 p->set_shader_parameter("walk", name_tag(name, "@w", 3.0f));
                 p->set_shader_parameter("foot", name_tag(name, "@f", 1.5f));
+                p->set_shader_parameter("dither", name_tag(name, "@d", 0.25f));
                 p->set_shader_parameter("rough", std::max(m->get_roughness(), 0.6f));
                 p->set_shader_parameter("metal", std::min(m->get_metallic(), 0.12f));
                 mesh->surface_set_material(s, p);
@@ -204,7 +219,9 @@ void TftdMapNode::load_terrain_models() {
         for (size_t v = 0; v < _tile_shapes[i].voxels.size(); ++v) {
             if (_tile_shapes[i].voxels[v] != tftd::TileShape::EMPTY) top = std::max(top, static_cast<int>(v / 256));
         }
-        if (top == 0) _part_lift[i] = tftd::VOXEL_Z + 0.012f;
+        // (Only a part modelled thin: the Triton's wings look flat to their pictures, but their models are solid from
+        // the seabed up to where units stand on them, at the game's heights.)
+        if (top == 0 && mesh->get_aabb().size.y < 0.6f) _part_lift[i] = tftd::VOXEL_Z + 0.012f;
         ++found;
     }
     if (found > 0) UtilityFunctions::print("Terrain parts modelled in Blender: ", found);

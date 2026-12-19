@@ -43,8 +43,15 @@ func _run_single_alien(alien: TftdUnitNode, battle: int) -> void:
 		if target:
 			_last_known = target.get_grid_pos()
 			if alien.get_tu() >= snap_tu and _map.has_clear_shot(alien, _last_known):
-				if _map.unit_fire(alien, _last_known, false).fired:
+				var fired := _map.unit_fire(alien, _last_known, false)
+				if fired.fired:
 					await _wait_seconds(0.35)
+					if fired.get("melee", false):
+						# A blow by hand takes longer than a shot: the next one waits until this one is over,
+						# and a moment more, so that each reads as a blow of its own.
+						while battle == _battle and is_instance_valid(alien) and alien.is_striking():
+							await get_tree().process_frame
+						await _wait_seconds(0.12)
 					continue
 			# Keep enough TUs to shoot on arrival.
 			var tile := _find_melee_tile(alien, _last_known, snap_tu) if alien.is_melee() \

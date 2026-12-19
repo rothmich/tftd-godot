@@ -1,5 +1,5 @@
 """The Leviathan's south-east corner, cut across the tile (map tile (6, 10)): the hull's rounded face looking south-east
-with its running light (a bar, a pale triangle under it), the lockers inside."""
+with its running light (a soft pale streak low on the bulge), the lockers inside."""
 import importlib.util, os
 
 _spec = importlib.util.spec_from_file_location(

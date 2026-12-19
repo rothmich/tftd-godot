@@ -8,7 +8,9 @@ const TYPES := [["TDXCOM_0", "Aquanaut"], ["TDXCOM_0F", "Aquanaut, female"], ["T
 	["CALCIN", "Calcinite"], ["DEEPONE", "Deep One"],
 	["TENTAC", "Tentaculat"], ["BIODRON", "Bio-Drone"], ["ZOMBIE", "Zombie"], ["HALLUCIN", "Hallucinoid"],
 	["TRISCEN", "Triscene"], ["XARQUID", "Xarquid"], ["TANK01", "Coelacanth"], ["TANK01S", "Displacer Sonic"], ["TANK01P", "Displacer PWT"], ["CIVIL_1", "Civilian"], ["CIVIL_2", "Sailor"],
-	["CIVIL_2F", "Passenger"], ["CIVIL_1T", "Tourist"]]
+	["CIVIL_2F", "Passenger"], ["CIVIL_1T", "Tourist"],
+	["TDXCOM_0L", "Aquanaut, above water"], ["TDXCOM_0FL", "Aquanaut, female, above water"], ["TDXCOM_1L", "Plastic Aqua-Armour, above water"],
+	["TDXCOM_1FL", "Plastic Aqua-Armour, female, above water"], ["TDXCOM_2L", "Ion Armour, above water"], ["TDXCOM_2FL", "Ion Armour, female, above water"]]
 var map
 var world: Node3D
 var cam: Camera3D

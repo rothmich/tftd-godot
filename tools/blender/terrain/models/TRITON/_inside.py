@@ -12,24 +12,25 @@ def load(here):
 
 
 def materials(k):
-    k.material("plate", (100, 152, 192), 0.45, 0.42) # the bulkheads' grey-blue
-    k.material("plate_dark", (76, 124, 166), 0.45, 0.45)
-    k.material("plate_light", (136, 184, 210), 0.45, 0.38)
-    k.material("plate_pale", (196, 216, 228), 0.4, 0.36) # copings, the edges that catch the light
-    k.material("navy", (0, 40, 139), 0.35, 0.45) # kick strips, slots
-    k.material("navy_deep", (2, 18, 70), 0.3, 0.5)
-    k.material("seam", (24, 52, 86), 0.3, 0.55)
-    k.material("rivet", (150, 176, 192), 0.7, 0.3)
-    k.material("bulk", (176, 216, 212), 0.35, 0.42) # the bay's pale green-grey partitions
-    k.material("bulk_light", (212, 226, 232), 0.35, 0.38)
-    k.material("bulk_seam", (92, 128, 132), 0.3, 0.5)
-    k.material("cream", (228, 234, 206), 0.25, 0.45) # lockers' and cabinets' enamel
-    k.material("cream_dark", (166, 192, 176), 0.25, 0.45)
-    k.material("teal", (84, 186, 194), 0.4, 0.4)
-    k.material("teal_dark", (60, 150, 170), 0.4, 0.45)
-    k.material("yellow", (226, 212, 50), 0.3, 0.4)
-    k.material("hull_pale", (212, 224, 230), 0.4, 0.38)
-    k.material("hull_cream", (244, 242, 200), 0.3, 0.42)
+    # the hull's walls with doors and slots, pale steel as the game paints them (steel 4..8 once the walk has them)
+    k.paint("plate", "steel", 2)
+    k.paint("plate_dark", "steel", 3)    # a door's leaf, a step under its wall, outlined by its pale frame
+    k.paint("plate_light", "steel", 1)
+    k.paint("plate_pale", "steel", 0)   # copings, the edges that catch the light
+    k.paint("navy", "steel", 15, walk=0.5, foot=0)  # kick strips, slots
+    k.paint("navy_deep", "night", 9, flat=True)
+    k.paint("seam", "steel", 5)          # panel lines: three steps under the plate
+    k.paint("rivet", "steel", 1, walk=2)
+    k.paint("bulk", "sub", 4, walk=1, foot=0.5)  # the bay's pale green-grey partitions (sub 5 on their faces)
+    k.paint("bulk_light", "steel", 1)  # their copings: the hull's pale steel
+    k.paint("bulk_seam", "sub", 5.5)
+    k.paint("cream", "sub", 3, walk=1, foot=1)  # lockers' and cabinets' enamel: sage-cream tops and fronts
+    k.paint("cream_dark", "sub", 5, walk=1, foot=1)
+    k.paint("teal", "sub", 6, walk=1, foot=1)  # their teal sides
+    k.paint("teal_dark", "sub", 8.5, walk=1, foot=1)
+    k.paint("yellow", "gold", 2, walk=2)
+    k.paint("hull_pale", "steel", 0)
+    k.paint("hull_cream", "sub", 0.5)
 
 
 class Wall:

@@ -169,6 +169,12 @@ private:
     bool check_reaction_fire(TftdUnitNode *mover);
     bool sees_any_enemy(TftdUnitNode *unit) const;
     bool _mover_saw_enemy = false; // did the walking unit see an enemy before it set off?
+    // The rude gesture at an alien a person of the squad sees for the first time (tftd_map_gesture.cpp).
+    int _battle_seed = 0;
+    int _debug_gesture = -1; // -1: about one time in four; 0: never; 1: every time (tests, pictures)
+    void note_new_sightings();
+    void set_debug_gesture(int mode); // 1 also makes everybody forget the aliens he has seen
+    static void bind_gesture_methods();
     void chunks_around(const Vector3i &tile, std::vector<int32_t> &out) const;
     void rebuild_chunks(const PackedInt32Array &chunks);
     void show_broken(const std::vector<Vector3i> &tiles, float delay);
@@ -266,6 +272,7 @@ public:
     TftdUnitNode *get_selected_unit() const { return _selected_unit; }
     Array get_reachable_tiles() const;
     Dictionary preview_path(const Vector3i &dest) const;
+    void debug_place_unit(TftdUnitNode *unit, const Vector3i &tile); // tests: puts a unit anywhere
     bool order_move(const Vector3i &dest);
     // The player's walk: as far toward `dest` as the rules allow. Out of reach, the unit stops where its time units
     // (less `keep_tu`) run out; with no way there at all it heads for the reachable tile nearest to it.

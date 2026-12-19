@@ -103,6 +103,10 @@ struct ResolvedMcd {
     McdRecord rec;
     uint32_t sprite_offset = 0;
     uint32_t mcd_offset = 0; // first index of this MCD set in the combined table
+    // Our departure from the original (game/pathfinder.cpp, EXTRA_CLIMBS): a slanting step onto this part from a part
+    // climb_from may go past the big wall climb_past on its corner. Numbers in the combined table; 0: none.
+    uint16_t climb_from = 0;
+    uint16_t climb_past = 0;
 };
 
 struct MapTile { // numbers in the combined table of all MCD sets; 0 = nothing
