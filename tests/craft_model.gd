@@ -93,9 +93,15 @@ func height_at(t: Array, p: Vector2) -> float: # the triangle's height over p (x
 	if s < -1e-6 or r < -1e-6 or s + r > 1.0 + 1e-6: return NAN
 	return a.y + s * (t[1].y - a.y) + r * (t[2].y - a.y)
 
-# The Blender pieces, placed on their tiles. Where the craft's part raises a unit (more than half a voxel layer's
-# worth over the level), the model's top at the tile's middle is within 0.3 of its feet; and at the middle and a little
-# round it nothing lies between a bit over its feet (a slope may rise that much) and its knees.
+# The Blender pieces, placed on their tiles. On every tile a unit can stand on, the model's top under its boots (the
+# middle and FOOT off it each way) is within TOP of its feet: not sunk in, not floating over the seabed, a part the
+# rules raise the unit on modelled under it. And within KNEE_R of the middle nothing lies between its knees (KNEE over
+# its feet) and its chest.
+const FOOT := 0.3
+const TOP := 0.1
+const KNEE := 0.5
+const KNEE_R := 0.35
+
 func test_blender() -> void:
 	var scene = load("res://scenes/battle.tscn").instantiate()
 	var map = scene.get_node("TftdMapNode")
@@ -121,36 +127,51 @@ func test_blender() -> void:
 			var t := [xf * f[i], xf * f[i + 1], xf * f[i + 2]]
 			var lo: Vector3 = t[0].min(t[1]).min(t[2])
 			var hi: Vector3 = t[0].max(t[1]).max(t[2])
-			for tx in range(floori(lo.x / 2.0), floori(hi.x / 2.0) + 1):
-				for tz in range(floori(lo.z / 2.0), floori(hi.z / 2.0) + 1):
+			for tx in range(floori((lo.x - KNEE_R) / 2.0), floori((hi.x + KNEE_R) / 2.0) + 1):
+				for tz in range(floori((lo.z - KNEE_R) / 2.0), floori((hi.z + KNEE_R) / 2.0) + 1):
 					var key := Vector2i(tx, tz)
 					if not cells.has(key): cells[key] = []
 					cells[key].append(t)
+	var foot := [Vector2.ZERO, Vector2(FOOT, 0), Vector2(-FOOT, 0), Vector2(0, FOOT), Vector2(0, -FOOT)]
+	var knee := [Vector2.ZERO, Vector2(KNEE_R, 0), Vector2(-KNEE_R, 0), Vector2(0, KNEE_R), Vector2(0, -KNEE_R)]
+	for d in [Vector2(1, 1), Vector2(1, -1), Vector2(-1, 1), Vector2(-1, -1)]: knee.append(d * KNEE_R * 0.7071)
 	var before := fails
 	var raised := 0
+	var stood := 0
 	for level in 2:
 		for ty in range(0, 20):
 			for tx in range(0, 10):
 				var tile := first + Vector3i(tx, ty, level)
 				if not map.is_standable(tile): continue
+				stood += 1
 				var feet: float = map.unit_world_pos(tile).y
 				var c := Vector2(tile.x * 2.0 + 1.0, tile.y * 2.0 + 1.0)
-				var under := -9.0
-				var way := 0
-				for t in cells.get(Vector2i(tile.x, tile.y), []):
-					for o in [Vector2.ZERO, Vector2(0.25, 0), Vector2(-0.25, 0), Vector2(0, 0.25), Vector2(0, -0.25)]:
-						var h := height_at(t, c + o)
-						if is_nan(h): continue
-						if h <= feet + 0.35:
-							if o == Vector2.ZERO: under = maxf(under, h)
-						elif h < feet + 1.0: way += 1
+				var tris: Array = cells.get(Vector2i(tile.x, tile.y), [])
 				var name := "blender: tile (%d, %d) level %d" % [tx, ty, level]
-				if feet - level * 2.4 > 0.5:
-					raised += 1
-					check(absf(under - feet) < 0.3, "%s: feet at %.2f, the model's top at %.2f" % [name, feet, under])
-				check(way == 0, "%s: feet at %.2f, the model in the way (%d)" % [name, feet, way])
+				var up := feet - level * 2.4 > 0.25 # the rules raise the unit off its level's floor: a part carries it
+				if up: raised += 1
+				var tops := []
+				var worst := 0.0
+				for o in foot:
+					var top := -9.0
+					for t in tris:
+						var h := height_at(t, c + o)
+						if not is_nan(h) and h <= feet + KNEE and h >= level * 2.4 - 0.1: top = maxf(top, h)
+					tops.append("%.2f" % top)
+					if top < -8.0 and not up: continue # the seabed's own floor, drawn from the game's picture
+					worst = maxf(worst, absf(top - feet))
+				check(worst <= TOP, "%s: feet at %.2f, the model's top under the boots at %s" % [name, feet, ", ".join(tops)])
+				var way := 0
+				var highest := -9.0
+				for o in knee:
+					for t in tris:
+						var h := height_at(t, c + o)
+						if not is_nan(h) and h > feet + KNEE and h < feet + 1.5:
+							way += 1
+							highest = maxf(highest, h)
+				check(way == 0, "%s: feet at %.2f, the model in the way up to %.2f (%d)" % [name, feet, highest, way])
 	check(raised >= 14, "blender: the wings and the chamfer's end are stood on (%d raised tiles)" % raised)
-	print("blender: ", fails - before, " differences (", raised, " raised tiles)")
+	print("blender: ", fails - before, " differences (", stood, " tiles stood on, ", raised, " raised)")
 	scene.queue_free()
 	await process_frame
 	await process_frame

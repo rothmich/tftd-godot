@@ -151,7 +151,12 @@ void TftdMapNode::load_terrain_models() {
     const String dir = ProjectSettings::get_singleton()->globalize_path("res://../cache/terrain/models");
     int found = 0;
     for (size_t i = 1; i < _mcd_table.size() && i < _mcd_names.size(); ++i) {
-        if (i >= _tile_shapes.size() || _tile_shapes[i].voxels.empty()) continue; // nothing drawn (or the craft's own)
+        if (i >= _tile_shapes.size()) continue;
+        // Nothing drawn (or the craft's own), unless it is a piece of the craft drawn from its Blender pieces that the
+        // rules raise units on though it has no solid (the Triton's wing slat, TRITON 11, T -4): its model carries them.
+        const bool stood_on = _craft_model == "blender" && is_craft_part(static_cast<uint16_t>(i)) &&
+            _mcd_table[i].rec.t_level < 0;
+        if (_tile_shapes[i].voxels.empty() && !stood_on) continue;
         const Ref<ArrayMesh> mesh = tftd::load_glb_mesh(dir.path_join(String(_mcd_names[i].c_str()) + ".glb"), Transform3D());
         if (mesh.is_null()) continue;
         // Under water there is nothing bright for metal to mirror, so a metal surface goes black where the game's

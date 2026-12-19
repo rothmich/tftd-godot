@@ -199,12 +199,20 @@ def chamfer_top(d):
 # the west wing's leading edge sweeps forward to its root; the east wing's runs nearly straight. The west wing lies a row
 # further back than the east, as the game's tiles have it: its pieces on rows 1 to 3 (TRITON 5-11, stood on) and its
 # trailing edge a wall on row 4's north side (4 and 8: one stands under it on the seabed); the east wing's on rows 2 to 4.
-WING = {-1: ((2.5, 1.05, 4.6), (3.5, 1.5, 4.15), (4.5, 1.7, 4.02)),
-        1: ((2.5, 1.86, 5.55), (3.5, 2.09, 4.95), (4.5, 2.32, 4.36))}
+# The edges keep clear of where units stand beside the wings and run on under the boots of those on them: the west
+# wing's trailing edge stays north of the knees of one on the seabed at (1, 4) (the game has only a low wall on that
+# tile's north side), the east wing's tip runs back under the feet of one on (8, 4), and the west wing's tip stops short
+# of tile (0, 1), where the game stands units 4 voxels up on its leading-edge slat (TRITON 11, see slat).
+WING = {-1: ((2.5, 1.05, 4.4), (3.5, 1.5, 4.15), (4.5, 1.85, 4.02)),
+        1: ((2.5, 1.86, 5.55), (3.5, 2.09, 4.95), (4.5, 2.32, 4.45))}
 CHAMFER = (1.86, 5.96) # the chamfer's ends
 # the east chamfer runs on behind the cabin's rear wall over tile (6, 1): the game's TRITON 31 there is the chamfer's rear
 # end, stood on 18 voxels up (from the roof one steps down onto it, and back up)
 CHAMFER_E = (1.06, 5.96)
+# the rear end's top is cut flat where units stand on it (d 1.8 to 2.2, from its north end to the rear wall's line), at
+# their feet: into the slope behind the middle, standing proud of it in front
+CHAMFER_PAD = (1.8, 2.2, 0.755, 1.86)
+SLAT = 4.0 / 24 # levels: the west wing's leading-edge slat on tile (0, 1) (TRITON 11, T -4)
 D_IN = 1.505 # the hull's inner faces, a hair inside the cabin's tile line
 D_SLAB = 1.56 # the chamfer's own inner face, behind the cabin's lining
 
@@ -245,11 +253,19 @@ def side(k, sgn):
     seams and rivets, the yellow stripe, the wing's hatch and the chamfer's portholes."""
     X = lambda d: XC + sgn * d
     CH = CHAMFER_E if sgn > 0 else CHAMFER
-    slab(k, sgn, [(D_SLAB, chamfer_top(D_SLAB), CH[0], CH[1]), (2.5, WING_ROOT, CH[0], CH[1])], "chamfer")
+    if sgn > 0: # the rear end with its pad, then the rest
+        p0, p1, ptop, py = CHAMFER_PAD
+        slab(k, sgn, [(D_SLAB, chamfer_top(D_SLAB), CH[0], py), (p0, ptop, CH[0], py), (p1, ptop, CH[0], py),
+                      (2.5, WING_ROOT, CH[0], py)], "chamfer_end")
+        slab(k, sgn, [(D_SLAB, chamfer_top(D_SLAB), py, CH[1]), (2.5, WING_ROOT, py, CH[1])], "chamfer")
+    else:
+        slab(k, sgn, [(D_SLAB, chamfer_top(D_SLAB), CH[0], CH[1]), (2.5, WING_ROOT, CH[0], CH[1])], "chamfer")
     # the chamfer's top edge, a rail at the roof's height over the cabin's lining
     box(k, X(D_IN), CH[0], chamfer_top(D_SLAB) - 0.03, X(D_SLAB + 0.02), CH[1], R, "hull_light", 0.006,
         "chamfer_rail")
     slab(k, sgn, [(d, wing_top(d)) + wing_edges(d, sgn) for d in (2.5, 3.5, 4.5)], "wing", "wing")
+    if sgn < 0:
+        slat(k)
     # the chamfer's face: a along Y (tiles), b from its top edge (0) to its foot (1)
     ch = Plane(k, (X(D_IN), 0.0, R), (X(D_IN), 1.0, R), (X(2.5), 0.0, WING_ROOT))
     if sgn < 0:
@@ -355,6 +371,22 @@ def side(k, sgn):
         wline(a0 + 0.045, xb0, a1 + 0.045, xb1, "wing_seam", 0.0035, "brace")
 
 
+def slat(k):
+    """The west wing's leading-edge slat: a flat ledge along the outer wing's leading edge, reaching north over tile
+    (0, 1) at the height the game stands units there (SLAT), its back tucked under the wing's edge."""
+    rings = []
+    for x, yf in ((0.02, 1.2), (1.1, 1.42)):
+        yb = wing_edges(XC - x)[0] + 0.03
+        rings.append([(x, yf, 0.0), (x, yf, SLAT - 0.04), (x, yf + 0.04, SLAT), (x, yb, SLAT), (x, yb, 0.0)])
+    loft(k, rings, "wing", 0.0, "slat", banded=True)
+    base = [[(x, yf + 0.01, 0.0), (x, yf + 0.01, 0.05), (x, yb, 0.05), (x, yb, 0.0)] for x, yf, yb in
+            ((0.03, 1.2, wing_edges(XC - 0.03)[0]), (1.09, 1.42, wing_edges(XC - 1.09)[0]))]
+    loft(k, base, "under", 0.0, "slat_under")
+    for x0, x1, yf0, yf1 in ((0.05, 1.05, 1.27, 1.49),): # a seam along it, a little behind its front
+        P = Plane(k, (x0, yf0, SLAT), (x1, yf1, SLAT), (x0, yf0 + 1.0, SLAT))
+        P.rect(0.0, -0.007, 1.0, 0.007, -0.003, 0.003, "wing_seam", 0.0, "seam")
+
+
 def inner_wall(k, X0, Y0, X1, Y1, face):
     """The cabin's lining on a hull wall: teal panels between pale ribs, a pale rail at hand height and at the top, dark
     blue recesses. face: the way the lining looks ('e' east, 's' south); the lining stands just inside the tile line."""
@@ -410,22 +442,25 @@ def D_IN_X(sgn):
 # the nose's sections, as the game's pictures cut them: at each Y the outline (X, U) from the west foot over the top
 # to the east foot. From the cabin's full width at Y 9 a high spine runs on to Y 11 between sides that fall to low
 # ledges; past the windscreen it drops to a blunt nose at Y 12, a little east of the middle line at its cheeks.
-# Past the windscreen the nose is as low as the game stands units on its tip (TRITON 21 on tile (4, 11): 8 voxels,
-# a third of a level, at the tile's middle).
+# The spine steps down as the game stands units on it, flat where their boots go: a level up on the glacis (TRITON 23
+# on tile (4, 9): 24 voxels), 20 voxels on the canopy (22 on (4, 10)), then the windscreen falls to the tip, as low as
+# the game stands units there (21 on (4, 11): 8 voxels, a third of a level).
 NOSE = [(9.0, [(3.0, 0.1), (3.0, 0.8), (3.02, R), (3.6, R), (5.4, R), (5.98, R), (6.0, 0.8), (6.0, 0.1)]),
-        (9.3, [(3.04, 0.1), (3.04, 0.78), (3.12, 0.92), (3.8, R - 0.03), (5.2, R - 0.03), (5.85, 0.88), (5.96, 0.72),
+        (9.3, [(3.04, 0.1), (3.04, 0.78), (3.12, 0.92), (3.8, 1.02), (5.2, 1.02), (5.85, 0.88), (5.96, 0.72),
                (5.97, 0.1)]),
-        (10.0, [(3.1, 0.1), (3.12, 0.62), (3.35, 0.66), (4.0, 0.97), (5.0, 0.97), (5.25, 0.6), (5.6, 0.56),
-                (5.95, 0.1)]),
-        (11.0, [(3.7, 0.1), (3.72, 0.5), (4.08, 0.53), (4.43, 0.93), (4.9, 0.9), (5.08, 0.55), (5.45, 0.47),
-                (5.72, 0.1)]),
-        (11.4, [(3.84, 0.1), (3.86, 0.31), (4.12, 0.35), (4.45, 0.41), (4.95, 0.41), (5.1, 0.36), (5.35, 0.31),
-                (5.52, 0.1)]),
-        (11.85, [(3.98, 0.1), (4.0, 0.27), (4.2, 0.31), (4.4, 0.35), (4.9, 0.35), (5.0, 0.31), (5.12, 0.26),
+        (9.7, [(3.074, 0.1), (3.083, 0.69), (3.25, 0.77), (3.91, 1.0), (5.09, 1.0), (5.51, 0.72), (5.755, 0.63),
+               (5.96, 0.1)]),
+        (10.3, [(3.28, 0.1), (3.3, 0.584), (3.57, 0.62), (4.13, 0.85), (4.97, 0.85), (5.2, 0.585), (5.555, 0.533),
+                (5.88, 0.1)]),
+        (10.7, [(3.52, 0.1), (3.54, 0.536), (3.86, 0.57), (4.3, 0.84), (4.93, 0.84), (5.13, 0.565), (5.495, 0.497),
+                (5.79, 0.1)]),
+        (11.3, [(3.81, 0.1), (3.83, 0.31), (4.08, 0.34), (4.3, 0.35), (4.95, 0.35), (5.1, 0.34), (5.37, 0.31),
+                (5.55, 0.1)]),
+        (11.85, [(3.98, 0.1), (4.0, 0.27), (4.15, 0.31), (4.3, 0.34), (4.9, 0.34), (5.0, 0.31), (5.12, 0.26),
                  (5.14, 0.1)]),
-        (12.0, [(4.06, 0.1), (4.08, 0.23), (4.24, 0.27), (4.42, 0.3), (4.86, 0.3), (4.97, 0.27), (5.04, 0.22),
+        (12.0, [(4.06, 0.1), (4.08, 0.23), (4.2, 0.27), (4.32, 0.3), (4.86, 0.3), (4.97, 0.27), (5.04, 0.22),
                 (5.05, 0.1)])]
-NOSE_MID = (4.55, 0.35) # a point inside every section, to tell out from in
+NOSE_MID = (4.55, 0.2) # a point inside every section, to tell out from in
 
 
 def nose_section(Y):
@@ -483,7 +518,7 @@ def nose(k):
     base[-1] = [(x, y - 0.03, u) for x, y, u in base[-1]]
     loft(k, base, "under", 0.0, "nose_under")
     # seams round it between its plates, riveted along the top
-    for Ys in (9.32, 10.05, 11.02):
+    for Ys in (9.32, 10.05, 10.68):
         rings = []
         for Y in (Ys, Ys + 0.016):
             sec = nose_section(Y)
@@ -496,8 +531,8 @@ def nose(k):
     # a seam along each side of the spine
     # (the west one catches the light: painted pale, as the game has a bright streak along that ridge)
     for i, t, mat in ((2, 0.97, "hull_light"), (4, 0.03, "seam")):
-        skin_plate(k, [nose_pt(9.35, i, t - 0.012), nose_pt(9.35, i, t + 0.012), nose_pt(10.95, i, t + 0.012),
-                       nose_pt(10.95, i, t - 0.012)], 0.003, mat, "seam")
+        skin_plate(k, [nose_pt(9.35, i, t - 0.012), nose_pt(9.35, i, t + 0.012), nose_pt(10.66, i, t + 0.012),
+                       nose_pt(10.66, i, t - 0.012)], 0.003, mat, "seam")
     # on the spine's top, as the game paints it: a pale oval outline, and behind it a small dark mark
     oc, ot, ry, rt, nseg = 9.52, 0.4, 0.15, 0.2, 24
     for i in range(nseg):
@@ -510,18 +545,18 @@ def nose(k):
                "mark")
     # the windscreen on the spine's falling front: two panes leaning to a pillar that widens downward, in a raised
     # frame (the plates stand well clear of the hull, whose twisted face would otherwise show through the glass)
-    skin_plate(k, [nose_pt(10.99, 3, 0.0), nose_pt(10.99, 3, 1.0), nose_pt(11.42, 3, 1.0),
-                   nose_pt(11.42, 3, 0.0)], 0.018, "glass_frame", "screen_frame")
+    skin_plate(k, [nose_pt(10.72, 3, 0.0), nose_pt(10.72, 3, 1.0), nose_pt(11.28, 3, 1.0),
+                   nose_pt(11.28, 3, 0.0)], 0.018, "glass_frame", "screen_frame")
     for (a0, a1), (b0, b1) in (((0.06, 0.46), (0.06, 0.40)), ((0.54, 0.94), (0.60, 0.94))):
-        skin_plate(k, [nose_pt(11.03, 3, a0), nose_pt(11.03, 3, a1), nose_pt(11.38, 3, b1), nose_pt(11.38, 3, b0)],
+        skin_plate(k, [nose_pt(10.76, 3, a0), nose_pt(10.76, 3, a1), nose_pt(11.24, 3, b1), nose_pt(11.24, 3, b0)],
                    0.026, "glass", "pane")
     # the canopy goes on round the corners as a bay window: a pane on each slope beside the windscreen, in the same
     # band and joined to it by the frame, tapering down and back
     for i, (f0, f1), (a0, a1), (b0, b1) in ((2, (0.3, 1.0), (0.42, 0.95), (0.66, 0.95)),
                                             (4, (0.0, 0.7), (0.05, 0.58), (0.05, 0.34))):
-        skin_plate(k, [nose_pt(10.99, i, f0), nose_pt(10.99, i, f1), nose_pt(11.42, i, f1), nose_pt(11.42, i, f0)],
+        skin_plate(k, [nose_pt(10.72, i, f0), nose_pt(10.72, i, f1), nose_pt(11.28, i, f1), nose_pt(11.28, i, f0)],
                    0.018, "glass_frame", "bay_frame")
-        skin_plate(k, [nose_pt(11.03, i, a0), nose_pt(11.03, i, a1), nose_pt(11.38, i, b1), nose_pt(11.38, i, b0)],
+        skin_plate(k, [nose_pt(10.76, i, a0), nose_pt(10.76, i, a1), nose_pt(11.24, i, b1), nose_pt(11.24, i, b0)],
                    0.026, "glass", "bay_pane")
     # cyan marker strips on the nose's front, below the windscreen
     for Y0, Y1 in ((11.45, 11.6), (11.66, 11.83)):
@@ -550,11 +585,11 @@ def roof_plate(k, x, y, fan=False):
             0.0, "fan_rim")
     k.turned(x + 0.5, y + 0.5, [(R, 0.3), (R + 0.008, 0.3), (R + 0.008, 0.25), (R, 0.25)], "hull_light", 40, "ring")
     k.turned(x + 0.5, y + 0.5, [(R, 0.25), (R + 0.006, 0.25), (R + 0.006, 0.0)], "fan_dark", 40, "disc")
-    k.turned(x + 0.5, y + 0.5, [(R, 0.07), (R + 0.02, 0.06), (R + 0.024, 0.0)], "hull_light", 24, "hub")
+    k.turned(x + 0.5, y + 0.5, [(R, 0.07), (R + 0.008, 0.06), (R + 0.01, 0.0)], "hull_light", 24, "hub") # stood on
     for i in range(6):
         t = math.pi * i / 3 + 0.3
-        k.bar((x + 0.5 + 0.06 * math.cos(t), y + 0.5 + 0.06 * math.sin(t), R + 0.009),
-              (x + 0.5 + 0.185 * math.cos(t + 0.35), y + 0.5 + 0.185 * math.sin(t + 0.35), R + 0.009), 0.012,
+        k.bar((x + 0.5 + 0.06 * math.cos(t), y + 0.5 + 0.06 * math.sin(t), R + 0.004),
+              (x + 0.5 + 0.185 * math.cos(t + 0.35), y + 0.5 + 0.185 * math.sin(t + 0.35), R + 0.004), 0.008,
               "hull_shade", 6, "blade")
 
 
