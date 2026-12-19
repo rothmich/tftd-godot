@@ -177,6 +177,13 @@ aquanaut lights the tiles around, one shade darker for each tile away out to 15,
 and chemical flares lying on the ground. Aliens carry no light. Darkness hides: an aquanaut does not see anybody more
 than about 9 tiles away on a tile darker than shade 9; the aliens see in the dark. The battle's local time follows
 its seed, or `battle_hour` and `battle_minute` on the map; the turn line shows it.
+Alien gear shines (`src/bridge/tftd_map_glow.cpp`, a table of the sets' records and why; `scripts/terrain_glow.gd`):
+consoles, screens, power sources and lamps in the alien subs, colonies and ship glow where their pictures are lit,
+screens flickering and power sources slowly pulsing, and the brighter ones throw a soft, short coloured light on the
+floor and walls of their own level, by day a little and at night strongly; at most 24 lights, nearby ones sharing one,
+the rest glowing in the shader alone. A light shows once its tile has been seen and goes out when the part is
+destroyed. This is for the eye only: what lights tiles for sight is the original's rule above (an MCD light source on
+a floor or an object, whatever its strength).
 
 ## Controls
 
@@ -188,7 +195,7 @@ its seed, or `battle_hour` and `battle_minute` on the map; the turn line shows i
 | Red numbered boxes, right edge | One for each alien the selected aquanaut sees; a click looks at it |
 | Left-click after choosing Launch (Displacer with torpedoes) | Set the next waypoint, with Shift one level higher; the Launch button at the top right (or a second click on the last waypoint) sends it |
 | Right-click | Turn the selected soldier; while aiming put the weapon down; in Launch mode take back the last waypoint |
-| Cursor | The game's own: a red box on the level on show (as in the game, a raised view puts it in mid-water, where fliers can go), flashing yellow over somebody, with the game's purple dotted box on every level under it down to the bottom, so the stack tells how high up it is; while aiming its crosshair (from `UFOGRAPH/CURSOR.PCK`, read at run time), red over nobody, a turning yellow one over somebody |
+| Cursor | The game's own: a red box on the level on show (as in the game, a raised view puts it in mid-water, where fliers can go), flashing yellow over somebody (a unit catches it by its body only where nothing drawn is in front of it, so not through the Triton's roof; a closed door of that level in front catches it on the near side, not on the tile behind; walls keep the game's floor plane: `docs/original_movement.md`), with the game's purple dotted box on every level under it down to the bottom, so the stack tells how high up it is; while aiming its crosshair (from `UFOGRAPH/CURSOR.PCK`, read at run time), red over nobody, a turning yellow one over somebody |
 | Climbing | Show the level above (E or the panel) and click the top of the ledge; a click on the top of anything as tall as a level means the tile above it, as in OpenXcom. Unlike the original, the Triton's roof can be climbed from the seabed up its east wing (`docs/original_movement.md`) |
 | V (or Options) | Switch between the game's own view and the free view. The game's own view (the default) is fixed as in the game: from the south-east, 30 degrees down, flat (orthographic), with a tile 32 pixels across and 16 deep and a level 24 high on the game's 320x200 screen, which is fitted to the window (all of it shows, a little more on the longer side). It stays on the level on show, as the game does. The free view turns and zooms |
 | Right-drag, mouse wheel | Orbit, zoom (free view only) |
@@ -208,6 +215,8 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 | `movement_and_turns.gd -- <map> <screenshot-prefix>` | Path rules on all maps, then walks and turns by mouse click |
 | `visibility_and_combat.gd -- <screenshot-prefix>` | Fog, line of sight, shooting, destruction |
 | `picking_and_chunks.gd` | Tile picking against real ray hits, stale chunks after destruction |
+| `picking_sub.gd` | In an alien sub: pointing at a closed door picks the tile before it, never the one behind (both views); tiles hidden behind a wall stay reachable; a move behind a closed door walks through it |
+| `picking_roof.gd` | On the Triton's roof and from its wing: the roof tile under the mouse is picked around the aquanaut (both views, checked against the drawn meshes); the squad in the cabin below is not caught through the roof; a body still picks its unit |
 | `mesh_performance.gd -- <screenshot-prefix>` | Vertex count, rebuild time, reference pictures |
 | `unit_models.gd -- <screenshot-prefix>` | The aquanaut and aquatoid models from the original viewing angle |
 | `battlefield.gd` | Twelve battlefields: same seed, same field; places, ways to the enemy, the doors of the Triton, a battle |

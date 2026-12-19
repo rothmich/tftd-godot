@@ -12,6 +12,7 @@ uniform sampler2D fog_tex : filter_nearest;
 uniform int map_cols = 20;
 uniform int map_rows = 20;
 uniform int map_levels = 3;
+#include "res://shaders/terrain_glow.gdshaderinc"
 
 const vec2 CELL = vec2(32.0, 40.0);
 const vec3 VOXEL = vec3(0.125, 0.2, 0.125);
@@ -116,4 +117,5 @@ void fragment() {
 	SPECULAR = 0.4 * vis;
 	AO = mix(1.0, smoothstep(0.1, 0.45, bump), 0.45 * info.g);
 	AO_LIGHT_AFFECT = 0.4;
+	EMISSION = terrain_glow(v_sprite, col, v_world_pos, vis, TIME);
 }

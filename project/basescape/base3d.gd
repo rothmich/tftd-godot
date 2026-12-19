@@ -1442,7 +1442,7 @@ func _process(delta: float) -> void:
 	var fronts := _in_front()
 	for r in rooms:
 		var a := roof_goal(r, fronts)
-		if not is_equal_approx(r.roof_a, a):
+		if r.roof_a != a: # exactly: a roof left a hair from its goal would never count as on or off
 			_set_roof(r, move_toward(r.roof_a, a, delta * 1.6))
 	_cut_walls()
 	for r in frames: # the days left over a scaffold: not while flown in to it (the panel says them)

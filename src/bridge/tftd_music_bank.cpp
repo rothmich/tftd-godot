@@ -56,7 +56,7 @@ Ref<AudioStreamWAV> get_music(const std::string &tftd_root, int tune) {
     if (g_root != tftd_root) {
         clear_music_cache();
         g_root = tftd_root;
-        g_tunes = load_music(tftd_root + "/SOUND/GM.CAT");
+        g_tunes = load_music(tftd_root + "/SOUND/GM.CAT", load_driver_levels(tftd_root + "/SOUND/DRIVERS.CAT"));
         if (g_tunes.empty()) UtilityFunctions::push_warning("No music: SOUND/GM.CAT is missing or unreadable.");
     }
     if (tune < 0 || tune >= static_cast<int>(g_tunes.size()) || g_tunes[tune].events.empty()) return {};

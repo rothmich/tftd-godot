@@ -27,6 +27,13 @@ included. To build one again, near and far:
 
     blender -b human_base_meshes_bundle.blend --factory-startup --python tools/blender/creature.py -- gillman <full path of project/meshes/creatures>
 
+`creatures/tdxcom_*_hand.bin` (one for each of the twelve aquanauts) hold that suit's two hands making the rude sign, a
+fist with the middle finger up, for the gesture at an alien just seen (`src/bridge/tftd_unit_gesture.cpp`). They are the
+same suit built again with other fingers (`rude_fingers()` and `build_rude_hands()` in `aquanaut.py`), of which only
+the hands past the wrist are kept:
+
+    blender -b human_base_meshes_bundle.blend --factory-startup --python tools/blender/rude_hands.py -- <full path of project/meshes/creatures> [tdxcom_0 ...]
+
 `craft/petrel.bin` is the Petrel, a transport sub of our own design, sculpted from nothing by `tools/blender/petrel.py`
 (hull, roof and the two door leaves, with the colours of its materials); `src/bridge/tftd_map_craft.cpp` reads it:
 

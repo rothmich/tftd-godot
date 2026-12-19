@@ -1,6 +1,7 @@
 #include "loaders/tftd_music.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -29,6 +30,8 @@ struct Reader {
     std::vector<Bytes> phrases;
     std::vector<MusicEvent> &out; // timed in ticks until the tempo is known
     std::vector<Tempo> &tempi;
+    const DriverLevels &levels;
+    std::array<uint8_t, 16> program{};
     size_t budget = 200000; // a broken file must not call phrases for ever
 
     // MIDI events with running status, and the file's own: FE n plays phrase n, FD ends one, controller 0 sets the tempo
@@ -66,18 +69,22 @@ struct Reader {
                 if (v) tempi.push_back({start + tick, 2.0 * v});
                 continue;
             }
-            if (kind != 10 && kind != 13) out.push_back({static_cast<double>(start + tick), kind, channel, a, v});
+            if (kind == 12) program[channel] = a & 127;
+            // As the driver sends it: a velocity of 0 is then a note off.
+            const uint8_t level = channel == 9 ? levels.drums : levels.program[program[channel]];
+            const uint8_t b = kind == 9 ? static_cast<uint8_t>(v * level >> 7) : v;
+            if (kind != 10 && kind != 13) out.push_back({static_cast<double>(start + tick), kind, channel, a, b});
         }
         return tick;
     }
 };
 
-Tune read_tune(const uint8_t *p, size_t size) {
+Tune read_tune(const uint8_t *p, size_t size, const DriverLevels &levels) {
     Tune tune;
     const uint8_t *end = p + size;
     if (size < 3 || p[0] == 0) return tune;
     std::vector<Tempo> tempi{{0, static_cast<double>(p[0])}};
-    Reader reader{{}, tune.events, tempi};
+    Reader reader{{}, tune.events, tempi, levels};
     const int phrases = p[1];
     p += 2;
     // Sizes count their own four bytes.
@@ -120,12 +127,54 @@ Tune read_tune(const uint8_t *p, size_t size) {
     return tune;
 }
 
+std::vector<uint8_t> read_file(const std::string &path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
 } // namespace
 
-std::vector<Tune> load_music(const std::string &path) {
+DriverLevels load_driver_levels(const std::string &drivers_cat) {
+    DriverLevels levels; // as the tunes say
+    levels.program.fill(128);
+    levels.drums = 128;
+    const std::vector<uint8_t> d = read_file(drivers_cat);
+    if (d.size() < 8) return levels;
+    // An offset and a size per entry; an entry is its name's length, the name and the program.
+    const size_t count = read_u32(d.data()) / 8;
+    if (count * 8 > d.size()) return levels;
+    for (size_t i = 0; i < count; ++i) {
+        const size_t at = read_u32(&d[i * 8]), size = read_u32(&d[i * 8 + 4]);
+        if (at >= d.size() || at + 1 + d[at] > d.size()) continue;
+        const std::string name(reinterpret_cast<const char *>(&d[at + 1]), d[at]);
+        if (name.compare(0, 10, "gmusic.com") != 0) continue;
+        const size_t body = at + 1 + d[at];
+        if (size > d.size() - body) return levels;
+        const uint8_t *p = &d[body];
+        // cbw; mov bx, ax; mov al, [bx + table]: the table, loaded at 100h. imul ax, ax, n; sar ax, 7: the drums' level.
+        size_t table = 0;
+        int drums = -1;
+        for (size_t q = 0; q + 11 <= size; ++q) {
+            if (!table && p[q] == 0x98 && p[q + 1] == 0x8B && p[q + 2] == 0xD8 && p[q + 3] == 0x8A && p[q + 4] == 0x87) {
+                table = p[q + 5] | p[q + 6] << 8;
+            }
+            if (drums < 0 && p[q] == 0x6B && p[q + 1] == 0xC0 && p[q + 3] == 0xC1 && p[q + 4] == 0xF8 && p[q + 5] == 0x07) drums = p[q + 2];
+        }
+        if (table < 0x100 || table - 0x100 + 128 > size || drums <= 0 || drums > 128) return levels;
+        DriverLevels found;
+        found.drums = static_cast<uint8_t>(drums);
+        for (int n = 0; n < 128; ++n) {
+            found.program[n] = p[table - 0x100 + n];
+            if (found.program[n] == 0 || found.program[n] > 128) return levels;
+        }
+        return found;
+    }
+    return levels;
+}
+
+std::vector<Tune> load_music(const std::string &path, const DriverLevels &levels) {
     std::vector<Tune> tunes;
-    std::ifstream in(path, std::ios::binary);
-    const std::vector<uint8_t> d((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const std::vector<uint8_t> d = read_file(path);
     if (d.size() < 8) return tunes;
     const size_t count = read_u32(d.data()) / 8;
     if (count * 8 > d.size()) return tunes;
@@ -135,7 +184,7 @@ std::vector<Tune> load_music(const std::string &path) {
         if (at < d.size()) {
             const size_t name = d[at], body = at + 1 + name;
             if (body <= d.size() && size <= d.size() - body) {
-                tune = read_tune(&d[body], size);
+                tune = read_tune(&d[body], size, levels);
                 tune.name.assign(reinterpret_cast<const char *>(&d[at + 1]), name);
                 tune.name.resize(std::strlen(tune.name.c_str()));
             }

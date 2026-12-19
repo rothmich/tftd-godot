@@ -182,6 +182,8 @@ Dictionary TftdMapNode::get_part_info(int part) const {
         d["corners"] = c;
     }
     d["ground"] = sh.ground;
+    d["door"] = r.door || r.ufo_door;
+    d["big_wall"] = r.big_wall != 0;
     d["art_row"] = sh.art_row;
     d["tile_type"] = r.tile_type;
     d["frame0"] = r.frame[0];

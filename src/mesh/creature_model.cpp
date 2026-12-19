@@ -192,6 +192,34 @@ UnitModel load_creature(const char *name) {
             at += bytes;
         }
     }
+    if (model.skinned.is_valid() && FileAccess::file_exists(base + String("_hand.bin"))) { // the rude hands
+        PackedByteArray data;
+        Dictionary head;
+        int64_t at = 0;
+        if (read_file(base + String("_hand.bin"), data, head, at) && head.has("hide")) {
+            const Array hide = head["hide"];
+            model.rude_wrist = vec(head["wrist"]);
+            model.rude_axis = vec(head["axis"]).normalized();
+            model.rude_hide = hide.size() == 2 ? Vector2(hide[0], hide[1]) : Vector2();
+            const Array pieces = head["pieces"];
+            for (int i = 0; i < pieces.size(); ++i) {
+                const Dictionary piece = pieces[i];
+                const int nv = piece["nv"], nt = piece["nt"];
+                const int64_t bytes = int64_t(nv) * VERTEX_BYTES + int64_t(nt) * 12;
+                if (nv <= 0 || nt <= 0 || at + bytes > data.size()) break;
+                const String slot = piece["slot"];
+                const int side = slot == "rude_hand_l" ? 0 : slot == "rude_hand_r" ? 1 : -1;
+                if (side >= 0) {
+                    UnitPartMesh &hand = model.rude_hand[side];
+                    hand.pivot = side == 0 ? model.left_forearm.pivot : model.right_forearm.pivot;
+                    hand.mesh = read_piece(data.ptr() + at, nv, nt, vec(piece["lo"]), piece["size"], hand.pivot, false);
+                }
+                at += bytes;
+            }
+        } else {
+            UtilityFunctions::push_warning("Creature hands damaged: ", base, "_hand.bin");
+        }
+    }
     if (model.skinned.is_valid()) {
         model.skin = human_body_skin({model.torso.pivot, model.left_arm.pivot, model.right_arm.pivot,
             model.left_forearm.pivot, model.right_forearm.pivot, model.left_leg.pivot, model.right_leg.pivot,

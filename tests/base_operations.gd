@@ -22,13 +22,18 @@ func _check(cond: bool, msg: String) -> void:
 
 ## Waits frame by frame until cond holds, at most secs seconds of real time (not a frame count: headless frames can be
 ## far shorter than a drawn one, and the roofs fade by time). Whether it came true.
+## Waits for cond: for at least secs of real time and at least 60 frames a second's worth of frames, so a machine
+## busy with other Godots (few, slow frames) is not taken for a fault; never longer than a minute.
 func _until(cond: Callable, secs := 5.0) -> bool:
-	var end := Time.get_ticks_msec() + int(secs * 1000.0)
+	var start := Time.get_ticks_msec()
+	var frames := 0
 	await process_frame # at least one frame, as a wait always was
 	while not cond.call():
-		if Time.get_ticks_msec() > end:
+		var ms := Time.get_ticks_msec() - start
+		if (ms > secs * 1000.0 and frames > int(secs * 60.0)) or ms > 60000:
 			return false
 		await process_frame
+		frames += 1
 	return true
 
 func _initialize() -> void:
@@ -258,8 +263,10 @@ func _base3d() -> void:
 	_check(w.roofs_shown() and await _until(func(): return w.rooms.all(func(r): return r.building or r.roof_a >= 1.0)),
 		"Show/hide roofs from above: every roof on")
 	w.toggle_roofs()
-	_check(not w.roofs_shown() and await _until(func(): return w.rooms.all(func(r): return r.roof_a <= 0.0)),
-		"Show/hide roofs from above: every roof off")
+	var off_ok: bool = not w.roofs_shown() and await _until(func(): return w.rooms.all(func(r): return r.roof_a <= 0.0))
+	if not off_ok:
+		print("  roofs: ", w.rooms.map(func(r): return "%s b=%s a=%.2f goal=%.2f" % [r.f.type, r.building, r.roof_a, w.roof_goal(r)]))
+	_check(off_ok, "Show/hide roofs from above: every roof off")
 	w.select(lab.f)
 	w.toggle_roofs()
 	_check(w.roofs_shown() and await _until(func(): return lab.roof_a >= 1.0), "flown in: its own roof on as well")

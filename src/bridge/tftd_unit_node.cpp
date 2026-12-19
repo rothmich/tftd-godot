@@ -175,6 +175,16 @@ void TftdUnitNode::setup_from_model(
         _elbow_r = model.right_forearm.pivot;
         _palm_r = model.right_palm;
     }
+    _rude_hand[0] = _rude_hand[1] = nullptr; // the old ones went with the old body pivot
+    _rude_shown = false;
+    if (model.rude_hand[0].mesh.is_valid() && model.rude_hand[1].mesh.is_valid() && _left_forearm) { // tftd_unit_gesture.cpp
+        _rude_hand[0] = add_part("RudeHandLeft", model.rude_hand[0]);
+        _rude_hand[1] = add_part("RudeHandRight", model.rude_hand[1]);
+        for (MeshInstance3D *hand : _rude_hand) hand->set_visible(false);
+        _rude_wrist = model.rude_wrist;
+        _rude_axis = model.rude_axis;
+        _rude_hide = model.rude_hide;
+    }
     _skeleton = nullptr;
     if (model.skinned.is_valid() && _left_forearm) {
         // One body mesh, bent by bones that copy the parts' transforms (update_skeleton), so the animation of
@@ -382,6 +392,7 @@ void TftdUnitNode::pose_arms(float swing, float blend) {
         Vector3 grip = _hold;
         if (!_two_handed) grip += Vector3(0.17f, 0.0f, -0.10f);
         if (aiming) grip += Vector3(0.03f, _body_height * 0.035f, 0.0f);
+        if (_two_handed && gesturing() && !aiming) gesture_weapon(grip, dir, (_elbow_r - sh_r).length() + (_palm_r - _elbow_r).length());
         weapon_basis = Basis::looking_at(dir);
         reach(2, sh_r, _elbow_r, _palm_r, grip, 1.0f);
         if (_two_handed) reach(0, sh_l, _elbow_l, palm_l, grip + weapon_basis.xform(_support), -1.0f);
@@ -422,7 +433,7 @@ void TftdUnitNode::pose_arms(float swing, float blend) {
         else reach(0, sh_l, _elbow_l, palm_l, sh_l + p.left * arm_l, -1.0f);
         blend = std::max(blend, std::min(1.0f, _strike_clock / 0.06f));
     }
-    if (gesturing() && !_dying && !_dead) { // the rude gesture: the free fist up and shaken (tftd_unit_gesture.cpp)
+    if (gesturing() && !_two_handed && !_dying && !_dead) { // the rude gesture: the free hand up (tftd_unit_gesture.cpp)
         const bool left = gesture_left();
         const Vector3 sh = left ? sh_l : sh_r, el = left ? _elbow_l : _elbow_r, pm = left ? palm_l : _palm_r;
         reach(left ? 0 : 2, sh, el, pm, gesture_hand(sh, (el - sh).length() + (pm - el).length(), left), left ? -1.0f : 1.0f);
@@ -444,6 +455,7 @@ void TftdUnitNode::pose_arms(float swing, float blend) {
         const Quaternion q = _weapon->get_quaternion().slerp(weapon_basis.get_rotation_quaternion(), blend).normalized();
         _weapon->set_transform(Transform3D(Basis(q), el_r + _arm_rot[3].xform(_palm_r - _elbow_r) + bob));
     }
+    pose_rude_hand();
 }
 
 // Tentacles that drift, a turret, an attack with the whole body.
@@ -684,6 +696,7 @@ void TftdUnitNode::lose_health(int net) {
             add_child(_weapon);
             _weapon->set_transform(_weapon_fall_from);
         }
+        end_gesture(); // no rude hand left in the air while he falls (tftd_unit_gesture.cpp)
         begin_death();
         emit_signal("unit_died");
     }

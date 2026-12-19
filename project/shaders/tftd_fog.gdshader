@@ -6,13 +6,17 @@ uniform sampler2D fog_tex : filter_nearest;
 uniform int map_cols = 20;
 uniform int map_rows = 20;
 uniform int map_levels = 3;
+#include "res://shaders/terrain_glow.gdshaderinc"
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
+varying flat int v_sprite;
 
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = MODEL_NORMAL_MATRIX * NORMAL;
+	vec2 cell = floor(UV * vec2(textureSize(albedo_tex, 0)) / vec2(32.0, 40.0)); // the picture, for its glow
+	v_sprite = int(cell.y) * int(round(float(textureSize(albedo_tex, 0).x) / 32.0)) + int(cell.x);
 }
 
 void fragment() {
@@ -38,4 +42,5 @@ void fragment() {
 	ALBEDO = tex.rgb * vis;
 	ROUGHNESS = 0.85;
 	SPECULAR = 0.5 * vis;
+	EMISSION = terrain_glow(v_sprite, tex.rgb, v_world_pos, vis, TIME);
 }

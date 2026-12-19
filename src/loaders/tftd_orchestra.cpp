@@ -42,7 +42,7 @@ float level_of(InstrumentId id) {
         case InstrumentId::Pizzicato: return 1.1f;
         case InstrumentId::Timpani: return 1.1f;
         case InstrumentId::Percussion: return 0.28f; // noise carries further than its level says
-        case InstrumentId::StringEnsemble: return 1.1f;
+        case InstrumentId::StringEnsemble: return 0.75f; // a full section, held: 3.5 dB above the brass at the same velocity at 1
         case InstrumentId::Oboe:
         case InstrumentId::Clarinet:
         case InstrumentId::Violin: return 0.8f;
