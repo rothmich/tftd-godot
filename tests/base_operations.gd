@@ -212,6 +212,17 @@ func _base3d() -> void:
 			elif r.f.type == "Sub Pen":
 				pen_doors += 1
 	_check(shut.is_empty() and pen_doors >= 2, "every tunnel meets an open door, the sub pen's too (%d; shut: %s)" % [pen_doors, shut])
+	# every modelled room stays on its own cells: nothing of it out across the sea bed or a neighbour's floor
+	var spill := []
+	for r in w.rooms:
+		if r.building or not r.model:
+			continue
+		var half: float = B3.CELL * r.size * 0.5 + 2.0
+		for m in r.node.find_children("*", "MeshInstance3D", true, false):
+			var box: AABB = B3._xf_to(m, r.node) * (m as MeshInstance3D).get_aabb()
+			if box.position.x < -half or box.position.z < -half or box.end.x > half or box.end.z > half:
+				spill.append("%s/%s %s" % [r.f.type, m.name, box])
+	_check(spill.is_empty(), "every room's model inside its own cells (%s)" % [spill])
 	w.select(Ops.at(b, 1, 2))
 	var lab: Dictionary = w.selected
 	_check(not lab.is_empty() and lab.f.type == "Laboratory", "flown in to the laboratory")

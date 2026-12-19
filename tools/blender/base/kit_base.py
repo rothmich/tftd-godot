@@ -690,7 +690,7 @@ class Kit(item_kit.Kit):
                 side = {0: "E", 2: "N", 4: "W", 6: "S"}[i]
                 along = Vector((1, 0, 0)) if side in "NS" else Vector((0, 1, 0))
                 mid = (va + vb) / 2
-                cuts = sorted(((mid + along * o) - va).dot(d) / d.length for o in doors_at)
+                cuts = sorted(((mid + along * o) - va).dot(d) / d.length_squared for o in doors_at)
                 segs, s0 = [], 0.0
                 for t in cuts:
                     segs.append((s0, t - g))
