@@ -325,4 +325,55 @@ func _screens() -> void:
 	_check(not host.world._ghost.visible, "the ghost gone")
 	host._paint()
 	_check(host.world.frames.size() == 1, "and its scaffold in the 3D base")
+	await _keys(host)
 	host.queue_free()
+
+## A key pressed as the player does, through Godot's input, nothing having the keyboard's focus.
+func _press(key: Key) -> void:
+	for down in [true, false]:
+		var ev := InputEventKey.new()
+		ev.keycode = key
+		ev.physical_keycode = key
+		ev.pressed = down
+		Input.parse_input_event(ev)
+		await process_frame
+	await process_frame
+
+## R and Escape on the base screen without focus: Escape closes a screen, flies out of a room, then goes to the
+## Geoscape; R shows and hides the roofs.
+func _keys(host) -> void:
+	while host.stack.size() > 1:
+		host.pop()
+	host._paint()
+	_check(host.get_viewport().gui_get_focus_owner() == null, "keys: nothing has the keyboard's focus")
+	var shown: bool = host.world.roofs_shown()
+	await _press(KEY_R)
+	_check(host.world.roofs_shown() != shown, "keys: R shows or hides the roofs")
+	await _press(KEY_R)
+	_check(host.world.roofs_shown() == shown, "keys: R again puts them back")
+	var spot := Rect2i()
+	for h in host.stack.back().hot:
+		if h.id == "BASE INFORMATION":
+			spot = h.r
+	host.click_at(spot.get_center().x, spot.get_center().y)
+	_check(host.stack.size() == 2, "keys: a screen open")
+	await _press(KEY_ESCAPE)
+	_check(host.stack.size() == 1, "keys: Escape closes it")
+	var view = host.stack.back()
+	view.point_cell(Vector2i(2, 3))
+	host.click_at(80, 100)
+	_check(not view.chosen().is_empty() and not host.world.selected.is_empty(), "keys: flown in to a room")
+	await _press(KEY_ESCAPE)
+	_check(view.chosen().is_empty() and host.world.selected.is_empty() and host.stack.size() == 1,
+		"keys: Escape flies back out to the whole base")
+	await _press(KEY_ESCAPE)
+	for i in 30:
+		if current_scene != null:
+			break
+		await process_frame
+	_check(current_scene != null and current_scene.scene_file_path == host.GEOSCAPE,
+		"keys: Escape from the base view goes to the Geoscape")
+	if current_scene != null:
+		current_scene.queue_free()
+		await process_frame
+

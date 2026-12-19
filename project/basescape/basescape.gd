@@ -168,11 +168,32 @@ func toggle_roofs() -> void:
 		world.toggle_roofs()
 		_keys_text()
 
-## R reaches the screen whether or not anything has the keyboard's focus (the screen itself never takes it).
+## The keys reach the screen whether or not anything has the keyboard's focus (the screen itself never takes it):
+## R shows or hides the roofs; Escape backs out one step.
 func _unhandled_key_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_R:
-		toggle_roofs()
-		get_viewport().set_input_as_handled()
+	if not (event is InputEventKey and event.pressed and not event.echo):
+		return
+	match event.keycode:
+		KEY_R:
+			toggle_roofs()
+		KEY_ESCAPE:
+			escape()
+		_:
+			return
+	get_viewport().set_input_as_handled()
+
+## Escape: the top page's own step back first (out of a room flown in to), else the page closed, else from the base
+## view back to the Geoscape (the main menu, built on this screen, stays where it is).
+func escape() -> void:
+	if stack.is_empty():
+		return
+	var top = stack.back()
+	if top.has_method("escape") and top.escape():
+		redraw()
+	elif stack.size() > 1:
+		pop()
+	else:
+		to_geoscape()
 
 ## The note's words.
 func _keys_text() -> void:
@@ -236,13 +257,6 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion:
 		if top.has_method("hover"):
 			top.hover(_to_screen(event.position))
-	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
-		if top.has_method("escape") and top.escape():
-			redraw()
-		elif stack.size() > 1:
-			pop()
-		else:
-			to_geoscape()
 
 ## Tests: click at a point of the 320 x 200 screen as the player would.
 func click_at(x: int, y: int, right := false) -> void:
