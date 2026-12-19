@@ -30,3 +30,42 @@ Worked out from the player's own decompile (kept outside this project), for beha
   every level, compared before and after, for an aquanaut, a Tentaculat, a Triscene, a Xarquid and both kinds of
   Coelacanth). Units of 2 x 2 tiles do not fit on the chamfer's end: the climb is for units of one tile. The west wing still leads no higher. The model's chamfer end slopes down to the wing's
   root where the step comes up (`tools/blender/terrain/models/TRITON/_hull.py`, `CHAMFER_PAD`).
+
+## The cursor: which tile the mouse means
+
+From the decompile (TACTICAL), for behaviour only.
+
+1. **Screen to tile is arithmetic alone.** Each frame the mouse position (x, y on the 320x200 screen) becomes a tile
+   on the level on show, only while the mouse is over the map window (x 16 to 303, y 8 to 143; elsewhere there is no
+   tile, and a click there means nothing on the map). Two sums of the screen point, `(320 - x + 2(y + 12)) / 32` and
+   `(x + 2(y + 12) - 320) / 32`, give the column and the row counted from the view's scroll; the level is the one on
+   show. No map data is read: not walls, not doors, not objects, not units, not fog. The `+ 12` puts the plane on the
+   floor of the level on show, so the tile is the one whose floor diamond is under the mouse.
+2. **The cursor is drawn on that tile**, on the level on show (and dotted on the levels under it); a unit there, or a
+   2 x 2 unit over it, is drawn with it. A wall or a door between the eye and the floor does not move it: pointing at
+   the face of a wall puts the cursor on the floor plane beyond it, so on the far wall of a room the cursor goes past
+   the door to the tile behind it, and pointing at a unit's head picks the tile behind the unit.
+3. **A left click on the map** selects the player's unit on that tile if there is one, else orders the selected unit
+   there: the path is planned at once (a different planner for 2 x 2 units) from what the map holds, seen or not. A
+   closed door is no obstacle to the planner (its time units, see `original_doors.md`, rule 3), so a click on an unseen
+   tile behind a closed door walks to the door and opens it with the straight step through it; what the open door
+   shows is seen on arriving, and that stops the walk there (rule 2 there). Aiming uses the same tile: its middle,
+   `tile * 16 + 8` in voxels, and `level * 24 + 8` up.
+
+### Where we depart
+
+- A unit under the pointer catches the cursor first (`pick_unit`), so a head is that unit's tile. Its catch is a box
+  about its drawn body (0.9 x 2.1 x 0.9 units for one tile) plus a thin rod along the gun it holds out past the box
+  (grip to muzzle), and only where nothing drawn on the levels on show (by
+  the part's shape or the game's collision layers) is in front of it: with the Triton's roof shown, the squad in the
+  cabin under it does not steal the roof tiles from the cursor, and a unit behind a wall is not picked through it.
+- In the game's own view the plane is taken twice: the level's floor, then the height one stands at on the tile found
+  there (ramps, the craft's wings).
+- **Closed doors in front.** Unlike rule 2, in the game's view a closed door of the level on show, when it is the
+  first wall between the eye and the floor, catches the cursor on the eye's side of it: the tile before the door, not
+  the unseen one behind it (`TftdMapNode::pick_wall_front`). Plain walls and big walls keep rule 2: the floor right
+  behind a wall that faces the eye is hidden whole by it, and pointing at the wall is the only way to put the cursor
+  there (a corridor along a room's wall would otherwise be out of reach). So the tile behind a closed door is reached
+  over the wall beside the door, or through the doorway once it is open. In the free view `pick_tile` catches the
+  cursor on the eye's side of any wall or door, from whichever side it is seen (the view turns, so every tile can be
+  reached). As in the game, a click on a tile behind a closed door walks there through the door.

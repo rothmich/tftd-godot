@@ -16,7 +16,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CLOTH, HARD, RUBBER, METAL, GLASS, LAMP, SKIN, WET, CLAW = range(9)
 # Bones of a skinned body, in the order of RigPart
 TORSO, ARM_L, ARM_R, FORE_L, FORE_R, THIGH_L, THIGH_R, SHIN_L, SHIN_R, HEAD = range(10)
-SLOTS = ("skinned", "torso", "left_arm", "right_arm", "left_leg", "right_leg", "left_forearm", "right_forearm", "shell")
+SLOTS = ("skinned", "torso", "left_arm", "right_arm", "left_leg", "right_leg", "left_forearm", "right_forearm", "shell",
+         "rude_hand_r", "rude_hand_l")
 
 
 def lin(c):

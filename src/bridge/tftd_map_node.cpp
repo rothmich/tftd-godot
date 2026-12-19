@@ -33,6 +33,7 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_map_rows"), &TftdMapNode::get_map_rows);
     ClassDB::bind_method(D_METHOD("rebuild_chunk", "cx", "cy", "level"), &TftdMapNode::rebuild_chunk);
     ClassDB::bind_method(D_METHOD("pick_tile", "ray_origin", "ray_dir"), &TftdMapNode::pick_tile);
+    ClassDB::bind_method(D_METHOD("pick_wall_front", "ray_origin", "ray_dir"), &TftdMapNode::pick_wall_front);
     ClassDB::bind_method(D_METHOD("tile_to_world", "tile"), &TftdMapNode::tile_to_world);
     ClassDB::bind_method(D_METHOD("unit_world_pos", "tile"), &TftdMapNode::unit_world_pos);
     ClassDB::bind_method(D_METHOD("set_alien_race", "key"), &TftdMapNode::set_alien_race);
@@ -117,6 +118,8 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_tile_shade", "tile"), &TftdMapNode::get_tile_shade);
     ClassDB::bind_method(D_METHOD("update_light"), &TftdMapNode::update_light);
     ClassDB::bind_method(D_METHOD("get_flare_tiles"), &TftdMapNode::get_flare_tiles);
+    ClassDB::bind_method(D_METHOD("get_glow_sources"), &TftdMapNode::get_glow_sources);
+    ClassDB::bind_method(D_METHOD("get_part_glow_materials", "part"), &TftdMapNode::get_part_glow_materials);
     ClassDB::bind_method(D_METHOD("has_clear_shot", "shooter", "tile"), &TftdMapNode::has_clear_shot);
     ClassDB::bind_method(D_METHOD("can_shoot", "shooter", "aimed"), &TftdMapNode::can_shoot);
     ClassDB::bind_method(D_METHOD("get_max_waypoints", "shooter"), &TftdMapNode::get_max_waypoints);
@@ -269,6 +272,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
         _terrain_mat->set_shader_parameter("map_levels", static_cast<int>(_map_data.levels));
         if (!_model_only) { // the tiles' pictures: build_craft_model takes only the Blender models
             make_tile_art(all_sprites, set_of_sprite);
+            make_glow(all_sprites); // what shines (tftd_map_glow.cpp; its lights: scripts/terrain_glow.gd)
             apply_terrain_shader();
         }
 
@@ -309,16 +313,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
             }
         }
 
-        for (const auto &l : built.lights) {
-            if (l.level < 0 || l.level >= static_cast<int>(_level_roots.size())) continue;
-            auto *light = memnew(OmniLight3D);
-            light->set_position(l.position);
-            light->set_color(Color(0.35f, 0.85f, 1.0f));
-            light->set_param(Light3D::PARAM_ENERGY, l.energy);
-            light->set_param(Light3D::PARAM_RANGE, l.range);
-            light->set_shadow(true);
-            _level_roots[l.level]->add_child(light);
-        }
+        // The MCD light sources (built.lights) shine through make_glow and scripts/terrain_glow.gd.
 
         if (!_model_only) add_bubble_columns();
         add_craft();
@@ -569,6 +564,9 @@ Vector3i TftdMapNode::pick_tile(const Vector3 &ray_origin, const Vector3 &ray_di
 
     const int max_steps = max_vx + max_vy + max_vz + 8;
 
+    int px = vx, py = vy; // the voxel the ray was in before this one
+    int fx_ = vx, fy_ = vy; // the last voxel of the tile the ray was in before this tile
+    bool from_side = false; // the last step was across, not down: the ray meets the side of what it hits
     for (int step = 0; step < max_steps; ++step) {
         if (vz < 0 && vx >= 0 && vx < max_vx && vy >= 0 && vy < max_vy) {
             return Vector3i(vx / 16, vy / 16, 0); // fell through a gap in the ground floor
@@ -593,7 +591,15 @@ Vector3i TftdMapNode::pick_tile(const Vector3 &ray_origin, const Vector3 &ray_di
             for (int p = 0; p < 4; ++p) {
                 const uint16_t mcd_idx = parts[p];
                 if (mcd_idx == 0 || mcd_idx >= _tile_shapes.size()) continue;
-                if (_tile_shapes[mcd_idx].at(lx, ly, lz / 2) != tftd::TileShape::EMPTY) {
+                if (solid_for_pick(mcd_idx, p, lx, ly, lz / 2)) {
+                    // A wall or a door stands between two tiles: the one meant is on the eye's side of it, not the
+                    // one behind it that it belongs to.
+                    if (from_side && is_wall_like(mcd_idx, p)) {
+                        if (p != 3) return Vector3i(px / 16, py / 16, tz);
+                        // One that fills its tile as a wall (a big wall, a door set in the tile): the tile it was
+                        // seen from.
+                        return Vector3i(fx_ / 16, fy_ / 16, tz);
+                    }
                     // The top of something as tall as the level (a rock, a crate) is stood on from the level above:
                     // that is the tile meant, even while the view shows only this level (as OpenXcom does).
                     const Vector3i hit(tx, ty, tz);
@@ -609,6 +615,9 @@ Vector3i TftdMapNode::pick_tile(const Vector3 &ray_origin, const Vector3 &ray_di
         const bool crosses_floor = step_z < 0 && _visible_level > 0 && vz == _visible_level * 24 &&
             !(t_max_x < t_max_y ? t_max_x < t_max_z : t_max_y < t_max_z);
         if (crosses_floor) return Vector3i(tx, ty, _visible_level);
+        px = vx;
+        py = vy;
+        const int was_x = vx / 16, was_y = vy / 16;
         if (t_max_x < t_max_y) {
             if (t_max_x < t_max_z) {
                 vx += step_x;
@@ -626,9 +635,80 @@ Vector3i TftdMapNode::pick_tile(const Vector3 &ray_origin, const Vector3 &ray_di
                 t_max_z += t_delta_z;
             }
         }
+        from_side = vx != px || vy != py;
+        if (vx / 16 != was_x || vy / 16 != was_y) {
+            fx_ = px;
+            fy_ = py;
+        }
     }
 
     return Vector3i(-1, -1, -1);
+}
+
+// A wall, a door, or an object that stands as a wall (a big wall): what the cursor does not land behind.
+bool TftdMapNode::is_wall_like(uint16_t part, int slot) const {
+    if (slot == 1 || slot == 2) return true; // west and north walls
+    if (slot != 3 || part >= _mcd_table.size()) return false;
+    const tftd::McdRecord &r = _mcd_table[part].rec;
+    return r.big_wall || r.door || r.ufo_door;
+}
+
+// Is this voxel of a part solid, for the cursor? A craft drawn by its own model (not "blender") keeps no shapes for
+// its parts: its walls and doors then stand where the game's collision layers put them.
+bool TftdMapNode::solid_for_pick(uint16_t part, int slot, int lx, int ly, int lz) const {
+    const tftd::TileShape &shape = _tile_shapes[part];
+    if (!shape.voxels.empty() || !is_wall_like(part, slot) || part >= _mcd_table.size()) return shape.at(lx, ly, lz) != tftd::TileShape::EMPTY;
+    const uint8_t loft = _mcd_table[part].rec.loft[lz];
+    return loft != 0 && loft < _loftemps.size() && _loftemps[loft].is_solid(lx, ly);
+}
+
+// The game's own view: is a closed door of the level on show the first wall between the eye and that level's floor,
+// under this point of the screen? Then the tile on the eye's side of it (the original's cursor lies on the floor plane alone,
+// and so jumps behind walls and doors: see docs/original_movement.md, "The cursor"). (-1, -1, -1) when there is none.
+Vector3i TftdMapNode::pick_wall_front(const Vector3 &ray_origin, const Vector3 &ray_dir) const {
+    const Vector3i none(-1, -1, -1);
+    if (_map_data.tiles.empty() || ray_dir.y > -1e-5f) return none;
+    const int level = _visible_level;
+    const float top = (level + 1) * tftd::TILE_Z, bottom = level * tftd::TILE_Z;
+    const float t0 = std::max(0.0f, (top - ray_origin.y) / ray_dir.y), t1 = (bottom - ray_origin.y) / ray_dir.y;
+    if (t1 <= t0) return none;
+    // Small steps through the level's slab: fine enough for the thinnest wall (a voxel is 1/8 of a unit across).
+    const float step = 0.03f;
+    int prev_x = -1, prev_y = -1, prev_z = -1; // the voxel before
+    int from_x = -1, from_y = -1; // the last voxel of the tile before this one
+    for (float t = t0; t <= t1; t += step) {
+        const Vector3 p = ray_origin + ray_dir * t;
+        const int vx = static_cast<int>(std::floor(p.x * 16.0f / tftd::TILE_XY));
+        const int vy = static_cast<int>(std::floor(p.z * 16.0f / tftd::TILE_XY));
+        const int vz = std::clamp(static_cast<int>(std::floor((p.y - bottom) / tftd::VOXEL_Z)), 0, 11);
+        if (vx < 0 || vy < 0 || vx >= _map_data.cols * 16 || vy >= _map_data.rows * 16) { prev_x = from_x = -1; continue; }
+        if (prev_x >= 0 && (prev_x / 16 != vx / 16 || prev_y / 16 != vy / 16)) {
+            from_x = prev_x;
+            from_y = prev_y;
+        }
+        const tftd::MapTile &tile = _map_data.at(vx / 16, vy / 16, level);
+        const uint16_t parts[4] = { tile.floor, tile.west_wall, tile.north_wall, tile.object };
+        for (int s = 1; s < 4; ++s) {
+            const uint16_t part = parts[s];
+            if (!part || part >= _tile_shapes.size() || !is_wall_like(part, s)) continue;
+            if (!solid_for_pick(part, s, vx % 16, vy % 16, vz)) continue;
+            // Only a closed door holds the cursor. A wall (or a big wall) in front keeps the game's floor plane: the
+            // floor behind a wall that faces the eye is hidden whole by it, and pointing at the wall is the only way
+            // to reach that tile (a corridor along a room's wall would be out of reach). An open door is no longer
+            // solid here, so the tile behind it is reached through the doorway.
+            if (part >= _mcd_table.size() || !(_mcd_table[part].rec.door || _mcd_table[part].rec.ufo_door)) return none;
+            // Its top, seen from above: a wall's own tile; the top of a big wall keeps the floor rule, as objects do.
+            if (prev_x < 0 || (prev_x == vx && prev_y == vy && prev_z != vz)) return s == 3 ? none : Vector3i(vx / 16, vy / 16, level);
+            if (s == 3) { // fills its tile as a wall: the tile it was seen from
+                return from_x < 0 ? Vector3i(vx / 16, vy / 16, level) : Vector3i(from_x / 16, from_y / 16, level);
+            }
+            return Vector3i(prev_x / 16, prev_y / 16, level);
+        }
+        prev_x = vx;
+        prev_y = vy;
+        prev_z = vz;
+    }
+    return none;
 }
 
 Vector3 TftdMapNode::tile_to_world(const Vector3i &tile) const {
@@ -956,15 +1036,43 @@ bool TftdMapNode::any_unit_moving() const {
     return false;
 }
 
-// Nearest living unit whose body box the ray hits, so clicking a head does not pick the tile behind.
+// Nearest living unit whose body box the ray hits, so clicking a head does not pick the tile behind; but only where
+// nothing drawn on the levels on show is in front of it: a unit under a roof (the squad in the Triton's cabin while
+// its roof is shown) or behind a wall is not what the pointer is on.
 Vector3i TftdMapNode::pick_unit(const Vector3 &ray_origin, const Vector3 &ray_dir) const {
     Vector3i best(-1, -1, -1);
     float best_t = 1e9f;
+    const float top = static_cast<float>(_visible_level + 1) * tftd::TILE_Z; // nothing above the level on show is drawn
+    // Solid by the part's drawn shape or by the game's own collision layers (the craft's model overhangs its shapes a
+    // little at the hull's edges, and a craft drawn by its own model keeps no shapes at all).
+    auto solid = [&](const Vector3 &at) {
+        const int vx = static_cast<int>(std::floor(at.x * 16.0f / tftd::TILE_XY)), vy = static_cast<int>(std::floor(at.z * 16.0f / tftd::TILE_XY));
+        const int vz = static_cast<int>(std::floor(at.y / tftd::VOXEL_Z));
+        if (vx < 0 || vy < 0 || vz < 0 || vx / 16 >= _map_data.cols || vy / 16 >= _map_data.rows || vz / 12 >= _map_data.levels) return false;
+        const int lx = vx % 16, ly = vy % 16, lz = vz % 12;
+        const tftd::MapTile &tile = _map_data.at(vx / 16, vy / 16, vz / 12);
+        for (const uint16_t part : {tile.floor, tile.west_wall, tile.north_wall, tile.object}) {
+            if (!part || part >= _tile_shapes.size()) continue;
+            if (_tile_shapes[part].at(lx, ly, lz) != tftd::TileShape::EMPTY) return true;
+            const uint8_t loft = part < _mcd_table.size() ? _mcd_table[part].rec.loft[lz] : 0;
+            if (loft != 0 && loft < _loftemps.size() && _loftemps[loft].is_solid(lx, ly)) return true;
+        }
+        return false;
+    };
+    auto hidden_before = [&](float t_end) {
+        float t = 0.0f;
+        if (ray_origin.y > top && ray_dir.y < -1e-6f) t = (top - ray_origin.y) / ray_dir.y;
+        for (t_end -= 0.02f; t < t_end; t += 0.04f) {
+            const Vector3 at = ray_origin + ray_dir * t;
+            if (at.y < top && solid(at)) return true;
+        }
+        return false;
+    };
     for (const TftdUnitNode *u : _units) {
         if (!u || !u->is_alive() || !u->is_visible() || u->get_grid_pos().z > _visible_level) continue;
-        const float half = u->get_size() > 1 ? 1.5f : 0.6f;
+        const float half = u->get_size() > 1 ? 1.5f : 0.45f; // about the drawn body: arms, weapon and all
         const Vector3 lo = u->get_global_position() - Vector3(half, 0.0f, half);
-        const Vector3 hi = lo + Vector3(half * 2.0f, 2.2f, half * 2.0f);
+        const Vector3 hi = lo + Vector3(half * 2.0f, 2.1f, half * 2.0f);
         float t0 = 0.0f, t1 = best_t;
         for (int a = 0; a < 3 && t0 <= t1; ++a) {
             if (std::abs(ray_dir[a]) < 1e-6f) {
@@ -976,7 +1084,17 @@ Vector3i TftdMapNode::pick_unit(const Vector3 &ray_origin, const Vector3 &ray_di
             t0 = std::max(t0, std::min(ta, tb));
             t1 = std::min(t1, std::max(ta, tb));
         }
-        if (t0 <= t1) {
+        if (t0 > t1 && u->get_size() == 1) { // the gun held out past the box: a rod from grip to muzzle
+            const Vector3 g = u->get_weapon_grip(), w = u->get_weapon_tip() - g, r = ray_origin - g;
+            const float ww = w.length_squared(), wd = w.dot(ray_dir), den = ww - wd * wd; // ray_dir is unit length
+            if (ww > 1e-6f && den > 1e-9f) {
+                const float s = std::clamp((w.dot(r) - wd * ray_dir.dot(r)) / den, 0.0f, 1.0f);
+                const Vector3 on_rod = g + w * s;
+                const float t = (on_rod - ray_origin).dot(ray_dir);
+                if (t > 0.0f && t < best_t && (ray_origin + ray_dir * t).distance_to(on_rod) < 0.1f) t0 = t1 = t;
+            }
+        }
+        if (t0 <= t1 && !hidden_before(t0)) {
             best_t = t0;
             best = u->get_grid_pos();
         }

@@ -34,12 +34,21 @@ instance uniform vec4 tail_dir = vec4(0.0, 0.0, 1.0, 0.0);
 instance uniform vec3 tail_axis = vec3(1.0, 0.0, 0.0);
 instance uniform vec2 tail_bend = vec2(0.0);
 instance uniform vec3 part_offset = vec3(0.0);
+// The rude gesture (tftd_unit_gesture.cpp): the body's hand gives way to a hand of its own. What hangs on the forearm
+// (bone hand_to.w) and lies beyond the wrist (rest space: hand_cut.xyz) along hand_axis.xyz, less far than hand_axis.w
+// and nearer the axis than hand_cut.w, is drawn into hand_to.xyz, the wrist as it is now, out of sight inside the cuff.
+// The bone matters: a woman's hand at rest touches her thigh. Whatever touches a hidden point is not drawn either, or
+// the skin that joins her glove to her hip would stretch up to the wrist. hand_cut.w 0: nothing hidden.
+instance uniform vec4 hand_cut = vec4(0.0);
+instance uniform vec4 hand_axis = vec4(0.0, -1.0, 0.0, 0.0);
+instance uniform vec4 hand_to = vec4(0.0);
 
 varying vec3 v_pos;
 varying vec3 v_normal;
 varying vec4 v_c0;
 varying vec4 v_c1;
 varying vec4 v_paint;
+varying float v_hidden;
 
 vec3 turn_by(vec4 q, vec3 v) {
 	return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
@@ -48,6 +57,17 @@ vec3 turn_by(vec4 q, vec3 v) {
 void vertex() {
 	v_pos = skinned_body ? CUSTOM2.xyz : VERTEX + part_offset;
 	v_normal = NORMAL;
+	v_hidden = 0.0;
+	if (skinned_body && hand_cut.w > 0.0) {
+		vec3 r = CUSTOM2.xyz - hand_cut.xyz;
+		float along = dot(r, hand_axis.xyz);
+		uint bone = uint(hand_to.w);
+		float fore = dot(vec4(equal(BONE_INDICES, uvec4(bone))), BONE_WEIGHTS);
+		if (fore > 0.5 && along > 0.0 && along < hand_axis.w && length(r - hand_axis.xyz * along) < hand_cut.w) {
+			VERTEX = hand_to.xyz;
+			v_hidden = 1.0;
+		}
+	}
 	if (joint_at.w != 0.0) {
 		float k = smoothstep(-1.0, 1.0, (VERTEX.y - joint_at.y) / joint_at.w);
 		vec4 q = normalize(mix(vec4(0.0, 0.0, 0.0, 1.0), joint_turn * (joint_turn.w < 0.0 ? -1.0 : 1.0), k));
@@ -132,6 +152,7 @@ float relief(vec3 p, vec4 w, float fp) {
 }
 
 void fragment() {
+	if (v_hidden > 0.0) discard; // the body's hand while the rude one stands in for it
 	if (cut_centre.w > 0.5) {
 		vec3 cq = ((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz - cut_centre.xyz) / cut_radii.xyz;
 		if (dot(cq, cq) < 1.0) discard;
