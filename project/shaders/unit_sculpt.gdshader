@@ -165,7 +165,95 @@ uniform bool skinned_body = false; // CUSTOM2 holds the rest position, VERTEX is
 uniform bool sailor_collar = false;
 uniform bool beach_shorts = false; // likewise, for the tourist
 uniform bool swimwear = false; // painted on the bare trunk, with lipstick
+// The base's scientists: a lab coat (CLOTH) whose details are painted here; their glasses are vertices with COLOR.g 0.
+uniform bool lab_coat = false;
+uniform bool coat_tie = false;
+uniform float coat_cuff = 1.335; // the sleeves end this high on the standing body, in rest space
+uniform vec3 col_shirt = vec3(0.30, 0.40, 0.52);
+uniform vec3 col_tie = vec3(0.07, 0.025, 0.03);
+uniform bool has_glasses = false;
+// Where the coat meets the neck, as the mesh was dressed (human_body.cpp, neck_g): drawn here as a clean line rather
+// than along the mesh's triangles.  coat_neck: x radius, z offset, z radius, lowest y; standing body, game axes.
+uniform vec4 coat_neck = vec4(0.098, 0.032, 0.088, 2.06);
+uniform float coat_neck_top = 2.20;
+uniform float coat_rest_scale = 1.0;
+instance uniform float glasses = 0.0; // 1: this one wears them
+instance uniform vec3 skin_tint = vec3(1.0); // people of several looks on one mesh (TftdUnitNode::set_look)
+instance uniform vec3 hair_tint = vec3(1.0);
 #include "res://shaders/people_detail.gdshaderinc"
+
+// The lab coat's details, on a body facing +z (p, n): V neck with shirt and tie, front edge and buttons, a breast pocket
+// with pens, an ID badge, hip pockets, cuffs, the vent and half belt at the back.
+float coat_line(float d, float w, float aa) {
+	return 1.0 - smoothstep(w, w + aa, abs(d));
+}
+float coat_box(vec2 q, vec2 lo, vec2 hi, float aa) { // 1 inside
+	vec2 d = max(lo - q, q - hi);
+	return 1.0 - smoothstep(-aa, aa, max(d.x, d.y));
+}
+float coat_frame(vec2 q, vec2 lo, vec2 hi, float w, float aa) {
+	vec2 d = max(lo - q, q - hi);
+	return coat_line(max(d.x, d.y), w, aa);
+}
+vec3 lab_coat_colour(vec3 p, vec3 n, float arm, vec3 coat, float fw) {
+	vec2 q = p.xy;
+	float aa = max(fw, 0.0006);
+	float front = smoothstep(0.05, 0.35, n.z) * step(0.0, p.z) * (1.0 - step(0.5, arm));
+	float back = smoothstep(0.05, 0.35, -n.z) * (1.0 - step(0.5, arm));
+	vec3 c = coat;
+	vec3 seam = coat * 0.62;
+	if (arm > 0.5) { // a cuff turned back at the end of the sleeve
+		float y = p.y - coat_cuff;
+		c = mix(c, seam, coat_line(y - 0.032, 0.0018, aa) * 0.8);
+		return mix(c, c * 0.88, step(y, 0.032));
+	}
+	// The V opening at the neck: shirt and tie in it.
+	float vw = 0.088 * clamp((q.y - 1.83) / (2.10 - 1.83), 0.0, 1.0);
+	float in_v = (1.0 - smoothstep(-aa, aa, abs(q.x) - vw)) * step(1.83, q.y) * front;
+	vec3 shirt = col_shirt;
+	if (coat_tie) {
+		float tw = q.y > 2.035 ? 0.016 : 0.010 + 0.012 * clamp((2.03 - q.y) / 0.20, 0.0, 1.0);
+		shirt = mix(shirt, col_tie, 1.0 - smoothstep(tw - aa, tw + aa, abs(q.x)));
+	}
+	c = mix(c, shirt, in_v);
+	c = mix(c, seam, coat_line(abs(q.x) - vw, 0.0022, aa) * step(1.83, q.y) * front); // the lapels' edges
+	c = mix(c, seam, coat_line(q.x - 0.018 * step(q.y, 2.0), 0.0016, aa) * step(q.y, 1.83) * front); // the front edge
+	for (int i = 0; i < 4; i++) {
+		vec2 b = vec2(-0.006, 1.76 - float(i) * 0.15);
+		float r = length(q - b);
+		c = mix(c, vec3(0.52, 0.54, 0.55), (1.0 - smoothstep(0.0072, 0.0072 + aa, r)) * front);
+		c = mix(c, seam * 0.8, coat_line(r - 0.0072, 0.0010, aa) * front);
+	}
+	// Breast pocket on his left, two pens in it.
+	c = mix(c, seam, coat_frame(q, vec2(-0.165, 1.72), vec2(-0.080, 1.845), 0.0015, aa) * front);
+	c = mix(c, vec3(0.02, 0.05, 0.16), coat_box(q, vec2(-0.140, 1.835), vec2(-0.132, 1.885), aa) * front);
+	c = mix(c, vec3(0.03, 0.03, 0.03), coat_box(q, vec2(-0.124, 1.830), vec2(-0.117, 1.878), aa) * front);
+	c = mix(c, vec3(0.45, 0.46, 0.48), coat_box(q, vec2(-0.141, 1.862), vec2(-0.137, 1.886), aa) * front); // a clip
+	// The ID badge on the right: a pale card, a teal band, a photograph.
+	vec2 b0 = vec2(0.078, 1.745), b1 = vec2(0.140, 1.835);
+	float card = coat_box(q, b0, b1, aa) * front;
+	vec3 badge = vec3(0.70, 0.72, 0.70);
+	badge = mix(badge, vec3(0.010, 0.17, 0.19), step(1.810, q.y));
+	badge = mix(badge, vec3(0.20, 0.13, 0.10), coat_box(q, vec2(0.086, 1.756), vec2(0.106, 1.800), aa));
+	badge = mix(badge, vec3(0.12), coat_box(q, vec2(0.112, 1.785), vec2(0.133, 1.789), aa) + coat_box(q, vec2(0.112, 1.770), vec2(0.128, 1.774), aa));
+	badge = mix(badge, vec3(0.05), coat_frame(q, b0, b1, 0.0012, aa));
+	c = mix(c, badge, card);
+	c = mix(c, vec3(0.45, 0.46, 0.48), coat_box(q, vec2(0.103, 1.835), vec2(0.115, 1.850), aa) * front);
+	// Hip pockets.
+	vec2 hq = vec2(abs(q.x), q.y);
+	c = mix(c, seam, coat_frame(hq, vec2(0.10, 1.08), vec2(0.225, 1.22), 0.0016, aa) * front);
+	c = mix(c, seam, coat_line(q.y - 1.205, 0.0014, aa) * step(0.10, hq.x) * step(hq.x, 0.225) * front);
+	// Behind: a half belt with two buttons, the vent below it.
+	float belt = coat_box(vec2(abs(q.x), q.y), vec2(0.0, 1.40), vec2(0.15, 1.45), aa) * back;
+	c = mix(c, c * 0.90, belt);
+	c = mix(c, seam, coat_frame(vec2(abs(q.x), q.y), vec2(-0.01, 1.40), vec2(0.15, 1.45), 0.0013, aa) * back);
+	for (int i = 0; i < 2; i++) {
+		float r = length(vec2(abs(q.x) - 0.12, q.y - 1.425));
+		c = mix(c, vec3(0.52, 0.54, 0.55), (1.0 - smoothstep(0.0065, 0.0065 + aa, r)) * back);
+	}
+	c = mix(c, seam, coat_line(q.x, 0.0016, aa) * step(q.y, 1.40) * step(0.75, q.y) * back);
+	return c;
+}
 
 // 3D skin micro-relief: smooth organic bumps + optional 0.02 m rounded Worley scales
 float skin_detail3(vec3 bp, float fp) {
@@ -200,6 +288,7 @@ vec3 turn_by(vec4 q, vec3 v) {
 }
 
 void vertex() {
+	if (has_glasses && COLOR.g < 0.5 && glasses < 0.5) VERTEX = vec3(0.0); // folded away to nothing
 	v_rest_pos = skinned_body ? CUSTOM2.xyz : VERTEX;
 	v_body_pos = v_rest_pos + part_offset;
 	v_rest_normal = normalize(NORMAL);
@@ -249,6 +338,17 @@ void fragment() {
 	// The weights run softly across a border: cut them back to a clean, antialiased line.
 	#define CRISP(w) w = smoothstep(0.5 - max(fwidth(w), 0.02), 0.5 + max(fwidth(w), 0.02), w)
 	CRISP(w_cloth); CRISP(w_hard); CRISP(w_rubber); CRISP(w_metal); CRISP(w_glass); CRISP(w_lamp); CRISP(w_skin); CRISP(w_darkskin); CRISP(w_claw);
+	if (lab_coat && v_arm < 0.5 && w_cloth + w_skin > 0.5) {
+		vec3 np = v_body_pos * vec3(1.0, 1.0, -1.0) * coat_rest_scale;
+		if (np.y > coat_neck.w - 0.12 && np.y < coat_neck_top + 0.06) {
+			float r = length(vec2(np.x / coat_neck.x, (np.z + coat_neck.y) / coat_neck.z));
+			float g = max(min((np.y - coat_neck.w) / 0.02, (1.0 - r) / 0.06), (np.y - coat_neck_top) / 0.02);
+			float aa = max(fwidth(g), 0.05);
+			float tot = w_cloth + w_skin;
+			w_cloth = tot * (1.0 - smoothstep(-aa, aa, g));
+			w_skin = tot - w_cloth;
+		}
+	}
 	float fray = 0.0; // along the torn edges of rags
 	if (people_style == 2 && w_darkskin > 0.01 && v_body_pos.y > 2.335) {
 		// Most of the zombie's hair has fallen out: thin greasy strands in patches are left.
@@ -370,14 +470,14 @@ void fragment() {
 	skin_base = mix(skin_base, col_skin_dark * 0.85, spots * 0.45);
 	skin_base *= mix(0.88, 1.12, fine_tone);
 	skin_base = mix(skin_base, col_skin * 1.28 + vec3(0.03), pale_under * 0.48);
-	if (people_style > 0) skin_base = col_skin; // no alien blotches, spots or pale belly
+	if (people_style > 0) skin_base = col_skin * skin_tint; // no alien blotches, spots or pale belly
 	skin_base *= mix(0.58, 1.0, v_ao);
 	vec3 skin = skin_base * mix(0.92, 1.08, h_skin);
 
 	float cloth_tone = people_style > 0 ? 1.0 : mix(0.90, 1.10, h_cloth);
 	vec3 albedo = w_cloth * col_cloth * cloth_tone + w_hard * col_hard + w_rubber * col_rubber
 	            + w_metal * col_metal * mix(0.85, 1.15, h_metal) + w_glass * col_glass + w_lamp * col_lamp
-	            + w_skin * skin + w_darkskin * col_darkskin + w_claw * col_claw;
+	            + w_skin * skin + w_darkskin * col_darkskin * (people_style > 0 ? hair_tint : vec3(1.0)) + w_claw * col_claw;
 
 	float rough = w_cloth * 0.68 + w_hard * 0.28 + w_rubber * 0.58 + w_metal * mix(0.22, 0.42, h_metal)
 	            + w_glass * 0.06 + w_lamp * 0.15 + (w_skin + w_darkskin) * 0.28 + w_claw * 0.40;
@@ -404,6 +504,7 @@ void fragment() {
 			albedo = mix(albedo, albedo * vec3(0.88, 0.50, 0.58), w_skin * smoothstep(1.25, 0.75, length(lp)));
 		}
 		people_colour(v_body_pos * flip, v_rest_normal * flip, fp, w_cloth, w_hard, w_rubber, w_darkskin, w_claw, w_skin, people_style, albedo, rough, clearcoat);
+		if (lab_coat && w_cloth > 0.01) albedo = mix(albedo, lab_coat_colour(v_body_pos * flip, v_rest_normal * flip, v_arm, albedo, length(fwidth(v_body_pos))), w_cloth);
 		if (beach_shorts) { // dry cotton
 			rough = mix(rough, 0.80, w_hard);
 			clearcoat *= 1.0 - w_hard;

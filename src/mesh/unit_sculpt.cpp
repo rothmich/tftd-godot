@@ -366,6 +366,8 @@ const UnitShape *shape_of(UnitKind kind) {
         case UnitKind::Civilian: return &shape_civilian();
         case UnitKind::Passenger: return &shape_passenger();
         case UnitKind::Tourist: return &shape_tourist();
+        case UnitKind::Scientist: return &shape_scientist();
+        case UnitKind::ScientistF: return &shape_scientist_f();
         case UnitKind::Xarquid: return &shape_xarquid();
         case UnitKind::Triscene: return &shape_triscene();
         default: return nullptr;
@@ -401,7 +403,9 @@ SculptSample sculpt(UnitKind kind, UnitPart part, const Vector3 &p) {
         case UnitKind::Sailor: return sculpt_sailor(part, p);
         case UnitKind::Civilian: return sculpt_civilian(part, p);
         case UnitKind::Passenger:
-        case UnitKind::Tourist: return {10.0f, SKIN}; // a ready-made body, nothing is sculpted
+        case UnitKind::Tourist:
+        case UnitKind::Scientist:
+        case UnitKind::ScientistF: return {10.0f, SKIN}; // a ready-made body, nothing is sculpted
         case UnitKind::Xarquid: return sculpt_xarquid(part, p);
         case UnitKind::Triscene: return sculpt_triscene(part, p);
         default: break;

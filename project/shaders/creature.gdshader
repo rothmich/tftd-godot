@@ -23,6 +23,9 @@ instance uniform float lamp_glow = 1.0;
 instance uniform float burnt = 0.0;
 instance uniform vec3 skin_tint = vec3(1.0); // aquanauts: one mesh, several people; hair is in the share of claws
 instance uniform vec3 hair_tint = vec3(1.0);
+// A body opened on the autopsy table: what lies inside this ellipsoid (world space, its axes the world's) is cut away.
+instance uniform vec4 cut_centre = vec4(0.0); // w 1: on
+instance uniform vec4 cut_radii = vec4(1.0);
 // Joints and the tail that go limp: the same as in unit_sculpt.gdshader.
 instance uniform vec4 joint_at = vec4(0.0);
 instance uniform vec4 joint_turn = vec4(0.0, 0.0, 0.0, 1.0);
@@ -129,6 +132,10 @@ float relief(vec3 p, vec4 w, float fp) {
 }
 
 void fragment() {
+	if (cut_centre.w > 0.5) {
+		vec3 cq = ((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz - cut_centre.xyz) / cut_radii.xyz;
+		if (dot(cq, cq) < 1.0) discard;
+	}
 	// At an outline the values are carried on beyond the triangle, below 0 or above 1: that glitters.
 	vec4 c0 = clamp(v_c0, 0.0, 1.0), c1 = clamp(v_c1, 0.0, 1.0), paint = clamp(v_paint, 0.0, 1.0);
 	float w_cloth = c0.r, w_hard = c0.g, w_rubber = c0.b, w_metal = c0.a;

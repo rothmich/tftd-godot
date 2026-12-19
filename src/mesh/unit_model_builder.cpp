@@ -1230,13 +1230,16 @@ static UnitModel build_sculpted_model(UnitKind kind) {
         *parts[i] = {near[i], far[i], Vector3(p.x, p.y, -p.z)};
     }
     const bool person = kind == UnitKind::Civilian || kind == UnitKind::Sailor || kind == UnitKind::Zombie || kind == UnitKind::Passenger
-        || kind == UnitKind::Tourist;
+        || kind == UnitKind::Tourist || kind == UnitKind::Scientist || kind == UnitKind::ScientistF;
+    const bool scientist = kind == UnitKind::Scientist || kind == UnitKind::ScientistF;
     if (person) {
         // A sculpted human never looked right: these are a ready-made body, skinned to the parts.
         const HumanStyle style = kind == UnitKind::Sailor ? HumanStyle::Sailor
             : kind == UnitKind::Zombie ? HumanStyle::Zombie
             : kind == UnitKind::Passenger ? HumanStyle::Passenger
-            : kind == UnitKind::Tourist ? HumanStyle::Tourist : HumanStyle::Civilian;
+            : kind == UnitKind::Tourist ? HumanStyle::Tourist
+            : kind == UnitKind::Scientist ? HumanStyle::Scientist
+            : kind == UnitKind::ScientistF ? HumanStyle::ScientistF : HumanStyle::Civilian;
         Vector3 far_joints[3];
         model.skinned = build_human_body(true, style, model.skin_joint);
         model.skinned_far = build_human_body(false, style, far_joints);
@@ -1272,6 +1275,17 @@ static UnitModel build_sculpted_model(UnitKind kind) {
             model.material->set_shader_parameter("beach_shorts", kind == UnitKind::Tourist);
             model.material->set_shader_parameter("wetness", zombie ? 0.28f : 0.2f); // dry people, a damp corpse
             model.material->set_shader_parameter("rim_strength", 0.10f);
+            if (scientist) {
+                model.material->set_shader_parameter("lab_coat", true);
+                model.material->set_shader_parameter("coat_tie", kind == UnitKind::Scientist);
+                model.material->set_shader_parameter("coat_cuff", LAB_COAT_CUFF / human_rest_scale(kind == UnitKind::ScientistF)); // in rest space
+                model.material->set_shader_parameter("has_glasses", true);
+                model.material->set_shader_parameter("wetness", 0.12f);
+                const float *neck = kind == UnitKind::ScientistF ? COAT_NECK_F : COAT_NECK_M;
+                model.material->set_shader_parameter("coat_neck", Vector4(neck[0], neck[1], neck[2], neck[3]));
+                model.material->set_shader_parameter("coat_neck_top", neck[4]);
+                model.material->set_shader_parameter("coat_rest_scale", human_rest_scale(kind == UnitKind::ScientistF));
+            }
         }
         if (kind == UnitKind::Aquatoid) model.material->set_shader_parameter("wetness", 0.35f); // damp, not plastic
         if (shell) {
@@ -1310,6 +1324,7 @@ static const std::unordered_map<std::string, UnitKind> SCULPTED = {
     {"TRISCEN", UnitKind::Triscene}, {"XARQUID", UnitKind::Xarquid}, {"TANK01", UnitKind::Coelacanth},
     {"TANK01S", UnitKind::Coelacanth}, {"TANK01P", UnitKind::Coelacanth}, // their own sculpture is a file
     {"CIVIL_1", UnitKind::Civilian}, {"CIVIL_2", UnitKind::Sailor}, {"CIVIL_2F", UnitKind::Passenger}, {"CIVIL_1T", UnitKind::Tourist}, {"ZOMBIE", UnitKind::Zombie},
+    {"SCIENTIST", UnitKind::Scientist}, {"SCIENTISTF", UnitKind::ScientistF},
 };
 
 static std::unordered_map<std::string, UnitModel> &model_cache() {

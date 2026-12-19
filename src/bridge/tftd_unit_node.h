@@ -120,6 +120,24 @@ private:
     float _step_progress = 0.0f;
     bool _moving = false;
 
+    // Outside a battle (make(), tftd_unit_life.cpp): walking about freely, busy at work, lying still.
+    bool _lively = false;
+    bool _free_walk = false;
+    std::vector<Vector3> _free_path; // in the parent's space
+    size_t _free_idx = 0;
+    float _free_speed = 2.0f;
+    bool _yaw_free = false; // _free_yaw instead of the eight directions of _facing
+    float _free_yaw = 0.0f;
+    int _busy = 0;
+    float _work_height = 0.0f; // 0: as the work wants
+    float _life_time = 0.0f, _life_seed = 0.0f, _lean = 0.0f;
+    bool _hands_set = false, _hands_set_left = true; // set_hand_targets(): the hands at work at places in the world
+    Vector3 _hand_world_l, _hand_world_r;
+    float _hands_work = 1.0f; // how much the right hand moves at its work (0: holding still)
+    void walk_freely(float dt);
+    bool busy_hands(Vector3 &left, Vector3 &right, bool &use_left, float &nod, float &lean) const;
+    void live_head(float dt);
+
     MeshInstance3D *add_mesh(Node3D *parent, const char *name, const Ref<ArrayMesh> &mesh, const Ref<ArrayMesh> &far_mesh, const Ref<ShaderMaterial> &material);
     void animate(float dt);
     void pose_arms(float swing, float blend);
@@ -146,6 +164,33 @@ public:
     ~TftdUnitNode() override = default;
 
     void setup_from_model(const tftd::UnitModel &model, const Vector3i &grid_pos, int facing, const tftd::UnitType &type);
+
+    // ---- outside a battle (tftd_unit_life.cpp); places and speeds in the parent's space, battle units ----
+    // A unit of the type (UNIT_TYPES key) for any scene: standing at the origin facing -Z, no weapon, no map.
+    static TftdUnitNode *make(const String &type_key);
+    void walk_to(const Vector3 &point, float speed);           // emits "arrived" there
+    void walk_path(const PackedVector3Array &points, float speed);
+    void stop_walking();
+    bool is_walking() const { return _free_walk; }
+    void face_toward(const Vector3 &point);
+    void set_yaw(float radians); // 0: facing -Z; positive turns to the left (counter-clockwise seen from above)
+    float get_yaw() const { return _yaw_free ? _free_yaw : -static_cast<float>(_facing) * 0.785398163f; }
+    // What the hands do while standing: 0 nothing, 1 bench work, 2 typing at a terminal, 3 at a microscope,
+    // 4 writing on a clipboard, 5 at the autopsy table, 6 writing on a board, 7 arms folded.
+    void set_busy(int kind);
+    int get_busy() const { return _busy; }
+    void set_work_height(float height); // of the hands above the feet; 0: the work's own
+    void lie_on_back();  // a body on its back, still, arms at its sides; centred on the origin, head toward -Z, lowest point at y 0
+    void set_glasses(bool on);
+    Vector3 get_part_point(int part) const; // in the world; part as WOUND_*: 0 head, 1 chest, 2 right arm, 3 left arm, 4 right leg, 5 left leg
+    float get_body_height() const { return _body_height; }
+    float get_body_yaw() const { return _current_yaw; } // the way the body faces now (get_yaw: the way it turns to)
+    // While busy (any kind but 0), the hands work at these world points instead of the pose's own; use_left false: the
+    // left hand hangs.
+    void set_hand_targets(const Vector3 &left, const Vector3 &right, bool use_left, float work);
+    void clear_hand_targets();
+    Vector3 get_palm_offset(bool right) const; // the palm on the forearm node (its local space): where a tool is held
+    void set_head_bend(float radians); // a body lying still: the head bent at the neck (+ back, - forward)
 
     void set_held_item(const tftd::ItemModel &item);
     // Brings the weapon to bear at once and holds it there for a moment; returns the muzzle.
