@@ -242,6 +242,9 @@ public:
 
     void rebuild_chunk(int cx, int cy, int level);
     Vector3i pick_tile(const Vector3 &ray_origin, const Vector3 &ray_dir) const;
+    Vector3i pick_wall_front(const Vector3 &ray_origin, const Vector3 &ray_dir) const;
+    bool is_wall_like(uint16_t part, int slot) const;
+    bool solid_for_pick(uint16_t part, int slot, int lx, int ly, int lz) const;
     Vector3 tile_to_world(const Vector3i &tile) const;
     Vector3 unit_world_pos(const Vector3i &tile) const;
 

@@ -406,13 +406,17 @@ func tile_at(screen_pos: Vector2) -> Vector3i:
 		return on_unit
 	return _pick_on_level(origin, dir) if original_view else _map.pick_tile(origin, dir)
 
-# The game's own view picks as the game does: the tile of the level on show that lies under the pointer, whatever
-# stands in front of it. A wall or a door frame between the eye and a floor does not catch the cursor, so the tiles
-# of a doorway or a corridor can each be chosen.
+# The game's own view picks nearly as the game does: the tile of the level on show that lies under the pointer.
+# Unlike the game (docs/original_movement.md, "The cursor"), a closed door of that level in front of the floor catches the cursor
+# on its near side: the face of a door shows the tile before it, not the unseen one behind it. A plain wall does not:
+# the floor right behind it is hidden whole, and pointing at the wall is the only way to reach that tile.
 func _pick_on_level(origin: Vector3, dir: Vector3) -> Vector3i:
 	var none := Vector3i(-1, -1, -1)
 	if absf(dir.y) < 1e-5:
 		return none
+	var before_wall: Vector3i = _map.pick_wall_front(origin, dir) if _map.has_method("pick_wall_front") else none
+	if before_wall.x >= 0:
+		return before_wall
 	var level := _map.get_visible_level()
 	var base := _map.tile_to_world(Vector3i(0, 0, level)) # the middle of the first tile, at the level's bottom
 	var step := _map.tile_to_world(Vector3i(1, 1, level)) - base

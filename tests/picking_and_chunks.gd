@@ -1,5 +1,5 @@
 extends SceneTree
-# Compares pick_tile with ray-triangle hits on the real meshes, and that no chunk is stale after terrain was destroyed.
+# Compares pick_tile with ray-triangle hits on the real meshes (on the side of a wall, the tile before it counts), and that no chunk is stale after terrain was destroyed.
 # Unseen terrain above the ground may be picked (it is drawn black in its shape, and the top of a ledge nobody has
 # looked down on must be a place to climb to, as in OpenXcom); "leaks" counts how often that happens.
 # godot --path project --script ../tests/picking_and_chunks.gd
@@ -36,7 +36,7 @@ func _initialize() -> void:
 		for k in 4:
 			cam.set("_yaw", 0.6 + k * PI / 2); cam.call("_update_camera_transform")
 			for i in 350:
-				var px := Vector2(randf() * 640, randf() * 360)
+				var px := Vector2(randf(), randf()) * root.get_visible_rect().size # within the window (64 x 64 when headless)
 				var o := cam.project_ray_origin(px); var d := cam.project_ray_normal(px)
 				var h := first_hit(tris, o, d)
 				if h.is_empty(): continue
@@ -55,8 +55,15 @@ func _initialize() -> void:
 				us += Time.get_ticks_usec() - q0; picks += 1
 				if map.get_tile_fog(want) > 0:
 					seen += 1
-					if got == want: same += 1
+					# The side of a wall or a door means the tile on the eye's side of it (tests/picking_sub.gd).
+					var eye_side: Vector3 = h.position - d * 0.05
+					var before_wall := Vector3i(floori(eye_side.x / 2.0), floori(eye_side.z / 2.0), want.z)
+					if got == want or (absf(h.normal.y) < 0.5 and got == before_wall): same += 1
 					elif fmod(p.x + 0.05, 2.0) < 0.1 or fmod(p.z + 0.05, 2.0) < 0.1 or fmod(p.y + 0.05, 2.4) < 0.1: edge += 1
+					# a floor at the foot of a wall: the wall's voxels (two of the tile's sixteen) may stand wider than it is drawn
+					elif got.z == want.z and absi(got.x - want.x) + absi(got.y - want.y) == 1 and \
+							(fmod(p.x + 0.3, 2.0) < 0.6 if got.x != want.x else fmod(p.z + 0.3, 2.0) < 0.6): edge += 1
+					else: print("  wrong: the mesh at %s (normal %s) is %s, picked %s" % [h.position, h.normal, want, got])
 				else:
 					unseen += 1
 					if got.x >= 0 and got.z > 0 and map.get_tile_fog(got) == 0: leaks += 1
