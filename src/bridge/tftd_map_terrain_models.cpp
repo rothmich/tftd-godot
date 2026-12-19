@@ -150,13 +150,21 @@ void TftdMapNode::load_terrain_models() {
     _part_lift.assign(_mcd_table.size(), 0.0f);
     const String dir = ProjectSettings::get_singleton()->globalize_path("res://../cache/terrain/models");
     int found = 0;
+    // A door's open record: the game draws what is left of the door there (a sliding door's jamb, the end of its leaf,
+    // the sill it ran on), though nothing of it is solid.
+    std::vector<uint8_t> open_door(_mcd_table.size(), 0);
+    for (const auto &m : _mcd_table) {
+        const size_t alt = m.mcd_offset + m.rec.alt_mcd;
+        if ((m.rec.ufo_door || m.rec.door) && alt < open_door.size()) open_door[alt] = 1;
+    }
     for (size_t i = 1; i < _mcd_table.size() && i < _mcd_names.size(); ++i) {
         if (i >= _tile_shapes.size()) continue;
         // Nothing drawn (or the craft's own), unless it is a piece of the craft drawn from its Blender pieces that the
         // rules raise units on though it has no solid (the Triton's wing slat, TRITON 11, T -4): its model carries them.
-        const bool stood_on = _craft_model == "blender" && is_craft_part(static_cast<uint16_t>(i)) &&
-            _mcd_table[i].rec.t_level < 0;
-        if (_tile_shapes[i].voxels.empty() && !stood_on) continue;
+        const bool craft = is_craft_part(static_cast<uint16_t>(i));
+        const bool stood_on = _craft_model == "blender" && craft && _mcd_table[i].rec.t_level < 0;
+        const bool shows_open = open_door[i] && (!craft || _craft_model == "blender");
+        if (_tile_shapes[i].voxels.empty() && !stood_on && !shows_open) continue;
         const Ref<ArrayMesh> mesh = tftd::load_glb_mesh(dir.path_join(String(_mcd_names[i].c_str()) + ".glb"), Transform3D());
         if (mesh.is_null()) continue;
         // Under water there is nothing bright for metal to mirror, so a metal surface goes black where the game's

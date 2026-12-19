@@ -134,7 +134,8 @@ Terrain parts can be modelled in Blender, one script for each of the game's MCD 
 built into `cache/terrain/models` by `tools/blender/terrain/render_terrain.py`, which also draws each one from the
 game's own view and scale to set beside the game's picture. The map draws a part's model on every tile that has the
 part, shown once the tile has been seen; its shape from the picture stays for picking, and
-damage swaps it for its broken record as before. Parts without a model are drawn from their pictures. Modelled so
+damage swaps it for its broken record as before. Parts without a model are drawn from their pictures; a door's open record is drawn from its model though nothing of it is solid (the jamb or leaf end a sliding
+door leaves, the sill it ran on), as the game draws its open picture. Modelled so
 far: the alien subs (UEXT2, UEXT3, UINT1, UINT2, UINT3; their three invisible pieces have no model) and the Triton
 (TRITON: its hull is modelled whole in `models/TRITON/_hull.py` and each hull piece is that model cut to its tile, so
 the slices join; the deck, doors, seats and consoles are pieces of their own), and the other two craft that carry a
