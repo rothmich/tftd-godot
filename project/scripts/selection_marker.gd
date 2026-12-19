@@ -1,5 +1,5 @@
 extends Node3D
-# Marks the selected unit with the game's arrow over its head, pointing down and bobbing. The arrow is drawn here (9 by 9 of the game's pixels, at eight times that), so it
+# Marks the selected unit with the game's arrow over its head, pointing down and bobbing. The arrow is drawn here (9 by 9 of the game's pixels, at 32 times that), so it
 # is as sharp as the rest of the cursor.
 
 const LEVEL_HEIGHT := 2.4
@@ -7,7 +7,7 @@ var _map: TftdMapNode
 
 var _arrow := Sprite3D.new()
 var _clock := 0.0
-const ARROW_PX := 72 # 9 of the game's pixels, 8 to each
+const ARROW_PX := 288 # 9 of the game's pixels, 32 to each: sharp however close the camera comes
 
 func _init(map: TftdMapNode) -> void:
 	_map = map
@@ -28,7 +28,7 @@ static func _draw_arrow() -> ImageTexture:
 		Vector2(4.5, 8.5), Vector2(0.5, 4.0), Vector2(3.0, 4.0)])
 	for y in ARROW_PX:
 		for x in ARROW_PX:
-			var p := Vector2(x + 0.5, y + 0.5) / 8.0
+			var p := Vector2(x + 0.5, y + 0.5) / (ARROW_PX / 9.0)
 			var d := _sd_poly(p, shape)
 			var c := Color(0, 0, 0, 0)
 			if d < 0.0:
@@ -36,7 +36,7 @@ static func _draw_arrow() -> ImageTexture:
 				c = Color(1.0, 0.78, 0.10).lerp(Color(1.0, 0.97, 0.55), light)
 				if d > -0.7:
 					c = Color(0.45, 0.25, 0.0) # the rim
-			var edge := clampf(0.5 - d * 8.0, 0.0, 1.0) # one pixel of soft edge outside
+			var edge := clampf(0.5 - d * (ARROW_PX / 9.0), 0.0, 1.0) # one pixel of soft edge outside
 			if c.a > 0.0 or edge > 0.0:
 				img.set_pixel(x, y, Color(c.r, c.g, c.b, 1.0) if d < 0.0 else Color(0.45, 0.25, 0.0, edge))
 	img.generate_mipmaps()
