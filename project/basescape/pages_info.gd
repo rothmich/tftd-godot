@@ -10,11 +10,11 @@ class BaseInfo extends "res://basescape/page.gd":
 		super(h)
 		pal = Kit.PAL_GEOSCAPE
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.picture(px, "BACK07.SCR", 0, 0, Kit.W, Kit.H)
 		Kit.text(px, 8, 8, 127, 16, str(base.name), 1, true)
 		Draw.draw_mini(px, self, state, base, 182, 8)
-		Kit.text(px, 8, 30, 300, 9, "PERSONNEL AVAILABLE>PERSONNEL TOTAL>", 1)
+		Kit.text(px, 8, 30, 300, 9, "PERSONNEL AVAILABLE> PERSONNEL TOTAL>", 1)
 		var soldiers := Ops.soldiers_of(state, base)
 		var free := soldiers.filter(func(s): return int(s.get("craft", -1)) < 0 or state.find(state.crafts, int(s.craft)).get("status", "home") == "home").size()
 		_row(px, 41, "Aquanauts", "%d:%d" % [free, soldiers.size()], free, soldiers.size(), 1.0, 123, 124)
@@ -24,7 +24,7 @@ class BaseInfo extends "res://basescape/page.gd":
 		var sci := int(base.scientists)
 		var busy_sci := Ops.used(state, base, "labs")
 		_row(px, 61, "Scientists", "%d:%d" % [sci - busy_sci, sci], sci - busy_sci, sci, 1.0, 123, 124)
-		Kit.text(px, 8, 72, 300, 9, "SPACE USED>SPACE AVAILABLE>", 1)
+		Kit.text(px, 8, 72, 300, 9, "SPACE USED> SPACE AVAILABLE>", 1)
 		var y := 83
 		for entry in [["Living Quarters", "personnel"], ["Stores", "storage"], ["Laboratories", "labs"],
 				["Workshops", "workshops"]]:
@@ -44,7 +44,7 @@ class BaseInfo extends "res://basescape/page.gd":
 		btn(px, 132, 180, 80, 14, "STORES", func(): go(Stores.new(host)))
 		btn(px, 218, 180, 92, 14, "MONTHLY COSTS", func(): go(Costs.new(host)))
 
-	func _row(px: PackedByteArray, y: int, label: String, number: String, value: float, most: float, scale: float,
+	func _row(px, y: int, label: String, number: String, value: float, most: float, scale: float,
 			c: int, border: int) -> void:
 		Kit.text(px, 8, y, 114, 9, label, 1)
 		Kit.text(px, 126, y, 36, 9, number, 244)
@@ -57,7 +57,7 @@ class Stores extends "res://basescape/page.gd":
 		pal = Kit.PAL_GEOSCAPE
 		backpal = 0
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.window(px, 0, 0, 320, 200, 1, "BACK13.SCR")
 		Kit.text(px, 10, 8, 300, 17, "STORES", 1, true, 1)
 		Kit.text(px, 10, 32, 142, 9, "ITEM", 1)
@@ -76,7 +76,7 @@ class Costs extends "res://basescape/page.gd":
 		pal = Kit.PAL_GEOSCAPE
 		backpal = 0
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.window(px, 0, 0, 320, 200, 1, "BACK13.SCR")
 		Kit.text(px, 10, 8, 300, 17, "MONTHLY COSTS", 1, true, 1)
 		var c := Ops.monthly_costs(state, base)
@@ -105,7 +105,7 @@ class Transfers extends "res://basescape/page.gd":
 		pal = Kit.PAL_GEOSCAPE
 		backpal = 6
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.window(px, 0, 0, 320, 200, 1, "BACK13.SCR")
 		Kit.text(px, 10, 8, 300, 17, "TRANSFERS", 1, true, 1)
 		Kit.text(px, 10, 32, 150, 9, "ITEM", 1)
@@ -122,7 +122,7 @@ class Research extends "res://basescape/page.gd":
 		pal = Kit.PAL_GEOSCAPE
 		backpal = 0
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.window(px, 0, 0, 320, 200, 1, "BACK05.SCR")
 		Kit.text(px, 5, 8, 310, 17, "CURRENT RESEARCH", 1, true, 1)
 		var sci := int(base.scientists)
@@ -186,7 +186,7 @@ class Manufacture extends "res://basescape/page.gd":
 		pal = Kit.PAL_GEOSCAPE
 		backpal = 2
 
-	func paint(px: PackedByteArray) -> void:
+	func paint(px) -> void:
 		Kit.window(px, 0, 0, 320, 200, 1, "BACK17.SCR")
 		Kit.text(px, 5, 8, 310, 17, "CURRENT PRODUCTION", 1, true, 1)
 		var eng := int(base.engineers)
@@ -198,11 +198,11 @@ class Manufacture extends "res://basescape/page.gd":
 		Kit.text(px, 160, 24, 150, 9, "Engineers Allocated> %d" % on, 1)
 		Kit.text(px, 8, 34, 150, 9, "Workshop Space Available> %d" % (Ops.capacity(base, "workshops") - on), 1)
 		Kit.text(px, 160, 34, 150, 9, "Current Funds> " + Kit.money(state.funds), 1)
-		Kit.text(px, 10, 52, 80, 9, "ITEM", 1)
+		Kit.text(px, 10, 53, 80, 9, "ITEM", 1)
 		Kit.text_wrapped(px, 112, 44, 56, "ENGINEERS ALLOCATED", 1)
 		Kit.text_wrapped(px, 168, 44, 56, "UNITS PRODUCED", 1)
-		Kit.text_wrapped(px, 222, 44, 44, "COST PER UNIT", 1)
-		Kit.text_wrapped(px, 260, 44, 60, "DAYS/ HOURS LEFT", 1)
+		Kit.text_wrapped(px, 220, 44, 34, "COST PER UNIT", 1)
+		Kit.text_wrapped(px, 262, 44, 44, "DAYS/ HOURS LEFT", 1)
 		var rows: Array = _mine().map(func(m): return [m.get("item", "?"), str(m.get("engineers", 0)),
 			"0/%d" % int(m.get("count", 1)), "-", "-"])
 		list(px, 8, 80, 288, 88, [[16, 115, 0], [131, 15, 0], [146, 52, 0], [198, 56, 0], [254, 48, 0]], rows, 244,

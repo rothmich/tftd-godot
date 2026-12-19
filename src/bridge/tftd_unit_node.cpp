@@ -78,6 +78,28 @@ void TftdUnitNode::_bind_methods() {
     ADD_SIGNAL(MethodInfo("unit_died"));
     ADD_SIGNAL(MethodInfo("death_finished")); // the body has come to rest
     ADD_SIGNAL(MethodInfo("movement_finished", PropertyInfo(Variant::VECTOR3I, "new_tile")));
+
+    ClassDB::bind_static_method("TftdUnitNode", D_METHOD("make", "type_key"), &TftdUnitNode::make);
+    ClassDB::bind_method(D_METHOD("walk_to", "point", "speed"), &TftdUnitNode::walk_to, DEFVAL(2.0f));
+    ClassDB::bind_method(D_METHOD("walk_path", "points", "speed"), &TftdUnitNode::walk_path, DEFVAL(2.0f));
+    ClassDB::bind_method(D_METHOD("stop_walking"), &TftdUnitNode::stop_walking);
+    ClassDB::bind_method(D_METHOD("is_walking"), &TftdUnitNode::is_walking);
+    ClassDB::bind_method(D_METHOD("face_toward", "point"), &TftdUnitNode::face_toward);
+    ClassDB::bind_method(D_METHOD("set_yaw", "radians"), &TftdUnitNode::set_yaw);
+    ClassDB::bind_method(D_METHOD("get_yaw"), &TftdUnitNode::get_yaw);
+    ClassDB::bind_method(D_METHOD("set_busy", "kind"), &TftdUnitNode::set_busy);
+    ClassDB::bind_method(D_METHOD("get_busy"), &TftdUnitNode::get_busy);
+    ClassDB::bind_method(D_METHOD("set_work_height", "height"), &TftdUnitNode::set_work_height);
+    ClassDB::bind_method(D_METHOD("lie_on_back"), &TftdUnitNode::lie_on_back);
+    ClassDB::bind_method(D_METHOD("set_glasses", "on"), &TftdUnitNode::set_glasses);
+    ClassDB::bind_method(D_METHOD("get_part_point", "part"), &TftdUnitNode::get_part_point);
+    ClassDB::bind_method(D_METHOD("get_body_height"), &TftdUnitNode::get_body_height);
+    ClassDB::bind_method(D_METHOD("get_body_yaw"), &TftdUnitNode::get_body_yaw);
+    ClassDB::bind_method(D_METHOD("set_hand_targets", "left", "right", "use_left", "work"), &TftdUnitNode::set_hand_targets, DEFVAL(true), DEFVAL(1.0f));
+    ClassDB::bind_method(D_METHOD("clear_hand_targets"), &TftdUnitNode::clear_hand_targets);
+    ClassDB::bind_method(D_METHOD("get_palm_offset", "right"), &TftdUnitNode::get_palm_offset);
+    ClassDB::bind_method(D_METHOD("set_head_bend", "radians"), &TftdUnitNode::set_head_bend);
+    ADD_SIGNAL(MethodInfo("arrived"));
 }
 
 void TftdUnitNode::setup_from_model(
@@ -364,6 +386,15 @@ void TftdUnitNode::pose_arms(float swing, float blend) {
         reach(2, sh_r, _elbow_r, _palm_r, grip, 1.0f);
         if (_two_handed) reach(0, sh_l, _elbow_l, palm_l, grip + weapon_basis.xform(_support), -1.0f);
     }
+    {
+        Vector3 hand_l, hand_r;
+        bool use_l = true;
+        float nod = 0.0f, lean = 0.0f;
+        if (!_weapon && !_dying && !_dead && busy_hands(hand_l, hand_r, use_l, nod, lean)) {
+            reach(2, sh_r, _elbow_r, _palm_r, hand_r, 1.0f);
+            if (use_l) reach(0, sh_l, _elbow_l, palm_l, hand_l, -1.0f);
+        }
+    }
     if (_present_timer > 0.0f && !_dying && !_dead) {
         // The free arm straight out toward the target, palm forward; the jet's kick drives it back a little.
         const bool left = present_left();
@@ -496,19 +527,19 @@ void TftdUnitNode::animate(float dt) {
         _flinch_timer = std::max(0.0f, _flinch_timer - dt);
     }
     const bool turret = tftd::gait_has_turret(_type->gait); // only its turret turns to aim
-    float target_yaw = _aim_timer > 0.0f && !turret ? _aim_yaw - (_two_handed ? AIM_TWIST : 0.0f) : -static_cast<float>(_facing) * (PI_F / 4.0f);
+    float target_yaw = _aim_timer > 0.0f && !turret ? _aim_yaw - (_two_handed ? AIM_TWIST : 0.0f) : _yaw_free ? _free_yaw : -static_cast<float>(_facing) * (PI_F / 4.0f);
     if (_present_timer > 0.0f) target_yaw = _aim_yaw + (present_left() ? -0.35f : 0.35f); // the free shoulder leads
     if (gesturing()) target_yaw = gesture_yaw(target_yaw);
     const bool blow = striking() && !turret;
     if (blow) target_yaw = _strike_yaw;
-    _current_yaw = wrap_angle(_current_yaw + wrap_angle(target_yaw - _current_yaw) * std::min(1.0f, dt * (blow ? 20.0f : 14.0f)));
+    _current_yaw = wrap_angle(_current_yaw + wrap_angle(target_yaw - _current_yaw) * std::min(1.0f, dt * (blow ? 20.0f : _lively ? 7.0f : 14.0f)));
     StrikePose sp;
     if (blow && _type->gait == tftd::Gait::Walk) sp = strike_pose();
     const Vector3 strike_shift = Basis(Vector3(0, 1, 0), _current_yaw).xform(Vector3(0.0f, -sp.drop, -sp.step)) * (1.0f - _kneel);
     if (_type->gait == tftd::Gait::Walk) {
         const float e = flinch_amount(); // ducks forward and leans away from the shot
         const float kick = _kick_timer > 0.0f ? std::sin((1.0f - _kick_timer / KICK_TIME) * PI_F) * 0.10f : 0.0f; // the jet pushes back
-        _body_pivot->set_rotation(Vector3(-0.20f * e + kick + sp.lean, _current_yaw + sp.twist, _flinch_side * 0.26f * e + sp.roll));
+        _body_pivot->set_rotation(Vector3(-0.20f * e - _lean + kick + sp.lean, _current_yaw + sp.twist, _flinch_side * 0.26f * e + sp.roll));
         if (_shudder_timer > 0.0f) _body_pivot->set_rotation(_body_pivot->get_rotation() + shudder_rotation()); // tftd_unit_strike.cpp
         if (!(_rig && _rig->knees)) _body_pivot->set_position(strike_shift);
     } else {
@@ -580,7 +611,8 @@ void TftdUnitNode::animate(float dt) {
         }
         _bob = bob;
     }
-    pose_arms(swing, std::min(1.0f, dt * 14.0f));
+    pose_arms(swing, std::min(1.0f, dt * (_lively ? 6.0f : 14.0f)));
+    if (_lively) live_head(dt);
 }
 
 // How far one step carries the body: as long as the legs allow, up to a little more than half a tile.
@@ -694,8 +726,13 @@ void TftdUnitNode::_process(double delta) {
         return;
     }
     if (_dead) return;
+    _life_time += static_cast<float>(delta);
     animate(static_cast<float>(delta));
     update_skeleton();
+    if (_free_walk) {
+        walk_freely(static_cast<float>(delta));
+        return;
+    }
     if (_moving && _path_idx + 1 >= _path_world.size()) { // called off before the next step began: the walk is over
         _moving = false;
         emit_signal("movement_finished", _grid_pos);

@@ -61,6 +61,9 @@ inline constexpr UnitType UNIT_TYPES[] = {
     {"CIVIL_2",  "Sailor",     2, 35, 30, 30, 30, 0, 22, 3, "", "unarmed", 0, 20},
     {"CIVIL_2F", "Passenger",  2, 35, 30, 30, 30, 0, 22, 3, "", "unarmed", 0, 20},
     {"CIVIL_1T", "Tourist",    2, 35, 30, 30, 30, 0, 22, 3, "", "unarmed", 0, 20},
+    // The base's staff, never in a battle (TftdUnitNode::make): a man and a woman in lab coats.
+    {"SCIENTIST",  "Scientist", 2, 35, 30, 30, 30, 0, 22, 3, "", "unarmed", 0, 20},
+    {"SCIENTISTF", "Scientist", 2, 35, 30, 30, 30, 0, 22, 3, "", "unarmed", 0, 20},
 };
 
 // The four men and four women of the original's portraits: skin and hair, as factors (linear) of the pale ones in the mesh.
@@ -105,6 +108,7 @@ inline constexpr UnitSounds unit_sounds(std::string_view key) {
     if (key == "TANK01")   return {57, 12};
     if (key == "TANK01S" || key == "TANK01P") return {57, 66};
     if (key == "CIVIL_1" || key == "CIVIL_2" || key == "CIVIL_2F" || key == "CIVIL_1T") return {48, -1};
+    if (key == "SCIENTIST" || key == "SCIENTISTF") return {48, -1};
     return {-1, -1};
 }
 
