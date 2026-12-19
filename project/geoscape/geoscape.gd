@@ -11,6 +11,8 @@ const GLOBE_SHADER := preload("res://geoscape/globe.gdshader")
 const TFTD_ROOT := "C:/Program Files (x86)/Steam/steamapps/common/X-COM Terror from the Deep/TFD" # as main.tscn has it
 const BATTLE_SCENE := "res://scenes/battle.tscn"
 const MENU_SCENE := "res://geoscape/main_menu.tscn"
+const BASE_SCENE := "res://basescape/basescape.tscn"
+const BaseOps := preload("res://basescape/base_ops.gd")
 const MARK_COLOURS := {"base": Color(0.3, 1.0, 0.4), "craft": Color(1.0, 0.9, 0.2), "uso": Color(1.0, 0.25, 0.2),
 	"site": Color(1.0, 0.6, 0.1)}
 
@@ -144,6 +146,7 @@ func _process(delta: float) -> void:
 	if moved > 0:
 		for craft in state.move(moved):
 			_arrive(craft)
+		BaseOps.advance(state, moved) # facilities built a day at a time, orders arriving
 	var c: Dictionary = state.clock.now()
 	var sun: Vector2 = GeoMath.subsolar(c.hour * 3600 + c.minute * 60 + c.second, c.day_of_year)
 	_globe_mat.set_shader_parameter("sun_dir", GeoMath.to_vector(sun.x, sun.y))
@@ -279,7 +282,7 @@ func _build_hud() -> void:
 	_craft_box = VBoxContainer.new()
 	box.add_child(_craft_box)
 	box.add_child(HSeparator.new())
-	for entry in [["Save", _save], ["Load", _load], ["Main menu", _to_menu]]:
+	for entry in [["Bases", _to_base], ["Save", _save], ["Load", _load], ["Main menu", _to_menu]]:
 		var b := Button.new()
 		b.text = entry[0]
 		b.focus_mode = Control.FOCUS_NONE
@@ -328,6 +331,14 @@ func _refresh_crafts() -> void:
 			b.pressed.connect(_recall.bind(int(cr.id)))
 		row.add_child(b)
 		_craft_box.add_child(row)
+
+## The base screens (basescape/), for the first base; their buttons lead back here.
+func _to_base() -> void:
+	if state.bases.is_empty():
+		return
+	if not Engine.has_meta("tftd_base_id"):
+		Engine.set_meta("tftd_base_id", int(state.bases[0].id))
+	get_tree().change_scene_to_file(BASE_SCENE)
 
 func _save() -> void:
 	_status.text = "Saved." if state.save("slot1") else "Could not save."
