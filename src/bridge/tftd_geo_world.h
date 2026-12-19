@@ -28,6 +28,9 @@ public:
     // A tune of the game's GM.CAT played by the project's orchestra (tftd_music_bank): empty while it is being
     // recorded, so ask again. 2 the main menu, 3 to 8 the Geoscape, 9 to 11 an interception.
     Ref<AudioStreamWAV> get_music(int tune) const;
+    // Entry `entry` of the player's SOUND/SAMPLE.CAT (the sound bank the battle uses; `enhanced` the cleaned-up copy),
+    // with no world loaded: for the strategy screens' button click (120) and window sound (98), scripts/ui_click.gd.
+    static Ref<AudioStreamWAV> get_sound(const String &tftd_root, int entry, bool enhanced = true);
 
 protected:
     static void _bind_methods();
