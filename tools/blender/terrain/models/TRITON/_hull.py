@@ -213,37 +213,21 @@ def chamfer_top(d):
     return R + (WING_ROOT - R) * (d - 1.5)
 
 
-# the wings' leading and trailing edges in plan (Y) at d 2.5 (the root), 3.5 and 4.5 (the tip). As the game has them
-# the west wing's leading edge sweeps forward to its root; the east wing's runs nearly straight. The west wing lies a row
-# further back than the east, as the game's tiles have it: its pieces on rows 1 to 3 (TRITON 5-11, stood on) and its
-# trailing edge a wall on row 4's north side (4 and 8: one stands under it on the seabed); the east wing's on rows 2 to 4.
-# The edges keep clear of where units stand beside the wings and run on under the boots of those on them: the west
-# wing's trailing edge stays north of the knees of one on the seabed at (1, 4) (the game has only a low wall on that
-# tile's north side), the east wing's tip runs back under the feet of one on (8, 4), and the west wing's tip stops short
-# of tile (0, 1), where the game stands units 4 voxels up on its leading-edge slat (TRITON 11, see slat).
-WING = {-1: ((2.5, 1.05, 4.4), (3.5, 1.5, 4.15), (4.5, 1.85, 4.02)),
-        1: ((2.5, 1.86, 5.55), (3.5, 2.09, 4.95), (4.5, 2.32, 4.45))}
-CHAMFER = (1.86, 5.96) # the chamfer's ends
-# the east chamfer runs on behind the cabin's rear wall over tile (6, 1): the game's TRITON 31 there is the chamfer's rear
-# end, stood on 18 voxels up (from the roof one steps down onto it, and back up)
-CHAMFER_E = (1.06, 5.96)
-# the rear end's top is cut flat where units stand on it (d 1.8 to 2.1, from its north end to the rear wall's line), at
-# their feet: into the slope behind the middle, standing proud of it in front. From d 2.1 it slopes down to the wing's
-# root, under the boots of a unit stepping up from the wing (7, 2) on the slant: a step the game refuses, we allow (see
-# EXTRA_CLIMBS in src/game/pathfinder.cpp); with the pad flat to 2.2 its front edge stood over their feet mid-step.
-CHAMFER_PAD = (1.8, 2.1, 0.755, 1.86)
+# The painted wings are symmetric. Four walkable map positions lie beyond their edges.
+# Taper the root fillet before the first seabed walking position.
+WING = ((2.5, 2.01, 4.96), (2.82, 2.05, 4.30), (3.5, 2.15, 4.21), (4.5, 2.32, 4.05))
+CHAMFER = (2.0, 5.96)
 SLAT = 4.0 / 24 # levels: the west wing's leading-edge slat on tile (0, 1) (TRITON 11, T -4)
 D_IN = 1.505 # the hull's inner faces, a hair inside the cabin's tile line
 D_SLAB = 1.56 # the chamfer's own inner face, behind the cabin's lining
 
 
-def wing_edges(d, sgn=1):
-    st = WING[sgn]
-    for a, b in zip(st, st[1:]):
+def wing_edges(d):
+    for a, b in zip(WING, WING[1:]):
         if a[0] <= d <= b[0] + 1e-9:
             f = (d - a[0]) / (b[0] - a[0])
             return (a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f)
-    return st[-1][1:]
+    return WING[-1][1:]
 
 
 def slab(k, sgn, stations, name, mat="hull"):
@@ -270,22 +254,15 @@ def slab(k, sgn, stations, name, mat="hull"):
 
 def side(k, sgn):
     """One side of the cabin: its chamfer down from the roof's edge, the wing out to its tip, and on them the plating's
-    seams and rivets, the yellow stripe, the wing's hatch and the chamfer's portholes."""
+    seams and rivets, the yellow stripe, the wing's hatch and the cross-bracing."""
     X = lambda d: XC + sgn * d
-    CH = CHAMFER_E if sgn > 0 else CHAMFER
-    if sgn > 0: # the rear end with its pad, then the rest
-        p0, p1, ptop, py = CHAMFER_PAD
-        slab(k, sgn, [(D_SLAB, chamfer_top(D_SLAB), CH[0], py), (p0, ptop, CH[0], py), (p1, ptop, CH[0], py),
-                      (2.5, WING_ROOT, CH[0], py)], "chamfer_end")
-        slab(k, sgn, [(D_SLAB, chamfer_top(D_SLAB), py, CH[1]), (2.5, WING_ROOT, py, CH[1])], "chamfer")
-    else:
-        slab(k, sgn, [(D_SLAB, chamfer_top(D_SLAB), CH[0], CH[1]), (2.5, WING_ROOT, CH[0], CH[1])], "chamfer")
+    CH = CHAMFER
+    slab(k, sgn, [(D_SLAB, chamfer_top(D_SLAB), CH[0], CH[1]), (2.5, WING_ROOT, CH[0], CH[1])], "chamfer")
     # the chamfer's top edge, a rail at the roof's height over the cabin's lining
     box(k, X(D_IN), CH[0], chamfer_top(D_SLAB) - 0.03, X(D_SLAB + 0.02), CH[1], R, "hull_light", 0.006,
         "chamfer_rail")
-    slab(k, sgn, [(d, wing_top(d)) + wing_edges(d, sgn) for d in (2.5, 3.5, 4.5)], "wing", "wing")
-    if sgn < 0:
-        slat(k)
+    slab(k, sgn, [(d, wing_top(d), rear, front) for d, rear, front in WING], "wing", "wing")
+    wing_footing(k, sgn)
     # the chamfer's face: a along Y (tiles), b from its top edge (0) to its foot (1)
     ch = Plane(k, (X(D_IN), 0.0, R), (X(D_IN), 1.0, R), (X(2.5), 0.0, WING_ROOT))
     if sgn < 0:
@@ -298,44 +275,17 @@ def side(k, sgn):
         p0, p1 = cha(a0, b0), cha(a1, b1)
         return ch.rect(p0[0], p0[1], p1[0], p1[1], n0, n1, mat, 0.0, name)
 
-    def cdisc(a, b, ra, rb, n0, n1, mat, name):
-        p = cha(a, b)
-        r = cha(ra, rb)
-        return ch.disc(p[0], p[1], r[0], r[1], n0, n1, mat, 24, name)
-
-    PX = k.to3(1.0 / 24, 0.0, 0.0).length # a painted line's width: two thirds of one of the game's pixels
-
-    def cline(a0, b0, a1, b1, mat, n1, name="line"):
-        p0, p1 = cha(a0, b0), cha(a1, b1)
-        return ch.line(p0[0], p0[1], p1[0], p1[1], PX, -0.003, n1, mat, name)
-
     y0, y1 = CH[0] + 0.035, CH[1] - 0.035
     # a rail along its top edge and a seam along its foot, where the wing meets it
     crect(y0, 0.0, y1, 0.035, -0.003, 0.006, "hull_light", "edge")
     crect(y0, 0.955, y1, 0.97, -0.003, 0.003, "seam", "seam")
-    # portholes: one to a tile on the west (its pieces are alike all along), as the game has them on the east
-    ports = (2.82, 4.0, 5.21) if sgn > 0 else (2.5, 3.5, 4.5, 5.5)
-    for yp in ports:
-        cdisc(yp, 0.38, 0.2, 0.13, -0.004, 0.006, "port_rim", "port_rim")
-        cdisc(yp, 0.38, 0.16, 0.095, -0.004, 0.009, "glass", "port")
-        cdisc(yp + 0.1, 0.42, 0.035, 0.03, -0.004, 0.011, "port_glint", "glint") # the light caught in its far end
     # seams across it between the plates, riveted
-    cuts = [2.0 + i * 1.0 for i in range(4)] if sgn < 0 else [2.3, 3.4, 4.6, 5.7]
+    cuts = (2.015, 3.015, 4.015, 5.015)
     for yc in cuts:
         crect(yc - 0.007, 0.04, yc + 0.007, 0.95, -0.003, 0.003, "seam", "seam")
         for i in range(5):
             p = cha(yc + 0.04, 0.12 + i * 0.18)
             ch.rivet(*p, 0.008)
-    # on the east chamfer's lower half (the side the game shows), its painted plate pattern: an ellipse and the
-    # light arcs about it, drawn as the game draws them in a pale line a step over the plate
-    if sgn > 0:
-        def arc(ac, bc, ra, rb, t0, t1, n, name):
-            pts = [(ac + ra * math.cos(t0 + (t1 - t0) * i / n), bc + rb * math.sin(t0 + (t1 - t0) * i / n))
-                   for i in range(n + 1)]
-            for (a0, b0), (a1, b1) in zip(pts, pts[1:]):
-                cline(a0, b0, a1, b1, "hull_light", 0.0045, name)
-        arc(4.15, 0.72, 0.3, 0.15, 0.0, 2 * math.pi, 20, "ring")
-        arc(4.15, 0.72, 0.75, 0.18, math.pi * 1.08, math.pi * 1.92, 14, "arc") # above it, opening to the foot
     # the wing's top: a along Y (tiles), b across the span from the root (0) to the tip (1)
     root, tip = X(2.5), X(4.5)
     wg = Plane(k, (root, 0.0, WING_ROOT), (root, 1.0, WING_ROOT), (tip, 0.0, wing_top(4.5)))
@@ -345,17 +295,16 @@ def side(k, sgn):
     sw = lambda a, b: (b, a) if flip else (a, b)
 
     def wedges(b):
-        return wing_edges(2.5 + 2.0 * b, sgn)
+        return wing_edges(2.5 + 2.0 * b)
 
     def wpoly(pts, n0, n1, mat, name):
         return wg.plate([sw(a, b) for a, b in pts], n0, n1, mat, 0.0, name)
 
     # the yellow stripe down the wing, a little out from its root
-    sb = (0.39, 0.47) if sgn < 0 else (0.1, 0.17)
-    for b0, b1, mat, n1 in ((sb[0], sb[1], "stripe", 0.006),):
+    for b0, b1 in ((0.11, 0.16), (0.16, 0.18)):
         r0, r1 = wedges(b0), wedges(b1)
-        wpoly([(r0[0] + 0.07, b0), (r0[1] - 0.12, b0), (r1[1] - 0.12, b1), (r1[0] + 0.07, b1)], -0.003, n1, mat,
-              "stripe")
+        wpoly([(r0[0] + 0.04, b0), (r0[1] - 0.04, b0), (r1[1] - 0.04, b1), (r1[0] + 0.04, b1)],
+              -0.003, 0.006, "stripe", "stripe")
     # seams: one along the span near each edge, one across near the root and one near the tip
     for b0, b1 in ((0.03, 0.045), (0.93, 0.945)):
         r0, r1 = wedges(b0), wedges(b1)
@@ -363,48 +312,65 @@ def side(k, sgn):
               "wing_seam", "seam")
     for f in (0.12, 0.88):
         pts = []
-        for b in (0.05, 0.92):
+        for b in (0.20, 0.92):
             e = wedges(b)
             pts.append((e[0] + (e[1] - e[0]) * f, b))
         a0, a1 = pts[0][0], pts[1][0]
-        wpoly([(a0 - 0.007, 0.05), (a0 + 0.007, 0.05), (a1 + 0.007, 0.92), (a1 - 0.007, 0.92)], -0.003, 0.003,
+        wpoly([(a0 - 0.007, 0.20), (a0 + 0.007, 0.20), (a1 + 0.007, 0.92), (a1 - 0.007, 0.92)], -0.003, 0.003,
               "wing_seam", "seam")
         for i in range(8):
-            b = 0.1 + i * 0.105
+            b = 0.23 + i * 0.095
             e = wedges(b)
             wg.rivet(*sw(e[0] + (e[1] - e[0]) * f + 0.03, b), 0.008)
     # a long hatch in the outer wing, sunk and dark
-    am, bm = (2.85, 0.55) if sgn < 0 else (3.65, 0.425)
+    am, bm = 3.20, 0.435
     wpoly([(am - 0.42, bm - 0.045), (am + 0.42, bm - 0.045), (am + 0.42, bm + 0.045), (am - 0.42, bm + 0.045)],
           -0.003, 0.004, "hull_shade", "hatch")
     wpoly([(am - 0.37, bm - 0.025), (am + 0.37, bm - 0.025), (am + 0.37, bm + 0.025), (am - 0.37, bm + 0.025)],
           -0.003, 0.006, "under", "hatch")
-    # the outer wing's painted cross-bracing: an X of light lines from edge to edge, each with a dark line beside it
-    def wline(a0, b0, a1, b1, mat, n1, name):
-        p0, p1 = sw(a0, b0), sw(a1, b1)
-        return wg.line(p0[0], p0[1], p1[0], p1[1], PX, -0.003, n1, mat, name)
-
-    xb0, xb1 = sb[1] + 0.07, 0.86
-    e0, e1 = wedges(xb0), wedges(xb1)
-    for (a0, a1) in ((e0[0] + 0.12, e1[1] - 0.12), (e0[1] - 0.12, e1[0] + 0.12)):
-        wline(a0, xb0, a1, xb1, "hull_light", 0.0045, "brace_light")
-        wline(a0 + 0.045, xb0, a1 + 0.045, xb1, "wing_seam", 0.0035, "brace")
+    # Narrow raised X on the outer panel, with a shadow line on each brace.
+    for a0, a1 in ((2.47, 3.95), (4.06, 2.51)):
+        for shift, mat in ((0.024, "wing_seam"), (0, "hull_light")):
+            wg.line(*sw(a0 + shift, 0.55), *sw(a1 + shift, 0.90), 0.032, -0.003, 0.008, mat, "brace")
 
 
-def slat(k):
-    """The west wing's leading-edge slat: a flat ledge along the outer wing's leading edge, reaching north over tile
-    (0, 1) at the height the game stands units there (SLAT), its back tucked under the wing's edge."""
-    rings = []
-    for x, yf in ((0.02, 1.2), (1.1, 1.42)):
-        yb = wing_edges(XC - x)[0] + 0.03
-        rings.append([(x, yf, 0.0), (x, yf, SLAT - 0.04), (x, yf + 0.04, SLAT), (x, yb, SLAT), (x, yb, 0.0)])
-    loft(k, rings, "wing", 0.0, "slat", banded=True)
-    base = [[(x, yf + 0.01, 0.0), (x, yf + 0.01, 0.05), (x, yb, 0.05), (x, yb, 0.0)] for x, yf, yb in
-            ((0.03, 1.2, wing_edges(XC - 0.03)[0]), (1.09, 1.42, wing_edges(XC - 1.09)[0]))]
-    loft(k, base, "under", 0.0, "slat_under")
-    for x0, x1, yf0, yf1 in ((0.05, 1.05, 1.27, 1.49),): # a seam along it, a little behind its front
-        P = Plane(k, (x0, yf0, SLAT), (x1, yf1, SLAT), (x0, yf0 + 1.0, SLAT))
-        P.rect(0.0, -0.007, 1.0, 0.007, -0.003, 0.003, "wing_seam", 0.0, "seam")
+def side_windows(k, sign):
+    """One strip per wing root. The west wall repeats one mesh four times,
+    so attach the three panes to the unique mid-wing tile on each side."""
+    def local(d, y, h):
+        return (0.5 + sign * (d - 3), y - 3, h)
+
+    face = Plane(k, local(D_IN, 0, R), local(D_IN, 1, R), local(2.5, 0, WING_ROOT))
+    if sign < 0:
+        face.N.negate()
+    for y in (2.80, 4.0, 5.20):
+        for width, height, lift, mat in ((0.30, 0.115, 0.016, "glass_frame"),
+                                          (0.266, 0.091, 0.022, "glass"),
+                                          (0.235, 0.014, 0.025, "port_rim")):
+            mid = 0.235 if mat == "port_rim" else 0.31
+            a, b = width - 0.032, height * 0.72
+            outline = [(-a, -height), (a, -height), (width, -b), (width, b),
+                       (a, height), (-a, height), (-width, b), (-width, -b)]
+            face.plate([(y + u, mid + v) for u, v in outline], -0.005, lift, mat, name="side_window")
+
+
+def wing_footing(k, sgn):
+    """Keep the map's walking heights beyond the visible wing edges. The
+    transparent surfaces retain tile picking and clearance geometry. @flat
+    keeps Godot from replacing their alpha with the opaque paint shader."""
+    name = "wing_footing@flat"
+    if name not in k._mats:
+        mat = k.material(name, (0, 0, 0))
+        mat.surface_render_method = "BLENDED"
+        mat.node_tree.nodes["Principled BSDF"].inputs["Alpha"].default_value = 0.0
+    # The original east roof access (31) extends past the symmetric shell.
+    if sgn > 0:
+        box(k, 6.29, 1.24, 0.74, 6.71, 1.76, 0.75, name, 0, "roof_footing")
+    # TRITON 7 and 11 on the west, 32 and 35 on the east.
+    y = 1.5 if sgn < 0 else 4.5
+    for d, height in ((3, 10 / 24), (4, SLAT if sgn < 0 else 6 / 24)):
+        x = XC + sgn * d
+        box(k, x - 0.49, y - 0.49, height - 0.01, x + 0.49, y + 0.49, height, name, 0, "wing_footing")
 
 
 def inner_wall(k, X0, Y0, X1, Y1, face):
@@ -459,28 +425,20 @@ def D_IN_X(sgn):
     return XC + sgn * D_IN
 
 
-# the nose's sections, as the game's pictures cut them: at each Y the outline (X, U) from the west foot over the top
-# to the east foot. From the cabin's full width at Y 9 a high spine runs on to Y 11 between sides that fall to low
-# ledges; past the windscreen it drops to a blunt nose at Y 12, a little east of the middle line at its cheeks.
-# The spine steps down as the game stands units on it, flat where their boots go: a level up on the glacis (TRITON 23
-# on tile (4, 9): 24 voxels), 20 voxels on the canopy (22 on (4, 10)), then the windscreen falls to the tip, as low as
-# the game stands units there (21 on (4, 11): 8 voxels, a third of a level).
-NOSE = [(9.0, [(3.0, 0.1), (3.0, 0.8), (3.02, R), (3.6, R), (5.4, R), (5.98, R), (6.0, 0.8), (6.0, 0.1)]),
-        (9.3, [(3.04, 0.1), (3.04, 0.78), (3.12, 0.92), (3.8, 1.02), (5.2, 1.02), (5.85, 0.88), (5.96, 0.72),
-               (5.97, 0.1)]),
-        (9.7, [(3.074, 0.1), (3.083, 0.69), (3.25, 0.77), (3.91, 1.0), (5.09, 1.0), (5.51, 0.72), (5.755, 0.63),
-               (5.96, 0.1)]),
-        (10.3, [(3.28, 0.1), (3.3, 0.584), (3.57, 0.62), (4.13, 0.85), (4.97, 0.85), (5.2, 0.585), (5.555, 0.533),
-                (5.88, 0.1)]),
-        (10.7, [(3.52, 0.1), (3.54, 0.536), (3.86, 0.57), (4.3, 0.84), (4.93, 0.84), (5.13, 0.565), (5.495, 0.497),
-                (5.79, 0.1)]),
-        (11.3, [(3.81, 0.1), (3.83, 0.31), (4.08, 0.34), (4.3, 0.35), (4.95, 0.35), (5.1, 0.34), (5.37, 0.31),
-                (5.55, 0.1)]),
-        (11.85, [(3.98, 0.1), (4.0, 0.27), (4.15, 0.31), (4.3, 0.34), (4.9, 0.34), (5.0, 0.31), (5.12, 0.26),
-                 (5.14, 0.1)]),
-        (12.0, [(4.06, 0.1), (4.08, 0.23), (4.2, 0.27), (4.32, 0.3), (4.86, 0.3), (4.97, 0.27), (5.04, 0.22),
-                (5.05, 0.1)])]
-NOSE_MID = (4.55, 0.2) # a point inside every section, to tell out from in
+# Port half-sections (x, height) from keel to brow. Mirror across the same
+# centerline as the roof, glazing and instrument marks before slicing into tiles.
+NOSE_HALF = [
+    (9.0, [(3.0, 0.1), (3.0, 0.8), (3.02, R), (3.6, R)]),
+    (9.3, [(3.035, 0.1), (3.05, 0.75), (3.14, 0.90), (3.8, 1.02)]),
+    (9.7, [(3.06, 0.1), (3.16, 0.66), (3.37, 0.745), (3.91, 1.0)]),
+    (10.3, [(3.20, 0.1), (3.37, 0.56), (3.68, 0.60), (4.08, 0.85)]),
+    (10.7, [(3.37, 0.1), (3.52, 0.51), (3.86, 0.56), (4.17, 0.84)]),
+    (11.3, [(3.63, 0.1), (3.75, 0.31), (3.97, 0.34), (4.17, 0.35)]),
+    (11.85, [(3.92, 0.1), (3.95, 0.27), (4.07, 0.31), (4.2, 0.34)]),
+    (12.0, [(4.0, 0.1), (4.03, 0.23), (4.12, 0.27), (4.23, 0.30)]),
+]
+NOSE = [(y, half + [(2 * XC - x, h) for x, h in reversed(half)]) for y, half in NOSE_HALF]
+NOSE_MID = (XC, 0.2)
 
 
 def nose_section(Y):
@@ -657,6 +615,60 @@ def band_plate(k, parts, h, mat, name="plate"):
     return k._obj(name, bm, mat, False, 0.0)
 
 
+def windshield(k):
+    """Four flat panes on a continuous coaming. Build in craft space before cutting the tiles."""
+    k.paint("seal", "night", 3, flat=True)
+    k.paint("canopy", "night", 7, flat=True, rough=0.28)
+    k.paint("reflection", "ice", 14, flat=True, rough=0.24)
+
+    # Each upright runs from the brow to the sill. The outer two sweep back
+    # over the cheeks. Their height follows a single plane on each side.
+    rails = []
+    for dx in (-0.57, -0.32, 0, 0.32, 0.57):
+        x = XC + dx
+        setback = max(0, abs(dx) - 0.32)
+        def point(y):
+            return k.to3(x, y, 0.858 - (0.49 / 0.6) * (y - 10.7) - 0.12 * setback)
+        rails.append((point(10.755), point(11.235 - 1.32 * setback)))
+
+    for left, right in zip(rails, rails[1:]):
+        def at(u, v):
+            return left[0].lerp(left[1], v).lerp(right[0].lerp(right[1], v), u)
+
+        def outline(margin, corner, height):
+            # Clip the corners and use a vertical offset so neighbouring frames meet.
+            a, b = margin, 1 - margin
+            c, d = margin * 0.78, 1 - margin * 0.78
+            return [at(u, v) + Vector((0, 0, height)) for u, v in (
+                (a + corner, c), (b - corner, c), (b, c + corner), (b, d - corner),
+                (b - corner, d), (a + corner, d), (a, d - corner), (a, c + corner))]
+
+        bm = bmesh.new()
+        mats = ["hull_mid", "hull_light", "glass_frame", "seal", "canopy"]
+        rings = []
+        for margin, corner, height in ((0, 0.001, -0.52), (0, 0.001, 0),
+                                        (0.028, 0.045, 0.019), (0.06, 0.065, 0.019),
+                                        (0.082, 0.075, 0.005), (0.104, 0.075, 0.005)):
+            ring = [bm.verts.new(p) for p in outline(margin, corner, height)]
+            if rings:
+                prev = rings[-1]
+                for j in range(8):
+                    face = bm.faces.new((prev[j-1], prev[j], ring[j], ring[j-1]))
+                    face.material_index = (0, 1, 2, 3, 3)[len(rings)-1]
+            rings.append(ring)
+        bm.faces.new(rings[0])
+        bm.faces.new(rings[-1]).material_index = 4
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        obj = k._obj("windshield", bm, mats[0], False, 0)
+        for mat in mats[1:]:
+            obj.data.materials.append(k.mat(mat))
+
+        # Keep the glazing dark, with one narrow reflection under the lip.
+        glint = [at(u, v) for u, v in ((0.13, 0.19), (0.20, 0.10), (0.81, 0.10), (0.86, 0.16))]
+        skin_plate(k, [(p.x / 2, -p.y / 2, (p.z + 0.008) / 2.4) for p in glint],
+                   0.004, "reflection", "reflection")
+
+
 def nose(k):
     loft(k, [[(x, Y, u) for x, u in sec] for Y, sec in NOSE], "hull", 0.0, "nose", banded=True,
          fold=lambda r, j: nose_fold(k, r, j))
@@ -681,43 +693,42 @@ def nose(k):
         band_plate(k, [(i, [(t - 0.012, 9.35), (t + 0.012, 9.35), (t + 0.012, 10.66), (t - 0.012, 10.66)])], 0.003,
                    mat, "seam")
     # on the spine's top, as the game paints it: a pale oval outline, and behind it a small dark mark
-    oc, ot, ry, rt, nseg = 9.52, 0.4, 0.15, 0.2, 24
+    oc, ot, ry, rt, nseg = 9.52, 0.5, 0.15, 0.2, 24
     for i in range(nseg):
         q = [2 * math.pi * (i + j) / nseg for j in (0, 1)]
         pts = []
         for r in (1.0, 0.86):
             pts += [nose_pt(oc + ry * r * math.sin(a), 3, ot + rt * r * math.cos(a)) for a in (q if r == 1.0 else q[::-1])]
         skin_plate(k, pts, 0.003, "hull_light", "oval")
-    skin_plate(k, [nose_pt(9.74, 3, 0.5), nose_pt(9.74, 3, 0.66), nose_pt(9.94, 3, 0.58)], 0.004, "glass_frame",
-               "mark")
-    # the windscreen on the spine's falling front: two panes leaning to a pillar that widens downward, in a raised
-    # frame; round the corners it goes on as a bay window on each slope, in the same band and joined to it by the
-    # frame, tapering down and back. Each plate lies on the hull's own facets (band_plate): over the twisted slopes
-    # a flat plate would have the hull cut through its glass. The frame is one plate, bent round both corners.
-    band = lambda t0, t1, y0, y1: [(t0, y0), (t1, y0), (t1, y1), (t0, y1)]
-    band_plate(k, [(2, band(0.3, 1.0, 10.72, 11.28)), (3, band(0.0, 1.0, 10.72, 11.28)),
-                   (4, band(0.0, 0.7, 10.72, 11.28))], 0.018, "glass_frame", "screen_frame")
-    for i, (a0, a1), (b0, b1) in ((3, (0.06, 0.46), (0.06, 0.40)), (3, (0.54, 0.94), (0.60, 0.94)),
-                                  (2, (0.42, 0.95), (0.66, 0.95)), (4, (0.05, 0.58), (0.05, 0.34))):
-        band_plate(k, [(i, [(a0, 10.76), (a1, 10.76), (b1, 11.24), (b0, 11.24)])], 0.026, "glass", "pane")
+    # Keep the arrow directly above the center post, on the flat brow between seams.
+    def brow_point(dx, y):
+        return (XC + dx, y, nose_section(y)[3][1])
+
+    skin_plate(k, [brow_point(-0.155, 10.32), brow_point(0.155, 10.32), brow_point(0, 10.62)],
+               0.004, "glass", "mark")
+    windshield(k)
     # cyan marker strips on the nose's front, below the windscreen
     for Y0, Y1 in ((11.45, 11.6), (11.66, 11.83)):
-        skin_plate(k, [nose_pt(Y0, 3, 0.36), nose_pt(Y0, 3, 0.42), nose_pt(Y1, 3, 0.42), nose_pt(Y1, 3, 0.36)], 0.006,
+        skin_plate(k, [nose_pt(Y0, 3, 0.47), nose_pt(Y0, 3, 0.53), nose_pt(Y1, 3, 0.53), nose_pt(Y1, 3, 0.47)], 0.006,
                    "cyan", "marker")
-    # a dark vent low on its east side, and a hatch outline on its west
-    skin_plate(k, [nose_pt(10.02, 6, 0.45), nose_pt(10.22, 6, 0.45), nose_pt(10.22, 6, 0.75), nose_pt(10.02, 6, 0.75)],
-               0.006, "under", "vent")
-    for Y0, Y1 in ((10.15, 10.17), (10.75, 10.77)):
-        skin_plate(k, [nose_pt(Y0, 0, 0.2), nose_pt(Y1, 0, 0.2), nose_pt(Y1, 0, 0.9), nose_pt(Y0, 0, 0.9)], 0.003,
-                   "seam", "hatch")
+    for edge in (0, 6):
+        for y in (10.04, 10.13, 10.22):
+            band_plate(k, [(edge, [(0.34, y), (0.66, y), (0.66, y + 0.04), (0.34, y + 0.04)])],
+                       0.006, "vent", "vent")
 
 
 def roof_plate(k, x, y, fan=False):
-    """A roof plate on tile (x, y) of the level above, or a fan's plate. As the game paints it the roof is one plain
-    sheet: no seams or rivets between the plates, and no bevel, whose slanted rim would draw a dark grid."""
+    """Flat roof plate or fan insert on the upper level."""
     e0, s0, e1, s1 = x + 0.0005, y + 0.0005, x + 0.9995, y + 0.9995
     box(k, e0, s0, 1.0, e1, s1, R, "roof", 0.0, "roof")
     if not fan:
+        # Fine recessed joins along the roof plates and paired flush fasteners.
+        for d in (0.012, 0.988):
+            box(k, x + 0.012, y + d - 0.004, R - 0.002, x + 0.988, y + d + 0.004, R + 0.001,
+                "wing_seam", 0, "join")
+        for dx in (0.055, 0.945):
+            for dy in (0.055, 0.945):
+                k.column(x + dx, y + dy, 0.013, R - 0.003, R + 0.002, "hull_mid", 8, 0, "bolt")
         return
     # the fan: as the game paints the three, dark discs in one long shared panel (it runs on through the next fan's
     # tile) with a pale rim along its sides, each disc in a pale ring, a bladed hub in it
@@ -739,7 +750,7 @@ def turret(k):
     """The raised block on the roof (X 4 to 5, Y 2 to 4): plated, its top edges chamfered, a fan let into its top at
     the front, three aerials behind, yellow marks and a dark port on its sides, vents along its east face."""
     b, t = R, R + 0.65 # as tall as the game's collision layers have it: 18 voxels over the roof (TRITON 12)
-    xa, xb, ya, yb = 4.04, 4.97, 2.05, 3.96
+    xa, xb, ya, yb = 4.04, 4.96, 2.05, 3.96
     c = 0.09 # the top's chamfer
     rings = []
     for Y in (ya, yb):
@@ -763,7 +774,7 @@ def turret(k):
     # yellow marks: two on its east face behind, one on its front
     for Y in (2.42, 2.58):
         box(k, xb - 0.005, Y - 0.035, b + 0.04, xb + 0.006, Y + 0.035, b + 0.3, "stripe", 0.0, "mark")
-    box(k, 4.4, yb - 0.005, b + 0.03, 4.56, yb + 0.006, b + 0.3, "stripe", 0.0, "mark")
+    box(k, 4.42, yb - 0.005, b + 0.03, 4.58, yb + 0.006, b + 0.3, "stripe", 0.0, "mark")
     # a dark port high on its east face, at the front
     box(k, xb - 0.005, 3.55, b + 0.28, xb + 0.008, 3.8, b + 0.38, "glass", 0.0, "port")
     # the fan on its top
@@ -778,7 +789,7 @@ def turret(k):
               (fc[0] + 0.24 * math.cos(a + 0.4), fc[1] + 0.24 * math.sin(a + 0.4), t + 0.01), 0.014, "hull_mid", 6,
               "blade")
     # the aerials, on little bosses
-    for xe, ye, h in ((4.42, 2.5, 0.42), (4.6, 2.32, 0.55), (4.78, 2.52, 0.4)):
+    for xe, ye, h in ((4.27, 2.5, 0.42), (XC, 2.32, 0.55), (4.73, 2.5, 0.42)):
         k.column(xe, ye, 0.045, t - 0.01, t + 0.04, "hull_mid", 16, 0.004, "boss")
         k.column(xe, ye, 0.016, t, t + h, "hull_shade", 12, 0.0, "aerial")
         k.column(xe, ye, 0.026, t + h * 0.55, t + h * 0.62, "glass_frame", 12, 0.0, "aerial_band")
@@ -867,5 +878,7 @@ def piece(k, x, y, level=0, floor=False):
                                                                                  max(lo.z, hi.z)))
     offset = -k.to3(x, y, level) - Vector((0.0, 0.0, LIFT if floor else 0.0))
     cut(k, lo, hi, offset)
+    if level == 0 and y == 3 and x in (1, 7):
+        side_windows(k, -1 if x == 1 else 1)
     top = max((_bounds(o)[1].z for o in k.parts), default=0.0)
     print("piece", x, y, level, "parts", len(k.parts), "top %.3f" % top)
