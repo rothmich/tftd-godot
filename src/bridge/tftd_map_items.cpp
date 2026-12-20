@@ -203,6 +203,13 @@ void TftdMapNode::give_kit(TftdUnitNode *unit) {
     int weapon = -1, clip = -1;
     if (held == "gauss rifle") weapon = 17, clip = 48;
     else if (held == "sonic-blasta rifle") weapon = 36, clip = 37;
+    // Standalone starter mission. OBDATA indices, with AP ammunition for the
+    // two heavy weapons. place_unit has already appended this aquanaut.
+    if (type->faction == 0 && has_meta("starter_triton") && bool(get_meta("starter_triton"))) {
+        const size_t seat = _units.size();
+        weapon = seat == 3 ? 4 : seat == 6 ? 8 : 2;
+        clip = weapon + 1;
+    }
     if (weapon < 0 || weapon >= static_cast<int>(_item_types.size())) return;
     unit->set_uses_items(true);
     const Vector3i at = unit->get_grid_pos();
@@ -310,6 +317,25 @@ const tftd::WeaponType *TftdMapNode::item_weapon(int weapon, int ammo) {
     if (!made.melee && (dmg == tftd::DamageType::HE || dmg == tftd::DamageType::Phosphor)) {
         made.blast_radius = made.power / (dmg == tftd::DamageType::HE ? 20 : 30); // shells, bolts and torpedoes burst
     }
+    // Tactical sound numbers, before the depth-specific SAMPLE.CAT translation.
+    // A projectile's damage class alone cannot identify the firing mechanism.
+    switch (weapon) {
+        case 0: made.fire_sound = 20; break; // dart pistol
+        case 2: made.fire_sound = 19; break; // jet harpoon
+        case 4: made.fire_sound = 24; break; // gas cannon
+        case 8: case 12: made.fire_sound = 23; break; // hydro-jet and torpedo launcher
+        case 16: made.fire_sound = 35; break;
+        case 17: made.fire_sound = 34; break;
+        case 18: made.fire_sound = 33; break;
+        case 34: made.fire_sound = 37; break;
+        case 36: made.fire_sound = 36; break;
+        case 38: made.fire_sound = 38; break;
+        case 40: made.fire_sound = 26; break;
+        case 42: made.fire_sound = 41; break;
+    }
+    if (ammo == 3) made.hit_sound = 16;
+    if (ammo == 1 || ammo == 5 || ammo == 9) made.hit_sound = 21;
+    if (made.blast_radius > 0) made.hit_sound = 29;
     _item_weapon_names.push_back(w.name);
     made.key = _item_weapon_names.back().c_str();
     if (known && std::string(known) != "displacer torpedo") made.key = known;

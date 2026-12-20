@@ -19,6 +19,8 @@ struct Battlefield {
     uint16_t triton_first = 0, triton_last = 0; // its records in the combined table
     int craft_cols = 10, craft_rows = 20; // tiles of its map
     std::string plan; // what lies where, for the log
+    godot::Vector3i uso{-1, -1, -1}; // first tile of the alien sub's map on the battlefield; -1: none
+    std::string uso_map; // its map (UFO01..UFO08)
 };
 
 // Puts a battlefield of blocks_x by blocks_y map blocks of 10 x 10 tiles together as the original does: the Triton and an
@@ -31,10 +33,15 @@ Battlefield make_battlefield(
     uint32_t seed,
     int blocks_x,
     int blocks_y,
-    const std::string &craft = "TRITON" // the squad's craft: the name its map and terrain files share
+    const std::string &craft = "TRITON", // the squad's craft: the name its map and terrain files share
+    const std::string &alien_sub = "" // the alien sub's map (UFO01..UFO08: a crash site's); "" one of the first four
 );
 
 // The squad's craft alone, as a battlefield sets it down: BLANKS and its own set, its map at the origin.
 Battlefield craft_alone(const std::string &tftd_root, const std::string &craft);
+
+// An alien sub alone, as a battlefield sets it down: BLANKS and the alien subs' sets, its map (MAPS/<map_name>.MAP,
+// UFO01..UFO08) at the origin, nothing marked as the squad's craft.
+Battlefield uso_alone(const std::string &tftd_root, const std::string &map_name);
 
 } // namespace tftd

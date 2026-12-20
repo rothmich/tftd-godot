@@ -80,6 +80,7 @@ var _life_sig := ""
 var _cam := {"yaw": 0.0, "pitch": deg_to_rad(90.0), "dist": 150.0, "target": Vector3(30, 0, 30), "lift": 0.0, "fov": FOV_TOP}
 var _goal := {}
 var _workers: Array = []
+var _crew: Lab # shared prop and shadow helpers for the selected non-lab room
 var _spinners: Array = []
 var _blinkers: Array = []
 var _fixed_blinkers: Array = [] # the lamp masts'
@@ -253,6 +254,7 @@ func build(st, b: Dictionary) -> void:
 	frames.clear()
 	subs.clear()
 	_workers.clear()
+	_crew = null
 	_spinners.clear()
 	_blinkers.clear()
 	_bobbers.clear()
@@ -1014,6 +1016,8 @@ func _occupancy(r: Dictionary) -> Dictionary:
 	block.resize(n * n)
 	var stuff := PackedFloat32Array()
 	stuff.resize(n * n)
+	# The low table in quarters is below knee height. Its top is not flooring.
+	var flat_limit := .15 if r.f.type == "Living Quarters" else .45
 	var wall_in: float = half - 0.6 - 0.25 # the walls' inner faces
 	for m in r.meshes:
 		var mi := m as MeshInstance3D
@@ -1030,7 +1034,7 @@ func _occupancy(r: Dictionary) -> Dictionary:
 			if yhi < -0.05 or ylo > 1.8:
 				continue
 			var nrm := (b - a).cross(c - a)
-			var flat := ylo > -0.06 and yhi < 0.45 and yhi - ylo < 0.04 and absf(nrm.y) > 0.9 * nrm.length()
+			var flat := ylo > -0.06 and yhi < flat_limit and yhi - ylo < 0.04 and absf(nrm.y) > 0.9 * nrm.length()
 			if not flat and yhi < 0.15:
 				continue # lines, sills and kerbs on the floor: walked over
 			var la := a.distance_to(b)
@@ -1050,7 +1054,7 @@ func _occupancy(r: Dictionary) -> Dictionary:
 						continue
 					if flat:
 						floor[iz * n + ix] = 1
-					elif q.y > 0.15 and q.y < 1.8 and not (q.y < 0.5 and yhi - ylo < 0.04):
+					elif q.y > 0.15 and q.y < 1.8 and not (flat_limit > .15 and q.y < 0.5 and yhi - ylo < 0.04):
 						block[iz * n + ix] = 1
 						if maxf(absf(q.x), absf(q.z)) < wall_in - 0.9 and absf(q.x) + absf(q.z) < wall_in * 1.3:
 							stuff[iz * n + ix] += 0.4 + q.y
@@ -1152,6 +1156,24 @@ func _spawn_workers(r: Dictionary) -> void:
 		return
 	var places := _places(r)
 	var roles := crowd(state, base, r.f, places.size())
+	if roles.is_empty():
+		return
+	var holder := Node3D.new()
+	holder.name = "RoomCrew"
+	holder.scale = Vector3.ONE / Lab.SCALE
+	r.node.add_child(holder)
+	_crew = Lab.new(holder)
+	# A full room has no free station. Keep a couple of clear floor stops
+	# for short breaks, without counting them as jobs or adding people.
+	r.stops = places.duplicate()
+	var grid := _occupancy(r)
+	for target in [Vector3(-1.1,0,.2),Vector3(.8,0,-1.2),Vector3(.4,0,.9)]:
+		var at := _nearest_free(grid,target)
+		if is_nan(at.x): continue
+		var clear := true
+		for pl in r.stops:
+			if at.distance_to(pl.at) < 1.05: clear = false
+		if clear: r.stops.append({"at":at,"face":atan2(-at.x,-at.z)})
 	var order := range(places.size())
 	order.shuffle()
 	var i := 0
@@ -1159,12 +1181,19 @@ func _spawn_workers(r: Dictionary) -> void:
 		if i >= roles.size():
 			break
 		var pl: Dictionary = places[k]
-		var w := _worker(str(roles[i]), i)
-		r.node.add_child(w)
-		w.position = pl.at
-		w.rotation.y = pl.face
-		_workers.append({"node": w, "room": r, "spot": k, "mode": "idle", "t": _rng.randf_range(2.0, 6.0),
-			"ph": _rng.randf() * TAU, "face": pl.face, "path": PackedVector3Array(), "y": pl.at.y})
+		var role := str(roles[i])
+		var u := _worker(role, i)
+		if not u: continue
+		holder.add_child(u)
+		u.position = Lab.u(pl.at)
+		u.set_yaw(pl.face + PI)
+		_crew._nearer_lod(u, 9.0)
+		_crew._blob(u)
+		var w := {"node": u, "room": r, "spot": k, "mode": "idle",
+			"t": _rng.randf_range(2.0, 6.0), "face": pl.face, "role": role,
+			"pace": _rng.randf_range(.93, 1.22), "index": i}
+		_duty(w)
+		_workers.append(w)
 		i += 1
 
 # ---- the laboratory: its scientists and the autopsy (room3d/lab_people.gd, shared with the lab preview) ----
@@ -1240,6 +1269,10 @@ static func lab_staff(st, b: Dictionary, f: Dictionary) -> int:
 	return 0
 
 func _clear_workers() -> void:
+	if _crew != null:
+		if is_instance_valid(_crew.holder):
+			_crew.holder.queue_free()
+		_crew = null
 	for w in _workers:
 		if is_instance_valid(w.node):
 			w.node.queue_free()
@@ -1252,71 +1285,58 @@ static func _yaw_of(n: Node3D) -> float:
 	var z := n.transform.basis.z
 	return atan2(z.x, z.z)
 
-## The coveralls of each kind of staff: [suit, its trim]. Scientists in white, engineers in orange, aquanauts in
-## the navy and teal of their uniform.
-const SUITS := {
-	"scientist": [Color(0.86, 0.88, 0.86), Color(0.20, 0.55, 0.62)],
-	"engineer": [Color(0.88, 0.42, 0.10), Color(0.16, 0.20, 0.30)],
-	"aquanaut": [Color(0.14, 0.26, 0.42), Color(0.95, 0.72, 0.12)],
+# Use the civilian skeleton and its native hand and foot animation. Colours
+# are linear shader values. Never recolour the shared lab or battle material.
+const WORKWEAR := {
+	"engineer": [Vector3(.76,.155,.025), Vector3(.058,.072,.092)],
+	"aquanaut": [Vector3(.035,.12,.235), Vector3(.018,.039,.075)]
 }
-const SKINS := [Color(0.86, 0.68, 0.55), Color(0.64, 0.46, 0.34), Color(0.42, 0.29, 0.21), Color(0.92, 0.76, 0.64)]
 
-func _worker(role: String, i := 0) -> Node3D:
-	var m := load_model("Worker")
-	if m != null:
-		m.set_meta("glb", true)
-		var suit: Array = SUITS.get(role, SUITS.aquanaut)
-		for mi in m.find_children("*", "MeshInstance3D", true, false):
-			var mesh: Mesh = (mi as MeshInstance3D).mesh
-			for k in mesh.get_surface_count():
-				var mat := mesh.surface_get_material(k) as BaseMaterial3D
-				if mat == null:
-					continue
-				var c := Color()
-				match mat.resource_name:
-					"coverall":
-						c = suit[0]
-					"coverall_hi":
-						c = suit[1]
-					"skin":
-						c = SKINS[absi(i * 7 + hash(role)) % SKINS.size()]
-					_:
-						continue
-				var key := "worker/%s/%s" % [mat.resource_name, c.to_html()]
-				if not _mats.has(key):
-					var dm := mat.duplicate() as BaseMaterial3D
-					dm.albedo_color = c
-					_mats[key] = dm
-				(mi as MeshInstance3D).set_surface_override_material(k, _mats[key])
-		return m
-	var w := Node3D.new()
-	w.name = "Worker"
-	var suit: String = {"scientist": "suit_sci", "engineer": "suit_eng"}.get(role, "suit_aqua")
-	var body := Node3D.new()
-	body.name = "Body"
-	w.add_child(body)
-	_capsule(body, 0.2, 0.75, Vector3(0.0, 1.12, 0.0), suit) # torso
-	_capsule(body, 0.085, 0.85, Vector3(-0.1, 0.43, 0.0), suit) # legs
-	_capsule(body, 0.085, 0.85, Vector3(0.1, 0.43, 0.0), suit)
-	_box(body, Vector3(0.16, 0.08, 0.26), Vector3(-0.1, 0.0, 0.04), "black")
-	_box(body, Vector3(0.16, 0.08, 0.26), Vector3(0.1, 0.0, 0.04), "black")
-	_box(body, Vector3(0.36, 0.07, 0.24), Vector3(0.0, 0.88, 0.0), "black") # belt
-	_box(body, Vector3(0.28, 0.36, 0.14), Vector3(0.0, 1.2, -0.2), "hull_dark") # back pack
-	var head := Node3D.new()
-	head.name = "Head"
-	head.position = Vector3(0, 1.6, 0)
-	w.add_child(head)
-	_ball(head, 0.12, Vector3(0, 0, 0), "skin")
-	_ball(head, 0.13, Vector3(0, 0.035, -0.015), "hair", 0.75)
-	_box(head, Vector3(0.17, 0.05, 0.04), Vector3(0, 0.02, 0.11), "screen") # a lit visor band
-	for side in [-1, 1]:
-		var arm := Node3D.new()
-		arm.name = "Arm_L" if side < 0 else "Arm_R"
-		arm.position = Vector3(0.27 * side, 1.42, 0)
-		w.add_child(arm)
-		_capsule(arm, 0.065, 0.62, Vector3(0, -0.3, 0), suit)
-		_ball(arm, 0.06, Vector3(0, -0.62, 0.0), "skin")
-	return w
+func _worker(role: String, i: int) -> TftdUnitNode:
+	var variant := absi(hash([role,i]))
+	var u := TftdUnitNode.make("SCIENTISTF" if i % 2 else "SCIENTIST")
+	if not u: return null
+	u.name = "%s_%02d" % [role.capitalize(),i+1]
+	u.set_look((i / 2 + hash(role)) & 3)
+	u.set_glasses((variant >> 6) % 5 == 0)
+	for part in u.find_children("*","MeshInstance3D",true,false):
+		var mi := part as MeshInstance3D
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if not WORKWEAR.has(role) or not mi.name in ["Body","BodyFar"] or not mi.mesh: continue
+		var mat := mi.get_active_material(0) as ShaderMaterial
+		if not mat: continue
+		var key := "duty/%s/%s" % [role,mat.get_instance_id()]
+		if not _mats.has(key):
+			var uniform := mat.duplicate() as ShaderMaterial
+			uniform.set_shader_parameter("col_cloth",WORKWEAR[role][0])
+			uniform.set_shader_parameter("col_hard",WORKWEAR[role][1])
+			uniform.set_shader_parameter("coat_tie",false)
+			uniform.set_shader_parameter("col_shirt",Vector3(.035,.065,.085))
+			_mats[key] = uniform
+		mi.set_surface_override_material(0,_mats[key])
+	return u
+
+func _duty(w: Dictionary) -> void:
+	var u: TftdUnitNode = w.node
+	if not w.has("task"):
+		var room := str(w.room.f.type)
+		var task := 0
+		if room == "Living Quarters":
+			task = [0,7,4,0,4,7][w.index % 6]
+		elif room.contains("Sonar") or room.contains("Lab"):
+			task = 2
+		elif room == "Workshop":
+			task = 1 if w.index % 3 else 4
+		else:
+			task = [4,7,0][w.index % 3]
+		w.task = task
+		if task == 4:
+			w.prop = {"unit":u, "carries":"clipboard" if w.role == "scientist" else "tablet"}
+	u.set_yaw(w.face + PI)
+	u.set_work_height(.94 * Lab.SCALE)
+	var on_break: bool = w.spot >= w.room.places.size()
+	u.set_busy(7 if on_break and w.task in [1,2] else w.task)
+	if w.has("prop"): _crew.carry(w.prop)
 
 ## A way from one point of a room to another round what stands in it: the grid's shortest path, cut to the corners
 ## that matter (straight runs where the floor between is clear). Empty when there is none.
@@ -1358,68 +1378,60 @@ static func _clear_line(o: Dictionary, a: Vector3, b: Vector3) -> bool:
 
 func _walk(delta: float) -> void:
 	for w in _workers:
-		var n: Node3D = w.node
-		if not is_instance_valid(n) or w.get("unit", false):
-			continue
-		var r: Dictionary = w.room
-		w.t -= delta
-		var glb := n.has_meta("glb")
-		var arm_l: Node3D = n.get_node_or_null("Arm_L")
-		var arm_r: Node3D = n.get_node_or_null("Arm_R")
-		var swing := 0.5 if not glb else 0.35
+		if w.get("unit",false) or not is_instance_valid(w.node): continue
+		var u: TftdUnitNode = w.node
 		if w.mode == "walk":
-			var path: PackedVector3Array = w.path
-			if path.is_empty():
-				w.mode = "idle"
-				continue
-			var d: Vector3 = path[0] - n.position
-			d.y = 0.0
-			var step := 1.1 * delta
-			if d.length() <= step:
-				n.position = Vector3(path[0].x, w.y, path[0].z)
-				path.remove_at(0)
-				w.path = path
-				if path.is_empty():
-					w.mode = "idle"
-					w.t = _rng.randf_range(3.0, 9.0)
-			else:
-				n.position += d.normalized() * step
-				n.rotation.y = lerp_angle(n.rotation.y, atan2(d.x, d.z), minf(1.0, delta * 8.0))
-				n.position.y = w.y + absf(sin(_time * 7.0 + w.ph)) * 0.035
-				if arm_l and arm_r:
-					arm_l.rotation.x = sin(_time * 7.0 + w.ph) * swing
-					arm_r.rotation.x = -sin(_time * 7.0 + w.ph) * swing
+			if u.is_walking(): continue
+			w.mode = "idle"
+			w.t = _rng.randf_range(3.0,9.0)
+			_duty(w)
 			continue
-		# idle: a slight sway, turned toward the work, hands at it; now and then a look round or a walk elsewhere
-		n.position.y = w.y + sin(_time * 1.7 + w.ph) * 0.008
-		var look := sin(_time * 0.5 + w.ph) * 0.25
-		n.rotation.y = lerp_angle(n.rotation.y, w.face + look, minf(1.0, delta * 3.0))
-		if arm_l and arm_r:
-			arm_l.rotation.x = lerpf(arm_l.rotation.x, -0.55 + sin(_time * 2.3 + w.ph) * 0.12, minf(1.0, delta * 4.0))
-			arm_r.rotation.x = lerpf(arm_r.rotation.x, -0.45 + sin(_time * 2.9 + w.ph * 2.0) * 0.15, minf(1.0, delta * 4.0))
-		if w.t <= 0.0:
-			w.t = _rng.randf_range(3.0, 7.0)
-			var places := _places(r)
-			var free := []
-			for i in places.size():
-				var ok := true
-				for o in _workers:
-					var at: Vector3 = (o.node as Node3D).position
-					if o.spot == i or Vector2(at.x - places[i].at.x, at.z - places[i].at.z).length() < 0.8:
-						ok = false
-				if ok:
-					free.append(i)
-			if not free.is_empty() and _rng.randf() < 0.45:
-				var i: int = free[_rng.randi() % free.size()]
-				var path := _route(_occupancy(r), n.position, places[i].at)
-				if not path.is_empty():
-					w.spot = i
-					w.path = path
-					w.face = places[i].face
-					w.mode = "walk"
-					continue
-			if w.spot < places.size():
-				w.face = places[w.spot].face + _rng.randf_range(-0.6, 0.6)
+		w.t -= delta
+		if w.t > 0.0: continue
+		w.t = _rng.randf_range(3.0,7.0)
+		var places: Array = w.room.stops
+		if _workers.any(func(o): return o.mode == "walk"): continue
+		var free := []
+		for i in places.size():
+			var ok := true
+			for o in _workers:
+				var at: Vector3 = o.node.position / Lab.SCALE
+				if o.spot == i or Vector2(at.x-places[i].at.x,at.z-places[i].at.z).length() < .8:
+					ok = false
+					break
+			if ok: free.append(i)
+		if not free.is_empty() and _rng.randf() < .45:
+			var i: int = free[_rng.randi() % free.size()]
+			var grid := _occupancy(w.room)
+			var astar: AStarGrid2D = grid.astar
+			var occupied: Array[Vector2i] = []
+			for o in _workers:
+				if o.node == u: continue
+				var cell := _cell_of(grid, o.node.position / Lab.SCALE)
+				for y in range(-2,3):
+					for x in range(-2,3):
+						var q := cell + Vector2i(x,y)
+						if astar.is_in_boundsv(q) and not astar.is_point_solid(q):
+							occupied.append(q)
+							astar.set_point_solid(q)
+							grid.walk[q.y * grid.n + q.x] = 0
+			var path := _route(grid,u.position / Lab.SCALE,places[i].at)
+			for q in occupied:
+				astar.set_point_solid(q,false)
+				grid.walk[q.y * grid.n + q.x] = 1
+			if not path.is_empty():
+				w.spot = i
+				w.face = places[i].face
+				w.mode = "walk"
+				u.set_busy(0)
+				if w.has("prop"): _crew.carry(w.prop)
+				for j in path.size(): path[j] = Lab.u(path[j])
+				u.walk_path(path,w.pace * Lab.SCALE)
+				continue
+		# Glance away between tasks. Keep hands at a bench while working.
+		if w.task in [0,7]:
+			u.set_yaw(w.face + PI + _rng.randf_range(-.55,.55))
+			u.set_busy(7 if _rng.randf() < .4 else 0)
 
 # ---- every frame ----
 

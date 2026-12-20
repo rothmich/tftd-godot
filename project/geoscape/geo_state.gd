@@ -13,21 +13,27 @@ const CRAFT_TYPES := {
 	"TRITON": {"name": "Triton", "speed": 1250, "fuel": 1500, "soldiers": 14},
 	"HAMMER": {"name": "Hammerhead", "speed": 2650, "fuel": 1800, "soldiers": 12},
 	"LEVIATH": {"name": "Leviathan", "speed": 4800, "fuel": 30, "soldiers": 26},
+	# the interceptors (interception/rules.gd has their fighting numbers): no aquanauts aboard
+	"BARRACUDA": {"name": "Barracuda", "speed": 2400, "fuel": 800, "soldiers": 0},
+	"MANTA": {"name": "Manta", "speed": 4600, "fuel": 30, "soldiers": 0},
 }
 
 var clock := GeoClock.new()
 var funds := 0
 var next_id := 1
 var bases: Array = [] # {id, name, lat, lon, facilities: 6 rows of 6 facility names ("" empty), stores: {item: count}}
-var crafts: Array = [] # {id, type, base, lat, lon, status: "home"|"out"|"back"|"there", fuel, target: {kind, id}}
+var crafts: Array = [] # {id, type, base, lat, lon, status: "home"|"out"|"back"|"there", fuel, target: {kind, id},
+#   damage, weapons: [{type, ammo}] (an interceptor's launchers)}
 var soldiers: Array = [] # {id, name, base, craft, rank, armour, stats: {...}, missions, kills, dead}
-var usos: Array = [] # alien subs: {id, type, lat, lon, to_lat, to_lon, speed, mission}
+var usos: Array = [] # alien subs: {id, type, lat, lon, to_lat, to_lon, speed, mission, depth (1..4), damage, hits}
 var missions: Array = [] # alien missions: {id, kind, race, region, stage} (stub)
-var sites: Array = [] # where a battle can be fought: {id, kind: "crash"|"terror", lat, lon, terrain, uso_type}
+var sites: Array = [] # where a battle can be fought: {id, kind: "crash"|"terror", lat, lon, terrain, uso_type, uso_hits}
 var research: Array = [] # projects under way: {topic, base, scientists, left (scientist-days), cost} (basescape/base_research.gd)
 var manufacture: Array = [] # {item, base, engineers, hours_left, produced, total} (basescape/base_production.gd)
 var researched: Array = [] # the topics known, by name (basescape/tech_rules.gd)
 var log_lines: Array = [] # what happened, newest last
+var score := 0 # X-COM's score: subs brought down so far (interception/rules.gd score_for)
+var difficulty := 0 # 0 Beginner .. 4 Superhuman (the interception's USO countdown and break-off timer)
 
 func take_id() -> int:
 	next_id += 1
@@ -67,11 +73,15 @@ static func new_game() -> RefCounted:
 				"reactions": 40 + i * 3, "firing": 45 + i * 4, "throwing": 50, "strength": 25 + i % 3 * 5,
 				"melee": 40, "psi_strength": 30, "psi_skill": 0}})
 	s.sites.append({"id": s.take_id(), "kind": "crash", "lat": 24.0, "lon": 330.0, "terrain": "CORAL",
-		"uso_type": "Survey Ship"})
+		"uso_type": "Survey Ship", "uso_hits": [], "crash_seed": randi_range(1, 2147483647)})
 	s.missions.append({"id": s.take_id(), "kind": "Alien Surveillance", "race": "Aquatoid", "region": "North Atlantic",
 		"stage": 0})
 	s.usos.append({"id": s.take_id(), "type": "Escort", "lat": 10.0, "lon": 320.0, "to_lat": 30.0, "to_lon": 300.0,
-		"speed": 900, "mission": s.missions[0].id})
+		"speed": 900, "mission": s.missions[0].id, "depth": 2, "damage": 0, "hits": []})
+	# an interceptor to go after it: a Barracuda with an Ajax and a D.U.P. Head launcher, loaded
+	s.crafts.append({"id": s.take_id(), "type": "BARRACUDA", "name": "Barracuda-1", "base": base.id, "lat": base.lat,
+		"lon": base.lon, "status": "home", "fuel": CRAFT_TYPES.BARRACUDA.fuel, "target": {}, "items": {}, "damage": 0,
+		"weapons": [{"type": "Ajax Launcher", "ammo": 6}, {"type": "D.U.P. Head Launcher", "ammo": 3}]})
 	s.add_log("Base Atlantis opened.")
 	return s
 
@@ -104,7 +114,8 @@ static func plain(v: Variant) -> Variant:
 func to_dict() -> Dictionary:
 	return plain({"version": VERSION, "seconds": clock.seconds, "speed": clock.speed, "funds": funds, "next_id": next_id,
 		"bases": bases, "crafts": crafts, "soldiers": soldiers, "usos": usos, "missions": missions, "sites": sites,
-		"research": research, "manufacture": manufacture, "researched": researched, "log": log_lines})
+		"research": research, "manufacture": manufacture, "researched": researched, "log": log_lines, "score": score,
+		"difficulty": difficulty})
 
 static func from_dict(d: Dictionary) -> RefCounted:
 	d = plain(d)
@@ -116,6 +127,8 @@ static func from_dict(d: Dictionary) -> RefCounted:
 	for key in ["bases", "crafts", "soldiers", "usos", "missions", "sites", "research", "manufacture", "researched"]:
 		s.set(key, (d.get(key, []) as Array).duplicate(true))
 	s.log_lines = (d.get("log", []) as Array).duplicate()
+	s.score = int(d.get("score", 0)) # saves from before the interception: none
+	s.difficulty = clampi(int(d.get("difficulty", 0)), 0, 4)
 	return s
 
 func to_json() -> String:
@@ -197,13 +210,20 @@ func mission_for(craft: Dictionary) -> Dictionary:
 	var utc: float = c.hour + c.minute / 60.0
 	return {"craft_id": craft.id, "site_id": site.get("id", -1), "terrain": site.get("terrain", "CORAL"),
 		"ship": craft.type, "seed": int(clock.seconds) % 999983 + 1,
-		"hour": GeoMath.local_hour(utc, site.get("lon", 0.0)), "depth": 0 if site.get("kind", "") == "terror" else 1,
+		"hour": GeoMath.local_hour(utc, site.get("lon", 0.0)),
+		"depth": 0 if site.get("kind", "") == "terror" else int(site.get("depth", 1)),
 		"squad": soldiers.filter(func(s): return int(s.craft) == int(craft.id) and not s.dead).size(),
 		# who goes and what they take, as chosen on the base's Equip Craft screens (basescape/)
 		"crew": soldiers.filter(func(s): return int(s.craft) == int(craft.id) and not s.dead).map(
 			func(s): return {"id": s.id, "name": s.name, "rank": s.rank, "armour": s.get("armour", "Diving Suit"),
 				"stats": s.get("stats", {})}),
-		"loadout": (craft.get("items", {}) as Dictionary).duplicate()}
+		"loadout": (craft.get("items", {}) as Dictionary).duplicate(),
+		# a crash site: the sub that went down and the hits it took in the interception ({tile on its own map, power}),
+		# which its battle blows again on it (scripts/map_loader.gd)
+		"uso_type": site.get("uso_type", "") if site.get("kind", "") == "crash" else "",
+		"uso_hits": (site.get("uso_hits", []) as Array).duplicate(true),
+		# Original saves have no seed. The site id keeps those rolls stable too.
+		"crash_seed": int(site.get("crash_seed", site.id)) if site.get("kind") == "crash" else 0}
 
 ## What a battle came back with: the site is done, the craft goes home, the dead are marked (stub: the first ones).
 func apply_result(result: Dictionary) -> void:
@@ -224,3 +244,94 @@ func apply_result(result: Dictionary) -> void:
 	var outcome: String = result.get("outcome", "?")
 	add_log("Mission at the %s: %s. %d aquanauts lost." % ["site", outcome, lost])
 	funds += 200000 if outcome == "won" else 0
+
+## The craft that can fight the alien sub a craft has reached: those over it now, armed, at most the 4 a fight holds.
+func interceptors_at(uso_id: int) -> Array:
+	var out := []
+	for c in crafts:
+		if c.status == "there" and c.target.get("kind", "") == "uso" and int(c.target.get("id", -1)) == uso_id \
+				and not (c.get("weapons", []) as Array).is_empty() and out.size() < 4:
+			out.append(c)
+	return out
+
+## What the interception (interception/interception.tscn) is set up with: the sub, its damage and the hits it took
+## before, and the craft with their launchers, damage and stance.
+func interception_for(uso_id: int, fighters: Array) -> Dictionary:
+	var u := find(usos, uso_id)
+	return {"uso": {"id": uso_id, "type": u.get("type", "Survey Ship"), "damage": int(u.get("damage", 0)),
+			"hits": (u.get("hits", []) as Array).duplicate(true)},
+		"crafts": fighters.map(func(c): return {"id": c.id, "type": c.type, "name": c.name,
+			"damage": int(c.get("damage", 0)), "stance": str(c.get("stance", "standoff")),
+			"weapons": (c.get("weapons", []) as Array).duplicate(true)}),
+		"depth": int(u.get("depth", 2)), "difficulty": difficulty, "seed": int(clock.seconds) % 999983 + 1}
+
+## What an interception came back with (docs/interception.md 2.8): crashed, the sub is gone and a crash site marks
+## where it sank, carrying its type and the hits on its map (the crash-site battle blows them again); destroyed, it is
+## gone with no site; escaped or broken off, it goes on with its damage and hits. Every craft that fought goes home
+## with its damage and what ammunition it has left; a lost craft is gone, with anyone aboard. Returns the lines to show.
+func apply_interception(result: Dictionary) -> Array:
+	var lines := []
+	var u := find(usos, int(result.get("uso_id", -1)))
+	var res: String = result.get("result", "broke_off")
+	var hits: Array = (result.get("hits", []) as Array).map(func(h): return {"tile": _tile_list(h.get("tile")),
+		"power": int(h.get("power", 0))})
+	for r in result.get("crafts", []):
+		var c := find(crafts, int(r.get("id", -1)))
+		if c.is_empty():
+			continue
+		if r.get("lost", false):
+			crafts.erase(c)
+			for x in soldiers:
+				if int(x.get("craft", -1)) == int(c.id) and not x.dead:
+					x.dead = true
+			add_log("%s is lost." % c.name)
+			lines.append("%s is lost." % c.name)
+			continue
+		c.damage = int(r.get("damage", 0))
+		var ammo: Array = r.get("ammo", [])
+		var k := 0
+		for w in c.get("weapons", []):
+			if k < ammo.size():
+				w.ammo = int(ammo[k])
+			k += 1
+		c.target = {}
+		c.status = "back"
+	if not u.is_empty():
+		match res:
+			"crashed":
+				usos.erase(u)
+				# its battle at the depth it was fought at (the sub's paint the fight showed, D<depth>.LBM)
+				sites.append({"id": take_id(), "kind": "crash", "lat": u.lat, "lon": u.lon, "terrain": "CORAL",
+					"uso_type": u.type, "uso_hits": hits, "crash_seed": randi_range(1, 2147483647),
+					"depth": crash_depth(int(u.get("depth", 2)))})
+				add_log("The %s is crippled and sinks." % u.type)
+				lines.append_array(["The USO is crippled", "and sinks to the sea bed.", "", "A crash site is marked."])
+			"destroyed":
+				usos.erase(u)
+				add_log("The %s is destroyed." % u.type)
+				lines.append_array(["The USO is destroyed."])
+			_:
+				u.damage = int(result.get("uso_damage", u.get("damage", 0)))
+				u.hits = hits
+				var text := "The USO has escaped." if res == "escaped" else "The craft break off."
+				add_log(text)
+				lines.append(text)
+	score += int(result.get("score", 0))
+	return lines
+
+## The battle depth of a crash site from the sub's depth band (1..4): the band the interception drew it at, the battle
+## having depths 1 to 3 (interception/uso_target.gd builds the sub at the same).
+static func crash_depth(uso_depth: int) -> int:
+	return clampi(uso_depth, 1, 3)
+
+## A tile as a plain [x, y, z] (it saves to JSON and back unchanged, and the battle reads it so).
+static func _tile_list(t: Variant) -> Array:
+	if t is Vector3i or t is Vector3:
+		return [int(t.x), int(t.y), int(t.z)]
+	if t is Array and (t as Array).size() >= 3:
+		return [int(t[0]), int(t[1]), int(t[2])]
+	if t is String: # "(x, y, z)"
+		var p := (t as String).strip_edges().trim_prefix("(").trim_suffix(")").split(",")
+		if p.size() >= 3:
+			return [int(p[0]), int(p[1]), int(p[2])]
+	return [0, 0, 0]

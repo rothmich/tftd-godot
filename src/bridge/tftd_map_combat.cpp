@@ -156,6 +156,7 @@ int TftdMapNode::update_visibility() {
         else if (_seen[i] & tftd::SEEN_GROUND) _fog[i] = FOG_EXPLORED;
     }
 
+    _alien_sight.resize(_units.size());
     int newly_spotted = 0;
     for (size_t i = 0; i < _units.size(); ++i) {
         TftdUnitNode *u = _units[i];
@@ -171,8 +172,14 @@ int TftdMapNode::update_visibility() {
             seen = (v->is_alive() || v->is_dying()) && v->get_faction() == 0 && !hidden_by_dark(v, u) &&
                 tftd::unit_sees_unit(_map_data, _mcd_table, _loftemps, boxes[j], v->get_facing(), boxes[i]);
         }
-        if (seen && !u->is_visible()) ++newly_spotted;
-        u->set_visible(seen);
+        // Movement interrupts depend on reacquiring actual sight, even while
+        // the contact stays on the map through the end of the alien turn.
+        AlienSight &contact = _alien_sight[i];
+        if (seen && !contact.in_view) ++newly_spotted;
+        contact.in_view = seen;
+        if (seen) contact.last_round = _turn_number;
+        // end_turn advances the round before checking the whole squad again.
+        u->set_visible(contact.last_round == _turn_number);
     }
 
     upload_fog();
@@ -838,6 +845,7 @@ bool TftdMapNode::damage_terrain(const Vector3i &tile, int part, int damage, int
 
 // The rules change at once, the picture when the shot arrives.
 void TftdMapNode::show_broken(const std::vector<Vector3i> &tiles, float delay) {
+    if (_no_redraw) return;
     std::vector<int32_t> chunks;
     for (const Vector3i &t : tiles) chunks_around(t, chunks);
     std::sort(chunks.begin(), chunks.end());

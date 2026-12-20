@@ -46,6 +46,7 @@ void TftdMapNode::make_tile_art(const std::vector<tftd::Sprite32x40> &sprites, c
         open.pop_back();
         if (part == 0 || part >= _mcd_table.size() || part_used[part]) continue;
         part_used[part] = 1;
+        if (_model_only && part < _tile_shapes.size() && _tile_shapes[part].modelled) continue; // a model alone: drawn by its model
         const auto &mcd = _mcd_table[part];
         if (mcd.rec.die_mcd) open.push_back(mcd.mcd_offset + mcd.rec.die_mcd);
         if (mcd.rec.ufo_door || mcd.rec.door) open.push_back(mcd.mcd_offset + mcd.rec.alt_mcd);

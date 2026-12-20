@@ -5,12 +5,15 @@ blender -b --factory-startup --python tools/blender/craft/build_craft.py -- <out
     [samples=N] [quick]
 
 Writes <out dir>/Craft_<NAME>.glb for each craft (all of them when no NAME is given; NAME as the game's rules have it,
-BARRACUDA, MANTA, or the script's file name). With render=DIR also writes DIR/<NAME>_side.png (from port, the bow to
+BARRACUDA, MANTA, or the script's file name; a script with FILE = "..." names its file itself, for
+<repo>/cache/craft/models (the alien subs are not modelled here: they are their battle maps' own models); Weapons.py
+models several, WPN_AJAX, PRJ_AJAX, WPN_DUP, PRJ_DUP, each to its own file, or all of them for WEAPONS). Each is written under a temporary name and renamed
+into place. With render=DIR also writes DIR/<NAME>_side.png (from port, the bow to
 the left as the paintings show it), <NAME>_top.png (from above, the bow to the right), <NAME>_three_quarter.png (from
 ahead, port and above, like the paintings) and <NAME>_under.png (from below). Prints each craft's triangle count and
 size. The usual out dir is <repo>/cache/base/models (git-ignored).
 """
-import bpy, importlib.util, math, os, sys, time
+import bpy, importlib.util, math, os, sys, time, types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("craft_kit", os.path.join(HERE, "craft_kit.py"))
@@ -35,9 +38,15 @@ def scripts():
         spec = importlib.util.spec_from_file_location("craft_" + f[:-3], os.path.join(HERE, f))
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        name = getattr(mod, "NAME", f[:-3].upper())
-        if not ONLY or name in ONLY or f[:-3].upper() in ONLY:
-            out.append((name, mod))
+        # a script that models several things (Weapons.py) lists them in MODELS as (NAME, FILE, build); its
+        # after_finish(k), if any, runs on each after the kit's finish()
+        models = getattr(mod, "MODELS", None)
+        if models is None:
+            models = [(getattr(mod, "NAME", f[:-3].upper()), getattr(mod, "FILE", None), mod.build)]
+        for name, file, build in models:
+            if not ONLY or name in ONLY or f[:-3].upper() in ONLY:
+                out.append((name, types.SimpleNamespace(build=build, FILE=file or "Craft_%s.glb" % name,
+                                                         after_finish=getattr(mod, "after_finish", None))))
     return out
 
 
@@ -74,11 +83,16 @@ def main():
         k = kit.Kit(name)
         mod.build(k)
         dims = k.finish()
-        path = os.path.join(OUT, "Craft_%s.glb" % name)
-        k.export(path)
-        print("build_craft: %s -> %s  %d triangles  length %.2f m, width %.2f m, height %.2f m, dock_scale %.4f"
-              "  (%.1f s)" % (name, path, k.triangles(), dims[0], dims[1], dims[2], k.top["dock_scale"],
-                              time.time() - t))
+        if mod.after_finish:
+            mod.after_finish(k)
+        path = os.path.join(OUT, mod.FILE)
+        tmp = path[:-4] + ".tmp.glb"
+        k.export(tmp)
+        os.replace(tmp, path)
+        print("build_craft: %s -> %s  %d triangles  length %.2f m, width %.2f m, height %.2f m, %s  (%.1f s)"
+              % (name, path, k.triangles(), dims[0], dims[1], dims[2],
+                 "dock_scale %.4f" % k.top["dock_scale"] if "dock_scale" in k.top else "origin " + k.top["origin"],
+                 time.time() - t))
         if RENDER:
             previews(k, name)
 

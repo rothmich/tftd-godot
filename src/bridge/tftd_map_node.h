@@ -15,16 +15,20 @@
 #include "mesh/item_model_builder.h"
 #include "mesh/tile_shape.h"
 
+#include <godot_cpp/classes/array_mesh.hpp>
 #include <godot_cpp/classes/audio_stream_player3d.hpp>
 #include <godot_cpp/classes/audio_stream_wav.hpp>
 #include <godot_cpp/classes/image.hpp>
+#include <godot_cpp/classes/material.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/classes/node3d.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_color_array.hpp>
 #include <godot_cpp/variant/packed_int32_array.hpp>
+#include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/packed_string_array.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
 #include <godot_cpp/variant/packed_vector4_array.hpp>
@@ -105,6 +109,11 @@ private:
     String _xcom_armour = "TDXCOM_0";
     int _squads = -1; // sent out so far, less one
     std::vector<TftdUnitNode *> _units;
+    struct AlienSight {
+        bool in_view = false;
+        int last_round = 0;
+    };
+    std::vector<AlienSight> _alien_sight; // same indices as _units, cleared on map load
     int _visible_level = 0;
     TftdUnitNode *_selected_unit = nullptr;
     int _turn_number = 1;
@@ -147,6 +156,22 @@ private:
     void show_original_craft();
     bool _craft_fit_told = false;
     bool _model_only = false; // build_craft_model's map: shown for its models only, no sounds or bubbles
+    bool _model_pictures = false; // and build_uso_model's: the parts that have no model drawn from their pictures, as the battle does
+    bool _no_redraw = false; // a live sub's map (TftdUsoTarget): what breaks is redrawn by its owner, only where it shows
+    static Node3D *join_models(TftdMapNode *map, const String &name); // the map's pieces in one mesh, the map freed
+public:
+    // The pieces of a model-only map, taken out to be joined (tftd_map_craft.cpp; also tftd_uso_target.cpp).
+    struct JoinPart { Ref<Mesh> mesh; Transform3D at; Vector3i tile; bool pictures; };
+    static void add_join_parts(Node3D *level, Node3D *child, bool pictures, std::vector<JoinPart> &parts, AABB *box, int &pieces);
+    static Ref<ArrayMesh> join_parts(const std::vector<JoinPart> &parts, const Vector3 &middle, const Ref<ShaderMaterial> &pictures,
+        std::vector<std::pair<String, Ref<Material>>> &paints);
+    struct JoinSurface { PackedVector3Array v, n; PackedVector2Array uv; PackedColorArray col; PackedInt32Array idx; };
+    static JoinSurface read_surface(const Ref<Mesh> &mesh, int surface);
+    static const JoinSurface &kept_surface(const Ref<Mesh> &mesh, int surface);
+    static void clear_kept_surfaces();
+    friend class TftdUsoTarget;
+private:
+    String _alien_sub; // the alien sub's type for the next battlefield (a crash site's); "" any, as the game picks
     std::vector<uint8_t> _craft_roles; // "generated": what each craft part is by the rules (tftd::CraftRole)
     std::vector<std::vector<uint8_t>> _craft_big; // the craft parts' pictures, enlarged
     static constexpr int KNEEL_TU = 4, STAND_UP_TU = 8, STAND_BUTTON_TU = 6; // standing up for a walk costs 8, by the button 6, as in the game
@@ -308,7 +333,33 @@ public:
     static Node3D *build_craft_model(const String &tftd_root, const String &craft);
     // The tiles a craft's map fills, in the battle's units (x across, y along), read with the battle's own load_map;
     // zero if it cannot be read. tftd_map_craft.cpp
+    // Also an alien sub's (a USO type or its map's name: uso_map).
     static Vector2 craft_footprint(const String &tftd_root, const String &craft);
+    // An alien sub as the battle draws it on its own map (UFO01..UFO08: docs/interception.md, "The alien subs' battle
+    // maps"), alone, in the colours of a battle at `depth` (0..3: its palette and silt): as build_craft_model, but its
+    // "Hull" turned so the sub's bow points along -Z (each type's own turn, meta "bow_turn"; meta "size" its box as
+    // turned, "hull_size" the mesh's own); the parts the battle draws from their pictures (no Blender model) drawn so
+    // here too, in model space. Null if the game's files are missing.
+    // Each built once for each depth: a second build is a new node on the same mesh (meta "cached" true).
+    static Node3D *build_uso_model(const String &tftd_root, const String &uso_type, int depth = 1);
+    static void clear_uso_cache(); // the meshes kept (register_types: before the engine goes)
+    // The map a USO type ("Survey Ship", "STR_SURVEY_SHIP", "SURVEY_SHIP" or the map's own name "UFO01") is fought
+    // on; "" if none.
+    static String uso_map(const String &uso_type);
+    // An alien sub alone as build_uso_model builds it, but live: its map kept, its pieces joined chunk by chunk, so a
+    // hit can knock out the battle's own pieces (TftdUsoTarget: hit, hits, hit_tiles). tftd_uso_target.cpp
+    static Node3D *build_uso_target(const String &tftd_root, const String &uso_type, int depth = 1);
+    static float uso_bow_turn(const String &map_name); // the turn about +Y (degrees) that brings its bow to -Z
+    // A crash site: the sub the next battlefield sets down (a USO type or its map; "" one as the game picks), where it
+    // lies (its map's first tile on the battlefield; (-1, -1, -1) if there is none), and the hits it took in the
+    // interception ({tile on its own map, power}: TftdUsoTarget.hits) blown again on it, by the battle's own blasts.
+    void set_alien_sub(const String &uso_type) { _alien_sub = uso_type; }
+    String get_alien_sub() const { return _alien_sub; }
+    Vector3i get_uso_origin() const { return _field.uso; }
+    String get_uso_map_name() const { return String(_field.uso_map.c_str()); }
+    int apply_uso_hits(const Array &hits);
+    // The names of a tile's parts (floor, west wall, north wall, object; "" for none), as UINT1_05: for tests.
+    PackedStringArray get_tile_part_names(const Vector3i &tile) const;
     // The models built in code or sculpted are of the Triton's footprint only: any other craft is generated from the rules.
     bool craft_is_generated() const { return _craft_model == "generated" || (_craft_model != "original" && _craft_model != "blender" && _squad_craft != "TRITON"); }
     void set_xcom_armour(const String &key) { _xcom_armour = key; }

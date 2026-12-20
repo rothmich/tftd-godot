@@ -4,6 +4,7 @@
 #include "bridge/tftd_music_bank.h"
 #include "bridge/tftd_sound_bank.h"
 #include "bridge/tftd_unit_node.h"
+#include "bridge/tftd_uso_target.h"
 #include "mesh/item_model_builder.h"
 #include "mesh/unit_model_builder.h"
 
@@ -20,6 +21,7 @@ void initialize_tftd_module(ModuleInitializationLevel p_level) {
     ClassDB::register_class<TftdMapNode>();
     ClassDB::register_class<TftdUnitNode>();
     ClassDB::register_class<TftdGeoWorld>();
+    ClassDB::register_class<TftdUsoTarget>();
 }
 
 void uninitialize_tftd_module(ModuleInitializationLevel p_level) {
@@ -30,6 +32,7 @@ void uninitialize_tftd_module(ModuleInitializationLevel p_level) {
     tftd::clear_item_model_cache();
     tftd::clear_sound_cache();
     tftd::clear_music_cache();
+    TftdMapNode::clear_uso_cache();
 }
 
 extern "C" {

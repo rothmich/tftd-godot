@@ -2,7 +2,9 @@ extends SceneTree
 # The Geoscape's framework: the clock and calendar, a saved game going to JSON and back unchanged, movement along great
 # circles, the world map read from the player's game files, and the round from a craft reaching a site into the
 # battle's settings and back with a result; and the Geoscape's panel, drawn as the base screens draw theirs, each of
-# its buttons clicked as the player would.
+# its buttons clicked as the player would; and the interception: a craft reaching an alien sub, the fight
+# (interception/) played to its end and back, its result on the state, the crash site keeping the sub's hits and the
+# battle's mission carrying them.
 # godot --path project --headless --script ../tests/geoscape.gd
 
 const GeoClock := preload("res://geoscape/geo_clock.gd")
@@ -27,10 +29,12 @@ func _initialize() -> void:
 	_world()
 	_mission_round()
 	_chase()
+	_interception_state()
 	_base_life()
 	await _panel()
 	await _new_base()
 	await _news()
+	await _interception_round()
 	print("FAILS=", _fails)
 	quit(_fails)
 
@@ -634,4 +638,203 @@ func _news() -> void:
 	g._process(GeoClock.TICK + 0.001)
 	_check(not d.visible and s.clock.seconds == 86400 * 10 + 13 * 3600 + 5, "news: none, the whole tick moved (%s)" % s.clock.text())
 	s.clock.speed = 0
+	Engine.remove_meta("tftd_geo_news")
+
+# ---- the interception ----
+
+func _hit_list(n: int) -> Array:
+	var out := []
+	for i in n:
+		out.append({"tile": Vector3i(3 + i, 4, 0), "power": 60 + i})
+	return out
+
+## The state's side, with no scene: who fights, what the fight is set up with, and each kind of result applied.
+func _interception_state() -> void:
+	var s = GeoState.new_game()
+	var triton: Dictionary = s.crafts[0]
+	var cuda: Dictionary = s.crafts[1]
+	var u: Dictionary = s.usos[0]
+	_check(cuda.type == "BARRACUDA" and (cuda.weapons as Array).size() == 2 and int(cuda.damage) == 0,
+		"the new game's Barracuda, with its two launchers")
+	_check(s.interceptors_at(int(u.id)).is_empty(), "nobody at the USO yet")
+	for c in [triton, cuda]:
+		c.status = "there"
+		c.target = {"kind": "uso", "id": u.id}
+	var f: Array = s.interceptors_at(int(u.id))
+	_check(f.size() == 1 and f[0] == cuda, "only the armed craft over it fight (not the Triton)")
+	var setup: Dictionary = s.interception_for(int(u.id), f)
+	_check(setup.uso.id == u.id and setup.uso.type == "Escort" and setup.uso.damage == 0 and setup.uso.hits.is_empty()
+		and setup.depth == 2 and setup.crafts.size() == 1 and setup.crafts[0].id == cuda.id
+		and setup.crafts[0].weapons[1].type == "D.U.P. Head Launcher" and setup.seed > 0 and setup.difficulty == 0, "the fight's setting (%s)" % setup)
+	s.difficulty = 3
+	_check(s.interception_for(int(u.id), f).difficulty == 3 and GeoState.from_json(s.to_json()).difficulty == 3,
+		"the game's difficulty goes into the fight, and into the save")
+	s.difficulty = 0
+	# escaped: the sub goes on with its damage and its hits, which the next fight gets again
+	var lines: Array = s.apply_interception({"uso_id": u.id, "result": "escaped", "uso_damage": 40, "hits": _hit_list(2),
+		"score": 0, "crafts": [{"id": cuda.id, "damage": 12, "lost": false, "ammo": [4, 2], "status": "back"}]})
+	_check(s.usos.size() == 1 and int(u.damage) == 40 and u.hits.size() == 2 and u.hits[1].tile == [4, 4, 0],
+		"escaped: the USO goes on, damaged, its hits kept")
+	_check(cuda.status == "back" and cuda.target.is_empty() and int(cuda.damage) == 12 and int(cuda.weapons[0].ammo) == 4
+		and int(cuda.weapons[1].ammo) == 2, "the craft goes home with its damage and the ammunition left")
+	_check(lines.has("The USO has escaped."), "and it is told (%s)" % [lines])
+	cuda.status = "there"
+	cuda.target = {"kind": "uso", "id": u.id}
+	setup = s.interception_for(int(u.id), s.interceptors_at(int(u.id)))
+	_check(setup.uso.damage == 40 and setup.uso.hits.size() == 2 and setup.crafts[0].damage == 12,
+		"met again: its damage and hits go into the fight")
+	# crashed: a crash site where it sank, with its type and every hit on its map
+	var lat: float = u.lat
+	var sites_before: int = s.sites.size()
+	lines = s.apply_interception({"uso_id": u.id, "result": "crashed", "uso_damage": 200, "hits": _hit_list(3),
+		"score": 75, "shot_down_by": cuda.id, "crafts": [{"id": cuda.id, "damage": 20, "lost": false, "ammo": [1, 0]}]})
+	var site: Dictionary = s.sites.back()
+	_check(s.usos.is_empty() and s.sites.size() == sites_before + 1 and site.kind == "crash" and site.terrain == "CORAL"
+		and site.uso_type == "Escort" and site.lat == lat, "crashed: the USO gone, a crash site where it sank")
+	_check(site.uso_hits.size() == 3 and site.uso_hits[0] == {"tile": [3, 4, 0], "power": 60}, "with its hits as tiles (%s)" % [site.uso_hits])
+	_check(s.score == 75 and lines.has("A crash site is marked."), "the score, and the news")
+	triton.status = "there"
+	triton.target = {"kind": "site", "id": site.id}
+	var m: Dictionary = s.mission_for(triton)
+	_check(m.uso_type == "Escort" and m.uso_hits == site.uso_hits, "the crash site's mission carries the sub and its hits")
+	_check(site.depth == 2 and m.depth == 2, "fought at the depth the sub was, as the fight drew it (%d)" % m.depth)
+	var back = GeoState.from_json(s.to_json())
+	_check(back.to_json() == s.to_json() and back.score == 75, "saved and loaded unchanged")
+	_check((back.sites.back().uso_hits as Array) == site.uso_hits and back.mission_for(back.find(back.crafts, int(triton.id))).uso_hits == m.uso_hits,
+		"the hits come back from the save as they went")
+	# destroyed: no site, the score doubled by the fight; a lost craft is gone
+	var s2 = GeoState.new_game()
+	var c2: Dictionary = s2.crafts[1]
+	var u2: Dictionary = s2.usos[0]
+	var n_sites: int = s2.sites.size()
+	lines = s2.apply_interception({"uso_id": u2.id, "result": "destroyed", "uso_damage": 300, "hits": _hit_list(4),
+		"score": 150, "crafts": [{"id": c2.id, "damage": 121, "lost": true, "ammo": [0, 0], "status": "lost"}]})
+	_check(s2.usos.is_empty() and s2.sites.size() == n_sites and s2.score == 150, "destroyed: gone, no site")
+	_check(s2.find(s2.crafts, int(c2.id)).is_empty() and lines.has("Barracuda-1 is lost."), "a lost craft is gone")
+	# a save from before the interception: no score, no damage, hits or weapons; it loads and fights
+	var old: Dictionary = GeoState.new_game().to_dict()
+	old.erase("score")
+	for x in old.usos:
+		for k in ["damage", "hits", "depth"]:
+			x.erase(k)
+	for x in old.crafts:
+		x.erase("damage")
+		x.erase("weapons")
+	for x in old.sites:
+		x.erase("uso_hits")
+	var s3 = GeoState.from_dict(old)
+	_check(s3 != null and s3.score == 0, "an older save loads")
+	var u3: Dictionary = s3.usos[0]
+	setup = s3.interception_for(int(u3.id), [])
+	_check(setup.uso.damage == 0 and setup.uso.hits.is_empty() and setup.depth == 2, "its USO as a whole one")
+	s3.crafts[0].status = "there"
+	s3.crafts[0].target = {"kind": "site", "id": s3.sites[0].id}
+	_check(s3.mission_for(s3.crafts[0]).uso_hits.is_empty(), "its crash site with no hits")
+	s3.crafts[1].status = "there"
+	s3.crafts[1].target = {"kind": "uso", "id": u3.id}
+	_check(s3.interceptors_at(int(u3.id)).is_empty(), "its unarmed craft can't fight")
+	s3.apply_interception({"uso_id": u3.id, "result": "broke_off", "uso_damage": 0, "hits": [], "score": 0,
+		"crafts": [{"id": s3.crafts[1].id, "damage": 5, "ammo": [1]}]})
+	_check(s3.usos.size() == 1 and int(s3.crafts[1].damage) == 5 and s3.crafts[1].status == "back", "and a result applies to it")
+
+const INTERCEPTION_SCENE := "res://interception/interception.tscn"
+const Fight := preload("res://interception/fight.gd")
+
+## The whole round, headless: a Barracuda reaches a Survey Ship, Attack takes the Geoscape into the interception,
+## its fight is played to the end (simulated steps, then the epilogue on the clock) and it hands back to the Geoscape,
+## which marks the crash site with the sub's hits; the Triton's mission to it carries them.
+func _interception_round() -> void:
+	var Kit = load("res://basescape/ui_kit.gd")
+	if not Kit.load_files() or TftdMapNode.uso_map("Survey Ship").is_empty():
+		print("SKIP: no game files for the interception")
+		return
+	AudioServer.set_bus_mute(0, true)
+	var s = GeoState.new_game()
+	var triton: Dictionary = s.crafts[0]
+	var cuda: Dictionary = s.crafts[1]
+	var u: Dictionary = s.usos[0]
+	u.type = "Survey Ship"
+	cuda.stance = "standard" # into its launchers' reach (the fight's default is Standoff)
+	s.send_craft(int(cuda.id), "uso", int(u.id))
+	var arrived := []
+	for i in 400:
+		arrived = s.move(600)
+		if not arrived.is_empty():
+			break
+	_check(arrived.size() == 1 and arrived[0] == cuda, "the Barracuda catches the USO")
+	Engine.remove_meta("tftd_geo_news")
+	var g = await _open_geo(s)
+	g._arrive(cuda)
+	var d = g._dialog
+	_check(d.visible and _words(d).has("Engage?") and s.clock.paused, "in range: Engage? (%s)" % [_words(d)])
+	_check(g.get_node("/root/GeoMusic")._set == [9, 10, 11], "the interception's music")
+	# (the clock stopped by the window) a moment whose seed brings the sub down with at least one hit (the fight is the rules alone, seeded)
+	var t0: int = s.clock.seconds
+	var found := false
+	for k in 300:
+		s.clock.seconds = t0 + k
+		var setup: Dictionary = s.interception_for(int(u.id), s.interceptors_at(int(u.id)))
+		var f = Fight.new(setup, int(setup.seed), 0)
+		var n := 0
+		while not f.over and n < 20000:
+			f.step()
+			n += 1
+		if f.end_result == "crashed" and int(f.uso.hits) >= 1:
+			found = true
+			break
+	_check(found, "a seed for a crash")
+	_press(d, "c0") # Attack
+	_check(d.visible and _words(d).has("Engaging the alien sub..."), "Attack: told the fight is being set up (%s)" % [_words(d)])
+	for k in 30:
+		await process_frame
+		if _in_scene(INTERCEPTION_SCENE):
+			break
+	await _frames(2)
+	var fs = current_scene
+	_check(_in_scene(INTERCEPTION_SCENE), "Attack: into the interception")
+	if not _in_scene(INTERCEPTION_SCENE):
+		return
+	_check(not Engine.has_meta("tftd_interception") and fs.setup.get("from_geoscape", false), "its setting read from the Geoscape")
+	_check(fs.fight.crafts.size() == 1 and fs.fight.crafts[0].id == cuda.id and fs.fight.uso.type == "Survey Ship"
+		and fs.uso_t.live, "the Barracuda against the Survey Ship, live from its battle map")
+	var steps := 0
+	while not fs.finished and steps < 20000:
+		fs.run_steps(10)
+		steps += 10
+		await process_frame
+	_check(fs.finished and fs.fight.end_result == "crashed", "the fight ends: %s after %d steps" % [fs.fight.end_result, steps])
+	var hits: Array = fs.uso_t.hits()
+	var fs_depth: int = int(fs.uso_node.get_meta("depth", -1))
+	fs.time_speed = 4
+	var frames := 0
+	while _in_scene(INTERCEPTION_SCENE) and frames < 3000:
+		await process_frame
+		frames += 1
+	await _frames(5)
+	_check(_in_scene(GEO_SCENE), "after the epilogue, back on the Geoscape (%d frames)" % frames)
+	if not _in_scene(GEO_SCENE):
+		return
+	g = current_scene
+	d = g._dialog
+	_check(not Engine.has_meta("tftd_interception_result") and not Engine.has_meta("tftd_interception_of"), "the result taken")
+	_check(g.state == s and d.visible and _words(d).has("A crash site is marked.") and s.clock.paused,
+		"the crash told, the clock waiting (%s)" % [_words(d)])
+	var site: Dictionary = s.sites.back()
+	_check(s.find(s.usos, int(u.id)).is_empty() and site.kind == "crash" and site.uso_type == "Survey Ship",
+		"the USO gone, a crash site of a Survey Ship")
+	var want := hits.map(func(h): return {"tile": [h.tile.x, h.tile.y, h.tile.z], "power": h.power})
+	_check(hits.size() >= 1 and site.uso_hits == want, "with the fight's %d hits on its map (%s)" % [hits.size(), site.uso_hits])
+	_check(cuda.status == "back" and int(cuda.weapons[0].ammo) + int(cuda.weapons[1].ammo) < 9 and s.score == 50,
+		"the Barracuda heads home, torpedoes spent; the score")
+	await _ok(d)
+	_check(not d.visible and not s.clock.paused, "OK: the clock goes on")
+	triton.status = "there"
+	triton.target = {"kind": "site", "id": site.id}
+	var m: Dictionary = s.mission_for(triton)
+	_check(m.uso_type == "Survey Ship" and m.uso_hits == want and m.depth == fs_depth, "the crash-site battle gets the sub and its hits, at its depth (%d)" % m.depth)
+	# a stray result (the interception's own demo) is not taken
+	Engine.set_meta("tftd_interception_result", {"uso_id": 1, "result": "crashed", "hits": [], "crafts": []})
+	var n_sites: int = s.sites.size()
+	g = await _open_geo(s)
+	_check(not Engine.has_meta("tftd_interception_result") and s.sites.size() == n_sites, "a result from no fight of this game is dropped")
 	Engine.remove_meta("tftd_geo_news")

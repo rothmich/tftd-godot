@@ -27,6 +27,16 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("spawn_demo_units", "map_name"), &TftdMapNode::spawn_demo_units);
     ClassDB::bind_static_method("TftdMapNode", D_METHOD("build_craft_model", "tftd_root", "craft"), &TftdMapNode::build_craft_model);
     ClassDB::bind_static_method("TftdMapNode", D_METHOD("craft_footprint", "tftd_root", "craft"), &TftdMapNode::craft_footprint);
+    ClassDB::bind_static_method("TftdMapNode", D_METHOD("build_uso_model", "tftd_root", "uso_type", "depth"), &TftdMapNode::build_uso_model, DEFVAL(1));
+    ClassDB::bind_static_method("TftdMapNode", D_METHOD("uso_map", "uso_type"), &TftdMapNode::uso_map);
+    ClassDB::bind_static_method("TftdMapNode", D_METHOD("build_uso_target", "tftd_root", "uso_type", "depth"), &TftdMapNode::build_uso_target, DEFVAL(1));
+    ClassDB::bind_method(D_METHOD("set_alien_sub", "uso_type"), &TftdMapNode::set_alien_sub);
+    ClassDB::bind_method(D_METHOD("get_alien_sub"), &TftdMapNode::get_alien_sub);
+    ADD_PROPERTY(PropertyInfo(Variant::STRING, "alien_sub"), "set_alien_sub", "get_alien_sub");
+    ClassDB::bind_method(D_METHOD("get_uso_origin"), &TftdMapNode::get_uso_origin);
+    ClassDB::bind_method(D_METHOD("get_uso_map_name"), &TftdMapNode::get_uso_map_name);
+    ClassDB::bind_method(D_METHOD("apply_uso_hits", "hits"), &TftdMapNode::apply_uso_hits);
+    ClassDB::bind_method(D_METHOD("get_tile_part_names", "tile"), &TftdMapNode::get_tile_part_names);
     ClassDB::bind_method(D_METHOD("set_visible_level", "max_level"), &TftdMapNode::set_visible_level);
     ClassDB::bind_method(D_METHOD("get_visible_level"), &TftdMapNode::get_visible_level);
     ClassDB::bind_method(D_METHOD("get_level_count"), &TftdMapNode::get_level_count);
@@ -190,7 +200,7 @@ void TftdMapNode::load_battlefield(
     try {
         std::vector<std::string> sets;
         for (int i = 0; i < mcd_names.size(); ++i) sets.push_back(mcd_names[i].utf8().get_data());
-        _field = tftd::make_battlefield(tftd_root.utf8().get_data(), terrain.utf8().get_data(), sets, static_cast<uint32_t>(seed), blocks_x, blocks_y, _squad_craft.utf8().get_data());
+        _field = tftd::make_battlefield(tftd_root.utf8().get_data(), terrain.utf8().get_data(), sets, static_cast<uint32_t>(seed), blocks_x, blocks_y, _squad_craft.utf8().get_data(), uso_map(_alien_sub).utf8().get_data());
         show_map(tftd_root, _field.sets, std::move(_field.map), depth, terrain + String(" battlefield ") + String::num_int64(seed) + ": " + _field.plan.c_str());
     } catch (const std::exception &e) {
         UtilityFunctions::push_error("TFTD load failed: ", e.what());
@@ -205,6 +215,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
     }
     _level_roots.clear();
     _units.clear();
+    _alien_sight.clear();
     _items.clear();
     _ground_item_nodes.clear(); // their level roots are gone
     _chunk_meshes.clear();
@@ -284,7 +295,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
         _terrain_mat->set_shader_parameter("map_cols", static_cast<int>(_map_data.cols));
         _terrain_mat->set_shader_parameter("map_rows", static_cast<int>(_map_data.rows));
         _terrain_mat->set_shader_parameter("map_levels", static_cast<int>(_map_data.levels));
-        if (!_model_only) { // the tiles' pictures: build_craft_model takes only the Blender models
+        if (!_model_only || _model_pictures) { // the tiles' pictures: build_craft_model takes only the Blender models
             make_tile_art(all_sprites, set_of_sprite);
             make_glow(all_sprites); // what shines (tftd_map_glow.cpp; its lights: scripts/terrain_glow.gd)
             apply_terrain_shader();

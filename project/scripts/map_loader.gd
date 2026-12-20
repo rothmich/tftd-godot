@@ -16,15 +16,32 @@ extends TftdMapNode
 @export var craft := "blender"
 ## Which of X-COM's craft carried the squad: "TRITON", "HAMMER" (the Hammerhead) or "LEVIATH" (the Leviathan): the name its map and terrain files share
 @export var ship := "TRITON"
+## A crash site: the hits the sub took in the interception ({tile on its own map, power}: TftdUsoTarget.hits), blown
+## again on it once the battlefield is built (the sub itself: alien_sub, its USO type; "" one as the game picks)
+@export var uso_hits: Array = []
+@export var starter_triton := false
+var crash_blasts: Array = []
 
 ## The tile sets of each kind of battlefield, in the order its map blocks count them
 const TERRAIN_SETS := {
+	"VOLC": ["BLANKS", "SAND", "VOLC"],
 	"CORAL": ["BLANKS", "SAND", "WEEDS", "CORAL", "ROCKS"],
 	"PORT": ["BLANKS", "SEA", "PORT01", "PORT02"],
 	"ISLAND": ["BLANKS", "SEA", "ISLAND1", "ISLAND2", "ISLAND3"],
 }
 
 func _ready() -> void:
+	var currents := preload("res://scripts/seabed_motion.gd").new()
+	currents.name = "SeabedMotion"
+	add_child(currents)
+	var ocean := preload("res://scripts/ocean_life.gd").new()
+	ocean.name = "OceanLife"
+	add_child(ocean)
+	if starter_triton:
+		set_meta("starter_triton", true)
+		var data_path := OS.get_executable_path().get_base_dir().path_join("tftd-path.txt")
+		if FileAccess.file_exists(data_path):
+			tftd_root = FileAccess.get_file_as_string(data_path).strip_edges().replace("\\", "/")
 	if tftd_root.is_empty():
 		push_warning("Set 'Tftd Root' on TftdMapNode in the Inspector to your local TFTD folder.")
 		return
@@ -34,6 +51,8 @@ func _ready() -> void:
 const WEAR_PRESETS := {"0": 0.0, "A": 0.35, "B": 0.65, "C": 1.0}
 
 func start() -> void:
+	$SeabedMotion.lit.clear()
+	$OceanLife.reset()
 	for arg in OS.get_cmdline_user_args(): # godot --path project -- --wear=A (A, B, C, 0 or a number 0..1)
 		if arg.begins_with("--wear="):
 			var w := arg.trim_prefix("--wear=").to_upper()
@@ -43,7 +62,7 @@ func start() -> void:
 		spawn_demo_units(map_name)
 		return
 	for arg in OS.get_cmdline_user_args(): # godot --path project -- --seed=4 --craft=triton
-		if arg.begins_with("--craft="):
+		if arg.begins_with("--craft=") and not Engine.has_meta("tftd_mission"):
 			craft = arg.trim_prefix("--craft=")
 		if arg.begins_with("--ship="): # triton, hammerhead or leviathan
 			ship = arg.trim_prefix("--ship=").to_upper().left(7).replace("HAMMERH", "HAMMER")
@@ -63,6 +82,8 @@ func start() -> void:
 			var hm := arg.trim_prefix("--hour=").split(":")
 			battle_hour = clampi(int(hm[0]), 0, 23)
 			battle_minute = clampi(int(hm[1]), 0, 59) if hm.size() > 1 else 0
+	var crash_seed := battle_seed if starter_triton else 0
+	crash_blasts.clear()
 	if Engine.has_meta("tftd_mission"): # sent from the Geoscape (geoscape/geo_state.gd mission_for)
 		var m: Dictionary = Engine.get_meta("tftd_mission")
 		var t: String = str(m.get("terrain", terrain)).to_upper()
@@ -75,6 +96,14 @@ func start() -> void:
 		battle_minute = 0
 		depth = int(m.get("depth", depth))
 		squad_size = clampi(int(m.get("squad", squad_size)), 1, 12)
+		alien_sub = str(m.get("uso_type", "")) # a crash site: the sub that went down, and what hit it
+		crash_seed = int(m.get("crash_seed", 0))
+		uso_hits = m.get("uso_hits", []) as Array
+	if not alien_sub.is_empty() and not TftdMapNode.uso_map(alien_sub).is_empty() and terrain != "PORT" and terrain != "ISLAND":
+		var foot := TftdMapNode.craft_footprint(tftd_root, alien_sub) # room for the large ones and the craft beside them
+		blocks = clampi(maxi(blocks, ceili(maxf(foot.x, foot.y) / 20.0) + 2), 2, 6)
+	if crash_seed != 0 and not alien_sub.is_empty():
+		blocks = 6 if TftdMapNode.uso_map(alien_sub) >= "UFO03" else 5
 	if battle_hour < 0:
 		var t := (battle_seed * 421 + 780) % 1440 # minutes after midnight
 		battle_hour = t / 60
@@ -84,5 +113,30 @@ func start() -> void:
 	squad_craft = ship
 	load_battlefield(tftd_root, mcd_names, terrain, battle_seed, blocks, blocks, depth)
 	set_battle_time(battle_hour, battle_minute)
+	# Seat the crew on intact route nodes. The same blast that opens a bulkhead
+	# can now hit the alien behind it. Never replace the dead with fresh units.
 	spawn_battlefield_units(squad_size)
+	if not uso_hits.is_empty():
+		apply_uso_hits(uso_hits)
+	if crash_seed != 0 and get_uso_origin().x >= 0:
+		_crash_power_sources(crash_seed)
 	set_visible_level(0) # the squad is under the roof of the Triton
+
+# In the original USO terrain tables only UINT2 record 5 has MCD special=2.
+# A glowing console or a spent source is not a reactor. Read the explosive
+# strength from the surviving object and roll once per source, before any
+# secondary blast can change its neighbours. Keep these separate from gun hits.
+func _crash_power_sources(crash_seed: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = crash_seed
+	var origin := get_uso_origin()
+	for z in get_level_count():
+		for y in range(origin.y, get_map_rows()):
+			for x in range(origin.x, get_map_cols()):
+				var tile := Vector3i(x, y, z)
+				if get_tile_part_names(tile)[3] != "UINT2_05": continue
+				var power := int(get_part_info(get_tile_parts_xyz(tile).y).get("he_strength", 0))
+				if power > 0 and rng.randi_range(0, 3) < 3:
+					crash_blasts.append({"tile": tile - origin, "power": power})
+	if not crash_blasts.is_empty():
+		apply_uso_hits(crash_blasts)

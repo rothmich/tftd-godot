@@ -16,6 +16,8 @@ var _set: Array = []
 var _wanted := -1
 var _current := -1
 var _poll := 0.0
+var _remaining: Array = [] # draw each interception cue once before repeating
+var _fade: Tween
 var starts := 0 # tunes begun, for the tests: one tune going on across the screens begins once
 
 const NAME := "GeoMusic"
@@ -42,9 +44,11 @@ static func silence(tree: SceneTree) -> void:
 	m._wanted = -1
 	m._current = -1
 	if m.playing:
-		var t: Tween = m.create_tween()
-		t.tween_property(m, "volume_db", -40.0, 0.8)
-		t.tween_callback(m.stop)
+		if m._fade:
+			m._fade.kill()
+		m._fade = m.create_tween()
+		m._fade.tween_property(m, "volume_db", -40.0, 0.8)
+		m._fade.tween_callback(m.stop)
 
 func _ready() -> void:
 	finished.connect(_next)
@@ -55,11 +59,21 @@ func play_set(tunes: Array) -> void:
 	if (playing and tunes.has(_current)) or (_wanted >= 0 and tunes.has(_wanted)):
 		_set = tunes
 		return
+	_remaining.clear()
 	_set = tunes
 	_next()
 
 func _next() -> void:
 	if _set.is_empty():
+		return
+	if _set == INTERCEPTION:
+		if _remaining.is_empty():
+			_remaining = INTERCEPTION.duplicate()
+			_remaining.shuffle()
+			if _remaining.back() == _current:
+				_remaining.push_front(_remaining.pop_back())
+		_wanted = _remaining.pop_back()
+		_poll = 0.0
 		return
 	var choices: Array = _set.filter(func(t): return _set.size() == 1 or t != _current)
 	_wanted = choices[randi() % choices.size()]
@@ -72,13 +86,33 @@ func _process(delta: float) -> void:
 	if _poll > 0.0:
 		return
 	_poll = 0.5
-	var tune: AudioStreamWAV = world.get_music(_wanted)
+	var tune: AudioStreamWAV
+	var combat := _set == INTERCEPTION
+	if combat:
+		var file := ProjectSettings.globalize_path("res://../cache/music/interception_%d.wav" % _wanted)
+		if FileAccess.file_exists(file):
+			tune = AudioStreamWAV.load_from_file(file)
+	if tune == null:
+		tune = world.get_music(_wanted)
+		if combat and tune != null:
+			# Native streams loop forever. Never modify the bank's shared copy.
+			tune = tune.duplicate() as AudioStreamWAV
+			tune.loop_mode = AudioStreamWAV.LOOP_DISABLED
 	if tune == null:
 		return # still being recorded
 	_current = _wanted
 	_wanted = -1
+	if _fade:
+		_fade.kill()
 	stream = tune
 	volume_db = -40.0
 	play()
 	starts += 1
-	create_tween().tween_property(self, "volume_db", 0.0, 2.5).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	_fade = create_tween()
+	if combat:
+		# Leave headroom for the weapon transients. Round off the loop seam.
+		_fade.tween_property(self, "volume_db", -2.5, .24).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+		_fade.tween_interval(maxf(0.0, tune.get_length() - .58))
+		_fade.tween_property(self, "volume_db", -42.0, .32).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	else:
+		_fade.tween_property(self, "volume_db", 0.0, 2.5).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)

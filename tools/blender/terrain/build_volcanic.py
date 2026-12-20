@@ -276,4 +276,3 @@ if len(args)>1:
             view.region_3d.view_distance=31
     bpy.context.preferences.filepaths.save_version=0
     bpy.ops.wm.save_as_mainfile(filepath=str(Path(args[1]).resolve()),compress=True)
-

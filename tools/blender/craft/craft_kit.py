@@ -15,13 +15,21 @@ Manta's single pod, keeps its centreline at the origin). (glTF makes that +Y up 
 What the export holds: one top node "Craft_<NAME>" (an empty; NAME as the game's rules spell the craft's type, so a
 loader finds cache/base/models/Craft_<type>.glb from the craft's "type" as it is) with custom properties exported as
 glTF node extras:
-  type        the rules' craft type (BARRACUDA, MANTA)
+  type        the model's key, always the script's NAME: for X-COM's craft the rules' craft type (BARRACUDA,
+              MANTA), for the others the file name (USO_SURVEY_SHIP, USO_ESCORT, WPN_AJAX, PRJ_DUP ...)
+  name        (the alien subs and weapons) the project's own name for the thing, as geo_state.gd and
+              base_rules.gd spell it ("Survey Ship", "Escort", "Ajax Launcher", "Ajax Torpedoes" ...); the rules'
+              STR_ names, where there are any, are in further extras (uso, weapon, round)
   length, width, height   the craft's overall size in metres, at its real size
   dock_scale  the scale that fits the craft in the Sub Pen's moon pool (its "Craft_Dock": 11 x 7 m) with a margin
               of DOCK_MARGIN metres all round, 1.0 if it fits as it is. The craft are modelled at their real size,
               larger than the pool; whoever places one at a Craft_Dock scales it by this (or by the dock's own
               length and width extras against length and width here).
   bow, waterline  notes on the axes.
+A free-swimming craft (an alien sub in the interception) calls k.centre_origin() instead of k.waterline(): finish()
+then puts the origin at the hull's centre of volume (x included) and writes origin = "centre of volume" in place of
+waterline and dock_scale. k.marker(name, point) adds an empty there (in the current frame) under the top node, moved
+with the hull (weapon emitters, damage points, engines); k.extras[key] = value adds more extras to the top node.
 Under it one mesh "<NAME>_hull" with one material per surface. Materials are plain Principled BSDF values (colour,
 metal, roughness, emission, alpha), named "<Name>_<finish>" (Barracuda_hull, Manta_hull) so that two craft, or a craft
 built into a room's .blend, never share a name; lights are emissive materials, no lamps, at the strengths GLOW (a
@@ -103,6 +111,10 @@ class Kit:
         self.water_z = 0.0
         self.top = None
         self.hull = None
+        self.origin = "waterline"
+        self.markers = []        # (name, point in the craft's axes)
+        self.marker_obs = []
+        self.extras = {}
 
     # --- materials -------------------------------------------------------------------------------------------------
     def material(self, name, colour, metal=0.0, rough=0.4, glow=0.0, alpha=1.0):
@@ -139,6 +151,14 @@ class Kit:
     def waterline(self, z):
         """The height (in the script's own z) where the sea's surface cuts the hull; becomes z = 0."""
         self.water_z = z
+
+    def centre_origin(self):
+        """For a craft that swims freely (not moored): finish() puts the origin at the hull's centre of volume."""
+        self.origin = "volume"
+
+    def marker(self, name, point):
+        """An empty named name at point (in the current frame), exported under the top node."""
+        self.markers.append((name, self.frame @ Vector(point)))
 
     # --- frames ----------------------------------------------------------------------------------------------------
     @contextlib.contextmanager
@@ -340,8 +360,14 @@ class Kit:
         for ob in self.parts:
             bpy.data.objects.remove(ob)
         self.parts = []
-        for v in bm.verts:
-            v.co.z -= self.water_z
+        if self.origin == "volume":
+            shift = volume_centre(bm)
+            for v in bm.verts:
+                v.co -= shift
+        else:
+            shift = Vector((0.0, 0.0, self.water_z))
+            for v in bm.verts:
+                v.co.z -= self.water_z
         me = bpy.data.meshes.new(self.name + "_hull")
         bm.to_mesh(me)
         bm.free()
@@ -359,9 +385,24 @@ class Kit:
         dims = (round(max(ys) - min(ys), 3), round(max(xs) - min(xs), 3), round(max(zs) - min(zs), 3))
         top["type"] = self.name
         top["length"], top["width"], top["height"] = dims
-        top["dock_scale"] = round(min(1.0, (DOCK[0] - 2 * DOCK_MARGIN) / dims[0], (DOCK[1] - 2 * DOCK_MARGIN) / dims[1]), 4)
-        top["bow"] = "+Y in Blender (-Z in Godot)"
-        top["waterline"] = "z = 0 (y = 0 in Godot)"
+        if self.origin == "volume":
+            top["bow"] = "+Y in Blender (-Z in Godot)"
+            top["origin"] = "centre of volume"
+        else:
+            top["dock_scale"] = round(min(1.0, (DOCK[0] - 2 * DOCK_MARGIN) / dims[0],
+                                          (DOCK[1] - 2 * DOCK_MARGIN) / dims[1]), 4)
+            top["bow"] = "+Y in Blender (-Z in Godot)"
+            top["waterline"] = "z = 0 (y = 0 in Godot)"
+        for key, value in self.extras.items():
+            top[key] = value
+        for name, p in self.markers:
+            e = bpy.data.objects.new(name, None)
+            e.empty_display_type = "PLAIN_AXES"
+            e.empty_display_size = 0.3
+            bpy.context.scene.collection.objects.link(e)
+            e.parent = top
+            e.location = p - shift
+            self.marker_obs.append(e)
         self.top, self.hull = top, hull
         self.bounds = ((min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs)))
         return dims
@@ -375,9 +416,24 @@ class Kit:
         bpy.ops.object.select_all(action="DESELECT")
         self.top.select_set(True)
         self.hull.select_set(True)
+        for e in self.marker_obs:
+            e.select_set(True)
         bpy.context.view_layer.objects.active = self.top
         bpy.ops.export_scene.gltf(filepath=path, use_selection=True, export_apply=True, export_format="GLB",
                                   export_extras=True, export_yup=True, export_lights=False, export_cameras=False)
+
+
+def volume_centre(bm):
+    """The centre of volume of a closed mesh (signed tetrahedra from the origin; parts that overlap count twice)."""
+    vol, c = 0.0, Vector((0.0, 0.0, 0.0))
+    for f in bm.faces:
+        vs = [v.co for v in f.verts]
+        for i in range(1, len(vs) - 1):
+            a, b, d = vs[0], vs[i], vs[i + 1]
+            v6 = a.dot(b.cross(d))
+            vol += v6
+            c += v6 * (a + b + d) / 4.0
+    return c / vol if abs(vol) > 1e-9 else Vector((0.0, 0.0, 0.0))
 
 
 # --- previews ------------------------------------------------------------------------------------------------------

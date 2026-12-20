@@ -1,7 +1,6 @@
 extends Control
 # The inventory of an aquanaut, laid out as the game's (TACTICAL: its slot lists, 16-pixel cells on a 320 x 200
-# screen), drawn larger. The buttons are the game's (UFOGRAPH/TAC01.BDY) and so is the figure (UFOGRAPH/MAN_*.BDY),
-# read from the player's game as the screen opens. As in OpenXcom, alike items on the ground are stacked with a count.
+# screen), with a live 3D portrait and controls shared with the hand menu.
 #
 # Left-click an item to take it, left-click where it goes to put it there (the game's time units are paid then; a clip
 # put on the weapon in a hand loads it); right-click puts it back. Unload takes the clip out of the weapon in hand.
@@ -37,7 +36,10 @@ var _ground_start := 0 # first stack shown on the ground strip
 var _ground_more := false
 var _message := ""
 var _message_time := 0.0
-var _backdrop: Texture2D # the figure and the buttons
+const HandMenu := preload("res://scripts/hand_actions.gd")
+var _controls: Array[Button] = []
+const ACTION_RECTS := [Rect2(222,2,49,18),Rect2(274,2,21,18),Rect2(298,2,21,18),
+	Rect2(259,35,60,18),Rect2(263,137,56,13)]
 var _font: Font
 
 func open(on_map: TftdMapNode, who: TftdUnitNode) -> void:
@@ -49,6 +51,7 @@ func open(on_map: TftdMapNode, who: TftdUnitNode) -> void:
 	_items_root = Control.new()
 	_items_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_items_root)
+	_build_controls()
 	_held_pic = TextureRect.new()
 	_held_pic.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_held_pic.visible = false
@@ -60,7 +63,7 @@ func show_unit(who: TftdUnitNode) -> void:
 	_put_back()
 	unit = who
 	_ground_start = 0
-	_backdrop = _make_backdrop()
+	_portrait()
 	_layout()
 
 func _layout() -> void:
@@ -68,44 +71,90 @@ func _layout() -> void:
 		return
 	_k = maxf(1.0, floorf(minf(size.x / 320.0, size.y / 200.0) * 2.0) / 2.0)
 	_corner = ((size - Vector2(320, 200) * _k) * 0.5).floor()
+	for i in _controls.size():
+		var rect: Rect2 = ACTION_RECTS[i]
+		var b := _controls[i]
+		b.add_theme_font_size_override("font_size", roundi(_k * [7.,10.,10.,6.5,5.5][i]))
+		b.position = _to_screen(rect.position)
+		b.size = rect.size*_k
 	_place_items()
 	queue_redraw()
 
 # --- Pictures -----------------------------------------------------------------------------------------------------
 
-# The figure (MAN_{armour}{M|F}{look}) and the game's buttons over it, in one picture.
-func _make_backdrop() -> Texture2D:
-	var pal := ItemPictures.palette(map)
-	if pal.is_empty() or unit == null:
-		return null
-	var key := str(unit.get_type_key())
-	var armour := key.substr(7, 1) if key.begins_with("TDXCOM_") else "0"
-	var sex := "F" if key.ends_with("F") else "M"
-	var img := Image.create(320, 200, false, Image.FORMAT_RGBA8)
-	for file in ["MAN_%s%s%d.BDY" % [armour, sex, unit.get_look()], "TAC01.BDY"]:
-		var px := _bdy(str(map.tftd_root).path_join("UFOGRAPH").path_join(file))
-		for p in mini(px.size(), 64000):
-			if px[p] != 0:
-				img.set_pixel(p % 320, p / 320, pal[px[p]])
-	return ImageTexture.create_from_image(img)
+var _view: SubViewport
+var _diver: TftdUnitNode
 
-func _bdy(path: String) -> PackedByteArray:
-	var packed := FileAccess.get_file_as_bytes(path)
-	var px := PackedByteArray()
-	var i := 0
-	while i < packed.size() and px.size() < 64000:
-		var c := packed[i]
-		i += 1
-		if c >= 129:
-			if i >= packed.size():
-				break
-			for n in 257 - c:
-				px.push_back(packed[i])
-			i += 1
-		else:
-			px.append_array(packed.slice(i, i + c + 1))
-			i += c + 1
-	return px
+func _portrait() -> void:
+	if not _view:
+		_view = SubViewport.new()
+		_view.size = Vector2i(400, 640)
+		_view.own_world_3d = true
+		_view.transparent_bg = true
+		_view.msaa_3d = Viewport.MSAA_4X
+		_view.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		add_child(_view)
+		var camera := Camera3D.new()
+		camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+		camera.size = 2.95
+		camera.environment = Environment.new()
+		camera.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		camera.environment.ambient_light_color = Color(.78,.88,1.)
+		camera.environment.ambient_light_energy = .48
+		camera.environment.tonemap_mode = Environment.TONE_MAPPER_ACES
+		_view.add_child(camera)
+		camera.position = Vector3(.85,1.56,-5)
+		camera.look_at(Vector3(0,1.31,0))
+		for key in [[Vector3(-2,4,-3),1.32,Color(1,.93,.83)],[Vector3(2,3,1),1.75,Color(.50,.85,1)],[Vector3(2,0,-3),.53,Color(.76,.91,1)]]:
+			var light := DirectionalLight3D.new()
+			light.light_energy = key[1]
+			light.light_color = key[2]
+			_view.add_child(light)
+			light.position = key[0]
+			light.look_at(Vector3.ZERO)
+	if _diver: _diver.free()
+	_diver = TftdUnitNode.make(unit.get_type_key())
+	if _diver:
+		_view.add_child(_diver)
+		_diver.set_look(unit.get_look())
+		_diver.set_yaw(-.10)
+
+func _build_controls() -> void:
+	var labels := ["Done", "❮", "❯", "Unload", "More  ›"]
+	var hints := ["Close inventory", "Previous aquanaut", "Next aquanaut",
+		"Pick up a loaded weapon, then unload it", "Next page of ground items"]
+	for i in labels.size():
+		var b := Button.new()
+		HandMenu.style_button(b)
+		b.text = labels[i]
+		b.tooltip_text = hints[i]
+		b.add_theme_color_override("font_color", Color("ffe38c"))
+		b.add_theme_color_override("font_hover_color", Color("fff4c2"))
+		b.add_theme_color_override("font_pressed_color", Color("ffdc81"))
+		b.add_theme_color_override("font_disabled_color", Color("80a5b5"))
+		b.add_theme_stylebox_override("disabled", HandMenu._frame(Color("0b2336"),Color("25495c"),Color("031225")))
+		b.add_theme_constant_override("outline_size", 2)
+		b.pressed.connect(_action.bind(i))
+		b.gui_input.connect(_button_input.bind(i))
+		_controls.append(b)
+		add_child(b)
+
+func _button_input(event: InputEvent, i: int) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+		if not _held.is_empty(): _put_back()
+		elif i < 3: _close()
+
+func _action(i: int) -> void:
+	match i:
+		0: _close()
+		1, 2:
+			_put_back()
+			switch_unit.emit(-1 if i == 1 else 1)
+		3: _unload()
+		4:
+			_ground_start = 0 if not _ground_more else _ground_start + _ground_layout().size()
+			_place_items()
+			queue_redraw()
 
 # --- Drawing ------------------------------------------------------------------------------------------------------
 
@@ -114,8 +163,8 @@ func _to_screen(p: Vector2) -> Vector2:
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.0, 0.02, 0.06, 0.94))
-	if _backdrop:
-		draw_texture_rect(_backdrop, Rect2(_corner, Vector2(320, 200) * _k), false)
+	if _view and _diver:
+		draw_texture_rect(_view.get_texture(), Rect2(_to_screen(Vector2(40, 14)), Vector2(80, 128)*_k), false)
 	var edge := Color(0.36, 0.62, 0.78)
 	for c in CONTAINERS:
 		var o: Vector2 = ORIGIN[c]
@@ -131,7 +180,7 @@ func _draw() -> void:
 	_text("GROUND", Vector2(0, 145), 5.0, Color(0.55, 0.8, 0.95))
 	if unit:
 		_text(str(unit.name).replace("_", " ").to_upper(), Vector2(36, 4), 9.0, Color(1, 1, 1))
-		_text("TUs>%d" % unit.get_tu(), Vector2(250, 24), 6.0, Color(1.0, 1.0, 0.6))
+		_text("%d TU" % unit.get_tu(), Vector2(261, 24), 6.0, Color(1.0, 1.0, 0.6))
 	if not _held.is_empty():
 		var t: Dictionary = _types[_held.type]
 		_text(str(t.name).to_upper(), Vector2(128, 140), 6.0, Color(1.0, 0.85, 0.4))
@@ -153,8 +202,6 @@ func _draw() -> void:
 			var pic := ItemPictures.picture(map, ct.bigobs)
 			if pic:
 				draw_texture_rect(pic, Rect2(_to_screen(box + Vector2((2 - ct.width) * 8, (3 - ct.height) * 8)), Vector2(32, 48) * _k), false)
-	if _ground_more or _ground_start > 0:
-		_text(">>", Vector2(296, 140), 6.0, Color(1, 1, 0.6))
 	if _message != "" and Time.get_ticks_msec() / 1000.0 < _message_time:
 		_text(_message, Vector2(70, 188 - 46), 7.0, Color(1.0, 0.45, 0.35))
 
@@ -164,6 +211,10 @@ func _text(s: String, at: Vector2, px: float, colour: Color) -> void:
 	draw_string(_font, _to_screen(at) + Vector2(0, fs), s, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, colour)
 
 func _process(_delta: float) -> void:
+	if _controls.is_empty(): return
+	_controls[3].disabled = _held.is_empty() or _held.clip_type < 0
+	_controls[4].disabled = not _ground_more and _ground_start == 0
+	_controls[4].text = "‹  First" if _ground_start > 0 and not _ground_more else "More  ›"
 	if _held_pic.visible:
 		var t: Dictionary = _types[_held.type]
 		_held_pic.position = get_local_mouse_position() - Vector2(t.width * 8, t.height * 8) * _k
@@ -281,26 +332,8 @@ func _gui_input(event: InputEvent) -> void:
 	if event.button_index == MOUSE_BUTTON_RIGHT:
 		if not _held.is_empty():
 			_put_back()
-		elif p.y < 22.0 and p.x >= 236.0:
-			_close()
 		return
 	if event.button_index != MOUSE_BUTTON_LEFT:
-		return
-	# The game's buttons.
-	if p.y < 22.0 and p.x >= 236.0:
-		if p.x < 273.0:
-			_close()
-		else:
-			_put_back()
-			switch_unit.emit(-1 if p.x < 297.0 else 1)
-		return
-	if p.x >= 236.0 and p.y >= 32.0 and p.y < 56.0:
-		_unload()
-		return
-	if p.x >= 288.0 and p.y >= 137.0 and p.y < 152.0:
-		_ground_start = 0 if not _ground_more else _ground_start + _ground_layout().size()
-		_place_items()
-		queue_redraw()
 		return
 	if _held.is_empty():
 		_take(p)
