@@ -54,8 +54,32 @@ vec3 turn_by(vec4 q, vec3 v) {
 	return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
+float hash31(vec3 p) {
+	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+	p += dot(p, p.yxz + 33.33);
+	return fract((p.x + p.y) * p.z);
+}
+
+vec3 hash33(vec3 p) {
+	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+	p += dot(p, p.yxz + 33.33);
+	return fract((p.xxy + p.yxx) * p.zyx);
+}
+
+float noise3(vec3 p) {
+	vec3 i = floor(p), f = fract(p);
+	vec3 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(mix(hash31(i), hash31(i + vec3(1, 0, 0)), u.x), mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), u.x), u.y),
+		mix(mix(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), u.x), mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), u.x), u.y), u.z);
+}
+
+float complexion_noise(vec3 p) { return noise3(p); }
+#include "res://shaders/human_face.gdshaderinc"
+
 void vertex() {
 	v_pos = skinned_body ? CUSTOM2.xyz : VERTEX + part_offset;
+	if (face_state.x > 0.0 && skinned_body)
+		VERTEX += face_pose(v_pos*vec3(1.,1.,-1.)/face_state.x, CUSTOM1.b)*face_state.x;
 	v_normal = NORMAL;
 	v_hidden = 0.0;
 	if (skinned_body && hand_cut.w > 0.0) {
@@ -95,25 +119,6 @@ void vertex() {
 	v_c0 = CUSTOM0;
 	v_c1 = CUSTOM1;
 	v_paint = COLOR;
-}
-
-float hash31(vec3 p) {
-	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
-	p += dot(p, p.yxz + 33.33);
-	return fract((p.x + p.y) * p.z);
-}
-
-vec3 hash33(vec3 p) {
-	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
-	p += dot(p, p.yxz + 33.33);
-	return fract((p.xxy + p.yxx) * p.zyx);
-}
-
-float noise3(vec3 p) {
-	vec3 i = floor(p), f = fract(p);
-	vec3 u = f * f * (3.0 - 2.0 * f);
-	return mix(mix(mix(hash31(i), hash31(i + vec3(1, 0, 0)), u.x), mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), u.x), u.y),
-		mix(mix(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), u.x), mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), u.x), u.y), u.z);
 }
 
 // 0 in the grooves between cells, 1 on their backs
@@ -193,6 +198,11 @@ void fragment() {
 		+ w_glass * 0.06 + w_lamp * 0.2 + w_skin * mix(0.72, 0.34, gloss) * patchy + w_wet * 0.18 + w_claw * (hair_tint == vec3(1.0) ? 0.38 : 0.62);
 	float metal = w_metal * 0.65;
 	float coat = w_glass + w_skin * gloss * 0.45 + w_wet * 0.7 + w_hard * shell_gloss * 0.35;
+	if (face_state.x > 0.0 && skinned_body) {
+		human_skin(v_pos * vec3(1.,1.,-1.) / face_state.x, w_skin, fp, albedo, rough, coat);
+		human_face(v_pos * vec3(1.0,1.0,-1.0) / face_state.x, w_skin, w_glass,
+			vec3(.60,.38,.28)*skin_tint, hair_tint, fp, albedo, rough, coat);
+	}
 	if (burnt > 0.0) {
 		float soot = burnt * smoothstep(0.15, 0.55, noise3(v_pos * 3.0) * 0.6 + noise3(v_pos * 7.0) * 0.4 + 0.2);
 		albedo = mix(albedo, vec3(0.012, 0.011, 0.010), soot);
@@ -205,7 +215,7 @@ void fragment() {
 	AO_LIGHT_AFFECT = 0.45;
 	ROUGHNESS = clamp(rough, 0.05, 0.95);
 	METALLIC = clamp(metal, 0.0, 1.0);
-	SPECULAR = 0.5;
+	SPECULAR = mix(0.5, 0.32, face_state.x > 0.0 ? w_skin : 0.0);
 	CLEARCOAT = clamp(coat, 0.0, 1.0) * ao;
 	CLEARCOAT_ROUGHNESS = mix(0.30, 0.10, gloss);
 	SSS_STRENGTH = (w_skin + w_wet) * 0.35;
