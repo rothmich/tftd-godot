@@ -109,6 +109,11 @@ private:
     String _xcom_armour = "TDXCOM_0";
     int _squads = -1; // sent out so far, less one
     std::vector<TftdUnitNode *> _units;
+    struct AlienSight {
+        bool in_view = false;
+        int last_round = 0;
+    };
+    std::vector<AlienSight> _alien_sight; // same indices as _units, cleared on map load
     int _visible_level = 0;
     TftdUnitNode *_selected_unit = nullptr;
     int _turn_number = 1;

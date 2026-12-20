@@ -317,6 +317,25 @@ const tftd::WeaponType *TftdMapNode::item_weapon(int weapon, int ammo) {
     if (!made.melee && (dmg == tftd::DamageType::HE || dmg == tftd::DamageType::Phosphor)) {
         made.blast_radius = made.power / (dmg == tftd::DamageType::HE ? 20 : 30); // shells, bolts and torpedoes burst
     }
+    // Tactical sound numbers, before the depth-specific SAMPLE.CAT translation.
+    // A projectile's damage class alone cannot identify the firing mechanism.
+    switch (weapon) {
+        case 0: made.fire_sound = 20; break; // dart pistol
+        case 2: made.fire_sound = 19; break; // jet harpoon
+        case 4: made.fire_sound = 24; break; // gas cannon
+        case 8: case 12: made.fire_sound = 23; break; // hydro-jet and torpedo launcher
+        case 16: made.fire_sound = 35; break;
+        case 17: made.fire_sound = 34; break;
+        case 18: made.fire_sound = 33; break;
+        case 34: made.fire_sound = 37; break;
+        case 36: made.fire_sound = 36; break;
+        case 38: made.fire_sound = 38; break;
+        case 40: made.fire_sound = 26; break;
+        case 42: made.fire_sound = 41; break;
+    }
+    if (ammo == 3) made.hit_sound = 16;
+    if (ammo == 1 || ammo == 5 || ammo == 9) made.hit_sound = 21;
+    if (made.blast_radius > 0) made.hit_sound = 29;
     _item_weapon_names.push_back(w.name);
     made.key = _item_weapon_names.back().c_str();
     if (known && std::string(known) != "displacer torpedo") made.key = known;

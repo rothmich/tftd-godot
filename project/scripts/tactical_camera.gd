@@ -95,6 +95,7 @@ const DottedBox := preload("res://scripts/dotted_box.gd")
 var _below: Array = [] # one dotted box for each level under the cursor's cell, down to the bottom
 var _aiming := false
 var _over_unit := false
+var _over_hostile := false
 var _aim_sprite: Sprite3D
 var _aim_frames: Array[ImageTexture] = [] # CURSOR.PCK 6..16: 6 red, 7..10 yellow turning; 13, 14 missile; 15, 16 throw
 var _cursor_kind := "aim" # what a click does: "aim" (crosshair), "throw" (the arcing arrow) or "launch" (the missile)
@@ -165,18 +166,19 @@ static func _finish(img: Image) -> ImageTexture:
 
 func _draw_crosshair(mid: Color, light: Color, dark: Color, closed: float) -> ImageTexture:
 	var img := Image.create(CURSOR_W, CURSOR_H, false, Image.FORMAT_RGBA8)
-	var c := Vector2(16.0, 13.5)
-	var tip := 5.0 - closed # the darts close in on the middle frame by frame
-	var dart := PackedVector2Array([Vector2(0.0, -tip), Vector2(1.7, -tip - 5.0), Vector2(1.0, -tip - 8.2),
-		Vector2(-1.0, -tip - 8.2), Vector2(-1.7, -tip - 5.0)])
+	var c := Vector2(16.0, 15.0)
+	var tip := 4.2 - closed * .38 # the darts close in on the middle frame by frame
+	var dart := PackedVector2Array([Vector2(0.0, -tip), Vector2(2.5, -tip - 4.3), Vector2(1.0, -tip - 4.3), Vector2(1.0, -tip - 9.2),
+		Vector2(-1.0, -tip - 9.2), Vector2(-1.0,-tip-4.3), Vector2(-2.5, -tip - 4.3)])
 	for y in CURSOR_H:
 		for x in CURSOR_W:
 			var p := Vector2(x + 0.5, y + 0.5) / CURSOR_SCALE - c
 			if absf(p.x) > 15.5 or absf(p.y) > 15.5:
 				continue
-			var ring := absf(p.length() - 9.5)
-			_over(img, x, y, dark, ring - 1.1)
-			_over(img, x, y, mid, ring - 0.55)
+			p = p.rotated(-closed * PI / 8.0)
+			var ring := absf(p.length() - 10.5)
+			_over(img, x, y, dark, ring - 1.38)
+			_over(img, x, y, mid, ring - 0.74)
 			var q := Vector2(absf(p.x), -absf(p.y)) if absf(p.y) >= absf(p.x) else Vector2(absf(p.y), -absf(p.x)) # four alike
 			var d := _sd_poly(q, dart)
 			_over(img, x, y, dark, d - 0.35)
@@ -234,11 +236,14 @@ func _draw_arc(lit: bool) -> ImageTexture:
 	return _finish(img)
 
 func _animate_cursor() -> void:
+	var who: Node3D = _map.unit_at(_hovered_tile) if _map and _cursor.visible and _hovered_tile.x >= 0 else null
+	_over_unit = who != null and who.visible and who.is_alive()
+	_over_hostile = _over_unit and who.get_faction() == 1
 	var t := Time.get_ticks_msec()
 	var flash := _over_unit and (t / 150) % 2 == 1
 	_cursor.set_colour(YELLOW if (_aiming and _over_unit) or (not _aiming and flash) else RED)
 	if _aim_sprite:
-		_aim_sprite.visible = _aiming and _cursor.visible
+		_aim_sprite.visible = (_aiming or _over_hostile) and _cursor.visible
 		if _aim_sprite.visible and _aim_frames.size() == 11:
 			match _cursor_kind:
 				"throw": # the game's arc, its second frame flashing over somebody
@@ -388,8 +393,6 @@ func _update_tile_hover(screen_pos: Vector2) -> void:
 	if not _map or not _cursor or not _cursor.is_inside_tree():
 		return
 	_hovered_tile = tile_at(screen_pos)
-	var who: Node3D = _map.unit_at(_hovered_tile) if _hovered_tile.x >= 0 else null
-	_over_unit = who != null and who.visible and who.is_alive()
 	if _hovered_tile.x >= 0:
 		_cursor.global_position = _map.unit_world_pos(_hovered_tile) + Vector3(0.0, 0.03, 0.0) # where one would stand on it
 		_cursor.visible = true
@@ -403,6 +406,13 @@ func tile_at(screen_pos: Vector2) -> Vector3i:
 	var dir := project_ray_normal(screen_pos)
 	var on_unit := _map.pick_unit(origin, dir)
 	if on_unit.x >= 0:
+		# From the southeast the selected diver can cover a whole doorway.
+		# Allow a move there without picking through other units or aiming.
+		var selected := _map.get_selected_unit()
+		if not _aiming and not Input.is_key_pressed(KEY_CTRL) and selected and selected.get_grid_pos() == on_unit:
+			var behind := _walk_surface(origin, dir, on_unit.z)
+			if behind != on_unit and _behind_door(behind, origin, dir, on_unit):
+				return behind
 		return on_unit
 	if original_view:
 		return _pick_on_level(origin, dir)
@@ -412,7 +422,7 @@ func tile_at(screen_pos: Vector2) -> Vector3i:
 	if hit.x < 0 or _aiming or Input.is_key_pressed(KEY_CTRL):
 		return hit
 	var floor_hit := _walk_surface(origin, dir, hit.z)
-	if floor_hit != hit and _behind_double_door(floor_hit, origin, dir, hit):
+	if floor_hit != hit and _behind_door(floor_hit, origin, dir, hit):
 		return floor_hit
 	if _map.is_standable(hit):
 		return hit
@@ -454,11 +464,11 @@ func _door_at(cell: Vector3i, west: bool) -> bool:
 	var part := walls >> 16 if west else walls & 0xffff
 	return part > 0 and bool(_map.get_part_info(part).get("door", false))
 
-# At an isometric angle the other leaf can cover the entire floor centre.
+# At an isometric angle even one closed leaf can cover the floor behind it.
 # Reserve the middle of each walkable tile for movement, leaving the rest
-# of the face for the near tile. Aiming and unit hits take precedence.
-func _behind_double_door(cell: Vector3i, origin: Vector3, dir: Vector3, hit: Vector3i) -> bool:
-	if cell.x < 0 or maxi(absi(cell.x - hit.x), absi(cell.y - hit.y)) > 1:
+# of the face for the near tile. Aiming and other units take precedence.
+func _behind_door(cell: Vector3i, origin: Vector3, dir: Vector3, hit: Vector3i) -> bool:
+	if cell.x < 0 or maxi(absi(cell.x - hit.x), absi(cell.y - hit.y)) > 2:
 		return false
 	var centre := _map.unit_world_pos(cell)
 	var point := origin + dir * ((centre.y - origin.y) / dir.y)
@@ -467,12 +477,11 @@ func _behind_double_door(cell: Vector3i, origin: Vector3, dir: Vector3, hit: Vec
 		return false
 	for west in [true, false]:
 		var axis := Vector3i(1, 0, 0) if west else Vector3i(0, 1, 0)
-		var along := Vector3i(axis.y, axis.x, 0)
 		var component := dir.x if west else dir.z
 		if absf(component) < 0.001:
 			continue
 		var owner := cell + axis if component < 0.0 else cell
-		if _door_at(owner, west) and (_door_at(owner + along, west) or _door_at(owner - along, west)):
+		if _door_at(owner, west):
 			return true
 	return false
 
@@ -484,7 +493,7 @@ func _pick_on_level(origin: Vector3, dir: Vector3) -> Vector3i:
 	var level := _map.get_visible_level()
 	if not _aiming and not Input.is_key_pressed(KEY_CTRL):
 		var surface := _walk_surface(origin, dir, level)
-		if surface.x >= 0 and (before_wall.x < 0 or _behind_double_door(surface, origin, dir, before_wall)):
+		if surface.x >= 0 and (before_wall.x < 0 or _behind_door(surface, origin, dir, before_wall)):
 			return surface
 	if before_wall.x >= 0:
 		return before_wall

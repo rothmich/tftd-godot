@@ -22,7 +22,7 @@ for a in ['windows_release_x86_64.exe']:
 for sub in ['terrain/models','items/models','items/icons']:
     for a in (root/'cache'/sub).glob('*'):
         if a.suffix not in ['.glb','.png']:continue
-        if sub.startswith('terrain') and a.name.split('_')[0] not in ['SAND','ROCKS','WEEDS','CORAL','TRITON','UEXT2','UEXT3','UINT1','UINT2','UINT3']:continue
+        if sub.startswith('terrain') and a.name.split('_')[0] not in ['SAND','ROCKS','WEEDS','CORAL','VOLC','TRITON','UEXT2','UEXT3','UINT1','UINT2','UINT3']:continue
         copy(a,out/a.relative_to(root))
 (pr/'.godot').mkdir(exist_ok=True)
 (pr/'.godot/extension_list.cfg').write_text('res://bin/tftd.gdextension\n')

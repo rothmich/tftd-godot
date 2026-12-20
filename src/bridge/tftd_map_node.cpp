@@ -215,6 +215,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
     }
     _level_roots.clear();
     _units.clear();
+    _alien_sight.clear();
     _items.clear();
     _ground_item_nodes.clear(); // their level roots are gone
     _chunk_meshes.clear();

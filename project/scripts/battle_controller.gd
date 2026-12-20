@@ -87,7 +87,8 @@ var _inventory: Control
 var _panel_info: Label
 var _panel_bars: Control # drawn as the game draws them: the most as an outline, what is left filled in
 var _palette := PackedColorArray() # of the panel's picture, kept for the bars' colours
-var _shots_menu: PopupMenu
+const HandActions := preload("res://scripts/hand_actions.gd")
+var _shots_menu: HandActions
 
 func _ready() -> void:
 	preload("res://geoscape/geo_music.gd").silence(get_tree()) # the battle has its own music
@@ -785,6 +786,7 @@ func _on_end_turn_pressed() -> void:
 		_map.end_turn()
 
 func _on_unit_selected(_unit: TftdUnitNode) -> void:
+	if _shots_menu: _shots_menu.hide()
 	_set_fire_mode(0) # another aquanaut starts with the weapon down: the next click walks
 	_last_hover_tile = Vector3i(-1, -1, -1)
 
@@ -886,6 +888,9 @@ func _on_restart_pressed() -> void:
 
 func _on_next_map_pressed() -> void:
 	if _map.battlefield:
+		if _map.starter_triton:
+			_map.terrain = "VOLC" if _map.terrain == "CORAL" else "CORAL"
+			_map.mcd_names = PackedStringArray(_map.TERRAIN_SETS[_map.terrain])
 		_map.battle_seed = 0
 		_start_battle("")
 		return
@@ -1000,7 +1005,7 @@ func _refresh_hud() -> void:
 	_mode_btn_snap.button_pressed = _fire_mode == 1
 	_mode_btn_aimed.button_pressed = _fire_mode == 2
 	var side := "X-COM Turn" if _map.get_active_faction() == 0 else "Alien Turn..."
-	_turn_label.text = "Turn %d â€” %s â€” %s" % [_map.get_turn_number(), side, _local_time()]
+	_turn_label.text = "Turn %d — %s — %s" % [_map.get_turn_number(), side, _local_time()]
 
 	var u: TftdUnitNode = _map.get_selected_unit()
 	_unit_label.text = str(u.name) if u else "No aquanaut selected"
@@ -1233,8 +1238,8 @@ func _build_original_panel(root: Control) -> void:
 	_fit_look(spend, 0)
 	spend.pressed.connect(_spend_all)
 	# The hands: walking on the left, the weapon's shots on the right.
-	_panel_spot(8, 4, 32, 48, "Left hand", _show_hand_menu.bind(3))
-	_panel_spot(280, 4, 32, 48, "Right hand: shots, priming, throwing", _show_hand_menu.bind(2))
+	_panel_spot(8, 4, 32, 48, "Left hand", _show_hand_menu.bind(3)).button_mask = MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_RIGHT
+	_panel_spot(280, 4, 32, 48, "Right hand: shots, priming, throwing", _show_hand_menu.bind(2)).button_mask = MOUSE_BUTTON_MASK_LEFT | MOUSE_BUTTON_MASK_RIGHT
 	var stats := _panel_spot(106, 34, 158, 18, "The aquanaut's sheet", _toggle_sheet) # name and bars, as in the game
 	stats.add_theme_stylebox_override("hover", StyleBoxEmpty.new())
 	stats.add_theme_stylebox_override("pressed", StyleBoxEmpty.new())
@@ -1282,7 +1287,7 @@ func _build_original_panel(root: Control) -> void:
 	_panel_info.visible = _panel.visible
 	root.add_child(_panel_info)
 	if _shots_menu == null:
-		_shots_menu = PopupMenu.new()
+		_shots_menu = HandActions.new()
 		_shots_menu.id_pressed.connect(func(id: int):
 			if id == 2: _on_aimed_pressed()
 			elif id == 10: _prime()
@@ -1337,17 +1342,16 @@ func _show_hand_menu(hand: int) -> void:
 	var is_weapon: bool = not t.is_empty() and (t.firearm or t.melee or not (t.ammo as Array).is_empty())
 	var shots := types.is_empty() or (is_weapon and (hand == 2 or not right_weapon)) # the engine fights with this one
 	_menu_item = held.get("id", -1)
-	if shots and _map.can_shoot(u, false):
-		_shots_menu.add_item("Snap shot  %d%%  (%d TU)" % [_map.get_hit_chance(u, false), _map.get_shot_tu(u, false)], 1)
-	if _map.can_shoot(u, true):
-		_shots_menu.add_item("%s  %d%%  (%d TU)" % ["Launch" if _map.get_max_waypoints(u) > 0 else "Aimed shot", _map.get_hit_chance(u, true), _map.get_shot_tu(u, true)], 2)
 	if not t.is_empty():
+		_shots_menu.action(11, "Throw", u.get_max_tu() * 25 / 100)
 		if t.grenade > 0 and held.fuse < 0:
-			_shots_menu.add_item("Prime grenade  (%d TU)" % (u.get_max_tu() * 50 / 100), 10)
-		_shots_menu.add_item("Throw  (%d TU)" % (u.get_max_tu() * 25 / 100), 11)
-	_shots_menu.add_item("Cancel", 0)
-	_shots_menu.position = Vector2i(get_viewport().get_mouse_position()) - Vector2i(120, 110)
-	_shots_menu.popup()
+			_shots_menu.action(10, "Prime Grenade", u.get_max_tu() * 50 / 100)
+	if shots and _map.can_shoot(u, false):
+		_shots_menu.action(1, "Snap Shot", _map.get_shot_tu(u, false), _map.get_hit_chance(u, false))
+	if shots and _map.can_shoot(u, true):
+		var title := "Launch" if _map.get_max_waypoints(u) > 0 else "Aimed Shot"
+		_shots_menu.action(2, title, _map.get_shot_tu(u, true), _map.get_hit_chance(u, true))
+	_shots_menu.present(get_viewport().get_mouse_position())
 
 # Priming: a timed grenade asks when; a proximity grenade is armed at once.
 func _prime() -> void:

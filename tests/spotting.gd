@@ -97,7 +97,7 @@ func _walk(cs: Dictionary, mate_tile := NOWHERE) -> Dictionary:
 	var spotted := []
 	var steps := []
 	var cb := func(u: TftdUnitNode, _n: int) -> void: spotted.append(u.get_grid_pos())
-	var sc := func(t: Vector3i) -> void: steps.append([t, alien.visible])
+	var sc := func(t: Vector3i) -> void: steps.append([t, map.can_see(walker, alien) or map.can_see(mate, alien)])
 	map.enemy_spotted.connect(cb)
 	walker.step_completed.connect(sc)
 	var tu := walker.get_tu()
@@ -106,13 +106,13 @@ func _walk(cs: Dictionary, mate_tile := NOWHERE) -> Dictionary:
 	map.enemy_spotted.disconnect(cb)
 	walker.step_completed.disconnect(sc)
 	var at := walker.get_grid_pos()
-	var walked_after := 0 # steps taken after the step on which the alien was first shown
+	var walked_after := 0 # steps taken after the step on which the alien was first seen
 	var shown_at := -1
 	for i in steps.size():
 		if steps[i][1] and shown_at < 0: shown_at = i
 	if shown_at >= 0: walked_after = steps.size() - 1 - shown_at
 	print("  ", cs.get("name", ""), ": ordered ", ok, " from ", cs.start, " stopped at ", at, " after ", steps.size(),
-		" steps; first shown after step ", shown_at + 1, ", walked on ", walked_after, "; spotted ", spotted, " facing ", walker.get_facing())
+		" steps; first seen after step ", shown_at + 1, ", walked on ", walked_after, "; spotted ", spotted, " facing ", walker.get_facing())
 	return {"at": at, "spotted": spotted, "steps": steps.size(), "walked_after": walked_after, "tu": tu - walker.get_tu()}
 
 # West walls that are the closed door of the Triton (from tests/battlefield.gd).

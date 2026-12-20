@@ -24,12 +24,19 @@ var crash_blasts: Array = []
 
 ## The tile sets of each kind of battlefield, in the order its map blocks count them
 const TERRAIN_SETS := {
+	"VOLC": ["BLANKS", "SAND", "VOLC"],
 	"CORAL": ["BLANKS", "SAND", "WEEDS", "CORAL", "ROCKS"],
 	"PORT": ["BLANKS", "SEA", "PORT01", "PORT02"],
 	"ISLAND": ["BLANKS", "SEA", "ISLAND1", "ISLAND2", "ISLAND3"],
 }
 
 func _ready() -> void:
+	var currents := preload("res://scripts/seabed_motion.gd").new()
+	currents.name = "SeabedMotion"
+	add_child(currents)
+	var ocean := preload("res://scripts/ocean_life.gd").new()
+	ocean.name = "OceanLife"
+	add_child(ocean)
 	if starter_triton:
 		set_meta("starter_triton", true)
 		var data_path := OS.get_executable_path().get_base_dir().path_join("tftd-path.txt")
@@ -44,6 +51,8 @@ func _ready() -> void:
 const WEAR_PRESETS := {"0": 0.0, "A": 0.35, "B": 0.65, "C": 1.0}
 
 func start() -> void:
+	$SeabedMotion.lit.clear()
+	$OceanLife.reset()
 	for arg in OS.get_cmdline_user_args(): # godot --path project -- --wear=A (A, B, C, 0 or a number 0..1)
 		if arg.begins_with("--wear="):
 			var w := arg.trim_prefix("--wear=").to_upper()
