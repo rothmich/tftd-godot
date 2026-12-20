@@ -42,6 +42,10 @@ const CRAFT := {
 }
 
 const WEAPONS := {   # models in FIGHT_MODEL_DIR
+	"Sonic Oscillator": {"rules": "STR_SONIC_OSCILLATOR", "damage": 150, "range": 55, "accuracy": 50,
+		"reload": {"cautious": 24, "standard": 24, "aggressive": 24}, "ammo_max": 100, "rearm_rate": 100,
+		"clip": "", "clip_rules": "", "clip_size": 0, "kind": "beam", "steps": 3,
+		"model": "WPN_SONIC.glb", "short": "SONIC"},
 	"Ajax Launcher": {"rules": "STR_AJAX_LAUNCHER", "damage": 60, "range": 32, "accuracy": 70,
 		"reload": {"cautious": 64, "standard": 48, "aggressive": 32}, "ammo_max": 6, "rearm_rate": 1,
 		"clip": "Ajax Torpedoes", "clip_rules": "STR_AJAX_TORPEDOES", "clip_size": 1, "kind": "torpedo", "speed": 8,
@@ -164,6 +168,11 @@ static func places_free(fighting_elsewhere: int) -> int:
 
 static func craft_key(type: String) -> String:
 	var k := type.strip_edges().to_upper().replace(" ", "_").trim_prefix("STR_")
+	# Transport keys used by base operations and the battlescape.
+	if k == "HAMMER":
+		return "HAMMERHEAD"
+	if k == "LEVIATH":
+		return "LEVIATHAN"
 	return k if CRAFT.has(k) else ""
 
 static func weapon_key(type: String) -> String:

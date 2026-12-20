@@ -1,12 +1,18 @@
 extends Node
-## The fight's sounds (docs/interception.md 2.4, 2.5, 2.7), made here rather than read from the game: the refusal
-## buzz, the USO's charge hum (the Evade tell heard as well as seen) and its pulse, a torpedo leaving its tube, the
-## blasts muffled by the water, the hull groaning when holed, the cockpit's klaxon when flooding, and a pressure hull
-## failing. Each is synthesized once (kept for later fights) and played on a small pool of players, quieter with the
-## camera's distance from where it happens.
+## GEOSCAPE.EXE uses direct SOUND/SAMPLE.CAT entry numbers. Use the same
+## enhanced sound bank as the strategy screens. Only supplementary effects
+## and the fallback for missing recordings use the local synthesizer.
+const Bank := preload("res://scripts/ui_click.gd")
+# Firing table at 0x734a4, hit outcomes at 0x33090 and 0x33440.
+const FIRE := {"WPN_AJAX.glb": 14, "WPN_DUP.glb": 15, "WPN_SONIC.glb": 18}
+const HIT := {"fighting": 21, "crippled": 28, "destroyed": 27}
+const ALIEN_MISS := 37
+const FRIENDLY_HIT := 31
+const DESTROYED := 27
+var _last_frame := {}
 
 const RATE := 22050
-const NAMES := ["buzz", "hum", "pulse", "launch", "blast", "groan", "klaxon", "implode"]
+const NAMES := ["buzz", "hum", "discharge", "pulse", "launch", "blast", "groan", "klaxon", "implode"]
 
 static var _streams := {} # name -> AudioStreamWAV, made once
 
@@ -23,7 +29,16 @@ func _ready() -> void:
 		_players.append(p)
 
 ## Plays a sound; `distance` (metres from the camera) makes it quieter, `pitch` faster and higher.
-func play(sound: String, distance := 0.0, pitch := 1.0, gain_db := 0.0) -> void:
+func play(sound: String, distance := 0.0, pitch := 1.0, gain_db := 0.0, entry := -1) -> void:
+	# Two identical guns firing together would otherwise sum in phase and clip.
+	var recorded: AudioStreamWAV = Bank.stream(entry) if entry >= 0 else null
+	if recorded:
+		var frame := Engine.get_process_frames()
+		if _last_frame.get(entry, -1) == frame:
+			return
+		_last_frame[entry] = frame
+		pitch = 1.0
+		distance = minf(distance, 230.0)
 	played.append(sound)
 	if played.size() > 200:
 		played.pop_front()
@@ -35,7 +50,7 @@ func play(sound: String, distance := 0.0, pitch := 1.0, gain_db := 0.0) -> void:
 	if p == null: # every player busy: the oldest sound gives way
 		p = _players.pop_front()
 		_players.append(p)
-	p.stream = stream(sound)
+	p.stream = recorded if recorded else stream(sound)
 	p.pitch_scale = clampf(pitch, 0.25, 4.0)
 	p.volume_db = gain_db - clampf((distance - 25.0) / 22.0, 0.0, 26.0)
 	p.play()
@@ -55,13 +70,24 @@ static func _make(sound: String) -> AudioStreamWAV:
 				var sq := signf(sin(TAU * 118.0 * t)) * 0.6 + signf(sin(TAU * 236.0 * t)) * 0.25
 				return sq * _env(t, 0.005, 0.26, 0.05) * 0.32)
 			out = _lowpass(out, 2400.0)
-		"hum": # the charge: a hum rising over its 0.6 s
-			out = _render(0.62, func(t: float, s: Dictionary) -> float:
-				var k := t / 0.62
-				var f := 90.0 + 330.0 * pow(k, 1.4)
-				s.ph = float(s.get("ph", 0.0)) + TAU * f / RATE
-				var v: float = sin(s.ph) + 0.35 * sin(2.0 * s.ph) + 0.15 * sin(3.0 * s.ph)
-				return v * (0.12 + 0.38 * k) * (0.85 + 0.15 * sin(TAU * 17.0 * t)) * _env(t, 0.02, 0.62, 0.03))
+		"hum": # two beating partials converge as the emitter charges
+			out = _render(.62, func(t: float, _s: Dictionary) -> float:
+				var k := t / .62
+				var phase := TAU * (108*t + 76*t*t + 150*t*t*t)
+				var beats := .32*sin(phase*2.014 + 1.5*sin(39*t)) + .19*sin(phase*3.03)
+				return (.52*sin(phase) + beats) * (.08 + .45*k*k) * _env(t,.03,.62,.025))
+		"discharge": # pressure front, a dispersing harmonic sweep and two water reflections
+			out = _render(1.08, func(t: float, st: Dictionary) -> float:
+				var phase := TAU * (115*t + 50*(1.0-exp(-20*t)))
+				var shock := sin(TAU * (56*t + 4.7*(1.0-exp(-36*t)))) * exp(-11*t)
+				var sweep := sin(phase + 1.2*sin(phase*1.52)*exp(-12*t)) + .38*sin(phase*1.493)
+				st.wash = .78*float(st.get("wash",0.0)) + .22*rng.randf_range(-1,1)
+				var wake := float(st.wash) * (.55+.45*sin(105*t+3*sin(25*t))) * exp(-4*t)
+				return (.69*shock + .53*sweep*exp(-6*t) + .76*wake) * _env(t,.003,1.08,.12))
+			var echo := _lowpass(out, 1150.0)
+			for j in range(int(.093*RATE),out.size()):
+				out[j] += .27*echo[j-int(.093*RATE)]
+				if j >= int(.217*RATE): out[j] += .14*echo[j-int(.217*RATE)]
 		"pulse": # the sonic pulse: a falling chirp and a rush of water
 			out = _render(0.55, func(t: float, s: Dictionary) -> float:
 				var f := 760.0 * exp(-t * 3.4) + 110.0

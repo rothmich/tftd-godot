@@ -291,6 +291,34 @@ def build_wpn_dup(k):
     k.waterline(0.0)
 
 
+def build_sonic(k):
+    """One pressure-wave emitter per hardpoint, supplied by the craft's power plant."""
+    launcher_materials(k)
+    k.material("coil", (40, 203, 246), .14, .24, 2.2)
+    k.material("ceramic", (125, 177, 178), .59, .27)
+    pylon(k, .36, 1.88)
+    z = -.92
+    def band(a, b, r, end, mat):
+        k.cyl((0, a, z), (0, b, z), r, mat, segs=36, r_b=end)
+    band(-1.97, -1.45, .28, .605, "casing_dark")
+    band(-1.45, .14, .605, .57, "ceramic")
+    band(.12, 1.68, .49, .51, "recess")
+    for i in range(5):
+        y = .18 + .264*i
+        band(y, y+.08, .525, .525, "coil")
+        band(y+.08, y+.195, .603, .56, "rim")
+    for i in range(6):
+        with k.at(0, 0, z, roll=60*i):
+            k.boxc(0, -.13, .577, .16, 2.94, .15, "casing_dark", bevel=.054, segments=3)
+    band(1.38, 1.72, .59, .73, "ceramic")
+    for i, (r,mat) in enumerate([(.735,"rim"),(.66,"recess"),(.552,"coil"),(.47,"bore"),
+                                  (.34,"rim"),(.25,"coil"),(.14,"bore")]):
+        band(1.71+i*.034, 1.75+i*.034, r, r, mat)
+    k.marker("Muzzle_1", (0, 1.99, z))
+    k.extras.update(type="WPN_SONIC", name="Sonic Oscillator", weapon="STR_SONIC_OSCILLATOR")
+    k.waterline(0.0)
+
+
 def after_finish(k):
     """The kit writes a moored craft's notes (dock_scale, waterline) for an origin left where it was modelled; a
     launcher's origin is its mount point instead. Names the top node after the file."""
@@ -307,6 +335,7 @@ def after_finish(k):
 
 
 MODELS = [
+    ("WPN_SONIC", "WPN_SONIC.glb", build_sonic),
     ("WPN_AJAX", "WPN_AJAX.glb", build_wpn_ajax),
     ("PRJ_AJAX", "PRJ_AJAX.glb", build_prj_ajax),
     ("WPN_DUP", "WPN_DUP.glb", build_wpn_dup),

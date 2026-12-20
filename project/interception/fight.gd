@@ -451,8 +451,10 @@ func _launch(i: int, w: int, snap: bool) -> void:
 	c.shots += 1
 	var chance := R.hit_chance(acc, uso.data.size)
 	var t := {"id": _next_torpedo, "craft": i, "weapon": w, "left": range_of(i), "range0": range_of(i), "flown": 0.0,
-		"run": 8.0 * int(wp.data.range), "speed": float(int(wp.data.speed) + maxi(0, -int(c.vel))),
+		"run": 8.0 * int(wp.data.range), "speed": float(int(wp.data.get("speed", 0)) + maxi(0, -int(c.vel))),
 		"chance": chance, "fate": rng.randi_range(0, 99) < chance, "done": false}
+	if wp.data.kind == "beam":
+		t.beam_steps = int(wp.data.steps)
 	_next_torpedo += 1
 	torpedoes.append(t)
 	_emit({"kind": "fire", "craft": i, "weapon": w, "torpedo": t.id, "snap": snap, "chance": chance})
@@ -460,6 +462,13 @@ func _launch(i: int, w: int, snap: bool) -> void:
 func _torpedoes_step() -> void:
 	for t in torpedoes:
 		if t.done:
+			continue
+		# The oscillator resolves on its third tick regardless of range or relative velocity.
+		if t.has("beam_steps"):
+			t.beam_steps -= 1
+			if t.beam_steps <= 0:
+				_resolve(t)
+				t.done = true
 			continue
 		t.flown += t.speed
 		var outran: bool = uso.escaping and int(uso.data.speed) > int(crafts[t.craft].data.speed)

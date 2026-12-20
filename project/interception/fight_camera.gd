@@ -2,8 +2,8 @@ extends Camera3D
 ## The fight's camera (docs/interception.md 2.9). At true scale the hulls are hundreds of metres apart in murky
 ## water, so in "auto" a director cuts to what matters: the selected craft from behind with the USO ahead (chase); a
 ## torpedo followed on its run, then the impact seen from beside the sub; the USO charging its gun, the beam leaving
-## toward its target; the crippled sub followed down, the destroyed one bursting. V cycles auto, chase, target (over
-## the craft's shoulder down the line of fire, narrowed so the USO fills about a fifth of the view) and tactical
+## toward its target; the crippled sub followed down, the destroyed one bursting. V cycles auto, chase, target (remote
+## three-quarter view of the contact along the bearing) and tactical
 ## (high above the arena). Right-drag orbits any shot round its subject, the wheel zooms, middle-click resets.
 ## Its smoothing runs on real time, so the view can be turned while the fight is paused.
 
@@ -22,6 +22,20 @@ var _look_off := Vector3.ZERO
 var _subject_key := ""
 var _clock := 0.0             # real time
 var _drag := false
+var _manual_until := 0.0
+
+func _reset_view() -> void:
+	yaw = 0.0
+	pitch = 0.0
+	zoom = 1.0
+	_manual_until = 0.0
+	_drag = false
+
+func _manual() -> void:
+	_manual_until = _clock + 5.0
+	if not shot.is_empty():
+		shot.until = maxf(shot.until, _manual_until)
+
 
 func _ready() -> void:
 	fov = 55.0
@@ -29,14 +43,15 @@ func _ready() -> void:
 	far = 3000.0
 
 func cycle_mode() -> void:
+	_reset_view()
 	mode = MODES[(MODES.find(mode) + 1) % MODES.size()]
 	shot = {}
 
 ## The director's cue: a shot of `kind` for `hold` seconds (fight time is not needed: real seconds), if it outranks the
 ## shot running.
-const RANK := {"chase": 0, "torpedo": 2, "charge": 3, "impact": 4, "sink": 5, "burst": 5}
+const RANK := {"chase": 0, "torpedo": 2, "sonic": 2, "charge": 3, "impact": 4, "sink": 5, "burst": 5}
 func cue(kind: String, hold: float, data := {}) -> void:
-	if mode != "auto":
+	if mode != "auto" or ((_drag or _clock < _manual_until) and kind not in ["sink", "burst"]):
 		return
 	var now_rank: int = RANK.get(shot.get("kind", "chase"), 0) if _clock < float(shot.get("until", 0.0)) else -1
 	if int(RANK.get(kind, 0)) < now_rank:
@@ -48,47 +63,70 @@ func cue(kind: String, hold: float, data := {}) -> void:
 func shake(amount: float) -> void:
 	_shake = minf(_shake + amount, 1.5)
 
+func _input(event: InputEvent) -> void:
+	# Catch release even over a HUD button.
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and not event.pressed:
+		_drag = false
+	if event is InputEventMouseMotion and _drag:
+		var motion := event as InputEventMouseMotion
+		yaw -= motion.relative.x * .0043
+		pitch = clampf(pitch - motion.relative.y * .0038, -1.65, 1.3)
+		_manual()
+
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton:
-		var mb := event as InputEventMouseButton
-		if mb.button_index == MOUSE_BUTTON_RIGHT:
-			_drag = mb.pressed
-		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
-			zoom = clampf(zoom * 0.9, 0.25, 4.0)
-		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			zoom = clampf(zoom * 1.1, 0.25, 4.0)
-		elif mb.pressed and mb.button_index == MOUSE_BUTTON_MIDDLE:
-			yaw = 0.0
-			pitch = 0.0
-			zoom = 1.0
-	elif event is InputEventMouseMotion and _drag:
-		var mm := event as InputEventMouseMotion
-		yaw -= mm.relative.x * 0.006
-		pitch = clampf(pitch - mm.relative.y * 0.005, -1.2, 1.2)
+	if event is InputEventKey and event.pressed and event.keycode == KEY_R:
+		_reset_view()
+		shot = {}
+	if event is InputEventMouseButton and event.pressed:
+		match event.button_index:
+			MOUSE_BUTTON_RIGHT:
+				_drag = true
+				_manual()
+			MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
+				var direction := -1.0 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0
+				zoom = clampf(zoom * exp(direction * .105 * maxf(event.factor, .1)), .38, 4.0)
+				_manual()
+			MOUSE_BUTTON_MIDDLE:
+				_reset_view()
+				shot = {}
 
 func _process(delta: float) -> void:
-	_clock += delta
 	if fight_view == null:
 		return
+	if not fight_view.paused:
+		_clock += delta
+	if _drag:
+		if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+			_drag = false
+		else:
+			_manual()
+	var arrows := Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
+	if arrows.length_squared() > 0.0:
+		yaw -= arrows.x * delta * 1.65
+		pitch = clampf(pitch - arrows.y * delta * 1.15, -1.65, 1.3)
+		_manual()
 	var want := _frame()
 	var subject: Vector3 = want.subject
 	var off: Vector3 = want.off
 	var look_off: Vector3 = want.look
-	# the free orbit and zoom, round the subject
-	# (the look turns with it, so the subject stays in view)
-	var turn := Basis(Vector3.UP, yaw)
-	off = turn * off
-	look_off = turn * look_off
-	var right := off.cross(Vector3.UP).normalized() if absf(off.normalized().y) < 0.98 else Vector3.RIGHT
-	off = Basis(right, pitch) * off
-	off *= zoom
 	var key: String = want.key
+	if mode == "auto" and key != _subject_key and _clock >= _manual_until and not _drag:
+		_reset_view()
+	# Orbit on a sphere around the subject, never through its poles. Zoom also
+	# scales the look-ahead so the hull stays in frame as the camera approaches.
+	var elevation := asin(clampf(off.normalized().y, -1.0, 1.0))
+	var angle := clampf(elevation + pitch, -1.32, 1.46)
+	var bearing := atan2(off.x, off.z) + yaw
+	var radius := off.length() * zoom
+	off = Vector3(sin(bearing)*cos(angle), sin(angle), cos(bearing)*cos(angle)) * radius
+	look_off = Basis(Vector3.UP, yaw) * look_off * minf(zoom, 1.0)
 	if key != _subject_key: # a cut
 		_subject_key = key
+		fov = float(want.fov)
 		_off = off
 		_look_off = look_off
 	else:
-		var k := 1.0 - exp(-delta * 4.0)
+		var k := 1.0 - exp(-delta * (22.0 if _drag else 10.0))
 		_off = _off.lerp(off, k)
 		_look_off = _look_off.lerp(look_off, k)
 	var pos := subject + _off
@@ -129,9 +167,9 @@ func _frame() -> Dictionary:
 			dir.y = 0.0
 			dir = dir.normalized() if dir.length() > 0.1 else Vector3.BACK
 			var side := dir.cross(Vector3.UP).normalized()
-			var d := ur * 3.2 + 18.0
-			var off := side * d * 0.9 + dir * d * (0.55 if kind == "impact" else -0.6) + Vector3.UP * d * 0.32
-			return {"subject": uso, "off": off, "look": dir * (ur * 0.4 if kind == "impact" else ur * 1.6),
+			var d := ur * 2.16 + 4.0
+			var off := side * d * 0.9 + dir * d * (0.55 if kind == "impact" else -0.6) + Vector3.UP * d * 0.43
+			return {"subject": uso, "off": off, "look": dir * (ur * 0.4 if kind == "impact" else ur * .6),
 				"key": "%s%d" % [kind, int(shot.get("serial", 0))], "fov": 50.0}
 		"sink", "burst":
 			var side := Vector3(1, 0, 0.3).normalized()
@@ -153,9 +191,19 @@ func _frame() -> Dictionary:
 	var flat := Vector3(dir.x, 0, dir.z).normalized() if Vector2(dir.x, dir.z).length() > 0.01 else Vector3.FORWARD
 	var side := flat.cross(Vector3.UP).normalized()
 	if kind == "target":
-		var fov_ := clampf(rad_to_deg(2.0 * atan(ur * 2.5 / maxf(dist, 1.0))), 3.0, 60.0)
-		return {"subject": c, "off": -flat * 16.0 + Vector3.UP * 4.5 + side * 4.0, "look": to_uso, "key": "target%d" % focus,
-			"fov": fov_}
-	# chase: behind and above, turned so that the USO is ahead in frame
-	return {"subject": c, "off": -flat * 34.0 + Vector3.UP * 9.0 + side * 9.0, "look": dir * 12.0 + Vector3.DOWN * 3.0,
-		"key": "chase%d" % focus, "fov": 55.0}
+		# A remote view along the contact bearing. Looking from the interceptor
+		# at 1200 m previously rendered solid fog even at maximum magnification.
+		var reach := ur * 2.48
+		return {"subject": uso, "off": (-flat + side * .68 + Vector3.UP * .56) * reach,
+			"look": Vector3.DOWN * ur * .14, "key": "target%d" % focus, "fov": 47.0}
+	var span: float = v.craft_span(focus)
+	if kind == "sonic":
+		# Low on the starboard quarter, clear of the emitters under the wings.
+		return {"subject": c, "off": (-flat * 1.05 + side * 1.08 - Vector3.UP * .34) * span,
+			"look": dir * span * .35, "key": "sonic%d" % focus, "fov": 50.0}
+	# An establishing view of the selected ship, with headroom for the contact.
+	var sweep := sin(_clock * .16) * .18 if mode == "auto" and _clock >= _manual_until else 0.0
+	var shoulder := .86 + sweep if mode == "auto" else .27
+	return {"subject": c, "off": (-flat * 1.42 + Vector3.UP * .62 + side * shoulder) * span,
+		"look": dir * span * .18 - Vector3.UP * span * .055,
+		"key": "chase%d" % focus, "fov": 52.0}
