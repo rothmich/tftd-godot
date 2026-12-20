@@ -60,7 +60,7 @@ def material(name,a,b,scale=6,grain=70,relief=.18):
     wire(ramp.outputs[0],mix.inputs[1]);wire(fine,mix.inputs[2])
     wire(mix.outputs[0],p.inputs['Base Color'])
     return m
-sand=material('Shell sand','638897','ffffc9',4,180,.32)
+sand=material('Shell sand','ad9672','ffebbd',4,180,.32)
 sed=material('Cut sediment','424d50','aaa488',12,95,.38)
 rock=material('Reef limestone','333674','c3b9cd',3.7,54,.56)
 chalk=material('Sunlit reef','384e82','89b6c7',5,83,.46)
@@ -111,15 +111,15 @@ def peb(pos,size,mat):
 def flush():
     if V:mesh('Surface details',V,F,M,I)
     V.clear();F.clear();M.clear();I.clear()
+# Native terrain adds 0.212 to low floors, including the four half-decks.
+# Reserve 35 mm for shallow relief, buried shells and depth-buffer clearance.
+SEA_FLOOR=.177
+FLOOR_LIFT=.212
 def bed(x,y):
-    # A low periodic swell joins every bank. Local currents die out at
-    # the edges with a zero first derivative, allowing arbitrary neighbours.
-    w=(1-x**4)**2*(1-y**4)**2
-    a,b=pi*x,pi*y
-    drift=.008*sin(a+2*b+.8*sin(b))+.006*cos(3*a-b+.7*sin(a))
-    phase=8.7*y+1.5*sin(3*x+.53*i)+.8*cos(4*y+i)+i*1.9
-    flow=.024*sin(phase)+.009*cos(phase*1.95+1.7*x)+.018*sin(4*x+2*y+i)
-    return drift+w*flow+.004*sin(5*a+3*b+cos(b))
+    # Neighbouring records share height and tangent at each boundary.
+    # The finer, directional ripple pattern is shaded in world space.
+    w=((1-x*x)*(1-y*y))**2
+    return .004*sin(pi*(x+2*y))+.003*cos(pi*(2*x-y))+.006*w*sin(4*x+3*y+i)
 def tuft(x,y,h):
     for j in range(12):
         a=U(0,tau);r=U(.03,.21);height=h*U(.5,1.2)
@@ -220,14 +220,14 @@ def bank(i):
     codes=['0100','0110','0010','0011','0001','1100','1000','1001','1111','1110','1011','1101','0111']
     nw,ne,se,sw=map(int,codes[i] if i<13 else '1111')
     def h(x,y):
-        if flat:return bed(x,y)*.74-.002*(1-x*x)*(1-y*y)
+        if flat:return SEA_FLOOR-FLOOR_LIFT+bed(x,y)
         u=(1+x)/2;v=(1-y)/2
         a=(nw*(1-u)+ne*u)*(1-v)+(sw*(1-u)+se*u)*v
-        return .212+.588*a+.74*bed(x,y)+.016*(1-a)*(1-x*x)*(1-y*y)
+        return SEA_FLOOR+(.8-SEA_FLOOR)*a+bed(x,y)+.014*(1-a)*(1-x*x)*(1-y*y)
     patch('Tidal ripples',16,h,sand,-.21 if flat else .02)
     for j in range([3,8,5,7,3,11,6][i%7]):
-        x,y=U(-.91,.91),U(-.91,.91);r=U(.009,.048)
-        peb((x,y,h(x,y)),(r,r*.74,r*.55),random.choice([sed,chalk,sand]))
+        x,y=U(-.91,.91),U(-.91,.91);r=U(.008,.032)
+        peb((x,y,h(x,y)),(r,r*.74,r*.35),random.choice([sed,chalk,sand]))
 def limestone(i):
     global steps
     if i in (25,26):
@@ -365,7 +365,7 @@ def export(name,lift,index):
                 u,v=x-1,y+1
                 blend=.74*(1-u*u)*(1-v*v)
                 grain=(1-blend)*(t-.5)+blend*noise.noise(Vector((4*u,4*v,i+.42)))
-                t=max(0,min(1,.53+8.4*bed(u,v)+.94*grain))
+                t=max(0,min(1,.59+3.0*bed(u,v)+.29*grain))
             pavement=name.startswith('CORAL') and i<25 and p.index<24*24
             if pavement:
                 x,y,z=verts[data.loops[l].vertex_index]
@@ -389,7 +389,7 @@ def export(name,lift,index):
                 t=max(0,min(1,.57+1.25*(t-.5)))
                 if mat==chalk:a,b=color('7091ba')[:3],color('f3ffff')[:3]
                 if mat==rock:a,b=color('302d76')[:3],color('adacc9')[:3]
-            gain=1.23 if mat==sand else 1.32 if mat==gold else 1.82 if mat in (gold,tip,lip,green,red,violet) else .94
+            gain=1.0 if mat==sand else 1.32 if mat==gold else 1.82 if mat in (gold,tip,lip,green,red,violet) else .94
             attr.data[l].color=tuple(min(1,(x*(1-t)+y*t)*gain) for x,y in zip(a,b))+(1,)
     # Two collision markers and animated bubble columns are native engine
     # records. Keep references in the Blender library only.

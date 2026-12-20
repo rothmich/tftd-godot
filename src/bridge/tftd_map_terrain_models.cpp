@@ -220,6 +220,7 @@ void TftdMapNode::load_terrain_models() {
     }
     const Ref<Texture2D> &bumps = _grain_bumps, &shine = _grain_shine;
     // The craft are painted as the game's tiles (shaders/terrain_model.gdshader); other sets keep the worked grain.
+    const Ref<Shader> sand_shader = ResourceLoader::get_singleton()->load("res://shaders/terrain_sand.gdshader");
     const Ref<Shader> paint_shader = ResourceLoader::get_singleton()->load("res://shaders/terrain_model.gdshader");
     apply_wear(); // the worn shader's strength must be there before it compiles
     const Ref<Shader> worn_shader = ResourceLoader::get_singleton()->load("res://shaders/terrain_worn.gdshader");
@@ -256,6 +257,16 @@ void TftdMapNode::load_terrain_models() {
         for (int s = 0; s < mesh->get_surface_count(); ++s) {
             Ref<BaseMaterial3D> m = mesh->surface_get_material(s);
             if (m.is_null()) continue;
+            // The coral generator supplies a coloured sand bed. Map ripples in
+            // world space so identical adjacent tiles don't repeat their relief.
+            if (sand_shader.is_valid() && _mcd_names[i].rfind("SAND_", 0) == 0 &&
+                    (mesh->surface_get_format(s) & Mesh::ARRAY_FORMAT_COLOR)) {
+                Ref<ShaderMaterial> sand;
+                sand.instantiate();
+                sand->set_shader(sand_shader);
+                mesh->surface_set_material(s, sand);
+                continue;
+            }
             const bool glows = m->get_feature(BaseMaterial3D::FEATURE_EMISSION) && m->get_emission_energy_multiplier() > 0.0f;
             const String name = m->get_name();
             if (painted && !glows && name.find("@flat") < 0) {
