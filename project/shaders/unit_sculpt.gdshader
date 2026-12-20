@@ -287,10 +287,15 @@ vec3 turn_by(vec4 q, vec3 v) {
 	return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
 }
 
+float complexion_noise(vec3 p) { return value_noise3(p); }
+#include "res://shaders/human_face.gdshaderinc"
+
 void vertex() {
 	if (has_glasses && COLOR.g < 0.5 && glasses < 0.5) VERTEX = vec3(0.0); // folded away to nothing
 	v_rest_pos = skinned_body ? CUSTOM2.xyz : VERTEX;
 	v_body_pos = v_rest_pos + part_offset;
+	if (people_style == 1 && face_state.x > 0.0)
+		VERTEX += face_pose(v_body_pos*vec3(1.,1.,-1.), CUSTOM1.b);
 	v_rest_normal = normalize(NORMAL);
 	if (joint_at.w != 0.0) {
 		float k = smoothstep(-1.0, 1.0, (VERTEX.y - joint_at.y) / joint_at.w);
@@ -389,7 +394,7 @@ void fragment() {
 			w_cloth += blue;
 			w_skin -= on;
 		}
-		float brow = w_skin * eyebrow(sp, aa);
+		float brow = face_state.x > 0.0 ? 0.0 : w_skin * eyebrow(sp, aa);
 		w_darkskin += brow;
 		w_skin -= brow;
 	}
@@ -504,6 +509,12 @@ void fragment() {
 			albedo = mix(albedo, albedo * vec3(0.88, 0.50, 0.58), w_skin * smoothstep(1.25, 0.75, length(lp)));
 		}
 		people_colour(v_body_pos * flip, v_rest_normal * flip, fp, w_cloth, w_hard, w_rubber, w_darkskin, w_claw, w_skin, people_style, albedo, rough, clearcoat);
+		if (face_state.x > 0.0) {
+			human_skin(v_body_pos * flip, w_skin, fp, albedo, rough, clearcoat);
+		}
+		if (people_style == 1 && face_state.x > 0.0) {
+			human_face(v_body_pos * flip, w_skin, w_glass+w_claw, skin_base, hair_tint, fp, albedo, rough, clearcoat);
+		}
 		if (lab_coat && w_cloth > 0.01) albedo = mix(albedo, lab_coat_colour(v_body_pos * flip, v_rest_normal * flip, v_arm, albedo, length(fwidth(v_body_pos))), w_cloth);
 		if (beach_shorts) { // dry cotton
 			rough = mix(rough, 0.80, w_hard);
@@ -525,7 +536,7 @@ void fragment() {
 	AO_LIGHT_AFFECT = 0.4;
 	ROUGHNESS = clamp(rough, 0.05, 0.95);
 	METALLIC = clamp(metal, 0.0, 1.0);
-	SPECULAR = mix(0.5, 0.78, wetness);
+	SPECULAR = mix(mix(0.5, 0.78, wetness), 0.32, face_state.x > 0.0 ? w_skin : 0.0);
 	CLEARCOAT = clamp(clearcoat, 0.0, 1.0);
 	CLEARCOAT_ROUGHNESS = mix(0.24, 0.06, wetness);
 
