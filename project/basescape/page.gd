@@ -10,6 +10,7 @@ extends RefCounted
 const Kit := preload("res://basescape/ui_kit.gd")
 const Rules := preload("res://basescape/base_rules.gd")
 const Ops := preload("res://basescape/base_ops.gd")
+const Text := preload("res://basescape/game_text.gd") # the game's own words (GEODATA/ENGLISH.DAT)
 
 var host # basescape.gd
 var state # geo_state.gd
@@ -104,19 +105,41 @@ func click(p: Vector2i, right: bool) -> bool:
 				return true
 	return false
 
-## The game's error box: a window in the middle, as tall as its message needs, the message and an OK below it.
+## The game's error box: a window in the middle, as tall as its message needs, the message and an OK below it. A
+## message of the game's (game_text.gd) may have a title and a text, parted by "\x02": the title big, the text small.
 func paint_message(px) -> void:
 	if message == "":
 		return
-	var lines := _wrap(message, 200)
-	var h := 40 + lines.size() * 16
+	var msg := Text.shown(message) # the game's words for the rules' message, when it has them
+	var at := msg.find(char(2))
+	var title := (msg.left(at) if at >= 0 else msg).replace("\n", " ").strip_edges()
+	var body := msg.substr(at + 1).replace("\n", " ").strip_edges() if at >= 0 else ""
+	var lines := _wrap(title, 200)
+	var small := _wrap_small(body, 216) if body != "" else []
+	var h := 40 + lines.size() * 16 + small.size() * 9 + (4 if body != "" else 0)
 	var y := 100 - h / 2
 	Kit.window(px, 40, y, 240, h, 1, "BACK13.SCR")
 	for i in lines.size():
 		Kit.text(px, 50, y + 10 + i * 16, 220, 16, lines[i], 1, true, 1)
-	Kit.button(px, 120, y + h - 24, 80, 16, 1, "OK", pressed_id == MESSAGE_OK)
+	for i in small.size():
+		Kit.text(px, 52, y + 14 + lines.size() * 16 + i * 9, 216, 9, small[i], 1, false, 1)
+	Kit.button(px, 120, y + h - 24, 80, 16, 1, Text.line(76, "OK"), pressed_id == MESSAGE_OK)
 
 const MESSAGE_OK := "message:OK" # the error box's OK, pressed as a button (any click closes the box)
+
+static func _wrap_small(s: String, w: int) -> Array:
+	var out := []
+	var line := ""
+	for word in s.split(" "):
+		var t := word if line == "" else line + " " + word
+		if Kit.text_width(t) > w and line != "":
+			out.append(line)
+			line = word
+		else:
+			line = t
+	if line != "":
+		out.append(line)
+	return out
 
 static func _wrap(s: String, w: int) -> Array:
 	var out := []

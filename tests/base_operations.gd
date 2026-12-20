@@ -14,6 +14,7 @@ const Kit := preload("res://basescape/ui_kit.gd")
 const Trade := preload("res://basescape/pages_trade.gd")
 const Pages := preload("res://basescape/pages_base.gd")
 const UiClick := preload("res://scripts/ui_click.gd")
+const Text := preload("res://basescape/game_text.gd")
 
 var _fails := 0
 
@@ -321,7 +322,7 @@ func _screens() -> void:
 	var host = load("res://basescape/basescape.tscn").instantiate()
 	root.add_child(host)
 	await process_frame
-	var labels := ["BASE INFORMATION", "AQUANAUTS", "EQUIP CRAFT", "BUILD FACILITIES", "RESEARCH", "MANUFACTURE",
+	var labels := ["BASE INFORMATION", "AQUANAUTS", Text.line(59, "EQUIP SUBMARINE"), "BUILD FACILITIES", "RESEARCH", "MANUFACTURE",
 		"TRANSFER", "PURCHASE/RECRUIT", "SELL/SACK"]
 	for label in labels:
 		host._paint()
@@ -345,9 +346,9 @@ func _screens() -> void:
 	var ids := []
 	for h in view.hot:
 		ids.append(h.id)
-	_check("BACK" in ids and "DISMANTLE" in ids, "its panel has BACK and DISMANTLE")
+	_check("BACK" in ids and Text.line(848, "Dismantle") in ids, "its panel has BACK and DISMANTLE")
 	for h in view.hot:
-		if h.id == "DISMANTLE":
+		if h.id == Text.line(848, "Dismantle"):
 			host.click_at(h.r.get_center().x, h.r.get_center().y)
 	_check(view.message != "" and not Ops.at(host.base, 2, 3).is_empty(), "the stores may not go (full, or holding the base together)")
 	host.click_at(10, 10) # the message away

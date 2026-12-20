@@ -1,10 +1,13 @@
 extends RefCounted
 ## Research and Manufacture, as the game has them: Current Research, the new projects, the scientists on one;
-## Current Production, the production items, starting one, the engineers and units on one. The rules are
+## Current Production, the production items, starting one, the technicians and units on one. The rules are
 ## base_research.gd and base_production.gd; the places are the game's (as OpenXcom lays its screens out).
 
 const Research := preload("res://basescape/base_research.gd")
 const Production := preload("res://basescape/base_production.gd")
+
+## The game's word for how a project goes (base_research.gd progress_word), its ENGLISH.DAT string.
+const PROGRESS_IDS := {"None": 50, "Unknown": 51, "Poor": 52, "Average": 53, "Good": 54, "Excellent": 55}
 
 # ---- research ----
 
@@ -17,19 +20,21 @@ class CurrentResearch extends "res://basescape/page.gd":
 
 	func paint(px) -> void:
 		Kit.window(px, 0, 0, 320, 200, 1, "BACK05.SCR")
-		Kit.text(px, 5, 8, 310, 17, "CURRENT RESEARCH", 1, true, 1)
-		Kit.text(px, 10, 24, 150, 9, "Scientists Available> %d" % Research.scientists_free(state, base), 1)
-		Kit.text(px, 160, 24, 150, 9, "Scientists Allocated> %d" % Research.scientists_on(state, base), 1)
-		Kit.text(px, 10, 34, 300, 9, "Laboratory Space Available> %d" % Research.lab_space_free(state, base), 1)
-		Kit.text_wrapped(px, 10, 44, 110, "RESEARCH PROJECT", 1)
-		Kit.text_wrapped(px, 120, 44, 106, "SCIENTISTS ALLOCATED", 1)
-		Kit.text(px, 226, 44, 84, 9, "PROGRESS", 1)
+		Kit.text(px, 5, 8, 310, 17, Text.line(78, "CURRENT RESEARCH"), 1, true, 1)
+		Kit.text(px, 10, 24, 150, 9, Text.label(79, "Scientists Available>", Research.scientists_free(state, base)), 1)
+		Kit.text(px, 160, 24, 150, 9, Text.label(80, "Scientists Allocated>", Research.scientists_on(state, base)), 1)
+		Kit.text(px, 10, 34, 300, 9, Text.label(81, "Laboratory Space Available>", Research.lab_space_free(state, base)), 1)
+		Kit.text_wrapped(px, 10, 44, 110, Text.line(82, "RESEARCH PROJECT"), 1)
+		Kit.text_wrapped(px, 120, 44, 106, Text.line(83, "SCIENTISTS ALLOCATED"), 1)
+		Kit.text(px, 226, 44, 84, 9, Text.line(84, "PROGRESS"), 1)
 		var mine := Research.projects(state, base)
-		var rows: Array = mine.map(func(r): return [r.topic, str(r.scientists), Research.progress_word(r)])
+		var rows: Array = mine.map(func(r):
+			var w := Research.progress_word(r)
+			return [Text.topic(r.topic), str(r.scientists), Text.line(PROGRESS_IDS.get(w, -1), w)])
 		list(px, 8, 62, 288, 112, [[16, 158, 0], [174, 58, 0], [232, 70, 0]], rows, 239,
 			func(i): go(ResearchInfo.new(host, mine[i])))
-		btn(px, 8, 176, 148, 16, "NEW PROJECT", func(): go(NewResearch.new(host)))
-		btn(px, 164, 176, 148, 16, "OK", back)
+		btn(px, 8, 176, 148, 16, Text.line(85, "New Project"), func(): go(NewResearch.new(host)))
+		btn(px, 164, 176, 148, 16, Text.line(76, "OK"), back)
 
 ## NEW RESEARCH PROJECTS: what may be begun at the base; a click asks to begin it.
 class NewResearch extends "res://basescape/page.gd":
@@ -41,11 +46,11 @@ class NewResearch extends "res://basescape/page.gd":
 
 	func paint(px) -> void:
 		Kit.window(px, 45, 30, 230, 140, 1, "BACK05.SCR")
-		Kit.text(px, 50, 38, 220, 17, "NEW RESEARCH PROJECTS", 1, true, 1)
+		Kit.text(px, 50, 38, 220, 17, Text.line(86, "NEW RESEARCH PROJECTS"), 1, true, 1)
 		var names := Research.available(state, base)
-		list(px, 53, 54, 198, 88, [[61, 190, 0]], names.map(func(n): return [n]), 239,
+		list(px, 53, 54, 198, 88, [[61, 190, 0]], names.map(func(n): return [Text.topic(n)]), 239,
 			func(i): go(ConfirmResearch.new(host, names[i])))
-		btn(px, 61, 146, 198, 16, "OK", back)
+		btn(px, 61, 146, 198, 16, Text.line(76, "OK"), back)
 
 ## The topic, once more: OK begins it (its real cost drawn, a live alien taken) and puts scientists on it.
 class ConfirmResearch extends "res://basescape/page.gd":
@@ -60,9 +65,9 @@ class ConfirmResearch extends "res://basescape/page.gd":
 
 	func paint(px) -> void:
 		Kit.window(px, 45, 60, 230, 80, 1, "BACK05.SCR")
-		Kit.text(px, 50, 72, 220, 17, topic, 1, true, 1)
-		btn(px, 61, 112, 90, 16, "OK", _ok)
-		btn(px, 169, 112, 90, 16, "CANCEL", back)
+		Kit.text(px, 50, 72, 220, 17, Text.topic(topic), 1, true, 1)
+		btn(px, 61, 112, 90, 16, Text.line(91, "START PROJECT"), _ok)
+		btn(px, 169, 112, 90, 16, Text.line(49, "CANCEL"), back)
 
 	func _ok() -> void:
 		var r := Research.start(state, base, topic)
@@ -85,15 +90,15 @@ class ResearchInfo extends "res://basescape/page.gd":
 
 	func paint(px) -> void:
 		Kit.window(px, 45, 30, 230, 140, 1, "BACK05.SCR")
-		Kit.text(px, 50, 38, 220, 17, r.topic, 1, true, 1)
-		Kit.text(px, 61, 60, 198, 9, "SCIENTISTS AVAILABLE> %d" % Research.scientists_free(state, base), 1)
-		Kit.text(px, 61, 70, 198, 9, "LABORATORY SPACE AVAILABLE> %d" % Research.lab_space_free(state, base), 1)
-		Kit.text(px, 61, 86, 198, 17, "Scientists Allocated> %d" % int(r.scientists), 1, true)
-		Kit.text(px, 92, 110, 120, 9, "Increase", 1)
+		Kit.text(px, 50, 38, 220, 17, Text.topic(r.topic), 1, true, 1)
+		Kit.text(px, 61, 60, 198, 9, Text.label(87, "SCIENTISTS AVAILABLE>", Research.scientists_free(state, base)), 1)
+		Kit.text(px, 61, 70, 198, 9, Text.label(88, "LABORATORY SPACE AVAILABLE>", Research.lab_space_free(state, base)), 1)
+		Kit.text(px, 61, 86, 198, 17, Text.label(80, "Scientists Allocated>", int(r.scientists)), 1, true)
+		Kit.text(px, 92, 110, 120, 9, Text.line(89, "Increase"), 1)
 		arrow(px, 61, 108, 24, 13, "up", func(): _by(1), func(): _by(9999))
-		Kit.text(px, 92, 126, 120, 9, "Decrease", 1)
+		Kit.text(px, 92, 126, 120, 9, Text.line(90, "Decrease"), 1)
 		arrow(px, 61, 124, 24, 13, "down", func(): _by(-1), func(): _by(-9999))
-		btn(px, 61, 146, 198, 16, "OK", back)
+		btn(px, 61, 146, 198, 16, Text.line(76, "OK"), back)
 
 	func _by(n: int) -> void:
 		Research.set_scientists(state, base, r, int(r.scientists) + n)
@@ -110,25 +115,26 @@ class CurrentProduction extends "res://basescape/page.gd":
 
 	func paint(px) -> void:
 		Kit.window(px, 0, 0, 320, 200, 1, "BACK17.SCR")
-		Kit.text(px, 5, 8, 310, 17, "CURRENT PRODUCTION", 1, true, 1)
-		Kit.text(px, 8, 24, 150, 9, "Engineers Available> %d" % Production.engineers_free(state, base), 1)
-		Kit.text(px, 160, 24, 150, 9, "Engineers Allocated> %d" % Production.engineers_on(state, base), 1)
-		Kit.text(px, 8, 34, 150, 9, "Workshop Space Available> %d" % Production.space_free(state, base), 1)
-		Kit.text(px, 160, 34, 150, 9, "Current Funds> " + Kit.money(state.funds), 1)
-		Kit.text(px, 16, 62, 70, 9, "ITEM", 1)
-		for h in [[88, 52, "ENGINEERS ALLOCATED"], [142, 44, "UNITS PRODUCED"], [188, 40, "TOTAL TO PRODUCE"],
-				[230, 40, "COST PER UNIT"], [272, 42, "DAYS/ HOURS LEFT"]]:
+		Kit.text(px, 5, 8, 310, 17, Text.line(92, "CURRENT PRODUCTION"), 1, true, 1)
+		Kit.text(px, 8, 24, 150, 9, Text.label(93, "Technicians Available>", Production.engineers_free(state, base)), 1)
+		Kit.text(px, 160, 24, 150, 9, Text.label(94, "Technicians Allocated>", Production.engineers_on(state, base)), 1)
+		Kit.text(px, 8, 34, 150, 9, Text.label(95, "Workshop Space Available>", Production.space_free(state, base)), 1)
+		Kit.text(px, 160, 34, 150, 9, Text.label(96, "Current Funds>", Kit.money(state.funds)), 1)
+		Kit.text(px, 16, 62, 70, 9, Text.line(97, "ITEM"), 1)
+		for h in [[88, 52, Text.line(98, "Technicians Allocated")], [142, 44, Text.line(99, "Units Produced")],
+				[188, 40, Text.line(100, "Total to Produce")], [230, 40, Text.line(101, "Cost per Unit")],
+				[272, 42, Text.line(102, "Days/Hours Left")]]:
 			Kit.text_wrapped(px, h[0], 44, h[1], h[2], 1, 1)
 		var mine := Production.projects(state, base)
 		var rows: Array = mine.map(func(m):
 			var h := Production.hours_left(m)
-			return [m.item, str(m.engineers), str(m.produced), str(m.total),
+			return [Text.name(m.item), str(m.engineers), str(m.produced), str(m.total),
 				Kit.money(int(Production.project(m.item).get("cost", 0))),
 				"-" if h < 0 else "%d/%d" % [h / 24, h % 24]])
 		list(px, 8, 80, 288, 88, [[16, 72, 0], [88, 52, 1], [142, 44, 1], [188, 40, 1], [226, 46, 2], [272, 42, 1]],
 			rows, 244, func(i): go(ProductionInfo.new(host, mine[i])))
-		btn(px, 8, 176, 148, 16, "NEW PRODUCTION", func(): go(NewProduction.new(host)))
-		btn(px, 164, 176, 148, 16, "OK", back)
+		btn(px, 8, 176, 148, 16, Text.line(103, "New Production"), func(): go(NewProduction.new(host)))
+		btn(px, 164, 176, 148, 16, Text.line(76, "OK"), back)
 
 ## PRODUCTION ITEMS: what may be made at the base, and what kind of thing it is.
 class NewProduction extends "res://basescape/page.gd":
@@ -140,14 +146,14 @@ class NewProduction extends "res://basescape/page.gd":
 
 	func paint(px) -> void:
 		Kit.window(px, 0, 22, 320, 156, 1, "BACK17.SCR")
-		Kit.text(px, 5, 30, 310, 17, "PRODUCTION ITEMS", 1, true, 1)
-		Kit.text(px, 16, 50, 150, 9, "ITEM", 1)
-		Kit.text(px, 180, 50, 120, 9, "CATEGORY", 1)
+		Kit.text(px, 5, 30, 310, 17, Text.line(104, "Production Items"), 1, true, 1)
+		Kit.text(px, 16, 50, 150, 9, Text.line(97, "ITEM"), 1)
+		Kit.text(px, 180, 50, 120, 9, Text.line(105, "CATEGORY"), 1)
 		var names := Production.available(state, base)
-		var rows: Array = names.map(func(n): return [n, Production.project(n).get("category", "")])
+		var rows: Array = names.map(func(n): return [Text.name(n), Text.name(str(Production.project(n).get("category", "")))])
 		list(px, 8, 62, 288, 88, [[16, 160, 0], [180, 116, 0]], rows, 244,
 			func(i): go(StartProduction.new(host, names[i])))
-		btn(px, 8, 154, 304, 16, "OK", back)
+		btn(px, 8, 154, 304, 16, Text.line(76, "OK"), back)
 
 ## What one unit takes: the engineers' hours, the money, the room, the special materials. START PRODUCTION when
 ## there is the money and the materials for a unit.
@@ -164,21 +170,21 @@ class StartProduction extends "res://basescape/page.gd":
 	func paint(px) -> void:
 		var p := Production.project(item)
 		Kit.window(px, 0, 20, 320, 160, 1, "BACK17.SCR")
-		Kit.text(px, 5, 28, 310, 17, item, 1, true, 1)
-		Kit.text(px, 16, 50, 290, 9, "%d Engineer hours to produce one unit" % int(p.hours), 1)
-		Kit.text(px, 16, 60, 290, 9, "Cost per unit> " + Kit.money(int(p.cost)), 1)
-		Kit.text(px, 16, 70, 290, 9, "Work Space Required> %d" % int(p.space), 1)
+		Kit.text(px, 5, 28, 310, 17, Text.name(item), 1, true, 1)
+		Kit.text(px, 16, 50, 290, 9, "%d %s" % [int(p.hours), Text.line(107, "Technician hours to produce one unit")], 1)
+		Kit.text(px, 16, 60, 290, 9, Text.label(108, "Cost per unit>$", Kit.money(int(p.cost)).replace("$", "")), 1)
+		Kit.text(px, 16, 70, 290, 9, Text.label(109, "Work Space Required>", int(p.space)), 1)
 		var uses: Dictionary = p.get("uses", {})
 		if not uses.is_empty():
-			Kit.text(px, 16, 86, 290, 9, "SPECIAL MATERIALS REQUIRED", 1)
-			Kit.text(px, 16, 96, 120, 9, "ITEM REQUIRED", 1)
-			Kit.text_wrapped(px, 150, 96, 60, "UNITS REQUIRED", 1)
-			Kit.text_wrapped(px, 220, 96, 70, "UNITS AVAILABLE", 1)
-			var rows: Array = uses.keys().map(func(k): return [k, str(uses[k]), str(int(base.stores.get(k, 0)))])
+			Kit.text(px, 16, 86, 290, 9, Text.line(110, "SPECIAL MATERIALS REQUIRED"), 1)
+			Kit.text_wrapped(px, 16, 96, 120, Text.line(111, "ITEM REQUIRED"), 1)
+			Kit.text_wrapped(px, 150, 96, 60, Text.line(112, "UNITS REQUIRED"), 1)
+			Kit.text_wrapped(px, 220, 96, 70, Text.line(113, "UNITS AVAILABLE"), 1)
+			var rows: Array = uses.keys().map(func(k): return [Text.name(k), str(uses[k]), str(int(base.stores.get(k, 0)))])
 			list(px, 8, 114, 288, 32, [[16, 130, 0], [150, 50, 2], [220, 50, 2]], rows, 244)
-		btn(px, 8, 156, 148, 16, "CANCEL", back)
+		btn(px, 8, 156, 148, 16, Text.line(49, "CANCEL"), back)
 		if Production.short_of(state, base, item) == "":
-			btn(px, 164, 156, 148, 16, "START PRODUCTION", _start)
+			btn(px, 164, 156, 148, 16, Text.line(106, "START PRODUCTION"), _start)
 
 	func _start() -> void:
 		var why := Production.start(state, base, item)
@@ -203,20 +209,20 @@ class ProductionInfo extends "res://basescape/page.gd":
 
 	func paint(px) -> void:
 		Kit.window(px, 0, 20, 320, 160, 1, "BACK17.SCR")
-		Kit.text(px, 5, 28, 310, 17, m.item, 1, true, 1)
-		Kit.text(px, 16, 50, 290, 9, "ENGINEERS AVAILABLE> %d" % Production.engineers_free(state, base), 1)
-		Kit.text(px, 16, 60, 290, 9, "WORKSHOP SPACE AVAILABLE> %d" % Production.space_free(state, base), 1)
-		Kit.text(px, 16, 76, 150, 17, "Engineers Allocated", 1, false)
+		Kit.text(px, 5, 28, 310, 17, Text.name(m.item), 1, true, 1)
+		Kit.text(px, 16, 50, 290, 9, Text.label(115, "TECHNICIANS AVAILABLE>", Production.engineers_free(state, base)), 1)
+		Kit.text(px, 16, 60, 290, 9, Text.label(116, "WORKSHOP SPACE AVAILABLE>", Production.space_free(state, base)), 1)
+		Kit.text(px, 16, 76, 150, 17, Text.line(117, "Technicians") + " " + Text.line(118, "Allocated"), 1, false)
 		Kit.text(px, 16, 86, 100, 17, str(m.engineers), 244, true)
 		arrow(px, 120, 80, 24, 13, "up", func(): _eng(1), func(): _eng(9999))
 		arrow(px, 120, 96, 24, 13, "down", func(): _eng(-1), func(): _eng(-9999))
-		Kit.text(px, 168, 76, 150, 17, "Units to Produce", 1, false)
+		Kit.text(px, 168, 76, 150, 17, Text.line(121, "Units to") + " " + Text.line(122, "Produce"), 1, false)
 		Kit.text(px, 168, 86, 100, 17, str(m.total), 244, true)
 		arrow(px, 272, 80, 24, 13, "up", func(): _units(1), func(): _units(10))
 		arrow(px, 272, 96, 24, 13, "down", func(): _units(-1), func(): _units(-10))
-		Kit.text(px, 16, 120, 290, 9, "Units Produced> %d" % int(m.produced), 1)
-		btn(px, 8, 156, 148, 16, "STOP PRODUCTION", _stop)
-		btn(px, 164, 156, 148, 16, "OK", back)
+		Kit.text(px, 16, 120, 290, 9, Text.line(99, "Units Produced") + "> %d" % int(m.produced), 1)
+		btn(px, 8, 156, 148, 16, Text.line(114, "STOP PRODUCTION"), _stop)
+		btn(px, 164, 156, 148, 16, Text.line(76, "OK"), back)
 
 	func _eng(n: int) -> void:
 		Production.set_engineers(state, base, m, int(m.engineers) + n)
