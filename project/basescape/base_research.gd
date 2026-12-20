@@ -103,7 +103,9 @@ static func start(state, base: Dictionary, name: String, rng: RandomNumberGenera
 		base.stores[name] = int(base.stores.get(name, 0)) - 1
 		if int(base.stores[name]) <= 0:
 			base.stores.erase(name)
+	r.initial = r.left
 	state.research.append(r)
+	if base.has("queue"): base.queue.erase(name)
 	return r
 
 ## Puts n scientists on the project, as many as are free and as the laboratories hold.
@@ -140,6 +142,19 @@ static func day(state, rng: RandomNumberGenerator = null) -> Array:
 		report.base = int(r.base)
 		done.append(report)
 		state.add_log("Research completed: %s." % r.topic)
+	for b in state.bases:
+		for name in b.get("queue",[]).duplicate():
+			if known(state,name) and not _still_gives(state,name):
+				b.queue.erase(name)
+				continue
+			var free := mini(scientists_free(state,b),lab_space_free(state,b))
+			if free <= 0: break
+			if not can_start(state,b,name): continue
+			var next := start(state,b,name,rng)
+			if next.is_empty(): continue
+			set_scientists(state,b,next,free)
+			state.add_log("%s started at %s with %d scientists." % [name,b.name,next.scientists])
+			done.append({"topic":name,"base":b.id,"queued":true})
 	return done
 
 ## Learns a topic and what follows from it. Returns what was learnt and what may now be researched and made.
@@ -180,7 +195,10 @@ static func _learn(state, name: String, learnt: Array) -> void:
 	if not known(state, name):
 		state.researched.append(name)
 		learnt.append(name)
-		state.set_meta("points", int(state.get_meta("points", 0)) + int(topic(name).get("points", 0)))
+		var points := int(topic(name).get("points",0))
+		state.research_points += points
+		state.score += points
+		state.set_meta("points",state.research_points)
 
 ## Topics of no cost (not hidden, needing no item) are learnt as soon as they may be.
 static func _cascade(state, learnt: Array) -> void:
@@ -205,3 +223,19 @@ static func _facilities(state) -> Array:
 		if need == "" or known(state, need):
 			out.append(name)
 	return out
+
+static func plan(state, base: Dictionary, name: String) -> bool:
+	if not base.has("queue"): base.queue = []
+	if name in base.queue:
+		base.queue.erase(name)
+		return false
+	if not can_start(state,base,name): return false
+	base.queue.append(name)
+	return true
+
+static func progress(r: Dictionary) -> String:
+	if int(r.scientists) == 0: return "Paused"
+	var left := maxi(1,int(r.left))
+	var days := ceili(float(left)/int(r.scientists))
+	var full := maxi(left,int(r.get("initial",r.cost)))
+	return "%d%%  %dd" % [100*(full-left)/full,days]

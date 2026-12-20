@@ -19,6 +19,15 @@ const CRAFT_TYPES := {
 }
 
 var clock := GeoClock.new()
+const LEVELS := ["Beginner", "Experienced", "Veteran", "Genius", "Superhuman"]
+# Baseline monthly contributions in thousands, standard TFTD countries.rul.
+const SPONSORS := {"USA":600, "Alaska":230, "EU Syndicate":240, "Arabian Bloc":320,
+	"Egyptian Cartel":250, "Africa Corp":160, "Brazilian Union":140, "New Mexico":245,
+	"Asian Coalition":400, "Scandinavia":150, "Neo Japan":300, "Free China":280,
+	"Australasia":180, "Federal Korea":310, "Eurasia UC":160, "Icelandic Union":110}
+var history: Array = []
+var recovery: Dictionary = {}
+var research_points := 0
 var funds := 0
 var next_id := 1
 var bases: Array = [] # {id, name, lat, lon, facilities: 6 rows of 6 facility names ("" empty), stores: {item: count}}
@@ -41,8 +50,9 @@ func take_id() -> int:
 
 ## A new game: one base in the North Atlantic with a Triton and eight aquanauts, a crashed alien sub to the
 ## south-east and a second one under way. Enough to try the whole round from the Geoscape into a battle and back.
-static func new_game() -> RefCounted:
+static func new_game(level := 0) -> RefCounted:
 	var s = load("res://geoscape/geo_state.gd").new()
+	s.difficulty = clampi(level,0,4)
 	s.funds = 5000000
 	# The starting base as the game lays it out (OpenXcom's xcom2 startingBase): a Sub Pen fills 2 x 2 cells.
 	var facilities := []
@@ -115,7 +125,7 @@ func to_dict() -> Dictionary:
 	return plain({"version": VERSION, "seconds": clock.seconds, "speed": clock.speed, "funds": funds, "next_id": next_id,
 		"bases": bases, "crafts": crafts, "soldiers": soldiers, "usos": usos, "missions": missions, "sites": sites,
 		"research": research, "manufacture": manufacture, "researched": researched, "log": log_lines, "score": score,
-		"difficulty": difficulty})
+		"difficulty": difficulty, "history": history, "research_points": research_points, "recovery": recovery})
 
 static func from_dict(d: Dictionary) -> RefCounted:
 	d = plain(d)
@@ -129,6 +139,14 @@ static func from_dict(d: Dictionary) -> RefCounted:
 	s.log_lines = (d.get("log", []) as Array).duplicate()
 	s.score = int(d.get("score", 0)) # saves from before the interception: none
 	s.difficulty = clampi(int(d.get("difficulty", 0)), 0, 4)
+	s.history = d.get("history", []).duplicate(true)
+	s.recovery = d.get("recovery", {}).duplicate(true)
+	s.research_points = int(d.get("research_points", 0))
+	if not d.has("research_points"):
+		var tech = load("res://basescape/tech_rules.gd")
+		for topic in s.researched:
+			s.research_points += int(tech.RESEARCH.get(topic, {}).get("points",0))
+	s.set_meta("points",s.research_points)
 	return s
 
 func to_json() -> String:
@@ -203,12 +221,43 @@ func send_craft(craft_id: int, kind: String, target_id: int) -> bool:
 	add_log("%s launched." % c.name)
 	return true
 
+func contribution() -> int:
+	var value := 0
+	for k in SPONSORS: value += int(SPONSORS[k])*1000
+	return value
+
+func finance() -> Dictionary:
+	var ops = load("res://basescape/base_ops.gd")
+	var cost := 0
+	var scientists := 0
+	var staff := 0
+	for b in bases:
+		ops.ensure(self,b)
+		cost += int(ops.monthly_costs(self,b).total)
+		scientists += int(b.scientists)
+		staff += int(b.engineers)
+	var date := clock.now()
+	return {"period":"%s %d" % [GeoClock.MONTHS[date.month-1].left(3),date.year],
+		"funds":funds,"income":contribution(),"cost":cost,"net":contribution()-cost,
+		"scientists":scientists,"technicians":staff,"research":research_points,
+		"score":score,"projects":research.size(),"active_subs":usos.size()}
+
+func settle_month() -> Dictionary:
+	var row := finance()
+	if not history.is_empty() and history.back().period == row.period: return {}
+	funds += int(row.net)
+	row.funds = funds
+	history.append(row)
+	if history.size()>24: history.pop_front()
+	add_log("Monthly funding $%d, upkeep $%d, balance $%d." % [row.income,row.cost,funds])
+	return row
+
 ## The battle a craft that has arrived at a site will fight: what the battle scene needs to set itself up.
 func mission_for(craft: Dictionary) -> Dictionary:
 	var site := find(sites, int(craft.target.get("id", -1)))
 	var c := clock.now()
 	var utc: float = c.hour + c.minute / 60.0
-	return {"craft_id": craft.id, "site_id": site.get("id", -1), "terrain": site.get("terrain", "CORAL"),
+	return {"difficulty": difficulty, "craft_id": craft.id, "site_id": site.get("id", -1), "terrain": site.get("terrain", "CORAL"),
 		"ship": craft.type, "seed": int(clock.seconds) % 999983 + 1,
 		"hour": GeoMath.local_hour(utc, site.get("lon", 0.0)),
 		"depth": 0 if site.get("kind", "") == "terror" else int(site.get("depth", 1)),
@@ -225,7 +274,7 @@ func mission_for(craft: Dictionary) -> Dictionary:
 		# Original saves have no seed. The site id keeps those rolls stable too.
 		"crash_seed": int(site.get("crash_seed", site.id)) if site.get("kind") == "crash" else 0}
 
-## What a battle came back with: the site is done, the craft goes home, the dead are marked (stub: the first ones).
+## What a battle came back with: the site is done, the craft goes home, the dead are marked.
 func apply_result(result: Dictionary) -> void:
 	var craft := find(crafts, int(result.get("craft_id", -1)))
 	var site_id := int(result.get("site_id", -1))
@@ -236,14 +285,30 @@ func apply_result(result: Dictionary) -> void:
 	craft.target = {}
 	var aboard: Array = soldiers.filter(func(s): return int(s.craft) == int(craft.id) and not s.dead)
 	var lost := maxi(0, aboard.size() - int(result.get("survivors", aboard.size())))
-	for i in lost:
-		aboard[i].dead = true
+	if result.has("lost_ids"):
+		lost = 0
+		for soldier in aboard:
+			if int(soldier.id) in result.lost_ids:
+				soldier.dead = true
+				lost += 1
+	else:
+		for i in lost: aboard[i].dead = true
 	for s in aboard:
 		if not s.dead:
 			s.missions += 1
 	var outcome: String = result.get("outcome", "?")
 	add_log("Mission at the %s: %s. %d aquanauts lost." % ["site", outcome, lost])
-	funds += 200000 if outcome == "won" else 0
+	recovery = {}
+	if outcome == "won":
+		funds += 200000
+		var home := find(bases,int(craft.base))
+		if not home.is_empty():
+			for item in result.get("salvage",{}):
+				var count := int(result.salvage[item])
+				if count <= 0: continue
+				home.stores[item] = int(home.stores.get(item,0)) + count
+				recovery[item] = count
+				add_log("Recovered %d x %s at %s." % [count,item,home.name])
 
 ## The craft that can fight the alien sub a craft has reached: those over it now, armed, at most the 4 a fight holds.
 func interceptors_at(uso_id: int) -> Array:
@@ -301,8 +366,9 @@ func apply_interception(result: Dictionary) -> Array:
 			"crashed":
 				usos.erase(u)
 				# its battle at the depth it was fought at (the sub's paint the fight showed, D<depth>.LBM)
-				sites.append({"id": take_id(), "kind": "crash", "lat": u.lat, "lon": u.lon, "terrain": "CORAL",
-					"uso_type": u.type, "uso_hits": hits, "crash_seed": randi_range(1, 2147483647),
+				var wreck_seed := randi_range(1, 2147483647)
+				sites.append({"id": take_id(), "kind": "crash", "lat": u.lat, "lon": u.lon, "terrain": CRASH_TERRAINS[wreck_seed % CRASH_TERRAINS.size()],
+					"uso_type": u.type, "uso_hits": hits, "crash_seed": wreck_seed,
 					"depth": crash_depth(int(u.get("depth", 2)))})
 				add_log("The %s is crippled and sinks." % u.type)
 				lines.append_array(["The USO is crippled", "and sinks to the sea bed.", "", "A crash site is marked."])
@@ -321,6 +387,9 @@ func apply_interception(result: Dictionary) -> Array:
 
 ## The battle depth of a crash site from the sub's depth band (1..4): the band the interception drew it at, the battle
 ## having depths 1 to 3 (interception/uso_target.gd builds the sub at the same).
+# Pick once per wreck. Re-entering a saved mission keeps its scenery and impact seed.
+const CRASH_TERRAINS := ["CORAL","VOLC","SEABED","PIPES","PLANE","ATLAN","MU","GAL","MSUNK","ALART"]
+
 static func crash_depth(uso_depth: int) -> int:
 	return clampi(uso_depth, 1, 3)
 

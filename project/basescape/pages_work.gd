@@ -29,12 +29,32 @@ class CurrentResearch extends "res://basescape/page.gd":
 		Kit.text(px, 226, 44, 84, 9, Text.line(84, "PROGRESS"), 1)
 		var mine := Research.projects(state, base)
 		var rows: Array = mine.map(func(r):
-			var w := Research.progress_word(r)
-			return [Text.topic(r.topic), str(r.scientists), Text.line(PROGRESS_IDS.get(w, -1), w)])
+			return [Text.topic(r.topic), str(r.scientists), Research.progress(r)])
 		list(px, 8, 62, 288, 112, [[16, 158, 0], [174, 58, 0], [232, 70, 0]], rows, 239,
 			func(i): go(ResearchInfo.new(host, mine[i])))
-		btn(px, 8, 176, 148, 16, Text.line(85, "New Project"), func(): go(NewResearch.new(host)))
-		btn(px, 164, 176, 148, 16, Text.line(76, "OK"), back)
+		btn(px, 8, 176, 105, 16, Text.line(85, "New Project"), func(): go(NewResearch.new(host)))
+		btn(px, 116, 176, 105, 16, "Plan (%d)" % base.get("queue",[]).size(), func(): go(ResearchPlan.new(host)))
+		btn(px, 224, 176, 88, 16, Text.line(76, "OK"), back)
+
+class ResearchPlan extends "res://basescape/page.gd":
+	func paint(px) -> void:
+		Kit.window(px,0,0,320,200,1,"BACK05.SCR")
+		Kit.text(px,8,6,304,18,"RESEARCH PLAN",1,true,1)
+		Kit.text(px,10,27,300,10,"Select a topic to queue it or remove it.",1)
+		Kit.text(px,10,38,300,10,"Free scientists start queued work at midnight.",1)
+		var queue: Array = base.get("queue",[])
+		var names := queue.duplicate()
+		for n in Research.available(state,base):
+			if n not in names: names.append(n)
+		var rows := []
+		for n in names:
+			var mark := str(queue.find(n)+1) if n in queue else "+"
+			var days := int(Research.topic(n).get("cost",0))
+			rows.append([mark,Text.topic(n),str(days)])
+		Kit.text(px,12,52,290,10,"Order       Topic                                     Staff days",1)
+		list(px,8,64,288,104,[[14,32,0],[47,189,0],[242,50,0]],rows,239,
+			func(i): Research.plan(state,base,names[i]); host.redraw())
+		btn(px,12,176,296,16,"Back",back)
 
 ## NEW RESEARCH PROJECTS: what may be begun at the base; a click asks to begin it.
 class NewResearch extends "res://basescape/page.gd":
@@ -98,7 +118,9 @@ class ResearchInfo extends "res://basescape/page.gd":
 		arrow(px, 61, 108, 24, 13, "up", func(): _by(1), func(): _by(9999))
 		Kit.text(px, 92, 126, 120, 9, Text.line(90, "Decrease"), 1)
 		arrow(px, 61, 124, 24, 13, "down", func(): _by(-1), func(): _by(-9999))
-		btn(px, 61, 146, 198, 16, Text.line(76, "OK"), back)
+		btn(px, 61, 146, 60, 16, "Pause", func(): _by(-9999))
+		btn(px, 125, 146, 60, 16, "Max", func(): _by(9999))
+		btn(px, 189, 146, 70, 16, Text.line(76, "OK"), back)
 
 	func _by(n: int) -> void:
 		Research.set_scientists(state, base, r, int(r.scientists) + n)

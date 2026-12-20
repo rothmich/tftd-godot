@@ -140,11 +140,13 @@ func push(page) -> void:
 
 func pop() -> void:
 	if stack.size() > 1:
-		stack.pop_back()
+		stack.pop_back().hot.clear()
 		stack.back().resumed()
 	redraw()
 
 func _exit_tree() -> void:
+	# Release button callbacks that retain their own RefCounted pages.
+	for page in stack: page.hot.clear()
 	Base3D.forget()
 
 func to_geoscape() -> void:

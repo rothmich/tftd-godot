@@ -1,0 +1,163 @@
+{
+  "SEABED": [
+    "BLANKS",
+    "SAND",
+    "ROCKS",
+    "WEEDS",
+    "DEBRIS",
+    "UFOBITS"
+  ],
+  "PIPES": [
+    "BLANKS",
+    "SAND",
+    "PIPES",
+    "UFOBITS"
+  ],
+  "PLANE": [
+    "BLANKS",
+    "SAND",
+    "PLANE",
+    "UFOBITS"
+  ],
+  "ATLAN": [
+    "BLANKS",
+    "SAND",
+    "ATLANTIS",
+    "UFOBITS"
+  ],
+  "MU": [
+    "BLANKS",
+    "SAND",
+    "MU",
+    "UFOBITS"
+  ],
+  "GAL": [
+    "BLANKS",
+    "SAND",
+    "ROCKS",
+    "ASUNK",
+    "UFOBITS"
+  ],
+  "MSUNK": [
+    "BLANKS",
+    "SAND",
+    "MSUNK1",
+    "MSUNK2",
+    "UFOBITS"
+  ],
+  "VOLC": [
+    "BLANKS",
+    "SAND",
+    "VOLC",
+    "UFOBITS"
+  ],
+  "CORAL": [
+    "BLANKS",
+    "SAND",
+    "WEEDS",
+    "CORAL",
+    "ROCKS"
+  ],
+  "ALART": [
+    "BLANKS",
+    "SAND",
+    "ROCKS",
+    "WEEDS",
+    "PYRAMID",
+    "UFOBITS"
+  ],
+  "PORT": [
+    "BLANKS",
+    "SEA",
+    "PORT01",
+    "PORT02"
+  ],
+  "ISLAND": [
+    "BLANKS",
+    "SEA",
+    "ISLAND1",
+    "ISLAND2",
+    "ISLAND3"
+  ],
+  "CARGO": [
+    "BLANKS",
+    "SEA",
+    "CARGO1",
+    "CARGO2",
+    "XBITS",
+    "CARGO3"
+  ],
+  "XBASES": [
+    "BLANKS",
+    "XBASES01",
+    "XBASES02",
+    "XBASES03",
+    "XBASES04",
+    "XBASES05",
+    "XBITS"
+  ],
+  "ENTRY": [
+    "BLANKS",
+    "SAND",
+    "UEXT2",
+    "UEXT3",
+    "ORGANIC1",
+    "ENTRY"
+  ],
+  "GRUNGE": [
+    "BLANKS",
+    "GRUNGE1",
+    "GRUNGE2",
+    "GRUNGE3",
+    "GRUNGE4",
+    "GRUNGE5",
+    "UFOBITS"
+  ],
+  "LINERT": [
+    "BLANKS",
+    "DECKC",
+    "LINERA",
+    "LINERB",
+    "LINERC",
+    "LINERD"
+  ],
+  "LINERB": [
+    "BLANKS",
+    "SEA",
+    "LINERA",
+    "LINERB",
+    "LINERC",
+    "LINERD",
+    "DECKC"
+  ],
+  "A_BASE": [
+    "BLANKS",
+    "ORGANIC1",
+    "ORGANIC2",
+    "ORGANIC3",
+    "PSYNOM"
+  ],
+  "ALSHIP": [
+    "BLANKS",
+    "GRUNGE1",
+    "GRUNGE2",
+    "GRUNGE3",
+    "GRUNGE4",
+    "UFOBITS"
+  ],
+  "LEVEL": [
+    "BLANKS",
+    "ORGANIC1",
+    "ORGANIC2",
+    "ORGANIC3",
+    "PSYNOM"
+  ],
+  "CRYPT": [
+    "BLANKS",
+    "CRYPT1",
+    "CRYPT2",
+    "CRYPT3",
+    "CRYPT4",
+    "UFOBITS"
+  ]
+}

@@ -4,6 +4,7 @@ extends Node3D
 ## The state (geo_state.gd) lives on in Engine's metadata while a battle is fought, so the Geoscape picks it up again
 ## when the battle scene hands back its result.
 
+const Prefs := preload("res://geoscape/preferences.gd")
 const GeoState := preload("res://geoscape/geo_state.gd")
 const GeoClock := preload("res://geoscape/geo_clock.gd")
 const GeoMath := preload("res://geoscape/geo_math.gd")
@@ -59,6 +60,8 @@ func _ready() -> void:
 		var result: Dictionary = Engine.get_meta("tftd_mission_result")
 		Engine.remove_meta("tftd_mission_result")
 		state.apply_result(result)
+		if not state.recovery.is_empty():
+			_news.append({"what":"salvage","names":state.recovery.keys()})
 	state.clock.paused = false
 	_music = GeoMusic.shared(get_tree()) # the one player, going on from the base screens and into them
 	_geo_music()
@@ -69,7 +72,7 @@ func _ready() -> void:
 	# news not yet shown when the Geoscape was left (Allocate Research, a battle) go on being shown on coming back
 	var kept: Dictionary = Engine.get_meta("tftd_geo_news", {})
 	if kept.get("of") == state:
-		_news = kept.queue
+		_news = kept.queue + _news
 	Engine.set_meta("tftd_geo_news", {"of": state, "queue": _news})
 	if Engine.has_meta("tftd_interception_result"): # back from an interception
 		_back_from_interception()
@@ -132,7 +135,21 @@ func pick(screen: Vector2) -> Vector2:
 		return Vector2(NAN, NAN)
 	return GeoMath.to_lat_lon(o + d * (-b - sqrt(disc)))
 
+func _desk(which: String) -> void:
+	if has_node("CampaignDesk"): return
+	preload("res://geoscape/campaign_desk.gd").new().open(self,which)
+
 func _unhandled_input(event: InputEvent) -> void:
+	if has_node("CampaignDesk"): return
+	if not picking and not _dialog.visible and event is InputEventKey and event.pressed and not event.echo:
+		match event.keycode:
+			KEY_SPACE: state.clock.paused = not state.clock.paused
+			KEY_ESCAPE: _on_panel("options")
+			KEY_B: _desk("operations")
+			KEY_G: _desk("graphs")
+			_: return
+		get_viewport().set_input_as_handled()
+		return
 	if picking:
 		var esc: bool = event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE
 		if _dialog.visible: # Esc on the cost or a refusal is its last choice: Cancel, or OK
@@ -176,10 +193,39 @@ func _clicked(screen: Vector2) -> void: # where on Earth: the new base's site, e
 	if picking:
 		pick_site(p.x, p.y)
 		return
-	var tex := world.get_texture_at(p.x, p.y) if world else -1
-	print("Geoscape: %.2f, %.2f %s" % [p.x, p.y, "sea %d" % tex if tex >= 0 else "land"])
+	if _dialog.visible: return
+	var best := 22.
+	var chosen := ""
+	for k in _marks:
+		var node: Node3D = _marks[k]
+		if not node.visible or node.position.dot(_cam.global_position)<.99: continue
+		var dist := _cam.unproject_position(node.global_position).distance_to(screen)
+		if dist < best:
+			best = dist
+			chosen = k
+	if chosen.is_empty(): return
+	var id := int(chosen.get_slice(":",1))
+	match chosen.get_slice(":",0):
+		"base": _allocate(id,"")
+		"craft":
+			var cr: Dictionary = state.find(state.crafts,id)
+			if not cr.is_empty():
+				_window([cr.name,cr.status.capitalize()], [["Recall",_recall.bind(id)],["Close",func(): pass]])
+		"site","uso":
+			var site := chosen.begins_with("site")
+			var choices := []
+			for cr in state.crafts:
+				if cr.status!="home": continue
+				if site:
+					if int(GeoState.CRAFT_TYPES.get(cr.type,{}).get("soldiers",0))<1: continue
+					if BaseOps.crew_of(state,cr).is_empty(): continue
+				elif cr.get("weapons",[]).is_empty(): continue
+				choices.append([cr.name,_send.bind(cr.id,id) if site else _chase.bind(cr.id,id)])
+			choices.append(["Cancel",func(): pass])
+			_window(["Dispatch a submarine" if choices.size()>1 else "No available submarine"],choices)
 
 func _process(delta: float) -> void:
+	if has_node("CampaignDesk"): return
 	var keys := Vector2(Input.get_axis("ui_left", "ui_right"), Input.get_axis("ui_down", "ui_up"))
 	if keys != Vector2.ZERO:
 		_yaw += keys.x * delta * 60.0
@@ -213,6 +259,8 @@ func _run_clock(ticks: int) -> int:
 			left -= piece
 			state.clock.seconds += piece
 			moved += piece
+			if state.clock.seconds % 86400 == 0 and Prefs.value("pause_day",false):
+				state.clock.paused = true
 			var arrived: Array = state.move(piece)
 			for craft in arrived:
 				_arrive(craft)
@@ -268,6 +316,8 @@ func _mark(kind: String, id: int, text: String, lat: float, lon: float, seen: Di
 		node.add_child(label)
 		add_child(node)
 		_marks[key] = node
+	for child in node.get_children():
+		if child is Label3D: child.visible=bool(Prefs.value("labels",true))
 	var v := GeoMath.to_vector(lat, lon)
 	node.position = v * 1.004
 	node.basis = Basis.looking_at(v, Vector3.UP if absf(v.y) < 0.99 else Vector3.FORWARD) # upright on the globe
@@ -594,15 +644,20 @@ func _on_panel(id: String) -> void:
 	match id:
 		"intercept": _intercept()
 		"bases": _to_base()
-		"options": _window(["Game Options"], [["Save Game", _save], ["Load Game", _load], ["Abandon Game", _to_menu],
-			["Cancel", func(): pass]])
+		"graphs","ufopaedia","funding": _desk(id)
+		"options": _window(["Game Options",GeoState.LEVELS[state.difficulty]],
+			[["Save / Load",_desk.bind("records")],["Settings",_desk.bind("settings")],
+			["Base Operations",_desk.bind("operations")],["Leave Campaign",_confirm_exit],["Cancel",func(): pass]])
 		"left": _turn(-15.0, 0.0)
 		"right": _turn(15.0, 0.0)
 		"up": _turn(0.0, 15.0)
 		"down": _turn(0.0, -15.0)
 		"zoom_in": _zoom(0.8)
 		"zoom_out": _zoom(1.25)
-		_: _window([id.capitalize(), "", "Not built yet."], [["OK", func(): pass]])
+		_: return
+
+func _confirm_exit() -> void:
+	_window(["Leave this campaign?","Unsaved progress will be lost."],[["Main Menu",_to_menu],["Cancel",func(): pass]])
 
 func _turn(yaw: float, pitch: float) -> void:
 	_yaw += yaw
@@ -660,8 +715,9 @@ const NEWS_TEXT_W := 232.0 # a line's width in the window, inside its frame
 func news(items: Array) -> void:
 	for e in items:
 		match String(e.get("kind", "")):
+			"budget","facility": _news.append(e.merged({"what":e.kind}))
 			"research":
-				_news.append({"what": "done", "topic": e.topic})
+				_news.append({"what": "queued" if e.get("queued",false) else "done", "topic": e.topic, "base":e.base})
 				if not (e.get("can_research", []) as Array).is_empty():
 					_news.append({"what": "research", "base": int(e.base), "names": e.can_research.duplicate()})
 				var produce: Array = (e.get("can_produce", []) as Array).slice(0, NEWS_PRODUCE_MAX)
@@ -675,14 +731,20 @@ func news(items: Array) -> void:
 
 ## The first waiting popup, if no window is open and no site is being picked.
 func _next_news() -> void:
-	if _news.is_empty() or _dialog.visible or picking or _leaving or not is_inside_tree():
+	if has_node("CampaignDesk") or _news.is_empty() or _dialog.visible or picking or _leaving or not is_inside_tree():
 		return
 	var n: Dictionary = _news.pop_front()
 	var base_id := int(n.get("base", -1))
 	var ok := ["OK", func(): pass]
 	match n.what:
-		"done":
-			_window(["Research Completed", ""] + _wrap(n.topic), [ok])
+		"salvage":
+			_window(["Recovered equipment"]+_list(n.names),[ok,["Research archive",_desk.bind("ufopaedia")]])
+		"budget":
+			_window(["Monthly statement",n.row.period,"Funding $%d" % n.row.income,"Upkeep $%d" % n.row.cost,"Balance $%d" % n.row.funds],[ok])
+		"facility":
+			_window(["Construction complete",n.facility],[ok,["View base",_allocate.bind(base_id,"")]])
+		"queued","done":
+			_window(["Research started" if n.what=="queued" else "Research Completed",""]+_wrap(n.topic),[ok,["Laboratory",_allocate.bind(base_id,"research")]])
 		"research":
 			_window(["We can now research", ""] + _list(n.names),
 				[ok, ["Allocate Research", func(): _allocate(base_id, "research")]])

@@ -24,7 +24,16 @@ var crash_blasts: Array = []
 
 ## The tile sets of each kind of battlefield, in the order its map blocks count them
 const TERRAIN_SETS := {
-	"VOLC": ["BLANKS", "SAND", "VOLC"],
+	"SEABED": ["BLANKS", "SAND", "ROCKS", "WEEDS", "DEBRIS", "UFOBITS"],
+	"PIPES": ["BLANKS", "SAND", "PIPES", "UFOBITS"],
+	"PLANE": ["BLANKS", "SAND", "PLANE", "UFOBITS"],
+	"ATLAN": ["BLANKS", "SAND", "ATLANTIS", "UFOBITS"],
+	"MU": ["BLANKS", "SAND", "MU", "UFOBITS"],
+	"GAL": ["BLANKS", "SAND", "ROCKS", "ASUNK", "UFOBITS"],
+	"MSUNK": ["BLANKS", "SAND", "MSUNK1", "MSUNK2", "UFOBITS"],
+	"ALART": ["BLANKS", "SAND", "ROCKS", "WEEDS", "PYRAMID", "UFOBITS"],
+
+	"VOLC": ["BLANKS", "SAND", "VOLC", "UFOBITS"],
 	"CORAL": ["BLANKS", "SAND", "WEEDS", "CORAL", "ROCKS"],
 	"PORT": ["BLANKS", "SEA", "PORT01", "PORT02"],
 	"ISLAND": ["BLANKS", "SEA", "ISLAND1", "ISLAND2", "ISLAND3"],
@@ -50,9 +59,17 @@ func _ready() -> void:
 ## How worn the alien subs look (shaders/terrain_worn.gdshader), by the presets: A subtle, B medium, C strong
 const WEAR_PRESETS := {"0": 0.0, "A": 0.35, "B": 0.65, "C": 1.0}
 
+var quick_level := -1
 func start() -> void:
+	if Engine.has_meta("tftd_battle_level"):
+		quick_level = int(Engine.get_meta("tftd_battle_level"))
+		Engine.remove_meta("tftd_battle_level")
 	$SeabedMotion.lit.clear()
 	$OceanLife.reset()
+	if has_meta("alien_difficulty"): remove_meta("alien_difficulty")
+	if quick_level >= 0: set_meta("alien_difficulty",quick_level)
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--difficulty="): set_meta("alien_difficulty",clampi(int(arg.get_slice("=",1)),0,4))
 	for arg in OS.get_cmdline_user_args(): # godot --path project -- --wear=A (A, B, C, 0 or a number 0..1)
 		if arg.begins_with("--wear="):
 			var w := arg.trim_prefix("--wear=").to_upper()
@@ -86,6 +103,7 @@ func start() -> void:
 	crash_blasts.clear()
 	if Engine.has_meta("tftd_mission"): # sent from the Geoscape (geoscape/geo_state.gd mission_for)
 		var m: Dictionary = Engine.get_meta("tftd_mission")
+		set_meta("alien_difficulty",clampi(int(m.get("difficulty",0)),0,4))
 		var t: String = str(m.get("terrain", terrain)).to_upper()
 		if TERRAIN_SETS.has(t):
 			terrain = t

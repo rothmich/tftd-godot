@@ -51,6 +51,8 @@ static func silence(tree: SceneTree) -> void:
 		m._fade.tween_callback(m.stop)
 
 func _ready() -> void:
+	preload("res://geoscape/preferences.gd").apply()
+	bus = "Campaign Music"
 	finished.connect(_next)
 
 ## Plays one of these tunes, unless one of them is playing already (or on its way): the Geoscape's tune goes on into

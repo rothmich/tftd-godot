@@ -297,6 +297,7 @@ public:
     void set_kneeling(bool on) { _kneeling = on && can_kneel(); }
     bool is_alive() const { return !_dead && !_dying && _health > 0; }
     int get_armor() const { return _armor; }
+    void apply_alien_difficulty(int level);
     int get_firing_accuracy() const { return _firing_accuracy; }
     void set_reactions(int r) { _reactions = r; }
     int get_reactions() const { return _reactions; }

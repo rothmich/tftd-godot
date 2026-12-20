@@ -19,6 +19,22 @@ static float wrap_angle(float a) {
     return a;
 }
 
+// TFTD standard difficulty.rul. Growth is integer-truncated before scaling aim.
+void TftdUnitNode::apply_alien_difficulty(int level) {
+    if (_faction != 1 || !_type || level < 0 || level > 4) return;
+    constexpr int coefficient[] = {0, 1, 2, 4, 6};
+    constexpr int percent[] = {40, 70, 100, 110, 120};
+    const auto grow = [k = coefficient[level]](int stat, int growth) {
+        return stat + stat * growth * k / 100;
+    };
+    _tu = _max_tu = grow(_type->tu, 8);
+    _strength = grow(_type->strength, 4);
+    _reactions = grow(_type->reactions, 6);
+    _melee_skill = grow(_type->melee_skill, 8);
+    _firing_accuracy = grow(_type->firing_accuracy, 6) * percent[level] / 100;
+    _armor = _type->front_armor * percent[level] / 100;
+}
+
 void TftdUnitNode::_bind_methods() {
     bind_gesture_methods();
     bind_strike_methods();

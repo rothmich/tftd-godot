@@ -90,15 +90,23 @@ var _palette := PackedColorArray() # of the panel's picture, kept for the bars' 
 const HandActions := preload("res://scripts/hand_actions.gd")
 var _shots_menu: HandActions
 
+const CampaignPrefs := preload("res://geoscape/preferences.gd")
+
 func _ready() -> void:
+	CampaignPrefs.apply()
+	_show_way = bool(CampaignPrefs.value("preview",false))
 	preload("res://geoscape/geo_music.gd").silence(get_tree()) # the battle has its own music
 	_map = get_node_or_null(map_node_path) as TftdMapNode
 	_cam = get_node_or_null(camera_path) as Camera3D
+	if _cam:
+		_cam.pan_speed = float(CampaignPrefs.value("pan",16))
+		_cam.edge_scroll = bool(CampaignPrefs.value("edges",true))
 	_build_preview_assets()
 	_build_hud()
 	_effects = ShotEffects.new()
 	add_child(_effects)
 	_music = AudioStreamPlayer.new()
+	_music.bus = "Campaign Music"
 	add_child(_music)
 	var ask := Timer.new() # the music is recorded while the battle starts
 	ask.wait_time = 0.5
@@ -869,7 +877,7 @@ func _start_battle(map_name: String) -> void:
 	_cam.recenter()
 
 # The battle's outcome for the Geoscape (geoscape/geo_state.gd apply_result): won, lost or aborted, and how many of
-# the squad came home. Who exactly, and what was recovered, is not counted yet.
+# the squad came home. Campaign roster order follows deployment order.
 func _back_to_geoscape() -> void:
 	var mission: Dictionary = Engine.get_meta("tftd_mission")
 	var alive := [0, 0, 0]
@@ -878,8 +886,17 @@ func _back_to_geoscape() -> void:
 			alive[u.get_faction()] += 1
 	var outcome := "aborted" if _result_label.text.begins_with("MISSION ABORTED") else "won" if alive[1] == 0 and alive[0] > 0 else "lost"
 	var survivors: int = _abort_counts.x if outcome == "aborted" else alive[0]
+	var lost_ids := []
+	var crew: Array = mission.get("crew",[])
+	var index := 0
+	for u in _map.get_units():
+		if u.get_faction() != 0: continue
+		if index < crew.size() and (not u.is_alive() or (outcome=="aborted" and not _map.is_craft_tile(u.get_grid_pos()))):
+			lost_ids.append(int(crew[index].id))
+		index += 1
+	var salvage := _recovered_items() if outcome == "won" else {}
 	Engine.set_meta("tftd_mission_result", {"craft_id": mission.get("craft_id", -1), "site_id": mission.get("site_id", -1),
-		"outcome": outcome, "survivors": survivors, "aliens_left": alive[1]})
+		"outcome": outcome, "survivors": survivors, "aliens_left": alive[1], "salvage":salvage,"lost_ids":lost_ids})
 	Engine.remove_meta("tftd_mission")
 	get_tree().change_scene_to_file("res://geoscape/geoscape.tscn")
 
@@ -1743,7 +1760,7 @@ func _toggle_inventory() -> void:
 	if _inventory and is_instance_valid(_inventory):
 		_inventory.queue_free()
 		_inventory = null
-		_cam.edge_scroll = true
+		_cam.edge_scroll = bool(CampaignPrefs.value("edges",true))
 		_refresh_hud()
 		return
 	var u: TftdUnitNode = _map.get_selected_unit()
@@ -1920,3 +1937,26 @@ func _refresh_panel() -> void:
 	for i in _reserve_btns.size():
 		_reserve_btns[i].set_pressed_no_signal(_reserve == i)
 	_panel_info.text = "%s    %s" % [_turn_label.text, _cost_label.text]
+
+# Inventory indices are local to the tactical item table. Count loose and
+# loaded clips once, including equipment picked up by surviving divers.
+func _recovered_items() -> Dictionary:
+	const NAMES := {34:"Sonic Cannon",35:"Cannon Power Clip",36:"Sonic-Blasta Rifle",37:"Blasta Power Clip",
+		38:"Sonic Pistol",39:"Pistol Power Clip",40:"Disruptor Pulse Launcher",41:"Disruptor Ammo",
+		42:"Thermal Shok Launcher",43:"Thermal Shok Bomb",44:"Sonic Pulser",45:"Zrbite",46:"M.C. Reader",
+		50:"Aquatoid Corpse",51:"Gill Man Corpse",52:"Lobster Man Corpse",53:"Tasoth Corpse",
+		54:"Calcinite Corpse",55:"Deep One Corpse",56:"Bio-Drone Corpse",57:"Tentaculat Corpse"}
+	var items := []
+	for z in _map.get_level_count():
+		for y in _map.get_map_rows():
+			for x in _map.get_map_cols():
+				items.append_array(_map.get_ground_items(Vector3i(x,y,z)))
+	for u in _map.get_units():
+		if u.get_faction()==0 and u.is_alive(): items.append_array(_map.get_unit_items(u))
+	var result := {}
+	for it in items:
+		for idx in [it.type,it.clip_type]:
+			if NAMES.has(idx):
+				var key: String = NAMES[idx]
+				result[key] = int(result.get(key,0))+1
+	return result

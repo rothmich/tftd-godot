@@ -374,6 +374,8 @@ TftdUnitNode *TftdMapNode::create_unit(const String &key, const Vector3i &tile, 
     unit->set_name(type->name);
     unit->setup_from_model(tftd::get_cached_unit_model(model_key, no_sprites, false), tile, facing, *type);
     if (type->faction == 0) unit->set_look(0);
+    if (type->faction == 1 && has_meta("alien_difficulty"))
+        unit->apply_alien_difficulty(int(get_meta("alien_difficulty")));
     if (*type->item) {
         if (const auto *item = item_model(type->item)) unit->set_held_item(*item);
     }

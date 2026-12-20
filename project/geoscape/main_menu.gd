@@ -30,24 +30,50 @@ class MenuPage extends "res://basescape/page.gd":
 		Kit.text(px, 32, 45, 256, 17, "X-COM", 1, true, 1)
 		Kit.text(px, 32, 62, 256, 17, "Terror from the Deep", 1, true, 1)
 		btn(px, 64, 90, 92, 20, "NEW GAME", host._new_game)
-		btn(px, 164, 90, 92, 20, "BATTLE ONLY", host._battle_only)
-		btn(px, 64, 118, 192, 20, "LOAD SAVED GAME", host._load_game)
-		btn(px, 64, 146, 192, 20, "QUIT", func(): host.get_tree().quit())
+		btn(px, 164, 90, 92, 20, "BATTLE ONLY", host._choose_battle)
+		btn(px, 64, 118, 92, 20, "LOAD GAME", host._load_game)
+		btn(px, 164, 118, 92, 20, "TERRAIN", host._terrain)
+		btn(px, 64, 146, 92, 20, "SETTINGS", host._desk.bind("settings"))
+		btn(px, 164, 146, 92, 20, "QUIT", func(): host.get_tree().quit())
+
+func _choose_battle() -> void:
+	push(LevelPage.new(self,true))
+
+func _start_battle(level: int) -> void:
+	Engine.set_meta("tftd_battle_level",level)
+	_battle_only()
+
+class LevelPage extends "res://basescape/page.gd":
+	var battle := false
+	func _init(h, quick := false) -> void:
+		battle = quick
+		super(h)
+		pal=Kit.PAL_GEOSCAPE
+		backpal=4
+
+	func paint(px) -> void:
+		Kit.window(px,32,10,256,180,1,"BACK01.SCR")
+		Kit.text(px,40,21,240,17,"BATTLE DIFFICULTY" if battle else "CAMPAIGN DIFFICULTY",1,true,1)
+		for i in MenuGeoState.LEVELS.size():
+			btn(px,66,44+i*21,188,18,MenuGeoState.LEVELS[i],host._start_battle.bind(i) if battle else host._begin_game.bind(i))
+		btn(px,66,158,188,17,"Cancel",back)
+
+func _desk(which: String) -> void:
+	preload("res://geoscape/campaign_desk.gd").new().open(self,which)
+
+func _terrain() -> void:
+	get_tree().change_scene_to_file("res://geoscape/terrain_gallery.tscn")
 
 func _new_game() -> void:
-	Engine.set_meta("tftd_geo_state", MenuGeoState.new_game())
+	push(LevelPage.new(self))
+
+func _begin_game(level: int) -> void:
+	Engine.set_meta("tftd_geo_state", MenuGeoState.new_game(level))
 	_clear_mission()
 	get_tree().change_scene_to_file(GEOSCAPE_SCENE)
 
 func _load_game() -> void:
-	var s = MenuGeoState.load_slot("slot1")
-	if s == null:
-		stack.back().message = "No saved game yet."
-		redraw()
-		return
-	Engine.set_meta("tftd_geo_state", s)
-	_clear_mission()
-	get_tree().change_scene_to_file(GEOSCAPE_SCENE)
+	_desk("records")
 
 func _battle_only() -> void:
 	_clear_mission()

@@ -293,14 +293,16 @@ func _panel() -> void:
 	_check(not d.visible and not g.state.clock.paused, "Cancel closes it, the clock going on")
 	# Options: its window
 	_press(p, "options")
-	_check(d.visible and _words(d).has("Game Options") and d.button_ids().size() == 4, "Options opens its window")
+	_check(d.visible and _words(d).has("Game Options") and d.button_ids().size() == 5, "Options opens its window")
 	_press(d, d.button_ids().back())
 	_check(not d.visible, "and Cancel closes it")
-	# Graphs, UFOpaedia, Funding: not built yet, said so
 	for id in ["graphs", "ufopaedia", "funding"]:
 		_press(p, id)
-		_check(d.visible and _words(d).has("Not built yet."), "%s says it is not built yet" % id)
-		_press(d, d.button_ids().back())
+		var desk = g.get_node_or_null("CampaignDesk")
+		_check(desk != null and desk.page == id and desk.body.get_child_count() > 0 and g.state.clock.paused, "%s shows campaign data and pauses" % id)
+		if desk: desk.close()
+		await _frames(2)
+		_check(not g.state.clock.paused, "clock resumes after " + id)
 	# Bases: the base screens
 	_press(p, "bases")
 	await _frames(20)
@@ -506,7 +508,7 @@ func _news() -> void:
 			break
 	_check(Research.known(s, "Gauss Technology"), "news: the research done across midnight")
 	var w := _words(d)
-	_check(d.visible and w.has("Research Completed") and w.has("Gauss Technology") and d.button_ids().size() == 1
+	_check(d.visible and w.has("Research Completed") and w.has("Gauss Technology") and w.has("Laboratory") and d.button_ids().size() == 2
 		and d.snapshot().cmds.any(func(c): return c[0] == "button" and c[3] == false), "news: Research Completed, the topic, OK (%s)" % [w])
 	_check(s.clock.paused, "news: the clock stops while it is open")
 	var t: int = s.clock.seconds
@@ -689,7 +691,7 @@ func _interception_state() -> void:
 	lines = s.apply_interception({"uso_id": u.id, "result": "crashed", "uso_damage": 200, "hits": _hit_list(3),
 		"score": 75, "shot_down_by": cuda.id, "crafts": [{"id": cuda.id, "damage": 20, "lost": false, "ammo": [1, 0]}]})
 	var site: Dictionary = s.sites.back()
-	_check(s.usos.is_empty() and s.sites.size() == sites_before + 1 and site.kind == "crash" and site.terrain == "CORAL"
+	_check(s.usos.is_empty() and s.sites.size() == sites_before + 1 and site.kind == "crash" and site.terrain == s.CRASH_TERRAINS[site.crash_seed % s.CRASH_TERRAINS.size()]
 		and site.uso_type == "Escort" and site.lat == lat, "crashed: the USO gone, a crash site where it sank")
 	_check(site.uso_hits.size() == 3 and site.uso_hits[0] == {"tile": [3, 4, 0], "power": 60}, "with its hits as tiles (%s)" % [site.uso_hits])
 	_check(s.score == 75 and lines.has("A crash site is marked."), "the score, and the news")

@@ -456,6 +456,9 @@ static func advance(state, seconds: int) -> Array:
 			var GeoClock = load("res://geoscape/geo_clock.gd")
 			if int(GeoClock.calendar(h * 3600).day) == 1: # the month over: its M.C. training
 				train(state)
+				if state.has_method("settle_month"):
+					var row: Dictionary = state.settle_month()
+					if not row.is_empty(): news.append({"kind":"budget","row":row})
 	for base in state.bases:
 		ensure(state, base)
 		var day_before := int(base.get("clock", state.clock.seconds - seconds)) / 86400
@@ -467,6 +470,7 @@ static func advance(state, seconds: int) -> Array:
 					f.days = int(f.days) - 1
 					if int(f.days) == 0:
 						state.add_log("%s completed at %s." % [f.type, base.name])
+						news.append({"kind":"facility","base":base.id,"facility":f.type})
 		var hours := seconds / 3600.0
 		for t in base.transfers.duplicate():
 			t.hours = float(t.hours) - hours
