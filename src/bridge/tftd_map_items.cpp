@@ -203,6 +203,13 @@ void TftdMapNode::give_kit(TftdUnitNode *unit) {
     int weapon = -1, clip = -1;
     if (held == "gauss rifle") weapon = 17, clip = 48;
     else if (held == "sonic-blasta rifle") weapon = 36, clip = 37;
+    // Standalone starter mission. OBDATA indices, with AP ammunition for the
+    // two heavy weapons. place_unit has already appended this aquanaut.
+    if (type->faction == 0 && has_meta("starter_triton") && bool(get_meta("starter_triton"))) {
+        const size_t seat = _units.size();
+        weapon = seat == 3 ? 4 : seat == 6 ? 8 : 2;
+        clip = weapon + 1;
+    }
     if (weapon < 0 || weapon >= static_cast<int>(_item_types.size())) return;
     unit->set_uses_items(true);
     const Vector3i at = unit->get_grid_pos();

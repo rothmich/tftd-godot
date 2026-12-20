@@ -1,0 +1,15 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/battle.tscn" id="1_battle"]
+
+[node name="StarterRecovery" instance=ExtResource("1_battle")]
+
+[node name="TftdMapNode" parent="." index="2"]
+starter_triton = true
+alien_sub = "Survey Ship"
+alien_race = "AQUA"
+ship = "TRITON"
+squad_size = 8
+battle_seed = 7
+battle_hour = 12
+depth = 1

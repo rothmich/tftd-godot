@@ -404,20 +404,91 @@ func tile_at(screen_pos: Vector2) -> Vector3i:
 	var on_unit := _map.pick_unit(origin, dir)
 	if on_unit.x >= 0:
 		return on_unit
-	return _pick_on_level(origin, dir) if original_view else _map.pick_tile(origin, dir)
+	if original_view:
+		return _pick_on_level(origin, dir)
+	var hit := _map.pick_tile(origin, dir)
+	# Keep the depth of the free-view ray. Only recover a movement destination
+	# when the ray caught an impassable side instead of the floor beside it.
+	if hit.x < 0 or _aiming or Input.is_key_pressed(KEY_CTRL):
+		return hit
+	var floor_hit := _walk_surface(origin, dir, hit.z)
+	if floor_hit != hit and _behind_double_door(floor_hit, origin, dir, hit):
+		return floor_hit
+	if _map.is_standable(hit):
+		return hit
+	if hit.z == _map.get_visible_level():
+		var door := _map.pick_wall_front(origin, dir)
+		if door.x >= 0:
+			return door
+	return floor_hit if floor_hit.x >= 0 else hit
 
-# The game's own view picks nearly as the game does: the tile of the level on show that lies under the pointer.
-# Unlike the game (docs/original_movement.md, "The cursor"), a closed door of that level in front of the floor catches the cursor
-# on its near side: the face of a door shows the tile before it, not the unseen one behind it. A plain wall does not:
-# the floor right behind it is hidden whole, and pointing at the wall is the only way to reach that tile.
+# Intersect each candidate with its own standing height. Projecting to the
+# level base first can put us in a different cell at a step or diagonal.
+func _walk_surface(origin: Vector3, dir: Vector3, level: int) -> Vector3i:
+	var result := Vector3i(-1, -1, -1)
+	if dir.y >= -1e-5:
+		return result
+	var bottom := level * LEVEL_HEIGHT
+	var first := origin + dir * maxf(0.0, (bottom + LEVEL_HEIGHT - origin.y) / dir.y)
+	var last := origin + dir * ((bottom - origin.y) / dir.y)
+	var width := _map.tile_to_world(Vector3i(0, 0, level)).x * 2.0
+	var lo := first.min(last) / width
+	var hi := first.max(last) / width
+	var best := INF
+	for y in range(maxi(0, floori(lo.z)), mini(_map.get_map_rows(), floori(hi.z) + 1)):
+		for x in range(maxi(0, floori(lo.x)), mini(_map.get_map_cols(), floori(hi.x) + 1)):
+			var cell := Vector3i(x, y, level)
+			var t := (_map.unit_world_pos(cell).y - origin.y) / dir.y
+			if t <= 0.0 or t >= best:
+				continue
+			var at := (origin + dir * t) / width
+			if floori(at.x) == x and floori(at.z) == y and _map.is_standable(cell):
+				result = cell
+				best = t
+	return result
+
+func _door_at(cell: Vector3i, west: bool) -> bool:
+	if cell.x < 0 or cell.y < 0 or cell.x >= _map.get_map_cols() or cell.y >= _map.get_map_rows():
+		return false
+	var walls := _map.get_tile_parts_xyz(cell).z
+	var part := walls >> 16 if west else walls & 0xffff
+	return part > 0 and bool(_map.get_part_info(part).get("door", false))
+
+# At an isometric angle the other leaf can cover the entire floor centre.
+# Reserve the middle of each walkable tile for movement, leaving the rest
+# of the face for the near tile. Aiming and unit hits take precedence.
+func _behind_double_door(cell: Vector3i, origin: Vector3, dir: Vector3, hit: Vector3i) -> bool:
+	if cell.x < 0 or maxi(absi(cell.x - hit.x), absi(cell.y - hit.y)) > 1:
+		return false
+	var centre := _map.unit_world_pos(cell)
+	var point := origin + dir * ((centre.y - origin.y) / dir.y)
+	var width := _map.tile_to_world(Vector3i.ZERO).x * 2.0
+	if point.distance_squared_to(centre) > width * width * 0.09:
+		return false
+	for west in [true, false]:
+		var axis := Vector3i(1, 0, 0) if west else Vector3i(0, 1, 0)
+		var along := Vector3i(axis.y, axis.x, 0)
+		var component := dir.x if west else dir.z
+		if absf(component) < 0.001:
+			continue
+		var owner := cell + axis if component < 0.0 else cell
+		if _door_at(owner, west) and (_door_at(owner + along, west) or _door_at(owner - along, west)):
+			return true
+	return false
+
 func _pick_on_level(origin: Vector3, dir: Vector3) -> Vector3i:
 	var none := Vector3i(-1, -1, -1)
 	if absf(dir.y) < 1e-5:
 		return none
 	var before_wall: Vector3i = _map.pick_wall_front(origin, dir) if _map.has_method("pick_wall_front") else none
+	var level := _map.get_visible_level()
+	if not _aiming and not Input.is_key_pressed(KEY_CTRL):
+		var surface := _walk_surface(origin, dir, level)
+		if surface.x >= 0 and (before_wall.x < 0 or _behind_double_door(surface, origin, dir, before_wall)):
+			return surface
 	if before_wall.x >= 0:
 		return before_wall
-	var level := _map.get_visible_level()
+	# Preserve obstacle targeting, empty air and the original aiming plane.
 	var base := _map.tile_to_world(Vector3i(0, 0, level)) # the middle of the first tile, at the level's bottom
 	var step := _map.tile_to_world(Vector3i(1, 1, level)) - base
 	var tile := none
