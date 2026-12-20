@@ -617,6 +617,12 @@ Vector3i TftdMapNode::pick_tile(const Vector3 &ray_origin, const Vector3 &ray_di
                 const uint16_t mcd_idx = parts[p];
                 if (mcd_idx == 0 || mcd_idx >= _tile_shapes.size()) continue;
                 if (solid_for_pick(mcd_idx, p, lx, ly, lz / 2)) {
+                    // A modelled door was already tested against its triangles. Its coarser
+                    // collision voxels must not steal a ray grazing the jamb or a diagonal.
+                    if (mcd_idx < _mcd_table.size() && (_mcd_table[mcd_idx].rec.door || _mcd_table[mcd_idx].rec.ufo_door)) {
+                        const auto *door = door_model_instance(Vector3i(tx, ty, tz), p);
+                        if (door && door->is_visible_in_tree() && door->get_mesh().is_valid()) continue;
+                    }
                     // A wall or a door stands between two tiles: the one meant is on the eye's side of it, not the
                     // one behind it that it belongs to.
                     if (from_side && is_wall_like(mcd_idx, p)) {
@@ -833,6 +839,10 @@ Vector3i TftdMapNode::pick_wall_front(const Vector3 &ray_origin, const Vector3 &
                 }
                 return none;
             }
+            // Use the exact hit from drawn_door_front, including a miss at the
+            // edge of the model. Only sprite doors need the voxel fallback.
+            const auto *door = door_model_instance(Vector3i(vx / 16, vy / 16, level), s);
+            if (door && door->is_visible_in_tree() && door->get_mesh().is_valid()) continue;
             // Its top, seen from above: a wall's own tile; the top of a big wall keeps the floor rule, as objects do.
             if (prev_x < 0 || (prev_x == vx && prev_y == vy && prev_z != vz)) return s == 3 ? none : Vector3i(vx / 16, vy / 16, level);
             if (s == 3) { // fills its tile as a wall: the tile it was seen from

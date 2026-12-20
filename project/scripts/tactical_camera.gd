@@ -404,7 +404,44 @@ func tile_at(screen_pos: Vector2) -> Vector3i:
 	var on_unit := _map.pick_unit(origin, dir)
 	if on_unit.x >= 0:
 		return on_unit
-	return _pick_on_level(origin, dir) if original_view else _map.pick_tile(origin, dir)
+	if original_view:
+		return _pick_on_level(origin, dir)
+	var hit := _map.pick_tile(origin, dir)
+	# Keep the depth of the free-view ray. Only recover a movement destination
+	# when the ray caught an impassable side instead of the floor beside it.
+	if hit.x < 0 or _aiming or Input.is_key_pressed(KEY_CTRL) or _map.is_standable(hit):
+		return hit
+	if hit.z == _map.get_visible_level():
+		var door := _map.pick_wall_front(origin, dir)
+		if door.x >= 0:
+			return door
+	var floor_hit := _walk_surface(origin, dir, hit.z)
+	return floor_hit if floor_hit.x >= 0 else hit
+
+# Intersect each candidate with its own standing height. Projecting to the
+# level base first can put us in a different cell at a step or diagonal.
+func _walk_surface(origin: Vector3, dir: Vector3, level: int) -> Vector3i:
+	var result := Vector3i(-1, -1, -1)
+	if dir.y >= -1e-5:
+		return result
+	var bottom := level * LEVEL_HEIGHT
+	var first := origin + dir * maxf(0.0, (bottom + LEVEL_HEIGHT - origin.y) / dir.y)
+	var last := origin + dir * ((bottom - origin.y) / dir.y)
+	var width := _map.tile_to_world(Vector3i(0, 0, level)).x * 2.0
+	var lo := first.min(last) / width
+	var hi := first.max(last) / width
+	var best := INF
+	for y in range(maxi(0, floori(lo.z)), mini(_map.get_map_rows(), floori(hi.z) + 1)):
+		for x in range(maxi(0, floori(lo.x)), mini(_map.get_map_cols(), floori(hi.x) + 1)):
+			var cell := Vector3i(x, y, level)
+			var t := (_map.unit_world_pos(cell).y - origin.y) / dir.y
+			if t <= 0.0 or t >= best:
+				continue
+			var at := (origin + dir * t) / width
+			if floori(at.x) == x and floori(at.z) == y and _map.is_standable(cell):
+				result = cell
+				best = t
+	return result
 
 # The game's own view picks nearly as the game does: the tile of the level on show that lies under the pointer.
 # Unlike the game (docs/original_movement.md, "The cursor"), a closed door of that level in front of the floor catches the cursor
@@ -418,6 +455,11 @@ func _pick_on_level(origin: Vector3, dir: Vector3) -> Vector3i:
 	if before_wall.x >= 0:
 		return before_wall
 	var level := _map.get_visible_level()
+	if not _aiming and not Input.is_key_pressed(KEY_CTRL):
+		var surface := _walk_surface(origin, dir, level)
+		if surface.x >= 0:
+			return surface
+	# Preserve obstacle targeting, empty air and the original aiming plane.
 	var base := _map.tile_to_world(Vector3i(0, 0, level)) # the middle of the first tile, at the level's bottom
 	var step := _map.tile_to_world(Vector3i(1, 1, level)) - base
 	var tile := none
