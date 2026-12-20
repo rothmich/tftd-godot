@@ -27,6 +27,7 @@ const FightCamera := preload("res://interception/fight_camera.gd")
 const Hud := preload("res://interception/hud.gd")
 const GeoMusic := preload("res://geoscape/geo_music.gd")
 const UiClick := preload("res://scripts/ui_click.gd")
+const Scars := preload("res://interception/hull_scars.gd")
 const Sfx := preload("res://interception/sfx.gd")
 const ExitGuard := preload("res://scripts/exit_guard.gd")
 
@@ -41,6 +42,7 @@ var fight = null                 # fight.gd
 var uso_t = null                 # uso_target.gd
 var setup := {}
 var time_speed := 1              # 1, 2 or 4
+var _beams := {} # shot id -> contact point until the pulse resolves
 var paused := false
 var selected := 0
 var stay_on_end := false         # tests and pictures: keep the scene when the fight ends
@@ -136,11 +138,20 @@ func _read_setup() -> Dictionary:
 		if a.begins_with("--") and a.contains("="):
 			args[a.substr(2, a.find("=") - 2)] = a.substr(a.find("=") + 1)
 	var n := clampi(int(args.get("crafts", "1")), 1, 4)
+	# Standalone demo: --craft=LEVIATHAN --weapon=sonic --uso=Battleship --paused=1
+	var key := R.craft_key(str(args.get("craft", "BARRACUDA")))
+	if key.is_empty():
+		key = "BARRACUDA"
+	var weapon := R.weapon_key(str(args.weapon)) if args.has("weapon") else ""
+	paused = str(args.get("paused", "0")) == "1"
 	var crafts := []
 	for i in n:
-		crafts.append({"id": i + 1, "type": "BARRACUDA", "name": "Barracuda-%d" % (i + 1), "damage": 0,
-			"stance": str(args.get("stance", "standard")),
-			"weapons": [{"type": "Ajax Launcher", "ammo": 6}, {"type": "D.U.P. Head Launcher", "ammo": 3}]})
+		var loadout := []
+		for slot in int(R.CRAFT[key].weapons):
+			var name_ := weapon if not weapon.is_empty() else ("Ajax Launcher" if slot == 0 else "D.U.P. Head Launcher")
+			loadout.append({"type": name_, "ammo": R.WEAPONS[name_].ammo_max})
+		crafts.append({"id": i + 1, "type": key, "name": "%s-%d" % [R.CRAFT[key].name, i + 1], "damage": 0,
+			"stance": str(args.get("stance", "standard")), "weapons": loadout})
 	return {"uso": {"id": 1, "type": str(args.get("uso", "Survey Ship"))}, "crafts": crafts,
 		"depth": int(args.get("depth", "2")), "seed": int(args.get("seed", "0")), "demo": true}
 
@@ -230,20 +241,37 @@ func _build_craft(i: int) -> void:
 		"look": "intact", "lights": [], "wakes": [], "fire": null, "leak": [], "sunk": false, "lost_t": -1.0,
 		"jink": 0.0, "trim": Vector3.ZERO}
 	var model: Node3D = rig.get_meta("hull")
-	var box: AABB = rig.get_meta("box")
+	Scars.collect(model, rig.get_meta("pods"))
 	# its engines: a glow and a wake of bubbles behind each
 	for e in model.find_children("Engine_*", "", true, false):
 		var g: MeshInstance3D = fx._glow_mesh(Color(0.6, 0.85, 1.0), 1.2)
-		g.scale = Vector3.ONE * 0.45
+		g.scale = Vector3(.14, .12, .23)
 		(e as Node3D).add_child(g)
-		var wake: CPUParticles3D = fx.bubbles(Vector3.ZERO, 40, 0.3, 2.5, 0.2, 1.2, true, e)
+		var wake: CPUParticles3D = fx.bubbles(Vector3.ZERO, 108, 0.18, 2.2, 0.126, 1.2, true, e)
 		wake.direction = Vector3.BACK
+		wake.spread = 12.0
+		wake.initial_velocity_min = 3.0
+		wake.initial_velocity_max = 6.0
 		v.wakes.append(wake)
-	# running lights, port red and starboard green
+	var box: AABB = rig.get_meta("box")
+	# Anchor running lights to the outermost vertices of the craft itself,
+	# not to a point in space beside the cockpit. Ignore effects and use only the hull for ships with a named hull mesh.
+	var tips := [Vector3.ZERO, Vector3.ZERO]
+	for mi in model.find_children("*", "MeshInstance3D", true, false):
+		if not mi.mesh is ArrayMesh or not str(mi.name).ends_with("_hull"):
+			continue
+		var xf: Transform3D = rig.get_meta("trim").global_transform.affine_inverse() * mi.global_transform
+		for surface in mi.mesh.get_surface_count():
+			var vertices: PackedVector3Array = mi.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX]
+			for vertex in vertices:
+				var pos: Vector3 = xf * vertex
+				var idx := 0 if pos.x < 0 else 1
+				if absf(pos.x) > absf(tips[idx].x):
+					tips[idx] = pos
 	for side in [[-1.0, Color(1, 0.15, 0.1)], [1.0, Color(0.1, 1, 0.3)]]:
 		var g: MeshInstance3D = fx._glow_mesh(side[1], 2.5)
-		g.scale = Vector3.ONE * 0.18
-		g.position = Vector3(side[0] * box.size.x * 0.47, box.size.y * 0.1, box.size.z * 0.1)
+		g.scale = Vector3.ONE * 0.112
+		g.position = tips[v.lights.size()] if tips[v.lights.size()] != Vector3.ZERO else Vector3(side[0] * box.size.x * .5, 0, 0)
 		rig.get_meta("trim").add_child(g)
 		v.lights.append(g)
 	_crafts_v.append(v)
@@ -261,6 +289,10 @@ func craft_count() -> int:
 
 func craft_pos(i: int) -> Vector3:
 	return (_crafts_v[i].rig as Node3D).global_position
+
+func craft_span(i: int) -> float:
+	var box: AABB = _crafts_v[i].rig.get_meta("box")
+	return maxf(box.size.x, box.size.z)
 
 func uso_pos() -> Vector3:
 	return uso_rig.global_position
@@ -375,7 +407,8 @@ func _event(e: Dictionary) -> void:
 		"torpedo_hit":
 			_torpedo_hit(e)
 		"torpedo_miss", "torpedo_past":
-			_torpedo_on(e.torpedo, e.kind == "torpedo_past")
+			if not _beams.erase(e.torpedo):
+				_torpedo_on(e.torpedo, e.kind == "torpedo_past")
 		"torpedo_spent":
 			_torpedo_end(e.torpedo, true)
 		"uso_charge":
@@ -440,21 +473,6 @@ func _launch(e: Dictionary) -> void:
 	for x in fight.torpedoes:
 		if x.id == e.torpedo:
 			t = x
-	var node := Models.torpedo(wp.data)
-	add_child(node)
-	node.global_position = start
-	# the propulsor: a glow and a wake of bubbles
-	var prop := Models.marker(node, "Propulsor")
-	var at: Node3D = prop if prop else node
-	var g: MeshInstance3D = fx._glow_mesh(Color(0.7, 0.9, 1.0), 2.5)
-	g.scale = Vector3.ONE * 0.35
-	at.add_child(g)
-	var l := OmniLight3D.new()
-	l.light_color = Color(0.6, 0.85, 1.0)
-	l.omni_range = 6.0
-	l.light_energy = 2.0
-	at.add_child(l)
-	var trail: CPUParticles3D = fx.bubbles(Vector3.ZERO, 90, 0.15, 2.2, 0.22, 0.6, true, at)
 	# where it is going: a point on the hull facing it, or wide of the sub
 	var dir := (start - uso_pos()).normalized()
 	var local_dir := (uso_node.global_basis.inverse() * dir).normalized()
@@ -471,13 +489,37 @@ func _launch(e: Dictionary) -> void:
 		side = Vector3.RIGHT
 	var miss := side * (_uso_radius + _rng.randf_range(5.0, 12.0)) * (1.0 if _rng.randf() < 0.5 else -1.0) \
 		+ Vector3.UP * _rng.randf_range(-4.0, 4.0)
+	if wp.data.kind == "beam":
+		var hit := bool(t.get("fate", false))
+		var end := uso_node.to_global(best[0]) if hit else uso_pos() + miss
+		_beams[e.torpedo] = {"aim": best[0], "normal": best[1], "start": start}
+		fx.pulse_beam(start, end, Color(.22, .81, 1.0), hit)
+		sfx.play("pulse", _cam_dist(start), 1.0, -2.0, Sfx.FIRE[wp.data.model])
+		if i == selected:
+			cam.cue("sonic", .68, {"craft": i})
+		return
+	var node := Models.torpedo(wp.data)
+	add_child(node)
+	node.global_position = start
+	# the propulsor: a glow and a wake of bubbles
+	var prop := Models.marker(node, "Propulsor")
+	var at: Node3D = prop if prop else node
+	var g: MeshInstance3D = fx._glow_mesh(Color(0.7, 0.9, 1.0), 2.5)
+	g.scale = Vector3.ONE * 0.35
+	at.add_child(g)
+	var l := OmniLight3D.new()
+	l.light_color = Color(0.6, 0.85, 1.0)
+	l.omni_range = 6.0
+	l.light_energy = 2.0
+	at.add_child(l)
+	var trail: CPUParticles3D = fx.bubbles(Vector3.ZERO, 90, 0.15, 2.2, 0.22, 0.6, true, at)
 	_torps[e.torpedo] = {"node": node, "start": start, "aim": best[0], "normal": best[1], "fate": t.get("fate", true),
 		"miss": miss, "s_prev": 0.0, "s_cur": 0.0, "left0": maxf(float(t.get("left", 1.0)), 1.0), "trail": trail,
 		"curve": Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-0.5, 0.5), _rng.randf_range(-1, 1)) * 3.0,
 		"passed": false, "vel": dir * -1.0, "craft": i, "weapon": wp.data, "pos": start}
 	fx.flash(start, Color(0.8, 0.95, 1.0), 10.0, 20.0, 0.3)
 	fx.glow_ball(start, Color(0.85, 0.95, 1.0), 0.3, 2.0, 3.0, 0.25)
-	sfx.play("launch", _cam_dist(start), _rng.randf_range(0.9, 1.1), -3.0)
+	sfx.play("launch", _cam_dist(start), 1.0, -2.0, Sfx.FIRE.get(wp.data.model, -1))
 	fx.bubbles(start, 30, 0.6, 2.0, 0.3, 2.0)
 	if cam.mode == "auto" and (i == selected or cam.shot.get("kind", "") != "torpedo"):
 		cam.cue("torpedo", 12.0, {"torpedo": e.torpedo})
@@ -493,9 +535,10 @@ func _torpedo_world(tv: Dictionary, s: float) -> Vector3:
 
 func _torpedo_hit(e: Dictionary) -> void:
 	var id: int = e.torpedo
-	if not _torps.has(id):
+	var beam := _beams.has(id)
+	if not beam and not _torps.has(id):
 		return
-	var tv: Dictionary = _torps[id]
+	var tv: Dictionary = _beams[id] if beam else _torps[id]
 	var p := uso_node.to_global(tv.aim)
 	# the hit on the sub's own battle map, at the point struck: the warhead's blast (rules.gd hull_blast_power) breaks
 	# the tiles there as the battle breaks them, and the model shows the battle's wreck pieces; the breach's scorch,
@@ -507,11 +550,14 @@ func _torpedo_hit(e: Dictionary) -> void:
 	if str(e.get("uso_state", "fighting")) != "fighting":
 		_apply_hits()
 	fx.blast(p, 0.8 + float(e.damage) / 110.0, Color(0.3, 0.33, 0.3), 24)
-	sfx.play("blast", _cam_dist(p), _rng.randf_range(0.9, 1.05), 2.0)
+	sfx.play("blast", _cam_dist(p), 1.0, -1.0, Sfx.HIT.get(e.uso_state, 21))
 	_shake_at(p, 1.0)
 	_serial += 1
-	cam.cue("impact", 2.4, {"from": tv.start, "serial": _serial})
-	_torpedo_end(id, false)
+	cam.cue("impact", 1.65 if beam else 2.4, {"from": tv.start, "serial": _serial})
+	if beam:
+		_beams.erase(id)
+	else:
+		_torpedo_end(id, false)
 
 ## The torpedo hits waiting for their blast on the sub's map: each breaks the tiles where it struck, and only a hit
 ## that broke something is marked, at the tile it broke.
@@ -599,77 +645,57 @@ func _uso_shot(e: Dictionary) -> void:
 	var a := _charge.global_position
 	var target := craft_pos(i)
 	var b := target
+	var impact := []
+	if e.hit and int(e.damage) > 0:
+		var hull: Node3D = _crafts_v[i].rig.get_meta("hull")
+		impact = _hull_point(hull, (a - target).normalized())
+		b = hull.to_global(impact[0])
 	if not e.hit:
 		var side := (target - a).cross(Vector3.UP).normalized()
 		b = target + side * _rng.randf_range(8.0, 14.0) * (1.0 if _rng.randf() < 0.5 else -1.0) + (target - a).normalized() * 30.0
 	fx.pulse_beam(a, b, USO_COLOUR, e.hit)
-	sfx.play("pulse", _cam_dist(b), 1.0, 0.0)
+	# The original selects one sample according to the outcome of the alien shot.
+	var craft: Dictionary = fight.crafts[i]
+	var entry := Sfx.ALIEN_MISS
+	if e.hit:
+		entry = Sfx.DESTROYED if craft.damage > craft.data.damage_max else Sfx.FRIENDLY_HIT
+	# A distinct launch transient under the original outcome sample.
+	var distance := minf(_cam_dist(a), _cam_dist(b))
+	sfx.play("discharge", minf(distance, 100.0), _rng.randf_range(.97, 1.03), -5.0)
+	sfx.play("pulse", distance, 1.0, -2.5, entry)
 	if e.hit and int(e.damage) > 0:
-		_craft_hit(i, int(e.damage))
+		_craft_hit(i, impact)
 	_shake_at(b, 0.8 if e.hit else 0.3)
 
 ## A hit on a craft: sparks, debris and a bubble burst at a point of its hull facing the USO, a scorch there; its look
 ## (2.7) caught up with its damage.
-func _craft_hit(i: int, dmg: int) -> void:
+func _craft_hit(i: int, p: Array) -> void:
 	var v: Dictionary = _crafts_v[i]
 	var rig: Node3D = v.rig
 	var model: Node3D = rig.get_meta("hull")
-	var dir := (uso_pos() - rig.global_position).normalized()
-	var p := _hull_point(model, dir)
 	var world := model.to_global(p[0])
 	fx.flash(world, Color(1.0, 0.7, 0.4), 12.0, 14.0, 0.4)
 	fx.glow_ball(world, Color(1.0, 0.75, 0.5), 0.2, 1.6, 4.0, 0.3)
 	fx.debris(world, 10, 8.0, Color(0.35, 0.37, 0.4), 3.0, 0.5)
 	fx.bubbles(world, 25, 0.4, 2.5, 0.25, 2.5)
-	sfx.play("blast", _cam_dist(world), 1.4, -2.0)
 	var c: Dictionary = fight.crafts[i]
 	var look := R.craft_look(int(c.damage), int(c.data.damage_max))
 	if look in ["holed", "flooding", "critical"]: # the plating straining
 		sfx.play("groan", _cam_dist(world), _rng.randf_range(0.85, 1.1), -1.0)
 	if look in ["flooding", "critical"] and v.look != look and i == selected: # the cockpit's alarm
 		sfx.play("klaxon", 0.0, 1.0, -8.0)
-	_mark_craft(i, p[0], p[1], look)
+	_mark_craft(i, p[0], p[1], look, true)
 	_craft_look(i, look)
 
 ## A point on the craft's hull facing `dir` (world), in the model's space: [point, normal].
 func _hull_point(model: Node3D, dir: Vector3) -> Array:
-	var best := [Vector3.ZERO, Vector3.UP]
-	var best_score := -INF
-	var local_dir := (model.global_basis.inverse() * dir).normalized()
-	for mi in model.find_children("*", "MeshInstance3D", true, false):
-		var m: MeshInstance3D = mi
-		var faces: PackedVector3Array = m.mesh.get_faces() if m.mesh else PackedVector3Array()
-		var xf := m.transform
-		if faces.size() < 3:
-			continue
-		for k in 60:
-			var t := _rng.randi_range(0, faces.size() / 3 - 1) * 3
-			var a := xf * faces[t]
-			var b := xf * faces[t + 1]
-			var cc := xf * faces[t + 2]
-			var n := (b - a).cross(cc - a)
-			if n.length() < 0.0001:
-				continue
-			n = n.normalized()
-			var mid := (a + b + cc) / 3.0
-			var score := n.dot(local_dir) + mid.normalized().dot(local_dir) + _rng.randf() * 0.8
-			if score > best_score:
-				best_score = score
-				best = [mid, n]
-	return best
+	return Scars.point(model, dir, _rng)
 
-func _mark_craft(i: int, local: Vector3, normal: Vector3, look: String) -> void:
+func _mark_craft(i: int, local: Vector3, normal: Vector3, look: String, fresh := false) -> void:
 	var v: Dictionary = _crafts_v[i]
 	var model: Node3D = v.rig.get_meta("hull")
-	var d := Decal.new()
-	d.texture_albedo = _scorch_tex()
-	var big := look in ["holed", "flooding", "critical"]
-	var sz := 2.4 if big else 1.4
-	d.size = Vector3(sz, 2.0, sz)
-	d.modulate = Color(0.12, 0.09, 0.07)
-	model.add_child(d)
-	d.position = local
-	d.basis = Fx._basis_up(normal)
+	var big := look in ["holed", "flooding", "critical", "lost"]
+	var d := Scars.stamp(model, local, normal, v.rig.get_meta("length"), big, _rng.randf()*TAU, fresh)
 	v.marks.append(d)
 	if big: # a breach: a steady leak of bubbles
 		var leak: CPUParticles3D = fx.bubbles(Vector3.ZERO, 40, 0.25, 3.0, 0.22, 1.8, true, d)
@@ -1010,7 +1036,52 @@ func _close() -> void:
 	set_process(false)
 	if stay_on_end:
 		return
+	if setup.get("demo", false) and result.result == "crashed" and not Engine.has_meta("tftd_geo_state"):
+		var recovery := demo_recovery(setup, result, fight.uso.type, fight.depth)
+		if not recovery.is_empty():
+			Engine.remove_meta("tftd_interception_result") # already applied below, never score twice
+			Engine.set_meta("tftd_geo_state", recovery.state)
+			Engine.set_meta("tftd_mission", recovery.mission)
+			get_tree().change_scene_to_file("res://scenes/battle.tscn")
+			return
 	get_tree().change_scene_to_file(GEOSCAPE)
+
+## Standalone recovery uses a fresh, in-memory campaign. Only the dispatch
+## and travel time are skipped. The campaign owns the site and debrief.
+static func demo_recovery(config: Dictionary, outcome: Dictionary, uso_type: String, depth: int) -> Dictionary:
+	if outcome.get("result") != "crashed" or not config.get("demo", false):
+		return {}
+	var state := preload("res://geoscape/geo_state.gd").new_game()
+	state.sites.clear() # discard the starter Survey Ship
+	var target: Dictionary = state.usos[0]
+	target.type = uso_type
+	target.depth = depth
+	var report := outcome.duplicate(true)
+	report.uso_id = target.id
+	# Demo ids start at one and can collide with campaign ids. Give each
+	# interceptor its own campaign record, separate from the recovery Triton.
+	var transport: Dictionary = state.crafts[0]
+	var template: Dictionary = state.crafts.pop_back()
+	for c in config.crafts:
+		var craft := template.duplicate(true)
+		var key: String = {"LEVIATHAN":"LEVIATH", "HAMMERHEAD":"HAMMER"}.get(c.type, c.type)
+		craft.merge({"id":state.take_id(), "name":c.name, "type":key, "weapons":c.weapons.duplicate(true),
+			"fuel":state.CRAFT_TYPES[key].fuel, "lat":target.lat, "lon":target.lon}, true)
+		state.crafts.append(craft)
+		for r in report.crafts:
+			if r.id == c.id:
+				r.id = craft.id
+				break
+	state.apply_interception(report)
+	if state.sites.is_empty():
+		return {}
+	var site: Dictionary = state.sites[0]
+	state.send_craft(transport.id, "site", site.id)
+	transport.lat = site.lat
+	transport.lon = site.lon
+	transport.status = "there"
+	state.clock.paused = true
+	return {"state":state, "mission":state.mission_for(transport)}
 
 ## Average and worst frame times in ms over the last frames (the report).
 func frame_stats() -> Dictionary:

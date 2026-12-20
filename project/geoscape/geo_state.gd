@@ -73,7 +73,7 @@ static func new_game() -> RefCounted:
 				"reactions": 40 + i * 3, "firing": 45 + i * 4, "throwing": 50, "strength": 25 + i % 3 * 5,
 				"melee": 40, "psi_strength": 30, "psi_skill": 0}})
 	s.sites.append({"id": s.take_id(), "kind": "crash", "lat": 24.0, "lon": 330.0, "terrain": "CORAL",
-		"uso_type": "Survey Ship", "uso_hits": []})
+		"uso_type": "Survey Ship", "uso_hits": [], "crash_seed": randi_range(1, 2147483647)})
 	s.missions.append({"id": s.take_id(), "kind": "Alien Surveillance", "race": "Aquatoid", "region": "North Atlantic",
 		"stage": 0})
 	s.usos.append({"id": s.take_id(), "type": "Escort", "lat": 10.0, "lon": 320.0, "to_lat": 30.0, "to_lon": 300.0,
@@ -221,7 +221,9 @@ func mission_for(craft: Dictionary) -> Dictionary:
 		# a crash site: the sub that went down and the hits it took in the interception ({tile on its own map, power}),
 		# which its battle blows again on it (scripts/map_loader.gd)
 		"uso_type": site.get("uso_type", "") if site.get("kind", "") == "crash" else "",
-		"uso_hits": (site.get("uso_hits", []) as Array).duplicate(true)}
+		"uso_hits": (site.get("uso_hits", []) as Array).duplicate(true),
+		# Original saves have no seed. The site id keeps those rolls stable too.
+		"crash_seed": int(site.get("crash_seed", site.id)) if site.get("kind") == "crash" else 0}
 
 ## What a battle came back with: the site is done, the craft goes home, the dead are marked (stub: the first ones).
 func apply_result(result: Dictionary) -> void:
@@ -300,7 +302,8 @@ func apply_interception(result: Dictionary) -> Array:
 				usos.erase(u)
 				# its battle at the depth it was fought at (the sub's paint the fight showed, D<depth>.LBM)
 				sites.append({"id": take_id(), "kind": "crash", "lat": u.lat, "lon": u.lon, "terrain": "CORAL",
-					"uso_type": u.type, "uso_hits": hits, "depth": crash_depth(int(u.get("depth", 2)))})
+					"uso_type": u.type, "uso_hits": hits, "crash_seed": randi_range(1, 2147483647),
+					"depth": crash_depth(int(u.get("depth", 2)))})
 				add_log("The %s is crippled and sinks." % u.type)
 				lines.append_array(["The USO is crippled", "and sinks to the sea bed.", "", "A crash site is marked."])
 			"destroyed":

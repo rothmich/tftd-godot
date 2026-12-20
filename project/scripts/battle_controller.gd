@@ -128,6 +128,8 @@ func _ready() -> void:
 		_refresh_hud()
 		ItemPictures.make_renders(_map, get_tree()) # the inventory pictures, once, in the background
 		ItemPictures.render_corpses(_map, self) # and the corpses' from the units' own models
+		if not _map.uso_hits.is_empty() or not _map.crash_blasts.is_empty():
+			_check_win_loss.call_deferred() # the crash may have killed the entire crew
 		_apply_daylight()
 
 func _build_preview_assets() -> void:
@@ -998,7 +1000,7 @@ func _refresh_hud() -> void:
 	_mode_btn_snap.button_pressed = _fire_mode == 1
 	_mode_btn_aimed.button_pressed = _fire_mode == 2
 	var side := "X-COM Turn" if _map.get_active_faction() == 0 else "Alien Turn..."
-	_turn_label.text = "Turn %d — %s — %s" % [_map.get_turn_number(), side, _local_time()]
+	_turn_label.text = "Turn %d â€” %s â€” %s" % [_map.get_turn_number(), side, _local_time()]
 
 	var u: TftdUnitNode = _map.get_selected_unit()
 	_unit_label.text = str(u.name) if u else "No aquanaut selected"
