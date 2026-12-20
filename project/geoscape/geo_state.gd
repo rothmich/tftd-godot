@@ -23,7 +23,7 @@ var crafts: Array = [] # {id, type, base, lat, lon, status: "home"|"out"|"back"|
 var soldiers: Array = [] # {id, name, base, craft, rank, armour, stats: {...}, missions, kills, dead}
 var usos: Array = [] # alien subs: {id, type, lat, lon, to_lat, to_lon, speed, mission}
 var missions: Array = [] # alien missions: {id, kind, race, region, stage} (stub)
-var sites: Array = [] # where a battle can be fought: {id, kind: "crash"|"terror", lat, lon, terrain, uso_type}
+var sites: Array = [] # where a battle can be fought: {id, kind: "crash"|"terror", lat, lon, terrain, uso_type, uso_hits}
 var research: Array = [] # projects under way: {topic, base, scientists, left (scientist-days), cost} (basescape/base_research.gd)
 var manufacture: Array = [] # {item, base, engineers, hours_left, produced, total} (basescape/base_production.gd)
 var researched: Array = [] # the topics known, by name (basescape/tech_rules.gd)
@@ -203,7 +203,11 @@ func mission_for(craft: Dictionary) -> Dictionary:
 		"crew": soldiers.filter(func(s): return int(s.craft) == int(craft.id) and not s.dead).map(
 			func(s): return {"id": s.id, "name": s.name, "rank": s.rank, "armour": s.get("armour", "Diving Suit"),
 				"stats": s.get("stats", {})}),
-		"loadout": (craft.get("items", {}) as Dictionary).duplicate()}
+		"loadout": (craft.get("items", {}) as Dictionary).duplicate(),
+		# a crash site: the sub that went down and the hits it took in the interception ({tile on its own map, power}),
+		# which its battle blows again on it (scripts/map_loader.gd)
+		"uso_type": site.get("uso_type", "") if site.get("kind", "") == "crash" else "",
+		"uso_hits": (site.get("uso_hits", []) as Array).duplicate(true)}
 
 ## What a battle came back with: the site is done, the craft goes home, the dead are marked (stub: the first ones).
 func apply_result(result: Dictionary) -> void:

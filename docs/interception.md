@@ -825,3 +825,21 @@ UEXT2, UEXT3, UINT1, UINT2, UINT3 (as `place_vessels` sets them down).
 
 Every part on these maps has a Blender model but UINT3 11 to 13, which the battle draws as nothing too (their
 pictures and shapes are empty); a part without a model would be drawn from its picture, as the battle does.
+
+## Hits on the alien sub are the battle's own damage
+
+The fight's USO is `TftdMapNode.build_uso_target(tftd_root, uso_type, depth)` (src/bridge/tftd_uso_target.cpp): the
+same pieces, paint, size and bow turn as `build_uso_model`, but live. Its battle map is kept (a model-only map node,
+outside the tree) and its pieces are joined by cells of a few tiles on each level, so a hit only joins again the cells
+it changed (a few milliseconds to a few dozen).
+
+- `hit(local_point, power)`: the battle's high-explosive blast (`explode`, as `explode_at` sets it off: radius
+  power / 20, the original's spread, each part broken at twice its armour into its die part) at the sub's tile nearest
+  the point (the node's own space, before any scale). Returns `{tile, power, destroyed}` (parts knocked out). The
+  alien subs' hulls have armour 100: a blast under 200 does not break them, though it may break what is inside.
+- `hits()`: every `{tile, power}` so far, tiles on the sub's own map. `hit_tiles(list)` blows them again, in order.
+  Saved games keep the tiles as JSON strings ("(3, 9, 0)"); `hit_tiles` and the crash site read them back.
+- The crash site carries them: a site `{kind: "crash", uso_type, uso_hits}` makes `mission_for` send `uso_type` and
+  `uso_hits`; the battle (scripts/map_loader.gd) sets the sub down with `alien_sub` (that sub's own map, set down
+  first, the craft away from it; a larger field for the large subs) and blows each hit again with `apply_uso_hits`
+  at `get_uso_origin() + tile`, before anybody is there. Missions without them pick a sub as before.

@@ -32,8 +32,9 @@ template <class T> void shuffle(std::vector<T> &v, std::mt19937 &rng) {
 
 class Builder {
 public:
-    Builder(const std::string &root, const std::string &terrain, const std::vector<std::string> &sets, uint32_t seed, int bx, int by, const std::string &craft)
-        : _root(root), _terrain(terrain), _craft(craft), _rng(seed), _bx(bx), _by(by), _taken(static_cast<size_t>(bx) * by, 0) {
+    Builder(const std::string &root, const std::string &terrain, const std::vector<std::string> &sets, uint32_t seed, int bx, int by, const std::string &craft,
+            const std::string &alien_sub = "")
+        : _root(root), _terrain(terrain), _craft(craft), _sub(alien_sub), _rng(seed), _bx(bx), _by(by), _taken(static_cast<size_t>(bx) * by, 0) {
         _out.sets = sets;
         for (int i = 0; i < 100 && !terrain.empty(); ++i) {
             const std::string name = terrain + (i < 10 ? "0" : "") + std::to_string(i);
@@ -162,6 +163,7 @@ public:
 private:
     const std::string &_root, &_terrain;
     const std::string _craft;
+    const std::string _sub; // a crash site's alien sub (its map), or ""
     std::mt19937 _rng;
     int _bx, _by;
     std::vector<uint8_t> _taken;
@@ -207,7 +209,18 @@ private:
         const MapData own = load_map(_root + "/MAPS/" + _craft + ".MAP");
         _out.craft_cols = own.cols;
         _out.craft_rows = own.rows;
-        place_somewhere(_craft.c_str(), std::max(1, own.cols / BLOCK), std::max(1, own.rows / BLOCK), Place::TRITON);
+        const int cw = std::max(1, own.cols / BLOCK), ch = std::max(1, own.rows / BLOCK);
+        // A crash site: the sub that was shot down, set down first (the large ones need the room), the craft away from it.
+        if (!_sub.empty() && std::filesystem::exists(_root + "/MAPS/" + _sub + ".MAP")) {
+            const MapData sub = load_map(_root + "/MAPS/" + _sub + ".MAP");
+            const int sw = std::max(1, (sub.cols + BLOCK - 1) / BLOCK), sh = std::max(1, (sub.rows + BLOCK - 1) / BLOCK);
+            if (place_somewhere(_sub, sw, sh, Place::ALIEN_SUB)) {
+                const Place sunk = _places.back();
+                place_somewhere(_craft, cw, ch, Place::TRITON, &sunk);
+                return;
+            }
+        }
+        place_somewhere(_craft.c_str(), cw, ch, Place::TRITON);
         const Place triton = _places.back();
         static const std::array<const char *, 4> subs = {"UFO01", "UFO02", "UFO03", "UFO04"}; // their sets: ALIEN_SUB_SETS
         const int n = pick(_rng, _bx >= 4 && _by >= 4 ? 4 : 2);
@@ -261,6 +274,8 @@ private:
                 _out.triton_last = static_cast<uint16_t>(first + load_mcd(_root + "/TERRAIN/" + _craft + ".MCD").size() - 1);
             } else {
                 add_nodes(p, maps[i], _out.aliens, outside);
+                _out.uso = Vector3i(p.x * BLOCK, p.y * BLOCK, 0);
+                _out.uso_map = p.name;
                 _out.aliens_inside = static_cast<int>(_out.aliens.size());
             }
         }
@@ -359,10 +374,11 @@ Battlefield make_battlefield(
     uint32_t seed,
     int blocks_x,
     int blocks_y,
-    const std::string &craft
+    const std::string &craft,
+    const std::string &alien_sub
 ) {
     if (terrain == "PORT" || terrain == "ISLAND") blocks_x = blocks_y = 5; // as the game: five blocks by five
-    return Builder(tftd_root, terrain, terrain_sets, seed, std::clamp(blocks_x, 1, 10), std::clamp(blocks_y, 1, 10), craft).build();
+    return Builder(tftd_root, terrain, terrain_sets, seed, std::clamp(blocks_x, 1, 10), std::clamp(blocks_y, 1, 10), craft, alien_sub).build();
 }
 
 Battlefield craft_alone(const std::string &tftd_root, const std::string &craft) {

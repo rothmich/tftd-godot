@@ -16,6 +16,9 @@ extends TftdMapNode
 @export var craft := "blender"
 ## Which of X-COM's craft carried the squad: "TRITON", "HAMMER" (the Hammerhead) or "LEVIATH" (the Leviathan): the name its map and terrain files share
 @export var ship := "TRITON"
+## A crash site: the hits the sub took in the interception ({tile on its own map, power}: TftdUsoTarget.hits), blown
+## again on it once the battlefield is built (the sub itself: alien_sub, its USO type; "" one as the game picks)
+@export var uso_hits: Array = []
 
 ## The tile sets of each kind of battlefield, in the order its map blocks count them
 const TERRAIN_SETS := {
@@ -75,6 +78,11 @@ func start() -> void:
 		battle_minute = 0
 		depth = int(m.get("depth", depth))
 		squad_size = clampi(int(m.get("squad", squad_size)), 1, 12)
+		alien_sub = str(m.get("uso_type", "")) # a crash site: the sub that went down, and what hit it
+		uso_hits = m.get("uso_hits", []) as Array
+	if not alien_sub.is_empty() and not TftdMapNode.uso_map(alien_sub).is_empty() and terrain != "PORT" and terrain != "ISLAND":
+		var foot := TftdMapNode.craft_footprint(tftd_root, alien_sub) # room for the large ones and the craft beside them
+		blocks = clampi(maxi(blocks, ceili(maxf(foot.x, foot.y) / 20.0) + 2), 2, 6)
 	if battle_hour < 0:
 		var t := (battle_seed * 421 + 780) % 1440 # minutes after midnight
 		battle_hour = t / 60
@@ -84,5 +92,7 @@ func start() -> void:
 	squad_craft = ship
 	load_battlefield(tftd_root, mcd_names, terrain, battle_seed, blocks, blocks, depth)
 	set_battle_time(battle_hour, battle_minute)
+	if not uso_hits.is_empty():
+		apply_uso_hits(uso_hits) # before anybody is there: the holes it came down with
 	spawn_battlefield_units(squad_size)
 	set_visible_level(0) # the squad is under the roof of the Triton

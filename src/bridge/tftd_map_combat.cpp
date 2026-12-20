@@ -838,6 +838,7 @@ bool TftdMapNode::damage_terrain(const Vector3i &tile, int part, int damage, int
 
 // The rules change at once, the picture when the shot arrives.
 void TftdMapNode::show_broken(const std::vector<Vector3i> &tiles, float delay) {
+    if (_no_redraw) return;
     std::vector<int32_t> chunks;
     for (const Vector3i &t : tiles) chunks_around(t, chunks);
     std::sort(chunks.begin(), chunks.end());
