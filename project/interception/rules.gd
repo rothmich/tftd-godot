@@ -77,6 +77,11 @@ const USO_REACQUIRE_STEPS := 10    # after a lock breaks; the countdown keeps ti
 const USO_FOLLOW_LAYER_STEPS := [80, 120]   # an armed USO follows once every craft in reach is across (new)
 const USO_CROSS_STEPS := 30        # the USO's own crossing of the thermocline, without firing
 const TARGET_TIE_UNITS := 8        # craft this close to the nearest count as equally near (new)
+const CHASE_STEPS := 600           # a craft gives up an escaping USO after 60 s of chasing it: low on fuel (2.8)
+## A torpedo hit on the sub's own battle map: the warhead breaches the pressure hull, so its blast is at least twice
+## the subs' hull armour of 100 (the battle breaks a part at twice its armour), more for a harder hit, within the byte
+## the battle keeps a blast's power in. The crash site blows the same powers again.
+const HULL_BREACH_POWER := 200
 
 const ORDERS := {
 	# a snap shot (at least half the countdown's reload elapsed) sets the next countdown to the stance's reload plus
@@ -99,6 +104,12 @@ static func hit_chance(accuracy: int, size: String) -> int:
 ## Damage of one craft hit: uniform damage/2..damage.
 static func craft_hit_damage(damage: int, rng: RandomNumberGenerator) -> int:
 	return rng.randi_range(damage >> 1, damage)
+
+## The blast a torpedo hit of `damage` sets off on the sub's map: a breach a few tiles across, larger for a harder hit
+## (Ajax 207-215, D.U.P. Head 213-227).
+@warning_ignore("integer_division")
+static func hull_blast_power(damage: int) -> int:
+	return mini(255, HULL_BREACH_POWER + maxi(damage, 0) / 4)
 
 ## Damage of one USO hit on a craft: uniform 0..power (a 0 does nothing).
 static func uso_hit_damage(power: int, rng: RandomNumberGenerator) -> int:

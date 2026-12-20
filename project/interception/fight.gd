@@ -11,7 +11,8 @@ extends RefCounted
 ##   torpedo_past torpedo (the USO was crippled first: no roll)  torpedo_spent  torpedo (its run ended)
 ##   uso_charge   target, steps                               uso_fire  target, hit, damage, degraded, chance
 ##   lock         target (-1 when broken), why
-##   forced_back  craft          craft_lost  craft             craft_left  craft, why ("disengaged" | "outrun")
+##   forced_back  craft          craft_lost  craft             craft_left  craft, why ("disengaged" | "outrun" | "fuel")
+##   out_of_ammo  craft (every launcher empty: it disengages)  hold  craft, weapon, on
 ##   craft_joined craft          evade  craft                 dive  craft, to_layer       arrived  craft, layer
 ##   uso_cross    to_layer       uso_crossed layer            uso_escaping            uso_crippled  by
 ##   uso_destroyed by            refused craft, order, why    end  result
@@ -100,7 +101,7 @@ func _make_craft(c: Dictionary, key: String, data: Dictionary, slot: int) -> Dic
 			continue
 		var wd: Dictionary = R.WEAPONS[wk]
 		weapons.append({"type": wk, "data": wd, "ammo": clampi(int(w.get("ammo", wd.ammo_max)), 0, int(wd.ammo_max)),
-			"countdown": 0, "set_reload": 0, "muzzle": 0})
+			"countdown": 0, "set_reload": 0, "muzzle": 0, "debt": false, "hold": bool(w.get("hold", false))})
 	var stance := str(c.get("stance", "standoff"))
 	if not R.STANCES.has(stance):
 		stance = "standoff"
@@ -112,7 +113,7 @@ func _make_craft(c: Dictionary, key: String, data: Dictionary, slot: int) -> Dic
 	return {"id": c.get("id", crafts.size()), "type": key, "name": str(c.get("name", data.name)), "data": data,
 		"damage": clampi(int(c.get("damage", 0)), 0, int(data.damage_max)), "stance": stance, "weapons": weapons,
 		"r": float(R.START_DIST), "vel": 0, "layer": layer, "y": float(layer), "slot": slot,
-		"evade": 0, "evade_cd": 0, "dive": 0, "dive_cd": 0, "dive_to": layer, "ambush": 0,
+		"evade": 0, "evade_cd": 0, "dive": 0, "dive_cd": 0, "dive_to": layer, "ambush": 0, "chase": 0,
 		"gone": false, "why": "", "lost": false, "shots": 0, "hits": 0}
 
 func _layer_ok(data: Dictionary, layer: int) -> bool:
@@ -146,7 +147,7 @@ func stance_target(i: int) -> int:
 		"cautious", "standard":
 			var best := -1
 			for w in c.weapons:
-				if w.ammo <= 0:
+				if w.ammo <= 0 or w.hold:
 					continue
 				var reach := 8 * int(w.data.range)
 				if best < 0 or (reach > best if c.stance == "cautious" else reach < best):
@@ -169,6 +170,15 @@ func set_stance(i: int, stance: String) -> bool:
 	crafts[i].stance = stance
 	return true
 
+## Holds a weapon's fire (it fires only on Fire now) or frees it: so a D.U.P. Head that would blow a Survey Ship
+## apart can be kept back for a crash site (OpenXcom's weapon toggle).
+func set_hold(i: int, w: int, on: bool) -> bool:
+	if i < 0 or i >= crafts.size() or crafts[i].gone or w < 0 or w >= crafts[i].weapons.size():
+		return false
+	crafts[i].weapons[w].hold = on
+	_emit({"kind": "hold", "craft": i, "weapon": w, "on": on})
+	return true
+
 ## Why weapon w of craft i can't fire now ("" if it can).
 func fire_refusal(i: int, w: int) -> String:
 	if i < 0 or i >= crafts.size() or crafts[i].gone:
@@ -185,7 +195,8 @@ func fire_refusal(i: int, w: int) -> String:
 		return "no ammo"
 	if range_of(i) > 8 * int(wp.data.range):
 		return "out of reach"
-	if wp.countdown > 0 and (wp.set_reload - wp.countdown) * 2 < wp.set_reload: # at least half the reload elapsed
+	# a snap shot: at least half the reload elapsed, and the last snap's borrowed time paid back first
+	if wp.countdown > 0 and (wp.debt or (wp.set_reload - wp.countdown) * 2 < wp.set_reload):
 		return "reloading"
 	return ""
 
@@ -331,6 +342,11 @@ func _craft_step(i: int) -> void:
 	if uso.escaping and int(c.data.speed) <= int(uso.data.speed) and range_of(i) > R.ESCAPE_DIST:
 		_leave(i, "outrun")
 		return
+	if uso.escaping:
+		c.chase += 1
+		if c.chase >= R.CHASE_STEPS: # a faster craft can chase, but not for ever
+			_leave(i, "fuel")
+			return
 	# The weapons: their countdowns stand still while it manoeuvres; they fire on their own in a firing stance.
 	if busy:
 		return
@@ -338,12 +354,23 @@ func _craft_step(i: int) -> void:
 		var wp: Dictionary = c.weapons[w]
 		if wp.countdown > 0:
 			wp.countdown -= 1
+	_out_of_ammo(i)
 	if not ["cautious", "standard", "aggressive"].has(c.stance) or uso.state != "fighting":
 		return
 	for w in c.weapons.size():
 		var wp: Dictionary = c.weapons[w]
-		if wp.countdown == 0 and wp.ammo > 0 and range_of(i) <= 8 * int(wp.data.range):
+		if wp.countdown == 0 and wp.ammo > 0 and not wp.hold and range_of(i) <= 8 * int(wp.data.range):
 			_launch(i, w, false)
+
+## A craft whose launchers are all empty, its last torpedo run, turns for home (Disengage): it has nothing left to fight with.
+func _out_of_ammo(i: int) -> void:
+	var c: Dictionary = crafts[i]
+	if c.weapons.is_empty() or c.stance == "disengage" or c.weapons.any(func(w): return w.ammo > 0):
+		return
+	if torpedoes.any(func(t): return t.craft == i and not t.done):
+		return
+	c.stance = "disengage"
+	_emit({"kind": "out_of_ammo", "craft": i})
 
 ## The original's ramped range velocity: +1 a step up to +4 opening or down to -2 closing, easing off within 8 x v of
 ## the target, zeroed on arrival; held within the band about the stance's target.
@@ -417,6 +444,7 @@ func _launch(i: int, w: int, snap: bool) -> void:
 	c.ambush = 0
 	var left_on_countdown := int(wp.countdown) if snap else 0
 	wp.countdown = R.next_countdown(stance_reload, left_on_countdown)
+	wp.debt = left_on_countdown > 0 # a snap's borrowed time: no other snap until it is paid back
 	wp.set_reload = wp.countdown
 	wp.ammo -= 1
 	wp.muzzle += 1
@@ -541,6 +569,8 @@ func _uso_target() -> void:
 	if pick >= 0:
 		uso.target = pick
 		uso.just_acquired = true
+		# a new lock always charges its full 0.6 s: a lock broken mid-charge never leaves a shot with no warning
+		uso.countdown = maxi(int(uso.countdown), R.USO_CHARGE_STEPS)
 		_emit({"kind": "lock", "target": pick, "why": "acquired"})
 
 func choose_target() -> int:

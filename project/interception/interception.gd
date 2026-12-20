@@ -11,8 +11,9 @@ extends Node3D
 ## Out: Engine meta "tftd_interception_result" = {uso_id, result, uso_damage, hits, crafts, score, shot_down_by}, then
 ## back to the Geoscape.
 ##
-## Keys: 1 / 2 fire now, E evade, D dive, C climb, 3-7 Standoff Cautious Standard Aggressive Disengage, Tab and F1-F4
-## the craft, Space pause, - and = slower and faster (1x 2x 4x), V the camera; right-drag orbits, the wheel zooms.
+## Keys: 1 / 2 fire now, Shift+1 / Shift+2 hold or free that weapon's fire, E evade, D dive, C climb, 3-7 Standoff
+## Cautious Standard Aggressive Disengage, Tab and F1-F4 the craft, Space pause, - and = slower and faster (1x 2x 4x),
+## V the camera; right-drag orbits, the wheel zooms.
 
 signal ended(result: Dictionary)
 
@@ -26,6 +27,8 @@ const FightCamera := preload("res://interception/fight_camera.gd")
 const Hud := preload("res://interception/hud.gd")
 const GeoMusic := preload("res://geoscape/geo_music.gd")
 const UiClick := preload("res://scripts/ui_click.gd")
+const Sfx := preload("res://interception/sfx.gd")
+const ExitGuard := preload("res://scripts/exit_guard.gd")
 
 const GEOSCAPE := "res://geoscape/geoscape.tscn"
 const LAYER_GAP := 80.0          # metres between the layers' mid-planes
@@ -50,6 +53,7 @@ var arena: Node3D
 var fx: Node3D
 var cam: Camera3D
 var hud: Control
+var sfx: Node                    # sfx.gd
 var uso_rig: Node3D              # moves and turns; holds the USO node at its honest scale
 var uso_node: Node3D
 var _uso_scale := 1.0
@@ -69,6 +73,8 @@ var _sink_v := 0.0
 var _serial := 0
 var _status_left := 0.0
 var _rng := RandomNumberGenerator.new()
+var _pending_hits: Array = []    # torpedo hits whose blast on the map comes next frame: {aim, normal, power}
+var hit_log: Array = []          # each torpedo hit on the sub's map: {tile, power, destroyed, at} (tests, pictures)
 
 func _ready() -> void:
 	setup = _read_setup()
@@ -82,6 +88,10 @@ func _ready() -> void:
 	fx = Fx.new()
 	fx.name = "Fx"
 	add_child(fx)
+	sfx = Sfx.new()
+	sfx.name = "Sfx"
+	add_child(sfx)
+	ExitGuard.ensure(get_tree())
 	_build_uso()
 	for i in fight.crafts.size():
 		_build_craft(i)
@@ -100,6 +110,18 @@ func _ready() -> void:
 	_snap_positions()
 	GeoMusic.shared(get_tree()).play_set(GeoMusic.INTERCEPTION)
 	hud.refresh()
+	_overkill_hint()
+
+## A weapon whose average hit would finish the sub outright (a D.U.P. Head against a Survey Ship): say how to hold its
+## fire, so the sub can be brought down whole enough to leave a crash site.
+func _overkill_hint() -> void:
+	var left: int = int(fight.uso.data.damage_max) - int(fight.uso.damage)
+	for c in fight.crafts:
+		for w in c.weapons.size():
+			if int(c.weapons[w].data.damage) * 3 >= left * 4:
+				_say("%s MAY DESTROY IT: SHIFT+%d HOLDS ITS FIRE" % [str(c.weapons[w].data.short), w + 1])
+				_status_left = 6.0
+				return
 
 ## The fight's setting: the Geoscape's (read once), or the demo's from the command line.
 func _read_setup() -> Dictionary:
@@ -246,6 +268,10 @@ func uso_pos() -> Vector3:
 func uso_radius() -> float:
 	return _uso_radius
 
+## Whether the sub is there to be marked (gone once destroyed).
+func uso_shown() -> bool:
+	return uso_node != null and uso_node.visible
+
 func torpedo_alive(id: int) -> bool:
 	return _torps.has(id) and is_instance_valid(_torps[id].node)
 
@@ -267,6 +293,8 @@ func range_text() -> String:
 
 func _process(delta: float) -> void:
 	var t0 := Time.get_ticks_usec()
+	if not _pending_hits.is_empty():
+		_apply_hits()
 	var ts := 0.0 if paused else float(time_speed)
 	if not paused:
 		_acc += delta * time_speed
@@ -281,6 +309,7 @@ func _process(delta: float) -> void:
 	_clock += delta * ts
 	fx.speed = ts
 	_update_visuals(alpha, delta * ts)
+	arena.set_tactical(cam.mode == "tactical")
 	arena.follow(cam.global_position, delta, ts)
 	hud.overlay.queue_redraw()
 	if _status_left > 0.0:
@@ -300,6 +329,7 @@ func run_steps(n: int) -> void:
 		_update_visuals(1.0, R.STEP_SECONDS)
 
 func _step() -> void:
+	_apply_hits()
 	if fight.over and finished:
 		_snap_positions()
 		return
@@ -350,16 +380,24 @@ func _event(e: Dictionary) -> void:
 			_torpedo_end(e.torpedo, true)
 		"uso_charge":
 			_charge_from = maxf(1.0, float(e.steps))
+			# the hum over the charge's steps (heard however far off: it is the warning)
+			sfx.play("hum", minf(_cam_dist(uso_pos()), 60.0), 0.62 * time_speed / maxf(float(e.steps) * R.STEP_SECONDS, 0.1), -2.0)
 			_serial += 1
 			cam.cue("charge", 0.6 + float(e.steps) * R.STEP_SECONDS / maxf(time_speed, 1), {"from": craft_pos(e.target), "serial": _serial})
 		"uso_fire":
 			_uso_shot(e)
 		"forced_back":
 			_say("%s FORCED BACK" % str(fight.crafts[e.craft].name).to_upper())
+		"out_of_ammo":
+			_say("%s OUT OF AMMUNITION: DISENGAGING" % str(fight.crafts[e.craft].name).to_upper())
+		"hold":
+			var wn: String = fight.crafts[e.craft].weapons[e.weapon].data.short
+			_say("%s %s" % [wn, "HOLDING FIRE" if e.on else "FIRING AT WILL"])
 		"craft_lost":
 			_craft_lost(e.craft)
 		"craft_left":
-			_say("%s %s" % [str(fight.crafts[e.craft].name).to_upper(), "DISENGAGED" if e.why == "disengaged" else "OUTRUN"])
+			_say("%s %s" % [str(fight.crafts[e.craft].name).to_upper(), {"disengaged": "DISENGAGED", "outrun": "OUTRUN",
+				"fuel": "LOW ON FUEL: BREAKING OFF"}.get(e.why, str(e.why).to_upper())])
 		"craft_joined":
 			_build_craft(e.craft)
 			_crafts_v[e.craft].cur = _craft_world(e.craft)
@@ -369,12 +407,15 @@ func _event(e: Dictionary) -> void:
 		"uso_crippled":
 			_say("ALIEN SUB CRIPPLED: SINKING")
 			_cripple()
+			sfx.play("groan", _cam_dist(uso_pos()), 0.55, 2.0)
 		"uso_destroyed":
 			_say("ALIEN SUB DESTROYED")
 			_burst()
 		"refused":
 			_say(str(e.why).to_upper())
+			sfx.play("buzz", 0.0, 1.0, -6.0)
 		"end":
+			_apply_hits()
 			finished = true
 			_epilogue = 0.0
 			result = fight.result(uso_t.hits())
@@ -436,6 +477,7 @@ func _launch(e: Dictionary) -> void:
 		"passed": false, "vel": dir * -1.0, "craft": i, "weapon": wp.data, "pos": start}
 	fx.flash(start, Color(0.8, 0.95, 1.0), 10.0, 20.0, 0.3)
 	fx.glow_ball(start, Color(0.85, 0.95, 1.0), 0.3, 2.0, 3.0, 0.25)
+	sfx.play("launch", _cam_dist(start), _rng.randf_range(0.9, 1.1), -3.0)
 	fx.bubbles(start, 30, 0.6, 2.0, 0.3, 2.0)
 	if cam.mode == "auto" and (i == selected or cam.shot.get("kind", "") != "torpedo"):
 		cam.cue("torpedo", 12.0, {"torpedo": e.torpedo})
@@ -455,14 +497,34 @@ func _torpedo_hit(e: Dictionary) -> void:
 		return
 	var tv: Dictionary = _torps[id]
 	var p := uso_node.to_global(tv.aim)
-	# the hit on the sub's own battle map, at the point struck, with the blast's power
-	var rec: Dictionary = uso_t.hit(tv.aim, int(e.damage))
-	_mark_uso(tv.aim, tv.normal, int(e.damage))
-	fx.blast(p, 0.8 + float(e.damage) / 110.0, Color(0.3, 0.33, 0.3), 20 + int(rec.get("destroyed", 0)))
+	# the hit on the sub's own battle map, at the point struck: the warhead's blast (rules.gd hull_blast_power) breaks
+	# the tiles there as the battle breaks them, and the model shows the battle's wreck pieces; the breach's scorch,
+	# venting and fire only where the map was broken, at the tile the battle broke
+	# (the map's blast and the model's redraw a frame later, under the detonation's flash, so that its cost and the
+	# effects' do not fall in one frame; at once for the hit that ends the fight, its result being taken now)
+	var power := R.hull_blast_power(int(e.damage))
+	_pending_hits.append({"aim": tv.aim, "normal": tv.normal, "power": power})
+	if str(e.get("uso_state", "fighting")) != "fighting":
+		_apply_hits()
+	fx.blast(p, 0.8 + float(e.damage) / 110.0, Color(0.3, 0.33, 0.3), 24)
+	sfx.play("blast", _cam_dist(p), _rng.randf_range(0.9, 1.05), 2.0)
 	_shake_at(p, 1.0)
 	_serial += 1
 	cam.cue("impact", 2.4, {"from": tv.start, "serial": _serial})
 	_torpedo_end(id, false)
+
+## The torpedo hits waiting for their blast on the sub's map: each breaks the tiles where it struck, and only a hit
+## that broke something is marked, at the tile it broke.
+func _apply_hits() -> void:
+	for h in _pending_hits:
+		var rec: Dictionary = uso_t.hit(h.aim, h.power)
+		var broke := int(rec.get("destroyed", 0))
+		if broke > 0:
+			_mark_uso(uso_t.tile_point(rec.tile), h.normal, h.power)
+		elif not uso_t.live: # a stand-in with no map: nothing to break, the scorch alone
+			_mark_uso(h.aim, h.normal, h.power)
+		hit_log.append({"tile": rec.get("tile", Vector3i(-1, -1, -1)), "power": h.power, "destroyed": broke, "at": h.aim})
+	_pending_hits.clear()
 
 ## A miss runs on past the sub (or one arriving after the cripple runs past and self-destructs).
 func _torpedo_on(id: int, self_destruct: bool) -> void:
@@ -481,6 +543,7 @@ func _torpedo_end(id: int, detonate: bool) -> void:
 	if is_instance_valid(node):
 		if detonate:
 			fx.blast(node.global_position, 0.6, Color(0.3, 0.3, 0.3), 6)
+			sfx.play("blast", _cam_dist(node.global_position), 1.25, -6.0)
 			_shake_at(node.global_position, 0.5)
 		var trail: CPUParticles3D = tv.trail
 		if is_instance_valid(trail):
@@ -540,6 +603,7 @@ func _uso_shot(e: Dictionary) -> void:
 		var side := (target - a).cross(Vector3.UP).normalized()
 		b = target + side * _rng.randf_range(8.0, 14.0) * (1.0 if _rng.randf() < 0.5 else -1.0) + (target - a).normalized() * 30.0
 	fx.pulse_beam(a, b, USO_COLOUR, e.hit)
+	sfx.play("pulse", _cam_dist(b), 1.0, 0.0)
 	if e.hit and int(e.damage) > 0:
 		_craft_hit(i, int(e.damage))
 	_shake_at(b, 0.8 if e.hit else 0.3)
@@ -557,8 +621,13 @@ func _craft_hit(i: int, dmg: int) -> void:
 	fx.glow_ball(world, Color(1.0, 0.75, 0.5), 0.2, 1.6, 4.0, 0.3)
 	fx.debris(world, 10, 8.0, Color(0.35, 0.37, 0.4), 3.0, 0.5)
 	fx.bubbles(world, 25, 0.4, 2.5, 0.25, 2.5)
+	sfx.play("blast", _cam_dist(world), 1.4, -2.0)
 	var c: Dictionary = fight.crafts[i]
 	var look := R.craft_look(int(c.damage), int(c.data.damage_max))
+	if look in ["holed", "flooding", "critical"]: # the plating straining
+		sfx.play("groan", _cam_dist(world), _rng.randf_range(0.85, 1.1), -1.0)
+	if look in ["flooding", "critical"] and v.look != look and i == selected: # the cockpit's alarm
+		sfx.play("klaxon", 0.0, 1.0, -8.0)
 	_mark_craft(i, p[0], p[1], look)
 	_craft_look(i, look)
 
@@ -677,6 +746,7 @@ func _craft_lost(i: int) -> void:
 	fx.ring(p, Vector3.UP, 18.0, Color(0.8, 0.9, 1.0), 0.6)
 	fx.debris(p, 40, 10.0, Color(0.3, 0.32, 0.35), 6.0, 1.0)
 	fx.bubbles(p, 90, 3.0, 6.0, 0.5, 4.0)
+	sfx.play("implode", _cam_dist(p), 1.0, 2.0)
 	_shake_at(p, 1.2)
 	v.lost_t = 0.0
 	_say("%s LOST" % str(fight.crafts[i].name).to_upper())
@@ -699,7 +769,10 @@ func _burst() -> void:
 		var s: Array = _uso_samples[_rng.randi_range(0, _uso_samples.size() - 1)]
 		var at := uso_node.to_global(s[0])
 		fx._later(k * 0.12, fx.blast.bind(at, 1.1, Color(0.3, 0.35, 0.3), 16))
+	for k in 3:
+		fx._later(k * 0.15, func(): sfx.play("blast", _cam_dist(c), 0.9 + 0.1 * k, 0.0))
 	fx._later(0.55, func():
+		sfx.play("implode", _cam_dist(c), 0.8, 4.0)
 		fx.flash(c, Color(1.0, 0.9, 0.7), 120.0, 160.0, 1.2)
 		fx.glow_ball(c, Color(1.0, 0.85, 0.6), 2.0, _uso_radius * 1.6, 6.0, 0.6)
 		fx.shock_shell(c, 90.0, 1.0, 1.4)
@@ -710,6 +783,9 @@ func _burst() -> void:
 		uso_node.visible = false
 		_shake_at(c, 1.5))
 	cam.cue("burst", 60.0)
+
+func _cam_dist(p: Vector3) -> float:
+	return cam.global_position.distance_to(p) if cam else 0.0
 
 func _shake_at(p: Vector3, amount: float) -> void:
 	var d := cam.global_position.distance_to(p)
@@ -857,8 +933,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if k == null or not k.pressed or k.echo:
 		return
 	match k.keycode:
-		KEY_1: order("fire0")
-		KEY_2: order("fire1")
+		KEY_1: order("hold0" if k.shift_pressed else "fire0")
+		KEY_2: order("hold1" if k.shift_pressed else "fire1")
 		KEY_E: order("evade")
 		KEY_D: order("dive")
 		KEY_C: order("climb")
@@ -887,6 +963,12 @@ func order(id: String) -> void:
 		fight.set_stance(selected, id.trim_prefix("stance_"))
 	elif id.begins_with("fire") and c_ok:
 		fight.fire_now(selected, int(id.trim_prefix("fire")))
+	elif id.begins_with("hold") and c_ok:
+		var w := int(id.trim_prefix("hold"))
+		if w < fight.crafts[selected].weapons.size():
+			fight.set_hold(selected, w, not fight.crafts[selected].weapons[w].hold)
+	elif id == "cross" and c_ok: # the HUD's button: dive or climb, whichever crosses from where the craft is
+		fight.dive(selected)
 	elif id == "evade" and c_ok:
 		fight.evade(selected)
 	elif id in ["dive", "climb"] and c_ok:
@@ -920,6 +1002,7 @@ func order(id: String) -> void:
 # ---- the end ----
 
 func _close() -> void:
+	_apply_hits()
 	if not result.has("result"):
 		result = fight.result(uso_t.hits())
 	Engine.set_meta("tftd_interception_result", result)

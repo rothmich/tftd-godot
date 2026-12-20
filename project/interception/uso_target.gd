@@ -45,6 +45,10 @@ func hit(local_point: Vector3, power: int) -> Dictionary:
 		return {}
 	return node.call("hit", local_point, power)
 
+## A tile's middle in the node's own space (before any scale): where a hit's breach shows.
+func tile_point(tile: Vector3i) -> Vector3:
+	return node.call("tile_point", tile) if live else Vector3.ZERO
+
 ## Every {tile, power} so far, the tiles on the sub's own map.
 func hits() -> Array:
 	if not live:

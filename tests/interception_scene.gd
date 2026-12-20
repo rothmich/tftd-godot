@@ -95,6 +95,15 @@ func _geoscape_fight() -> void:
 		var tile: Vector3i = h.tile
 		ok_tiles = ok_tiles and h.power > 0 and tile.x >= 0 and tile.y >= 0 and tile.x <= 12 and tile.y <= 12 and tile.z >= 0 and tile.z <= 1
 	_check(ok_tiles, "as tiles of its map with their power (%s)" % [hits])
+	# the same damage on the model as on the map: every hit a breach of the hull (power 200 or more, rules.gd
+	# hull_blast_power), and the breach's marks only where the battle's blast broke parts
+	var log_: Array = s.hit_log
+	var broke: Array = log_.filter(func(h): return h.destroyed > 0)
+	var decals: int = s.uso_node.find_children("*", "Decal", true, false).size()
+	_check(log_.size() == hits.size() and log_.all(func(h): return h.power >= 200 and h.power <= 255),
+		"each hit a breaching blast (%s)" % [log_.map(func(h): return h.power)])
+	_check(broke.size() >= 1 and decals == broke.size(), "a breach's marks for each hit that broke the map (%d of %d hits, %d marks)" % [broke.size(), log_.size(), decals])
+	_check(s.sfx.played.has("launch") and s.sfx.played.has("blast"), "the launches and the blasts heard (%s)" % [s.sfx.played.slice(0, 8)])
 	var c: Array = r.get("crafts", [])
 	_check(c.size() == 1 and c[0].id == 4 and c[0].ammo.size() == 2 and not c[0].lost, "the craft's damage, ammo and fate")
 	print("frames: ", s.frame_stats())
@@ -102,13 +111,12 @@ func _geoscape_fight() -> void:
 	await process_frame
 
 func _escort_fight() -> void:
-	# Two Barracudas in Aggressive, their launchers empty, against an Escort: its charged shots, damage on the hulls,
-	# until it breaks off and outruns them.
+	# Two Barracudas in Aggressive with no launchers (empty ones would send them home), against an Escort: its charged
+	# shots, damage on the hulls, until it breaks off and outruns them.
 	var a := _barracuda(1, "aggressive")
 	var b := _barracuda(2, "aggressive")
 	for c in [a, b]:
-		for w in c.weapons:
-			w.ammo = 0
+		c.weapons = []
 	var setup := {"uso": {"id": 5, "type": "Escort"}, "crafts": [a, b], "depth": 2, "seed": 12}
 	var s := _make(setup)
 	await process_frame
@@ -129,6 +137,7 @@ func _escort_fight() -> void:
 		marked += (v.marks as Array).size()
 	var damaged: bool = s.fight.crafts.any(func(c): return c.damage > 0)
 	_check(damaged and marked > 0, "its hits show on the hulls (%d marks)" % marked)
+	_check(s.sfx.played.has("hum") and s.sfx.played.has("pulse"), "its charges hum and its pulses are heard")
 	_check(s.finished, "ended: %s" % s.fight.end_result)
 	await _play(s, 0)
 	var r: Dictionary = Engine.get_meta("tftd_interception_result", {})
@@ -176,9 +185,35 @@ func _demo_and_controls() -> void:
 	s.fight.crafts[0].dive_cd = 0
 	s._unhandled_input(key)
 	_check(s.fight.crafts[0].dive > 0, "key D: dive")
+	for t in s.fight.torpedoes: # the D.U.P. runs wide: the Survey Ship stays to be fought
+		t.fate = false
+	s.run_steps(R.ORDERS.dive_climb.steps)
+	s.hud.refresh()
+	var cross: Dictionary = s.hud.bottom._buttons.filter(func(b): return b.id == "cross")[0]
+	_check(s.fight.crafts[0].layer == 1 and cross.label.begins_with("CLIMB"), "below the thermocline the HUD's button climbs (%s)" % cross.label)
+	s.fight.crafts[0].dive_cd = 0
+	s.hud.bottom.pressed.emit("cross")
+	_check(s.fight.crafts[0].dive > 0 and s.fight.crafts[0].dive_to == 0, "and pressed, it climbs")
+	key.keycode = KEY_2
+	key.shift_pressed = true
+	s._unhandled_input(key)
+	key.shift_pressed = false
+	s.hud.refresh()
+	var hold: Dictionary = s.hud.bottom._buttons.filter(func(b): return b.id == "hold1")[0]
+	_check(s.fight.crafts[0].weapons[1].hold and hold.label == "2 HOLD" and hold.lit, "Shift+2: the D.U.P. Head holds its fire (%s)" % hold.label)
+	s.hud.bottom.pressed.emit("hold1")
+	_check(not s.fight.crafts[0].weapons[1].hold, "its button frees it")
+	s.order("fire0")
+	_check(s.sfx.played.has("buzz"), "a refused order buzzes")
 	key.keycode = KEY_V
 	s._unhandled_input(key)
 	_check(s.cam.mode == "chase", "key V: the camera's next mode")
+	s.cam.mode = "tactical"
+	await process_frame
+	_check(s.arena.tactical and not s.arena._surface.visible, "the tactical view: the murk thinned, the surface hidden")
+	s.cam.mode = "chase"
+	await process_frame
+	_check(not s.arena.tactical, "and back")
 	# the HUD's own click on a button
 	var bottom: Control = s.hud.bottom
 	_check(bottom.button_ids().has("stance_cautious") and bottom.button_ids().has("evade") and bottom.button_ids().has("fire0"), "the panel's buttons")

@@ -416,6 +416,9 @@ There are four live orders, on buttons and keys, beside the stance buttons. Each
     steps the snap skipped** (what was left on the countdown when it fired). So over any stretch the weapon never
     fires more often than once a reload; a snap only moves one shot earlier and the next one later by the same
     amount. Snapping every time gives the same rate of fire as waiting, at −15 accuracy.
+  - **One debt at a time**: a weapon that snapped can't snap again until it has fired on its own reload (its
+    borrowed time paid back). So a chain of snaps never creeps a whole reload ahead, and over a fight snapping never
+    fires more than waiting (test case 6).
   - No cooldown beyond the weapon's own.
 - **Use**: one shot while disengaging through D.U.P. reach (400 units; no weapon reaches the Standoff distance of
   560), or a snap shot at an Escort whose break-off timer is about to run out, where an earlier shot is worth the lost
@@ -426,8 +429,10 @@ There are four live orders, on buttons and keys, beside the stance buttons. Each
 - **Effect**:
   - For **2.0 s** (20 steps) the craft jinks: hard turns, a noisemaker decoy and bubble curtain.
   - **If it's the USO's target, the lock breaks.** The USO re-acquires as in 2.5 (1 s, its countdown still
-    ticking). **A lock break never resets or raises the USO's countdown**: if the countdown reaches its charge point
+    ticking). **A lock break never resets the USO's countdown**: if the countdown reaches its charge point
     while the USO has no target, the charge waits for the re-acquire, so a lock break delays a shot by at most 1 s.
+    **A new lock always charges in full**: a lock broken mid-charge leaves the countdown at the charge point, so the
+    shot after the re-acquire still gives its whole 0.6 s warning (at most 0.6 s more delay).
   - **If the USO is charging a shot at this craft** (its 0.6 s charge, see 2.5) when Evade is pressed, that shot
     **still fires at this craft, rolling 20% to hit instead of 60%**. Then the USO sets its normal countdown, and the
     lock breaks.
@@ -471,6 +476,15 @@ There are four live orders, on buttons and keys, beside the stance buttons. Each
 
 **Stance buttons**: Standoff, Cautious, Standard, Aggressive and Disengage, exactly as Part 1. A craft in
 Standoff, Disengage or mid-manoeuvre doesn't fire automatically.
+
+**Hold fire** (per weapon; Shift+1 / Shift+2, or the weapon's name on the panel): the weapon fires only on Fire now,
+and Cautious and Standard keep to the reach of the weapons still firing (OpenXcom's weapon toggle). It is there for
+the D.U.P. Head against a Survey Ship: one D.U.P. hit (55 to 110 against 60 hit points) destroys it outright 9 times
+in 10, leaving no crash site, so a fight that opens with a weapon whose average hit would finish the sub says
+"D.U.P. MAY DESTROY IT: SHIFT+2 HOLDS ITS FIRE".
+
+**Out of ammunition**: a craft whose launchers are all empty, its last torpedo run, turns to Disengage on its own
+("OUT OF AMMUNITION: DISENGAGING").
 
 **Why none of them dominates**:
 
@@ -550,8 +564,11 @@ the forced retreat does:
 
 **On the USO**:
 
-- Each hit takes **the nearest of the model's `damage_points` markers** to the torpedo's approach (Survey Ship: 8).
-  It gets a breach decal, venting gas and a glow flicker on the drive ring.
+- Each hit is **a hit on the sub's own battle map** ("Hits on the alien sub are the battle's own damage", below): the
+  warhead's blast breaches the pressure hull (`hull_blast_power`: 200 plus a quarter of the hit's damage, so Ajax
+  207–215 and D.U.P. Head 213–227, against hulls that break at 200) and the model shows the battle's own wreck pieces
+  where it broke. A breach decal, venting gas and a fire's flicker mark **only a hit that broke parts of the map**, at
+  the tile it broke, so the fight never shows damage the crash site won't have.
 - Past 25%: the drive glow stutters.
 - **Crippled** (> 50%):
   - The drive ring goes dark and the ship loses trim.
@@ -563,6 +580,10 @@ the forced retreat does:
 **Hit feedback for every shot**:
 
 - A torpedo hit: a detonation sphere, a shock ring, the camera shaking with distance, the sound muffled through water.
+- The sounds (interception/sfx.gd, made by the game rather than read from its files): the refusal buzz, the charge's
+  rising hum (2.5), the USO's pulse, a torpedo leaving its tube, blasts muffled by the water, the hull groaning when a
+  craft is holed or the sub crippled, the cockpit klaxon when the selected craft starts flooding, and the implosion of
+  a lost hull. Each is quieter with the camera's distance.
 - A miss: the torpedo streaks past and detonates later and far off.
 - A damage number floats briefly over the target if the option is on.
 
@@ -572,7 +593,9 @@ The fight ends when:
 
 - the USO is crippled or destroyed: 3 s of epilogue, then the window closes
 - every craft has disengaged, is lost or is past 960 units from an escaped USO
-- a craft runs low on fuel: that craft leaves; the fight goes on with the others
+- a craft runs low on fuel: that craft leaves; the fight goes on with the others. Until the fight carries each craft's
+  fuel, a craft chasing an escaping USO gives up after `CHASE_STEPS` (60 s), with "LOW ON FUEL: BREAKING OFF"; with
+  the out-of-ammunition disengage (2.4) every fight ends on its own
 
 It returns one dictionary:
 
@@ -610,11 +633,13 @@ How it is wired now (geoscape/geoscape.gd, geoscape/geo_state.gd):
 - A craft reaching a USO opens "Engage?". **Attack** takes every armed craft over that USO (`interceptors_at`, at
   most 4; a craft with no `weapons` cannot fight and can only break off) into the interception with
   `interception_for` in Engine's `tftd_interception`: the USO's type, `damage` and earlier `hits`, each craft's
-  `weapons` ([{type, ammo}]), `damage` and `stance` (default Standoff), the USO's `depth` (default 2) and a seed from
-  the clock. The fight blows the earlier hits again on its map before it starts.
+  `weapons` ([{type, ammo}]), `damage` and `stance` (default Standoff), the USO's `depth` (default 2), the game's
+  `difficulty` (saved; 0 Beginner .. 4 Superhuman) and a seed from the clock. The fight blows the earlier hits again on
+  its map before it starts. The Geoscape says "Engaging the alien sub..." while the fight is set up (a few seconds).
 - Coming back, `apply_interception` takes the result (only that fight's: Engine's `tftd_interception_of` names it):
-  crashed makes a crash site (`kind` "crash", terrain CORAL, `uso_type`, `uso_hits` with the tiles as [x, y, z]),
-  which `mission_for` hands to the crash-site battle; destroyed leaves no site; escaped and broke_off keep the USO
+  crashed makes a crash site (`kind` "crash", terrain CORAL, `uso_type`, `uso_hits` with the tiles as [x, y, z],
+  `depth` the sub's band clamped to the battle's 1..3, as the fight drew it), which `mission_for` hands to the
+  crash-site battle at that depth, so its paint is the fight's; destroyed leaves no site; escaped and broke_off keep the USO
   with its `damage` and `hits`. The craft go home with their damage and ammunition; a lost one is removed and anyone
   aboard dies. `score` adds the result's score. Saves without these fields load as an undamaged USO, unarmed craft
   and a score of 0.
@@ -632,8 +657,10 @@ designed for it:
   - **Target**: over the selected craft's shoulder, looking down the line of fire at the USO, its view narrowed with
     range so the USO fills about a fifth of the screen.
   - **Tactical**: well above the arena (at 2 to 3 times the range of the farthest craft), every hull drawn at a fixed
-    minimum size on screen, with range rings at the selected craft's weapon reaches and the USO's gun reach, and the
-    thermocline drawn as a translucent plane.
+    minimum size on screen, with range rings at the selected craft's weapon reaches, the USO's gun reach and
+    Standoff, and the thermocline drawn as a translucent plane. The murk is thinned there, and the surface and its
+    light shafts hidden (the camera is above them). No plane of the arena shows an edge: each fades out toward its rim
+    and the floor reaches past the murk.
 - **Markers**, drawn over the 3D view:
   - Each hull out of sight has a **sonar contact bracket**: a colour for X-COM or alien, its name, range in metres,
     hull state, and a pip above or below for the other layer.
@@ -767,6 +794,11 @@ const USO_CHARGE_STEPS := 6        # the 0.6 s tell: the last 6 steps of the cou
 const USO_REACQUIRE_STEPS := 10    # after a lock breaks; the countdown keeps ticking (new)
 const USO_FOLLOW_LAYER_STEPS := [80, 120]   # an armed USO follows once every craft in reach is across (new)
 const TARGET_TIE_UNITS := 8        # craft this close to the nearest count as equally near (new)
+const CHASE_STEPS := 600           # a craft gives up an escaping USO after 60 s of chasing it: low on fuel (2.8)
+## A torpedo hit on the sub's own battle map: the warhead breaches the pressure hull, so its blast is at least twice
+## the subs' hull armour of 100 (the battle breaks a part at twice its armour), more for a harder hit, within the byte
+## the battle keeps a blast's power in. The crash site blows the same powers again.
+const HULL_BREACH_POWER := 200
 
 const ORDERS := {
 	# a snap shot (at least half the countdown's reload elapsed) sets the next countdown to the stance's reload plus
@@ -789,6 +821,12 @@ static func hit_chance(accuracy: int, size: String) -> int:
 ## Damage of one craft hit: uniform damage/2..damage.
 static func craft_hit_damage(damage: int, rng: RandomNumberGenerator) -> int:
 	return rng.randi_range(damage >> 1, damage)
+
+## The blast a torpedo hit of `damage` sets off on the sub's map: a breach a few tiles across, larger for a harder hit
+## (Ajax 207-215, D.U.P. Head 213-227).
+@warning_ignore("integer_division")
+static func hull_blast_power(damage: int) -> int:
+	return mini(255, HULL_BREACH_POWER + maxi(damage, 0) / 4)
 
 ## Damage of one USO hit on a craft: uniform 0..power (a 0 does nothing).
 static func uso_hit_damage(power: int, rng: RandomNumberGenerator) -> int:
@@ -851,7 +889,10 @@ it changed (a few milliseconds to a few dozen).
 - `hit(local_point, power)`: the battle's high-explosive blast (`explode`, as `explode_at` sets it off: radius
   power / 20, the original's spread, each part broken at twice its armour into its die part) at the sub's tile nearest
   the point (the node's own space, before any scale). Returns `{tile, power, destroyed}` (parts knocked out). The
-  alien subs' hulls have armour 100: a blast under 200 does not break them, though it may break what is inside.
+  alien subs' hulls have armour 100: a blast under 200 does not break them, though it may break what is inside. So
+  the fight sets off a torpedo hit at `hull_blast_power` (200 to 227), never the hit's damage itself: three Ajax-to-
+  D.U.P. hits break 3 to 20 parts each on the Survey Ship, and every part of the sub's tiles at the crash site matches
+  (tests/uso_damage.gd, for the Survey Ship and the Escort).
 - `hits()`: every `{tile, power}` so far, tiles on the sub's own map. `hit_tiles(list)` blows them again, in order.
   Saved games keep the tiles as JSON strings ("(3, 9, 0)"); `hit_tiles` and the crash site read them back.
 - The crash site carries them: a site `{kind: "crash", uso_type, uso_hits}` makes `mission_for` send `uso_type` and

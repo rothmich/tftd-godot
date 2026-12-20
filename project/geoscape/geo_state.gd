@@ -33,6 +33,7 @@ var manufacture: Array = [] # {item, base, engineers, hours_left, produced, tota
 var researched: Array = [] # the topics known, by name (basescape/tech_rules.gd)
 var log_lines: Array = [] # what happened, newest last
 var score := 0 # X-COM's score: subs brought down so far (interception/rules.gd score_for)
+var difficulty := 0 # 0 Beginner .. 4 Superhuman (the interception's USO countdown and break-off timer)
 
 func take_id() -> int:
 	next_id += 1
@@ -113,7 +114,8 @@ static func plain(v: Variant) -> Variant:
 func to_dict() -> Dictionary:
 	return plain({"version": VERSION, "seconds": clock.seconds, "speed": clock.speed, "funds": funds, "next_id": next_id,
 		"bases": bases, "crafts": crafts, "soldiers": soldiers, "usos": usos, "missions": missions, "sites": sites,
-		"research": research, "manufacture": manufacture, "researched": researched, "log": log_lines, "score": score})
+		"research": research, "manufacture": manufacture, "researched": researched, "log": log_lines, "score": score,
+		"difficulty": difficulty})
 
 static func from_dict(d: Dictionary) -> RefCounted:
 	d = plain(d)
@@ -126,6 +128,7 @@ static func from_dict(d: Dictionary) -> RefCounted:
 		s.set(key, (d.get(key, []) as Array).duplicate(true))
 	s.log_lines = (d.get("log", []) as Array).duplicate()
 	s.score = int(d.get("score", 0)) # saves from before the interception: none
+	s.difficulty = clampi(int(d.get("difficulty", 0)), 0, 4)
 	return s
 
 func to_json() -> String:
@@ -207,7 +210,8 @@ func mission_for(craft: Dictionary) -> Dictionary:
 	var utc: float = c.hour + c.minute / 60.0
 	return {"craft_id": craft.id, "site_id": site.get("id", -1), "terrain": site.get("terrain", "CORAL"),
 		"ship": craft.type, "seed": int(clock.seconds) % 999983 + 1,
-		"hour": GeoMath.local_hour(utc, site.get("lon", 0.0)), "depth": 0 if site.get("kind", "") == "terror" else 1,
+		"hour": GeoMath.local_hour(utc, site.get("lon", 0.0)),
+		"depth": 0 if site.get("kind", "") == "terror" else int(site.get("depth", 1)),
 		"squad": soldiers.filter(func(s): return int(s.craft) == int(craft.id) and not s.dead).size(),
 		# who goes and what they take, as chosen on the base's Equip Craft screens (basescape/)
 		"crew": soldiers.filter(func(s): return int(s.craft) == int(craft.id) and not s.dead).map(
@@ -257,7 +261,7 @@ func interception_for(uso_id: int, fighters: Array) -> Dictionary:
 		"crafts": fighters.map(func(c): return {"id": c.id, "type": c.type, "name": c.name,
 			"damage": int(c.get("damage", 0)), "stance": str(c.get("stance", "standoff")),
 			"weapons": (c.get("weapons", []) as Array).duplicate(true)}),
-		"depth": int(u.get("depth", 2)), "difficulty": 0, "seed": int(clock.seconds) % 999983 + 1}
+		"depth": int(u.get("depth", 2)), "difficulty": difficulty, "seed": int(clock.seconds) % 999983 + 1}
 
 ## What an interception came back with (docs/interception.md 2.8): crashed, the sub is gone and a crash site marks
 ## where it sank, carrying its type and the hits on its map (the crash-site battle blows them again); destroyed, it is
@@ -294,8 +298,9 @@ func apply_interception(result: Dictionary) -> Array:
 		match res:
 			"crashed":
 				usos.erase(u)
+				# its battle at the depth it was fought at (the sub's paint the fight showed, D<depth>.LBM)
 				sites.append({"id": take_id(), "kind": "crash", "lat": u.lat, "lon": u.lon, "terrain": "CORAL",
-					"uso_type": u.type, "uso_hits": hits})
+					"uso_type": u.type, "uso_hits": hits, "depth": crash_depth(int(u.get("depth", 2)))})
 				add_log("The %s is crippled and sinks." % u.type)
 				lines.append_array(["The USO is crippled", "and sinks to the sea bed.", "", "A crash site is marked."])
 			"destroyed":
@@ -310,6 +315,11 @@ func apply_interception(result: Dictionary) -> Array:
 				lines.append(text)
 	score += int(result.get("score", 0))
 	return lines
+
+## The battle depth of a crash site from the sub's depth band (1..4): the band the interception drew it at, the battle
+## having depths 1 to 3 (interception/uso_target.gd builds the sub at the same).
+static func crash_depth(uso_depth: int) -> int:
+	return clampi(uso_depth, 1, 3)
 
 ## A tile as a plain [x, y, z] (it saves to JSON and back unchanged, and the battle reads it so).
 static func _tile_list(t: Variant) -> Array:

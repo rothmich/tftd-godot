@@ -279,9 +279,35 @@ func _escape() -> void:
 		f.step()
 	_check(f.uso.escaping and not f.over and f.range_of(0) <= 570.0, "a Survey Ship's timer runs out, but it can't outrun a Barracuda")
 	var m = Fight.new(_setup("Escort", [{"id": 3, "type": "MANTA", "weapons": [], "stance": "standoff"}]), 8)
-	for i in 900:
+	var m_esc := -1
+	while m_esc < 0 and m.steps < 2000:
 		m.step()
-	_check(m.uso.escaping and not m.over, "a Manta (faster than an Escort) keeps the range")
+		if m.uso.escaping:
+			m_esc = m.steps
+	for i in 300:
+		m.step()
+	_check(m.uso.escaping and not m.over and m.range_of(0) <= 570.0, "a Manta (faster than an Escort) keeps the range")
+	var why := ""
+	while not m.over and m.steps < 5000:
+		for e in m.step():
+			if e.kind == "craft_left":
+				why = e.why
+	_check(m.over and m.end_result == "escaped" and why == "fuel" and m.steps - m_esc == R.CHASE_STEPS - 1,
+		"but not for ever: low on fuel after %d s of chasing, it breaks off (%s after %d steps)" % [R.CHASE_STEPS / 10, why, m.steps - m_esc])
+	# 2.8: every fight ends on its own. A craft with its launchers empty disengages; a faster one gives up the chase.
+	for stance in ["standoff", "standard", "aggressive"]:
+		var e = Fight.new(_setup("Survey Ship", [_barracuda(1, stance)]), 21)
+		for w in e.crafts[0].weapons:
+			w.ammo = 0
+		var told := false
+		while not e.over and e.steps < 20000:
+			for ev in e.step():
+				told = told or ev.kind == "out_of_ammo"
+		_check(e.over and told and e.steps < 1000, "%s, its launchers empty: it disengages, the fight over in %d steps (%s)" % [stance, e.steps, e.end_result])
+	var free_ = Fight.new(_setup("Survey Ship", [_barracuda(1, "standoff")]), 22)
+	while not free_.over and free_.steps < 20000:
+		free_.step()
+	_check(free_.over and free_.steps <= 400 + R.CHASE_STEPS + 1, "a craft left in Standoff: over when the chase runs out (%d steps, %s)" % [free_.steps, free_.end_result])
 
 func _orders_fire_now() -> void:
 	var f = Fight.new(_setup("Survey Ship", [_barracuda(1, "standoff", ["Ajax Launcher"])]), 6)
@@ -317,7 +343,29 @@ func _orders_fire_now() -> void:
 			g.crafts[0].weapons[0].ammo = 6 # unlimited, to count the rate alone
 			g.uso.damage = 0
 		counts.append(g.crafts[0].shots)
-	_check(counts[1] <= counts[0] + 1, "snap shots every time fire no more often than waiting (%d against %d)" % [counts[1], counts[0]])
+	_check(counts[1] <= counts[0], "snap shots every time fire no more often than waiting (%d against %d)" % [counts[1], counts[0]])
+	# A snap's borrowed time is paid back before another snap: no chain of snaps creeping a whole reload ahead.
+	var d = Fight.new(_setup("Escort", [_barracuda(1, "standard", ["Ajax Launcher"])]), 6)
+	d.crafts[0].r = 200.0
+	d.uso.break_off = 99999
+	d.step() # the first shot, on its own
+	for i in 24:
+		d.step()
+	_check(d.fire_now(0, 0) == "" and d.crafts[0].weapons[0].debt, "a snap shot leaves the weapon in debt")
+	for i in 36:
+		d.step()
+	_check(d.fire_refusal(0, 0) == "reloading", "half the new reload gone, but no second snap while in debt")
+	# Holding a weapon's fire: it fires only when told.
+	var hd = Fight.new(_setup("Survey Ship", [_barracuda(1, "cautious", ["Ajax Launcher", "D.U.P. Head Launcher"])]), 7)
+	_check(hd.set_hold(0, 1, true) and hd.crafts[0].weapons[1].hold, "the D.U.P. Head held")
+	_check(hd.stance_target(0) == 8 * 32, "Cautious with the D.U.P. held keeps to the Ajax's reach (%d)" % hd.stance_target(0))
+	while not hd.over and hd.steps < 5000:
+		hd.step()
+	_check(hd.crafts[0].weapons[1].ammo == 3 and hd.crafts[0].weapons[0].ammo < 6, "only the Ajax fired (%d Ajax left, %d D.U.P.)" % [hd.crafts[0].weapons[0].ammo, hd.crafts[0].weapons[1].ammo])
+	hd = Fight.new(_setup("Survey Ship", [_barracuda(1, "standard", ["Ajax Launcher", "D.U.P. Head Launcher"])]), 7)
+	hd.set_hold(0, 1, true)
+	hd.crafts[0].r = 200.0
+	_check(hd.fire_now(0, 1) == "" and hd.crafts[0].weapons[1].ammo == 2, "a held weapon still fires on Fire now")
 
 func _orders_evade() -> void:
 	var f = Fight.new(_setup("Escort", [_barracuda(1, "aggressive", [])]), 12)
@@ -353,6 +401,21 @@ func _orders_evade() -> void:
 	g.uso.charging = false
 	g.evade(0)
 	_check(g.uso.countdown == 40 and g.uso.target == -1, "evading outside the charge breaks the lock, the countdown untouched")
+	# A lock broken late in a charge (the shot after a degraded one can't be degraded): the next lock charges in full.
+	var lc = Fight.new(_setup("Escort", [_barracuda(1, "aggressive", [])]), 19)
+	lc.crafts[0].r = 64.0
+	lc.uso.break_off = 99999
+	while not (lc.uso.charging and lc.uso.countdown <= 2):
+		lc.step()
+	lc.uso.immune = true
+	lc.evade(0)
+	_check(lc.uso.target == -1 and not lc.uso.charging, "evading the undegradable charge breaks the lock at once")
+	var charge_steps := -1
+	while charge_steps < 0 and lc.steps < 400:
+		for e in lc.step():
+			if e.kind == "uso_charge":
+				charge_steps = e.steps
+	_check(charge_steps == R.USO_CHARGE_STEPS, "the re-acquired lock charges the full 0.6 s (%d steps)" % charge_steps)
 	# 2.10 case 4: two craft alternating Evade on every charge: at most every other shot is degraded.
 	var shots := 0
 	var hits := 0
@@ -392,7 +455,12 @@ func _orders_evade() -> void:
 				c.damage = 0
 		baseline += b.uso.shots
 	_check(consecutive == 0, "never two degraded shots in a row (%d of %d degraded)" % [degraded, shots])
-	_check(float(hits) / shots >= 0.36, "the USO's hit rate per shot stays about 40%% or more (%.2f)" % (float(hits) / shots))
+	# the chance per shot (60%, 20% when degraded) at 40% or more on average, as 2.4 says; the hits rolled agree with it
+	var chance_sum := float(shots - degraded) * R.USO_ACCURACY + float(degraded) * R.ORDERS.evade.charged_shot_accuracy
+	var mean := chance_sum / shots / 100.0
+	var sd := sqrt(mean * (1.0 - mean) / shots)
+	_check(mean >= 0.4, "the USO's chance per shot stays at 40%% or more (%.3f over %d shots)" % [mean, shots])
+	_check(absf(float(hits) / shots - mean) <= 3.0 * sd, "and its hits agree (%.3f, within 3 sd of %.3f)" % [float(hits) / shots, mean])
 	_check(float(shots) / baseline >= 0.8, "and its rate of fire at 80%% or more (%d against %d)" % [shots, baseline])
 	_check(r0 > 64.0, "")
 
@@ -411,7 +479,7 @@ func _orders_dive() -> void:
 	f.crafts[t].weapons = []
 	var other := 1 - t
 	f.crafts[t].weapons = f.crafts[other].weapons if t == 0 else []
-	_check(f.dive(t) == "" and f.dive_is_down(t) == false or true, "dive")
+	_check(f.dive_is_down(t) and f.dive(t) == "" and f.crafts[t].dive_to == 1, "dive: from the upper layer down")
 	var w_cd := 17
 	if not f.crafts[t].weapons.is_empty():
 		f.crafts[t].weapons[0].countdown = w_cd

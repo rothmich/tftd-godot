@@ -3,7 +3,9 @@ extends Node3D
 ## shimmering thermocline (the upper layer's mid-plane at y 0, the thermocline at -40 m, the lower's at -80 m), the
 ## light from above fading with depth (shafts under the surface at Shallow and Normal, none deeper), murk that hides a
 ## hull past a few hundred metres, drifting particulate round the camera, and a dim sea floor far below (seen at Deep
-## and Very Deep). Everything here is drawn round the camera; the fight itself is centred on the USO.
+## and Very Deep). Everything here is drawn round the camera; the fight itself is centred on the USO. No edge is
+## ever seen: the planes fade out toward their rims and the floor reaches past the murk. The tactical view (2.9) thins
+## the murk, hides the surface and its shafts, and shows the thermocline as a translucent plane.
 
 const LAYER_GAP := 80.0 # metres between the layers' mid-planes (40 units)
 const THERMOCLINE_Y := -40.0
@@ -24,6 +26,7 @@ var _thermo: MeshInstance3D
 var _floor: MeshInstance3D
 var _surface: MeshInstance3D
 var _t := 0.0
+var tactical := false
 
 func setup(depth_band: int) -> void:
 	band = clampi(depth_band, 1, 4)
@@ -90,7 +93,7 @@ func follow(cam_pos: Vector3, delta: float, time_scale: float) -> void:
 	if _thermo:
 		_thermo.global_position = flat + Vector3(0, THERMOCLINE_Y, 0)
 	if _floor:
-		_floor.global_position = Vector3(snappedf(cam_pos.x, 40.0), _floor.global_position.y, snappedf(cam_pos.z, 40.0))
+		_floor.global_position = Vector3(snappedf(cam_pos.x, 30.0), _floor.global_position.y, snappedf(cam_pos.z, 30.0)) # by its cells
 	if _surface:
 		_surface.global_position = Vector3(cam_pos.x, _surface.global_position.y, cam_pos.z)
 	for s in _shafts:
@@ -98,6 +101,20 @@ func follow(cam_pos: Vector3, delta: float, time_scale: float) -> void:
 		var n: MeshInstance3D = s
 		n.global_position = flat + off
 		n.rotation.y = atan2(cam_pos.x - n.global_position.x, cam_pos.z - n.global_position.z) # faces the camera
+
+## The tactical view on or off: the murk thinned so the whole arena shows from high above, the surface and its
+## light shafts hidden (the camera is above them), the thermocline shown as a plane.
+func set_tactical(on: bool) -> void:
+	if on == tactical or env == null:
+		return
+	tactical = on
+	env.fog_density = float(BANDS[band].fog) * (0.18 if on else 1.0)
+	if _surface:
+		_surface.visible = not on
+	for sh in _shafts:
+		(sh as Node3D).visible = not on
+	if _thermo:
+		(_thermo.material_override as ShaderMaterial).set_shader_parameter("tactical", 1.0 if on else 0.0)
 
 ## The water's time for its shaders (follows the fight's speed, stands when paused).
 func water_time() -> float:
@@ -114,7 +131,7 @@ func _build_thermocline(water: Color) -> void:
 	_thermo = MeshInstance3D.new()
 	_thermo.name = "Thermocline"
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(1600, 1600)
+	plane.size = Vector2(3200, 3200)
 	_thermo.mesh = plane
 	var mat := ShaderMaterial.new()
 	mat.shader = Shader.new()
@@ -124,8 +141,10 @@ render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
 uniform sampler2D screen : hint_screen_texture, filter_linear_mipmap;
 uniform vec4 tint : source_color;
 uniform float t = 0.0;
+uniform float tactical = 0.0;
 varying vec3 wp;
-void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+varying vec2 mid;
+void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; mid = MODEL_MATRIX[3].xz; }
 float wave(vec2 p) {
 	return sin(p.x * 0.11 + t * 0.7) * cos(p.y * 0.09 - t * 0.5) + 0.6 * sin((p.x + p.y) * 0.23 + t * 1.1)
 		+ 0.35 * sin(p.x * 0.47 - p.y * 0.31 - t * 1.7);
@@ -137,8 +156,9 @@ void fragment() {
 	vec2 off = vec2(w, wave(wp.zx + 17.0)) * 0.012 * near;
 	vec3 under = textureLod(screen, SCREEN_UV + off, 1.5).rgb;
 	float sheen = smoothstep(1.0, 1.9, w) * 0.35 + 0.04;
-	ALBEDO = mix(under, tint.rgb, sheen * 0.35);
-	ALPHA = near * 0.4;
+	ALBEDO = mix(under, tint.rgb, max(sheen * 0.35, tactical * 0.3));
+	float rim = 1.0 - smoothstep(900.0, 1580.0, length(wp.xz - mid)); // no edge: it fades out toward its rim
+	ALPHA = max(near * 0.4, tactical * 0.22) * rim;
 }
 """
 	mat.set_shader_parameter("tint", water.lightened(0.45))
@@ -151,9 +171,9 @@ func _build_floor(y: float, water: Color) -> void:
 	_floor = MeshInstance3D.new()
 	_floor.name = "SeaFloor"
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(2400, 2400)
-	plane.subdivide_width = 120
-	plane.subdivide_depth = 120
+	plane.size = Vector2(9000, 9000) # past the murk every way, even from the tactical view's height
+	plane.subdivide_width = 300
+	plane.subdivide_depth = 300
 	_floor.mesh = plane
 	var mat := ShaderMaterial.new()
 	mat.shader = Shader.new()
@@ -194,7 +214,7 @@ func _build_surface(y: float, water: Color) -> void:
 	_surface = MeshInstance3D.new()
 	_surface.name = "Surface"
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(1800, 1800)
+	plane.size = Vector2(3600, 3600)
 	plane.flip_faces = true
 	_surface.mesh = plane
 	var mat := ShaderMaterial.new()

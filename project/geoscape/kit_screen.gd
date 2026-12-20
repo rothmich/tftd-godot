@@ -39,6 +39,13 @@ func _init(view_ := Rect2i(0, 0, Kit.W, Kit.H), palette := Kit.PAL_GEOSCAPE, bac
 func add_button(id: String, r: Rect2i, label := "", px := 0.0) -> void:
 	_buttons.append({"id": id, "rect": r, "label": label, "px": px, "lit": false})
 
+## A button's label changed (a button whose order turns with the state, as Dive and Climb).
+func set_label(id: String, label: String) -> void:
+	for b in _buttons:
+		if b.id == id and b.label != label:
+			b.label = label
+			redraw()
+
 func clear_buttons() -> void:
 	_buttons.clear()
 	_held = ""

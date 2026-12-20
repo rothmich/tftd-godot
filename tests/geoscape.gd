@@ -665,7 +665,11 @@ func _interception_state() -> void:
 	var setup: Dictionary = s.interception_for(int(u.id), f)
 	_check(setup.uso.id == u.id and setup.uso.type == "Escort" and setup.uso.damage == 0 and setup.uso.hits.is_empty()
 		and setup.depth == 2 and setup.crafts.size() == 1 and setup.crafts[0].id == cuda.id
-		and setup.crafts[0].weapons[1].type == "D.U.P. Head Launcher" and setup.seed > 0, "the fight's setting (%s)" % setup)
+		and setup.crafts[0].weapons[1].type == "D.U.P. Head Launcher" and setup.seed > 0 and setup.difficulty == 0, "the fight's setting (%s)" % setup)
+	s.difficulty = 3
+	_check(s.interception_for(int(u.id), f).difficulty == 3 and GeoState.from_json(s.to_json()).difficulty == 3,
+		"the game's difficulty goes into the fight, and into the save")
+	s.difficulty = 0
 	# escaped: the sub goes on with its damage and its hits, which the next fight gets again
 	var lines: Array = s.apply_interception({"uso_id": u.id, "result": "escaped", "uso_damage": 40, "hits": _hit_list(2),
 		"score": 0, "crafts": [{"id": cuda.id, "damage": 12, "lost": false, "ammo": [4, 2], "status": "back"}]})
@@ -693,6 +697,7 @@ func _interception_state() -> void:
 	triton.target = {"kind": "site", "id": site.id}
 	var m: Dictionary = s.mission_for(triton)
 	_check(m.uso_type == "Escort" and m.uso_hits == site.uso_hits, "the crash site's mission carries the sub and its hits")
+	_check(site.depth == 2 and m.depth == 2, "fought at the depth the sub was, as the fight drew it (%d)" % m.depth)
 	var back = GeoState.from_json(s.to_json())
 	_check(back.to_json() == s.to_json() and back.score == 75, "saved and loaded unchanged")
 	_check((back.sites.back().uso_hits as Array) == site.uso_hits and back.mission_for(back.find(back.crafts, int(triton.id))).uso_hits == m.uso_hits,
@@ -779,7 +784,12 @@ func _interception_round() -> void:
 			break
 	_check(found, "a seed for a crash")
 	_press(d, "c0") # Attack
-	await _frames(5)
+	_check(d.visible and _words(d).has("Engaging the alien sub..."), "Attack: told the fight is being set up (%s)" % [_words(d)])
+	for k in 30:
+		await process_frame
+		if _in_scene(INTERCEPTION_SCENE):
+			break
+	await _frames(2)
 	var fs = current_scene
 	_check(_in_scene(INTERCEPTION_SCENE), "Attack: into the interception")
 	if not _in_scene(INTERCEPTION_SCENE):
@@ -794,6 +804,7 @@ func _interception_round() -> void:
 		await process_frame
 	_check(fs.finished and fs.fight.end_result == "crashed", "the fight ends: %s after %d steps" % [fs.fight.end_result, steps])
 	var hits: Array = fs.uso_t.hits()
+	var fs_depth: int = int(fs.uso_node.get_meta("depth", -1))
 	fs.time_speed = 4
 	var frames := 0
 	while _in_scene(INTERCEPTION_SCENE) and frames < 3000:
@@ -820,7 +831,7 @@ func _interception_round() -> void:
 	triton.status = "there"
 	triton.target = {"kind": "site", "id": site.id}
 	var m: Dictionary = s.mission_for(triton)
-	_check(m.uso_type == "Survey Ship" and m.uso_hits == want and m.depth == 1, "the crash-site battle gets the sub and its hits")
+	_check(m.uso_type == "Survey Ship" and m.uso_hits == want and m.depth == fs_depth, "the crash-site battle gets the sub and its hits, at its depth (%d)" % m.depth)
 	# a stray result (the interception's own demo) is not taken
 	Engine.set_meta("tftd_interception_result", {"uso_id": 1, "result": "crashed", "hits": [], "crafts": []})
 	var n_sites: int = s.sites.size()

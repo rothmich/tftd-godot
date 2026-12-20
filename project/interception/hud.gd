@@ -3,9 +3,11 @@ extends Control
 ## geoscape/kit_screen.gd, in the Geoscape's palette): a bar at the top with the alien sub's type, state and hull, the
 ## original's radar strip (each craft's range to the USO, ticks at the selected craft's weapon reaches, the USO's gun
 ## and Standoff) and the time speeds; at the bottom the selected craft's panel (name, hull and state, each weapon with
-## its ammo, its reload and its Fire button, the five stances with Disengage, Evade and Dive/Climb with their
-## cooldowns) and a hotbar of every craft (F1 to F4). Over the view, sonar brackets on each hull (name, range in
-## metres, hull state, a pip for the other layer), the USO's filling as it charges, and a mark on each torpedo.
+## its ammo, its reload and its Fire button, its name a toggle that holds its fire, the five stances with Disengage,
+## Evade and Dive or Climb with their cooldowns) and a hotbar of every craft (F1 to F4). Over the view, sonar brackets
+## on each hull (name, range in metres, hull state, a pip for the other layer), the USO's filling as it charges, and a
+## mark on each torpedo; in the tactical view every hull at a fixed size on screen and rings at the weapons' reaches.
+## The panels take about a quarter of the window's height (HUD_SHARE of the game's 200-line scale).
 ## The game's click on every text button (ui_click.gd), as the Geoscape's windows.
 
 signal pressed(id: String)
@@ -37,6 +39,9 @@ var top: Control
 var bottom: Control
 var overlay: Control
 var _scale := 1.0
+
+const HUD_SHARE := 0.72 # of the 200-line screen's scale: the panels' 76 lines take 27% of the height
+const MIN_SCALE := 2.0
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -71,9 +76,10 @@ func _layout_buttons() -> void:
 	bottom.clear_buttons()
 	var y0 := BOTTOM.position.y
 	for i in 2:
+		bottom.add_button("hold%d" % i, Rect2i(4, y0 + 14 + i * 11, 40, 10), "", 6.5)
 		bottom.add_button("fire%d" % i, Rect2i(118, y0 + 14 + i * 11, 30, 10), "FIRE %d" % (i + 1), 6.5)
 	bottom.add_button("evade", Rect2i(152, y0 + 14, 52, 10), "EVADE  E", 6.5)
-	bottom.add_button("dive", Rect2i(152, y0 + 25, 52, 10), "DIVE  D", 6.5)
+	bottom.add_button("cross", Rect2i(152, y0 + 25, 52, 10), "DIVE  D", 6.5)
 	var stances := ["standoff", "cautious", "standard", "aggressive", "disengage"]
 	for i in stances.size():
 		bottom.add_button("stance_" + stances[i], Rect2i(3 + i * 40, y0 + 38, 40, 12), STANCE_LABELS[stances[i]], 6.5)
@@ -83,7 +89,7 @@ func _layout_buttons() -> void:
 ## Places the bars at the scale of the game's 200-line screen, never wider than the window.
 func _place() -> void:
 	var vp := get_viewport().get_visible_rect().size
-	_scale = minf(vp.y / 200.0, vp.x / 320.0)
+	_scale = maxf(minf(MIN_SCALE, minf(vp.y / 200.0, vp.x / 320.0)), minf(vp.y / 200.0, vp.x / 320.0) * HUD_SHARE)
 	top.position = Vector2((vp.x - 320.0 * _scale) * 0.5, 0.0)
 	top.size = Vector2(TOP.size) * _scale
 	bottom.position = Vector2((vp.x - 320.0 * _scale) * 0.5, vp.y - BOTTOM.size.y * _scale)
@@ -103,6 +109,14 @@ func refresh() -> void:
 		var c: Dictionary = f.crafts[sel]
 		for s in R.STANCES:
 			bottom.set_lit("stance_" + s, c.stance == s)
+		bottom.set_label("cross", "DIVE  D" if f.dive_is_down(sel) else "CLIMB  C")
+		for w in 2:
+			var label := ""
+			if w < c.weapons.size():
+				var wp: Dictionary = c.weapons[w]
+				label = "%d %s" % [w + 1, "HOLD" if wp.hold else wp.data.short]
+				bottom.set_lit("hold%d" % w, wp.hold)
+			bottom.set_label("hold%d" % w, label)
 	top.redraw()
 	bottom.redraw()
 	overlay.queue_redraw()
@@ -178,7 +192,7 @@ func _paint_bottom(cv) -> void:
 		var bar_c := P_GREEN if hull > 0.75 else (P_YELLOW if hull > 0.5 else P_RED)
 		Kit.bar(cv, 82, y0 + 6, 44, 5, hull * 42.0, 42.0, bar_c, P_FRAME)
 		var lc := C_UI if look in ["intact", "scarred"] else C_ALERT
-		var why := "" if not c.gone else (" - " + str(c.why).to_upper())
+		var why := "" if not c.gone or c.lost else (" - " + str(c.why).to_upper())
 		Kit.text(cv, 130, y0 + 4, 74, 9, look.to_upper() + why + ("  LOWER" if f.across(sel) and not c.gone else ""), lc, false, 0, 0, false, 6.0)
 		for w in 2:
 			var ry := y0 + 14 + w * 11
@@ -186,11 +200,13 @@ func _paint_bottom(cv) -> void:
 				Kit.text(cv, 6, ry, 100, 9, "- EMPTY -", C_UI + 3, false, 0, 0, false, 6.0)
 				continue
 			var wp: Dictionary = c.weapons[w]
-			Kit.text(cv, 6, ry, 60, 9, "%d %s" % [w + 1, wp.data.short], C_UI, false, 0, 0, false, 6.5)
-			Kit.text(cv, 46, ry, 30, 9, "%d/%d" % [wp.ammo, wp.data.ammo_max], C_UI if wp.ammo > 0 else C_ALERT, false, 0, 0, false, 6.5)
-			# the reload: full when ready
+			# (its name is the hold toggle's label)
+			Kit.text(cv, 47, ry, 30, 9, "%d/%d" % [wp.ammo, wp.data.ammo_max], C_UI if wp.ammo > 0 else C_ALERT, false, 0, 0, false, 6.5)
+			# the reload: full when ready; empty with no torpedoes left
 			var ready := 1.0 if wp.set_reload <= 0 else 1.0 - float(wp.countdown) / float(wp.set_reload)
-			var rc := P_GREEN if wp.countdown == 0 else (P_YELLOW if (wp.set_reload - wp.countdown) * 2 >= wp.set_reload else P_BLUE)
+			var rc := P_GREEN if wp.countdown == 0 else (P_YELLOW if (wp.set_reload - wp.countdown) * 2 >= wp.set_reload and not wp.get("debt", false) else P_BLUE)
+			if wp.ammo <= 0:
+				ready = 0.0
 			Kit.bar(cv, 74, ry + 2, 40, 5, ready * 38.0, 38.0, rc, P_FRAME)
 		_cooldown(cv, Rect2i(152, y0 + 14, 52, 10), c.evade_cd, int(R.ORDERS.evade.cooldown))
 		_cooldown(cv, Rect2i(152, y0 + 25, 52, 10), c.dive_cd, int(R.ORDERS.dive_climb.cooldown))
@@ -217,11 +233,13 @@ func _cooldown(cv, r: Rect2i, left: int, total: int) -> void:
 	var w := float(r.size.x - 2) * float(left) / float(total)
 	Kit.fill(cv, r.position.x + 1, r.position.y + r.size.y - 2, w, 1, P_RED)
 
-## The sonar brackets and torpedo marks over the 3D view.
+## The sonar brackets and torpedo marks over the 3D view; in the tactical view the range rings and every hull's mark.
 class _Overlay extends Control:
 	var hud = null
+	var _labels: Array = [] # the label rectangles placed this frame, so that none lies over another
 
 	func _draw() -> void:
+		_labels.clear()
 		if hud == null or hud.view == null or hud.view.fight == null:
 			return
 		var v = hud.view
@@ -235,11 +253,15 @@ class _Overlay extends Control:
 		var fs := int(maxf(11.0, hud._scale * 5.5))
 		var top_y: float = TOP.size.y * hud._scale + 4.0
 		var bot_y: float = size.y - BOTTOM.size.y * hud._scale - 4.0
-		# the USO
+		var tactical: bool = v.cam != null and v.cam.mode == "tactical"
+		if tactical:
+			_rings(cam, v, f, font, fs, top_y, bot_y)
+		# the USO, while there is one to see
 		var up: Vector3 = v.uso_pos()
-		var label := "%s  %s" % [str(f.uso.type).to_upper(), _hull_text(f.uso.damage, f.uso.data.damage_max)]
-		_bracket(cam, up, v.uso_radius(), Color(1.0, 0.35, 0.3), label, font, fs, top_y, bot_y,
-			float(f.uso.countdown) if f.uso.charging else -1.0)
+		if v.uso_shown():
+			var label := "%s  %s" % [str(f.uso.type).to_upper(), _hull_text(f.uso.damage, f.uso.data.damage_max)]
+			_bracket(cam, up, v.uso_radius(), Color(1.0, 0.35, 0.3), label, font, fs, top_y, bot_y,
+				float(f.uso.countdown) if f.uso.charging else -1.0, 0, tactical)
 		for i in f.crafts.size():
 			var c: Dictionary = f.crafts[i]
 			if c.gone and not c.lost:
@@ -253,7 +275,7 @@ class _Overlay extends Control:
 			if f.across(i):
 				pip = 1 if float(c.y) > float(f.uso.y) else -1
 			_bracket(cam, p, 8.0, Color(0.45, 1.0, 0.6) if i == v.selected else Color(0.4, 0.8, 0.9), txt, font, fs,
-				top_y, bot_y, -1.0, pip)
+				top_y, bot_y, -1.0, pip, tactical)
 		for t in f.torpedoes:
 			var id: int = t.id
 			if not v.torpedo_alive(id):
@@ -268,13 +290,61 @@ class _Overlay extends Control:
 			draw_polyline(PackedVector2Array([s + Vector2(0, -5), s + Vector2(5, 0), s + Vector2(0, 5), s + Vector2(-5, 0), s + Vector2(0, -5)]), col, 1.5)
 			if not t.has("passed"):
 				var secs: float = maxf(float(t.left), 0.0) / maxf(float(t.speed), 1.0) * R.STEP_SECONDS
-				draw_string(font, s + Vector2(8, 4), "%.1f S" % secs, HORIZONTAL_ALIGNMENT_LEFT, -1, fs - 2, col)
+				_label(s + Vector2(8, 4), "%.1f S" % secs, font, fs - 2, col, top_y, bot_y)
+
+	## Rings on the USO's layer at the selected craft's weapons' reaches (yellow), the USO's gun (red) and Standoff
+	## (blue), each named; the thermocline is the arena's plane.
+	func _rings(cam: Camera3D, v, f, font: Font, fs: int, top_y: float, bot_y: float) -> void:
+		var centre: Vector3 = v.uso_pos()
+		var rings := []
+		if f.uso_reach() > 0:
+			rings.append([f.uso_reach(), Color(1.0, 0.35, 0.3, 0.8), "USO GUN"])
+		rings.append([R.STANDOFF_DIST, Color(0.4, 0.6, 1.0, 0.7), "STANDOFF"])
+		if v.selected >= 0 and v.selected < f.crafts.size():
+			for wp in f.crafts[v.selected].weapons:
+				rings.append([8 * int(wp.data.range), Color(1.0, 0.9, 0.35, 0.8), str(wp.data.short)])
+		for r in rings:
+			var radius: float = float(r[0]) * R.METRES_PER_UNIT
+			var pts := PackedVector2Array()
+			var ok := true
+			for k in 73:
+				var a := TAU * k / 72.0
+				var w := centre + Vector3(cos(a) * radius, 0.0, sin(a) * radius)
+				if cam.is_position_behind(w):
+					ok = false
+					break
+				pts.append(cam.unproject_position(w))
+			if not ok:
+				continue
+			draw_polyline(pts, r[1], 1.5, true)
+			var tip := cam.unproject_position(centre + Vector3(radius, 0.0, 0.0))
+			_label(tip + Vector2(4, -4), "%s %d M" % [r[2], int(radius)], font, fs - 2, r[1], top_y, bot_y)
 
 	func _hull_text(d: int, m: int) -> String:
-		return "%d%%" % int(round(100.0 * (1.0 - float(d) / float(m))))
+		return "%d%%" % clampi(int(round(100.0 * (1.0 - float(d) / float(m)))), 0, 100)
+
+	## A label kept on the screen between the panels and off the labels already placed (moved up, then down).
+	func _label(at: Vector2, text: String, font: Font, fs: int, col: Color, top_y: float, bot_y: float) -> void:
+		var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var h := float(fs) + 2.0
+		var pos := Vector2(clampf(at.x, 4.0, size.x - w - 4.0), clampf(at.y, top_y + h, bot_y))
+		for tries in 12:
+			var r := Rect2(pos - Vector2(0, h - 2.0), Vector2(w, h))
+			var hit := false
+			for o in _labels:
+				if (o as Rect2).intersects(r):
+					hit = true
+					pos.y = (o as Rect2).position.y - 1.0 if pos.y - h > top_y + h else (o as Rect2).end.y + h - 1.0
+					break
+			if not hit:
+				break
+		pos.y = clampf(pos.y, top_y + h, bot_y)
+		_labels.append(Rect2(pos - Vector2(0, h - 2.0), Vector2(w, h)))
+		draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 3, Color(0, 0, 0, 0.8))
+		draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
 
 	func _bracket(cam: Camera3D, p: Vector3, radius: float, col: Color, text: String, font: Font, fs: int, top_y: float,
-			bot_y: float, charge: float, pip := 0) -> void:
+			bot_y: float, charge: float, pip := 0, tactical := false) -> void:
 		if cam.global_position.distance_to(p) < 0.5:
 			return
 		var behind := cam.is_position_behind(p)
@@ -284,7 +354,7 @@ class _Overlay extends Control:
 		var half := clampf(px, 10.0, 160.0)
 		var r := Rect2(Vector2(14, top_y + 6), (size - Vector2(28, top_y + 6 + (size.y - bot_y) + 6)).max(Vector2(4, 4)))
 		var off_screen := behind or not r.has_point(s)
-		if not off_screen and px > 70.0:
+		if not off_screen and px > 70.0 and not tactical:
 			return # in plain sight: no bracket needed
 		if off_screen: # held at the view's edge, pointing the way
 			var c := size * 0.5
@@ -295,6 +365,12 @@ class _Overlay extends Control:
 			s = c + d * k
 			s = s.clamp(r.position, r.end)
 			half = 8.0
+		elif tactical: # every hull at a fixed size on screen: a solid mark in its colour, whatever the distance
+			half = clampf(px, 7.0, 160.0)
+			draw_circle(s, maxf(4.0, minf(px, 12.0)), Color(col, 0.85))
+		# the whole box between the panels
+		half = minf(half, (bot_y - top_y) * 0.4)
+		s.y = clampf(s.y, top_y + half + 4.0, bot_y - half - 4.0)
 		var a := s - Vector2(half, half)
 		var b := s + Vector2(half, half)
 		var l := maxf(5.0, half * 0.35)
@@ -309,5 +385,4 @@ class _Overlay extends Control:
 			var k := clampf(1.0 - charge / float(R.USO_CHARGE_STEPS), 0.0, 1.0)
 			draw_rect(Rect2(Vector2(a.x, b.y + 4), Vector2((b.x - a.x) * k, 4)), Color(1.0, 0.5, 0.2))
 			draw_rect(Rect2(Vector2(a.x, b.y + 4), Vector2(b.x - a.x, 4)), Color(1.0, 0.5, 0.2), false, 1.0)
-		draw_string_outline(font, Vector2(a.x, a.y - 5), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 3, Color(0, 0, 0, 0.8))
-		draw_string(font, Vector2(a.x, a.y - 5), text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+		_label(Vector2(a.x, a.y - 5), text, font, fs, col, top_y, bot_y)

@@ -10,7 +10,9 @@ extends SceneTree
 
 const ROOT := "C:/Program Files (x86)/Steam/steamapps/common/X-COM Terror from the Deep/TFD"
 const SETS := ["BLANKS", "UEXT2", "UEXT3", "UINT1", "UINT2", "UINT3"] # what every alien sub's map counts
-const POWERS := [200, 160, 220]
+const R := preload("res://interception/rules.gd")
+## The fight's own blasts (rules.gd hull_blast_power): the weakest Ajax hit, the strongest, the strongest D.U.P. Head.
+var POWERS := [R.hull_blast_power(30), R.hull_blast_power(60), R.hull_blast_power(110)]
 
 var _fails := 0
 
@@ -41,9 +43,9 @@ func _verts(t: Node3D) -> int:
 				n += (mi.mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
 	return n
 
-func _mission(hits: Array) -> Dictionary:
+func _mission(hits: Array, type := "Survey Ship") -> Dictionary:
 	return {"terrain": "CORAL", "ship": "TRITON", "seed": 7, "hour": 12, "depth": 1, "squad": 4,
-		"uso_type": "Survey Ship", "uso_hits": hits}
+		"uso_type": type, "uso_hits": hits}
 
 func _battle(mission: Dictionary) -> Node:
 	if mission.is_empty():
@@ -155,25 +157,27 @@ func _initialize() -> void:
 			big.get_node("Hull").get_child_count(), int(big.get_meta("parts")), br.tile, int(br.destroyed), bms])
 		big.free()
 
-	# The crash site: the Geoscape's mission with the sub and its hits.
-	var main: Node = await _battle(_mission(hits))
-	var map := main.get_node("TftdMapNode") as TftdMapNode
-	var origin: Vector3i = map.get_uso_origin()
-	_check(map.get_uso_map_name() == "UFO01" and origin.x >= 0 and map.alien_sub == "Survey Ship", "the crash site is fought on the Survey Ship's own map, at %s" % origin)
-	var mismatch := 0
-	var sub_parts := 0
-	var battle := _parts(size, map.get_tile_part_names, origin)
-	for t in fresh:
+	# The crash site: the Geoscape's mission with the sub and its hits, for each of the slice's subs, hit where the
+	# fight's torpedoes strike (its sides and its roof) with the fight's own powers.
+	await _crash_site("Survey Ship", "UFO01", hits, fresh, after)
+	var esc: Node3D = TftdMapNode.build_uso_target(ROOT, "Escort")
+	root.add_child(esc)
+	var esc_fresh := _parts(esc.get_map_size(), esc.tile_part_names)
+	var esc_broke := 0
+	for i in 3:
+		esc_broke += int(esc.hit(_points(esc)[i], POWERS[i]).destroyed)
+	_check(esc_broke > 0, "the Escort's hull breached by the fight's blasts (%d parts)" % esc_broke)
+	var esc_after := _parts(esc.get_map_size(), esc.tile_part_names)
+	var esc_gone := 0
+	for t in esc_fresh:
 		for k in 4:
-			if fresh[t][k].begins_with("U") or after[t][k].begins_with("U"): # the sub's parts, not the sea bed under it
-				sub_parts += 1
-				mismatch += int(battle[t][k] != after[t][k])
-	_check(sub_parts > 100 and mismatch == 0, "its parts as the hits left them (%d parts, %d differ)" % [sub_parts, mismatch])
-	_check(map.get_unit_count() > 0, "the battle goes on (%d units)" % map.get_unit_count())
-	main.free()
+			esc_gone += int(esc_fresh[t][k] != esc_after[t][k])
+	_check(esc_gone == esc_broke, "the parts changed are those the hits counted (%d)" % esc_gone)
+	await _crash_site("Escort", "UFO02", esc.hits(), esc_fresh, esc_after)
+	esc.free()
 	var plain: Node = await _battle(_mission([]))
-	map = plain.get_node("TftdMapNode") as TftdMapNode
-	battle = _parts(size, map.get_tile_part_names, map.get_uso_origin())
+	var map := plain.get_node("TftdMapNode") as TftdMapNode
+	var battle := _parts(size, map.get_tile_part_names, map.get_uso_origin())
 	var whole := 0
 	var broken := 0
 	for t in fresh:
@@ -192,6 +196,32 @@ func _initialize() -> void:
 		await process_frame
 	print("FAILS=", _fails)
 	quit(_fails)
+
+## A crash site of `type` with `hits`: fought on its own map, every part of the sub as `after` (the fight's map after
+## the hits) has it - every part its map holds before or after the hits, whatever set it is from, but the BLANKS its
+## map counts first (there the battle lays its sea bed).
+func _crash_site(type: String, map_name: String, hits: Array, fresh: Dictionary, after: Dictionary) -> void:
+	var main: Node = await _battle(_mission(hits, type))
+	var map := main.get_node("TftdMapNode") as TftdMapNode
+	var origin: Vector3i = map.get_uso_origin()
+	_check(map.get_uso_map_name() == map_name and origin.x >= 0 and map.alien_sub == type, "the crash site is fought on the %s's own map, at %s" % [type, origin])
+	var size := Vector3i.ZERO
+	for t in after:
+		size = Vector3i(maxi(size.x, t.x + 1), maxi(size.y, t.y + 1), maxi(size.z, t.z + 1))
+	var battle := _parts(size, map.get_tile_part_names, origin)
+	var mismatch := 0
+	var sub_parts := 0
+	for t in after:
+		for k in 4:
+			var was: String = fresh[t][k]
+			var now: String = after[t][k]
+			if (was == "" or was.begins_with("BLANKS")) and (now == "" or now.begins_with("BLANKS")):
+				continue # nothing of the sub there: the battle's sea bed
+			sub_parts += 1
+			mismatch += int(battle[t][k] != now)
+	_check(sub_parts > 100 and mismatch == 0, "its parts as the hits left them: every part of its tiles (%d parts, %d differ)" % [sub_parts, mismatch])
+	_check(map.get_unit_count() > 0, "the battle goes on (%d units)" % map.get_unit_count())
+	main.free()
 
 # The Survey Ship after the three hits: as the interception shows it, and in its crash-site battle, from the same side.
 func _pictures(dir: String) -> void:

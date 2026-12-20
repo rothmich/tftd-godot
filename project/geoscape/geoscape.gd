@@ -13,6 +13,7 @@ const KitScreen := preload("res://geoscape/kit_screen.gd")
 const Kit := preload("res://basescape/ui_kit.gd")
 const GeoMusic := preload("res://geoscape/geo_music.gd")
 const UiClick := preload("res://scripts/ui_click.gd")
+const ExitGuard := preload("res://scripts/exit_guard.gd")
 const TFTD_ROOT := "C:/Program Files (x86)/Steam/steamapps/common/X-COM Terror from the Deep/TFD" # as main.tscn has it
 const BATTLE_SCENE := "res://scenes/battle.tscn"
 const MENU_SCENE := "res://geoscape/main_menu.tscn"
@@ -51,6 +52,7 @@ var _news: Array = [] # the popups waiting their turn (research and production n
 func _ready() -> void:
 	state = Engine.get_meta("tftd_geo_state") if Engine.has_meta("tftd_geo_state") else GeoState.new_game()
 	Engine.set_meta("tftd_geo_state", state)
+	ExitGuard.ensure(get_tree()) # the state kept in Engine's metadata let go before GDScript shuts down on quitting
 	_build_world()
 	_build_hud()
 	if Engine.has_meta("tftd_mission_result"): # back from a battle
@@ -352,6 +354,11 @@ func _attack(craft: Dictionary) -> void:
 	Engine.set_meta("tftd_geo_state", state)
 	Engine.set_meta("tftd_interception", state.interception_for(uso_id, fighters))
 	Engine.set_meta("tftd_interception_of", {"of": state, "uso_id": uso_id})
+	# the fight takes some seconds to set up (the sub from its battle map, the models): say so before it starts
+	_leaving = true
+	_window(["Engaging the alien sub...", "", "Interception under way."], [])
+	await get_tree().process_frame
+	await get_tree().process_frame
 	_go(INTERCEPTION_SCENE)
 
 ## Back from an interception: its result applied (geo_state.gd apply_interception) and told; the clock waits on the
