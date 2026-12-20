@@ -5,7 +5,7 @@ extends Node3D
 ## their runs, the USO's charged shots, and the damage on both hulls. A hit on the USO is a hit on its battle map
 ## (uso_target.gd): recorded as {tile, power} and replayed by the crash-site battle, so the holes are the same.
 ##
-## In: Engine meta "tftd_interception" = {uso: {id, type, damage}, crafts: [{id, type, name, weapons: [{type, ammo}],
+## In: Engine meta "tftd_interception" = {uso: {id, type, damage, hits}, crafts: [{id, type, name, weapons: [{type, ammo}],
 ## damage, stance}], depth, difficulty, seed}. Without it a demo: a Barracuda (Ajax and D.U.P. Head) against a Survey
 ## Ship; user args --uso=Escort --crafts=2 --stance=standard --depth=2 --seed=7 vary it.
 ## Out: Engine meta "tftd_interception_result" = {uso_id, result, uso_damage, hits, crafts, score, shot_down_by}, then
@@ -134,6 +134,8 @@ func _build_uso() -> void:
 		uso_t.node = stand
 	uso_node = uso_t.node
 	uso_rig.add_child(uso_node)
+	# the hits it took in an earlier fight it got away from, blown again on its map
+	uso_t.hit_tiles(setup.get("uso", {}).get("hits", []))
 	_uso_scale = uso_t.honest_scale()
 	uso_node.scale = Vector3.ONE * _uso_scale
 	# centred on its middle height

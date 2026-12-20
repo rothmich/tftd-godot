@@ -17,6 +17,7 @@ const TFTD_ROOT := "C:/Program Files (x86)/Steam/steamapps/common/X-COM Terror f
 const BATTLE_SCENE := "res://scenes/battle.tscn"
 const MENU_SCENE := "res://geoscape/main_menu.tscn"
 const BASE_SCENE := "res://basescape/basescape.tscn"
+const INTERCEPTION_SCENE := "res://interception/interception.tscn"
 const BaseOps := preload("res://basescape/base_ops.gd")
 const MARK_COLOURS := {"base": Color(0.3, 1.0, 0.4), "craft": Color(1.0, 0.9, 0.2), "uso": Color(1.0, 0.25, 0.2),
 	"site": Color(1.0, 0.6, 0.1)}
@@ -68,6 +69,8 @@ func _ready() -> void:
 	if kept.get("of") == state:
 		_news = kept.queue
 	Engine.set_meta("tftd_geo_news", {"of": state, "queue": _news})
+	if Engine.has_meta("tftd_interception_result"): # back from an interception
+		_back_from_interception()
 	_next_news.call_deferred()
 
 # ---- the globe ----
@@ -301,8 +304,13 @@ func _intercept() -> void:
 	for cr in state.crafts:
 		var id := int(cr.id)
 		if cr.status == "home":
-			if not state.sites.is_empty():
-				rows.append(["%s to the site" % cr.name, func(): _send(id)])
+			if int(GeoState.CRAFT_TYPES.get(cr.type, {}).get("soldiers", 0)) > 0: # a transport, to a battle site
+				for k in state.sites.size():
+					var site: Dictionary = state.sites[k]
+					var sid := int(site.id)
+					var where := "crash site" if site.get("kind", "") == "crash" else "terror site"
+					rows.append(["%s to the %s%s" % [cr.name, where, "" if state.sites.size() == 1 else " %d" % (k + 1)],
+						func(): _send(id, sid)])
 			for u in state.usos:
 				var uid := int(u.id)
 				rows.append(["%s after the USO" % cr.name, func(): _chase(id, uid)])
@@ -318,26 +326,50 @@ func _chase(craft_id: int, uso_id: int) -> void:
 	state.send_craft(craft_id, "uso", uso_id)
 	state.clock.paused = false
 
-## A craft has caught up with an alien sub: the interception music, and (for now) one choice to attack or not, with
-## a made-up outcome: crippled, the sub goes down and leaves a crash site where it sank; else the craft breaks off.
+## A craft has caught up with an alien sub: the interception music, and the choice to attack or not. An attack is
+## the 3D interception (interception/), with every armed craft over the sub (up to 4); a craft with no weapons can
+## only break off.
 func _engage(craft: Dictionary) -> void:
 	_music.play_set(GeoMusic.INTERCEPTION)
 	state.add_log("%s is in range of the USO." % craft.name)
+	var uso_id := int(craft.target.get("id", -1))
+	if state.interceptors_at(uso_id).is_empty():
+		_window(["%s is in range" % craft.name, "of the alien sub,", "but carries no weapons."],
+			[["Break off", func(): _break_off(craft, "%s breaks off." % craft.name)]])
+		return
 	_window(["%s is in range" % craft.name, "of the alien sub.", "", "Engage?"],
 		[["Attack", func(): _attack(craft)], ["Disengage", func(): _break_off(craft, "%s breaks off." % craft.name)]])
 
+## Into the interception: its setting in Engine's "tftd_interception" (geo_state.gd interception_for), the fight it is
+## kept in "tftd_interception_of" so only its result is taken back.
 func _attack(craft: Dictionary) -> void:
-	var u: Dictionary = state.find(state.usos, int(craft.target.get("id", -1)))
-	if u.is_empty() or randf() < 0.3:
-		_break_off(craft, "%s is damaged and breaks off." % craft.name)
+	var uso_id := int(craft.target.get("id", -1))
+	var fighters: Array = state.interceptors_at(uso_id)
+	if state.find(state.usos, uso_id).is_empty() or fighters.is_empty():
+		_break_off(craft, "%s breaks off." % craft.name)
 		return
-	state.usos.erase(u)
-	state.sites.append({"id": state.take_id(), "kind": "crash", "lat": u.lat, "lon": u.lon, "terrain": "CORAL",
-		"uso_type": u.type})
-	craft.target = {}
-	craft.status = "back"
-	state.add_log("The USO is crippled and sinks.")
-	_window(["The USO is crippled", "and sinks to the sea bed.", "", "A crash site is marked."], [["OK", _after_fight]])
+	state.add_log("%s attacks the USO." % ", ".join(fighters.map(func(c): return str(c.name))))
+	Engine.set_meta("tftd_geo_state", state)
+	Engine.set_meta("tftd_interception", state.interception_for(uso_id, fighters))
+	Engine.set_meta("tftd_interception_of", {"of": state, "uso_id": uso_id})
+	_go(INTERCEPTION_SCENE)
+
+## Back from an interception: its result applied (geo_state.gd apply_interception) and told; the clock waits on the
+## window. A result from a fight this game did not start (the interception's demo) is dropped.
+func _back_from_interception() -> void:
+	var result: Dictionary = Engine.get_meta("tftd_interception_result")
+	Engine.remove_meta("tftd_interception_result")
+	var of: Dictionary = Engine.get_meta("tftd_interception_of", {})
+	if Engine.has_meta("tftd_interception_of"):
+		Engine.remove_meta("tftd_interception_of")
+	if of.get("of") != state or int(of.get("uso_id", -1)) != int(result.get("uso_id", -2)):
+		return
+	var lines: Array = state.apply_interception(result)
+	_panel_dirty = true
+	if lines.is_empty():
+		return
+	state.clock.paused = true
+	_window(lines, [["OK", _after_fight]])
 
 func _break_off(craft: Dictionary, text: String) -> void:
 	craft.target = {}
@@ -349,8 +381,8 @@ func _after_fight() -> void:
 	state.clock.paused = false
 	_geo_music()
 
-func _send(craft_id: int) -> void:
-	state.send_craft(craft_id, "site", int(state.sites[0].id))
+func _send(craft_id: int, site_id: int) -> void:
+	state.send_craft(craft_id, "site", site_id)
 	state.clock.paused = false
 
 func _recall(craft_id: int) -> void:

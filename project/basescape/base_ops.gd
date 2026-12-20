@@ -413,7 +413,8 @@ static func crew_space(craft: Dictionary) -> int:
 	return int(state_craft_type(craft).get("soldiers", 14))
 
 static func state_craft_type(craft: Dictionary) -> Dictionary:
-	const T := {"TRITON": {"soldiers": 14}, "HAMMER": {"soldiers": 12}, "LEVIATH": {"soldiers": 26}}
+	const T := {"TRITON": {"soldiers": 14}, "HAMMER": {"soldiers": 12}, "LEVIATH": {"soldiers": 26},
+		"BARRACUDA": {"soldiers": 0}, "MANTA": {"soldiers": 0}}
 	return T.get(craft.get("type", "TRITON"), {"soldiers": 14})
 
 ## Moves count of an item between the stores and a craft (count > 0 onto it, < 0 off it). Returns what moved.

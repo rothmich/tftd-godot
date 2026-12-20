@@ -605,6 +605,21 @@ What the Geoscape does with each result:
   - Then refuelling.
 - **Retaliation** follows on crashed or destroyed with Part 1's odds.
 
+How it is wired now (geoscape/geoscape.gd, geoscape/geo_state.gd):
+
+- A craft reaching a USO opens "Engage?". **Attack** takes every armed craft over that USO (`interceptors_at`, at
+  most 4; a craft with no `weapons` cannot fight and can only break off) into the interception with
+  `interception_for` in Engine's `tftd_interception`: the USO's type, `damage` and earlier `hits`, each craft's
+  `weapons` ([{type, ammo}]), `damage` and `stance` (default Standoff), the USO's `depth` (default 2) and a seed from
+  the clock. The fight blows the earlier hits again on its map before it starts.
+- Coming back, `apply_interception` takes the result (only that fight's: Engine's `tftd_interception_of` names it):
+  crashed makes a crash site (`kind` "crash", terrain CORAL, `uso_type`, `uso_hits` with the tiles as [x, y, z]),
+  which `mission_for` hands to the crash-site battle; destroyed leaves no site; escaped and broke_off keep the USO
+  with its `damage` and `hits`. The craft go home with their damage and ammunition; a lost one is removed and anyone
+  aboard dies. `score` adds the result's score. Saves without these fields load as an undamaged USO, unarmed craft
+  and a score of 0.
+- Not yet: repairs, rearming from the stores, the sea-floor check for a crash site, retaliation.
+
 ### 2.9 Seeing the fight
 
 At true scale a 14 m hull 512 m away is a few pixels, and the water is murky. So the camera and the markers are
