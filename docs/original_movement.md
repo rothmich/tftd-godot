@@ -18,6 +18,11 @@ Worked out from the player's own decompile (kept outside this project), for beha
 
 ## Our departures
 
+- **Following a diagonal wall.** Rule 4 treats a blocking corner as solid. For a one-tile unit moving on the
+  same level, a wall running parallel to the step leaves that corner clear. This applies only when every layer
+  uses the matching TFTD shape (LOFTEMPS 35 for equal x and y steps, 36 for opposite signs). The other corner,
+  wall edges, doors and destination still have to pass their usual checks. See `tests/diagonal_walls.gd`.
+
 - **Up the Triton's east wing onto its roof.** In the game a unit on the roof may step down onto the east chamfer's
   rear end (TRITON 31, 18 voxels up), and from there down onto the wing's root (34) or back up onto the roof; but the
   step from the wing's root onto 31 is refused, because the hull's corner beside that slanting step (29) is a big wall
@@ -69,6 +74,9 @@ From the decompile (TACTICAL), for behaviour only.
   over the wall beside the door, or through the doorway once it is open. In the free view `pick_tile` catches the
   cursor on the eye's side of any wall or door, from whichever side it is seen (the view turns, so every tile can be
   reached). As in the game, a click on a tile behind a closed door walks there through the door.
+  **Double doors in movement mode** have one exception in both views. Pointing within 30% of a tile width
+  of the floor centre immediately beyond either panel selects that walkable tile. This lets a unit walk through
+  even when the adjacent panel covers the floor. Aiming and Ctrl retain the original face selection.
   A door drawn by its Blender model is taken where it is drawn, not only by its voxels: the alien subs' hull doors
   (the entrance, `UEXT2` 07 and 01) stand some 0.6 to 0.75 of a unit before their voxels on the eye's side and reach
   over the level's top, so a ray through their face used to miss the door's voxels and fall on the floor behind. The

@@ -14,7 +14,7 @@ namespace tftd {
 static constexpr int DIR_DX[8] = { 0,  1, 1, 1, 0, -1, -1, -1 };
 static constexpr int DIR_DY[8] = { -1, -1, 0, 1, 1,  1,  0, -1 };
 
-// Steps the original refuses that we allow: a departure from the game, the only one in the step rules. Each names, in
+// Steps the original refuses that we allow: an exception for climbing. Each names, in
 // one MCD set, the part a unit stands on, the part it steps onto on the slant, and a big wall on a corner of that step
 // that is then not in the way (nothing else of the step's test changes; its time is the destination's, as any step's).
 //
@@ -244,6 +244,14 @@ int Pathfinder::tile_step(const Vector3i &from, int dx, int dy, Vector3i &land) 
                 const McdRecord *obj = get_mcd(corner);
                 if (obj == nullptr || obj->big_wall == 0) continue;
                 if (climbs_past(src.object, dst.object, corner)) continue; // our departure, see EXTRA_CLIMBS
+                // A thin wall parallel to a single diver's step leaves the near corner clear.
+                // TFTD LOFTEMPS 35 follows x=y and 36 follows x+y=15. Require the
+                // same shape throughout so solid bases and mixed obstacles still block.
+                if (_size == 1 && dz == 0 && side.z == from.z && !obj->door && !obj->ufo_door && obj->tu_walk == 255) {
+                    const uint8_t parallel = dx == dy ? 35 : 36;
+                    if (std::all_of(std::begin(obj->loft), std::end(obj->loft),
+                                    [parallel](uint8_t layer) { return layer == parallel; })) continue;
+                }
                 if (obj->tu_walk == 255) return true;
                 corner_tu += obj->tu_walk;
             }

@@ -1,5 +1,5 @@
 extends SceneTree
-# The cursor in an alien sub: pointing at the face of a closed door puts it on the tile before the door, the one on the
+# The aiming cursor in an alien sub: pointing at the face of a closed door puts it on the tile before the door, the one on the
 # eye's side, never on the unseen tile behind it; in the game's view and in the free view turned the other way. (A plain
 # wall keeps the game's floor plane in the game's view: the floor right behind it is hidden whole and reached only so.)
 # A move ordered to the tile behind a closed door still walks there through the door, as in the game.
@@ -135,6 +135,7 @@ func _initialize() -> void:
 		lo_hi[0] = Vector3i(maxi(lo_hi[0].x, 0), maxi(lo_hi[0].y, 0), 0)
 		lo_hi[1] = Vector3i(mini(lo_hi[1].x, map.get_map_cols() - 1), mini(lo_hi[1].y, map.get_map_rows() - 1), 0)
 		_check(doors.size() >= 2, "seed %d: the sub has doors (%d)" % [s, doors.size()])
+		cam.set_cursor_mode(true)
 		var front_ok := 0; var behind := 0; var tried := 0; var hidden := 0
 		for door in doors:
 			var t: Vector3i = door[0]
@@ -185,6 +186,26 @@ func _initialize() -> void:
 		_check(modelled >= 2 and drawn.x >= modelled * 50, "seed %d: the drawn doors were pointed at (%d doors, %d points)" % [s, modelled, drawn.x])
 		_check(drawn.z == 0 and drawn.y * 100 >= drawn.x * 98, "seed %d: pointing at a drawn door: %d of %d on the tile before it, %d behind" % [s, drawn.y, drawn.x, drawn.z])
 
+		cam.set_cursor_mode(false)
+		for door in doors:
+			var t: Vector3i = door[0]
+			var b: Vector3i = door[1]
+			var axis := t - b
+			var along := Vector3i(axis.y, axis.x, 0)
+			if not ([t + along, b + along] in doors or [t - along, b - along] in doors): continue
+			for fixed in [true, false]:
+				cam.set_original_view(fixed)
+				if not fixed:
+					cam.set("_yaw", PI / 4.0 + PI)
+					cam.set("_distance", 14.0)
+				map.set_visible_level(t.z)
+				cam.focus(map.tile_to_world(t))
+				var far := b if fixed else t
+				if not map.is_standable(far): continue
+				for offset in [-0.22, 0.0, 0.22]:
+					var screen := cam.unproject_position(map.unit_world_pos(far) + Vector3(along) * offset)
+					_check(cam.tile_at(screen) == far, "seed %d: behind double door %s fixed=%s got %s" % [s, far, fixed, cam.tile_at(screen)])
+		cam.set_original_view(true)
 		# The floor right behind a plain wall that faces the eye is hidden whole by it: pointing at the wall, where that
 		# floor lies, is the only way to reach the tile in the game's view, so a wall must not catch the cursor.
 		var reached := 0; var hidden_tiles := 0
@@ -222,6 +243,10 @@ func _initialize() -> void:
 			_check(bool(way.valid) and (way.tiles as Array).size() == 2, "seed %d: a closed door is a way, one step (%s)" % [s, way])
 			_check(map.order_move(beyond), "seed %d: the move behind the door at %s is ordered" % [s, t])
 			_check(map.get_tile_parts_xyz(t).z != closed, "seed %d: the door opens" % s)
+			map.set_visible_level(t.z)
+			cam.focus(map.tile_to_world(t))
+			var open_pick: Vector3i = cam.tile_at(cam.unproject_position(map.unit_world_pos(beyond)))
+			_check(open_pick == beyond, "seed %d: through open door expected %s got %s" % [s, beyond, open_pick])
 			var frames := 0
 			while (map.any_unit_moving() or map.any_unit_dying()) and frames < 1500:
 				await process_frame
@@ -240,9 +265,11 @@ func _initialize() -> void:
 				await create_timer(1.0).timeout
 				if map.get_tile_parts_xyz(t).z == closed:
 					for u in map.get_units(): if is_instance_valid(u): u.visible = false
+					cam.set_cursor_mode(true)
 					var r: Vector3i = await _sweep_drawn_door(map, cam, t, beyond, "seed %d, shut again" % s)
 					print("seed %d: the door at %s opened and shut again: %d points on it, %d on the tile before, %d behind" % [s, t, r.x, r.y, r.z])
 					_check(r.z == 0 and r.y * 100 >= r.x * 98, "seed %d: the door at %s, shut again: %d of %d on the tile before it, %d behind" % [s, t, r.y, r.x, r.z])
+					cam.set_cursor_mode(false)
 					shut_again += int(r.x > 0)
 				else:
 					print("seed %d: the door at %s stayed open at the turn's end" % [s, t])

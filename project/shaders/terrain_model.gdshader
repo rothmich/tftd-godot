@@ -51,6 +51,27 @@ vec3 step_colour(float pos) {
 	return to_linear(ramps[ramp * RAMP_LEN + i]);
 }
 
+// Continuous in craft space across tile cuts. Filter out the small grain at a distance.
+float paint_hash(vec3 p) {
+	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+	p += dot(p, p.yxz + 33.33);
+	return fract((p.x + p.y) * p.z);
+}
+
+float paint_noise(vec3 p) {
+	vec3 cell = floor(p);
+	vec3 t = smoothstep(vec3(0.0), vec3(1.0), fract(p));
+	vec3 x = vec3(1.0, 0.0, 0.0);
+	vec3 y = x.yzx;
+	vec3 z = x.zxy;
+	float lower = mix(mix(paint_hash(cell), paint_hash(cell + x), t.x),
+					  mix(paint_hash(cell + y), paint_hash(cell + x + y), t.x), t.z);
+	cell += z;
+	float upper = mix(mix(paint_hash(cell), paint_hash(cell + x), t.x),
+					  mix(paint_hash(cell + y), paint_hash(cell + x + y), t.x), t.z);
+	return mix(lower, upper, t.y) - 0.5;
+}
+
 void fragment() {
 	vec3 n = normalize(v_wnormal) * (FRONT_FACING ? 1.0 : -1.0); // a face seen from behind turns to the viewer
 	vec3 l = normalize(paint_light);
@@ -76,4 +97,20 @@ void fragment() {
 	ROUGHNESS = rough;
 	METALLIC = metal;
 	SPECULAR = 0.3;
+	// Steel paint on the Triton. Broader patches of faded paint, vertical
+	// runoff on the sides and a fine satin finish on the exposed plating.
+	if (ramp == 1) {
+		vec3 p = v_check;
+		float footprint = length(fwidth(p));
+		float fade = paint_noise(p * 1.65);
+		float streak = paint_noise(p * vec3(10.0, 0.74, 10.0));
+		float grain = paint_noise(p * 37.0) * (1.0 - smoothstep(0.012, 0.055, footprint));
+		float side = 1.0 - abs(n.y);
+		float runoff = smoothstep(0.05, 0.42, streak) * side;
+		vec3 enamel = mix(step_colour(lo), step_colour(lo + 1.0), f);
+		ALBEDO = enamel * (0.97 + 0.17 * fade + 0.12 * grain - 0.16 * runoff);
+		ROUGHNESS = clamp(rough - 0.23 + 0.20 * fade + 0.23 * grain - 0.09 * runoff, 0.29, 0.72);
+		METALLIC = 0.13;
+		SPECULAR = 0.42;
+	}
 }
