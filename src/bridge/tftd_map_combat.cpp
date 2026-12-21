@@ -164,7 +164,7 @@ int TftdMapNode::update_visibility() {
         if (u->get_faction() != 1) continue;
         if (!u->is_alive()) { // corpses stay on show once they or their tile have been seen
             // Not before it lies there: one hidden alien must not show up while the torpedo is still on its way.
-            if (!u->is_visible() && !u->is_dying()) u->set_visible(_fog[fog_idx(u->get_grid_pos())] != FOG_UNSEEN);
+            if (!u->has_meta("corpse_item") && !u->is_visible() && !u->is_dying()) u->set_visible(_fog[fog_idx(u->get_grid_pos())] != FOG_UNSEEN);
             continue;
         }
         bool seen = false;
@@ -178,6 +178,7 @@ int TftdMapNode::update_visibility() {
         AlienSight &contact = _alien_sight[i];
         if (seen && !contact.in_view) ++newly_spotted;
         contact.in_view = seen;
+        u->set_meta("in_sight", seen);
         if (seen) contact.last_round = _turn_number;
         // end_turn advances the round before checking the whole squad again.
         u->set_visible(contact.last_round == _turn_number);
@@ -769,9 +770,14 @@ void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *att
     if (!*rises) return;
     TftdUnitNode *risen = create_unit(rises, victim->get_grid_pos(), victim->get_facing());
     if (!risen) return;
-    victim->vanish();
+    // The host is consumed. Leave the equipment but no second, lootable body.
+    if (victim->has_meta("corpse_item")) {
+        const int id = victim->get_meta("corpse_item");
+        if (id >= 0 && id < int(_items.size())) _items[id].type = -1;
+        victim->remove_meta("corpse_item");
+    }
     place_unit(risen);
-    risen->set_rise_delay(victim->get_death_delay());
+    victim->play_transformation(risen);
     risen->spend_tu(risen->get_max_tu()); // it acts from its next turn on
 }
 
@@ -779,6 +785,10 @@ void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *att
 Dictionary TftdMapNode::execute_strike(TftdUnitNode *attacker, const Vector3i &target_tile) {
     Dictionary res;
     TftdUnitNode *victim = unit_at(target_tile);
+    if (victim && attacker->get_faction() == 1 && victim->get_faction() == 0) {
+        res["defended_tile"] = victim->get_grid_pos();
+        res["shooter_seen"] = attacker->is_visible();
+    }
     const bool hit = victim && roll(0, 99) < get_hit_chance(attacker, false);
     const int damage = hit ? roll(0, attacker->get_strength() * 2) : 0;
 
@@ -815,6 +825,7 @@ Dictionary TftdMapNode::execute_strike(TftdUnitNode *attacker, const Vector3i &t
         res["unit"] = victim;
         if (victim->is_alive()) victim->flinch_from(from - at, impact); // he reels from it as it lands
     }
+    if (victim && victim->has_vanished()) res["transformation"] = true;
     update_visibility();
     emit_signal("shot_fired", attacker, res);
     return res;
@@ -1021,7 +1032,7 @@ void TftdMapNode::_on_unit_step(const Vector3i &tile, TftdUnitNode *unit) {
     if (new_level) unit->reparent(_level_roots[tile.z]);
     // As in the game, the view goes up or down a level with a unit one sees stepping onto another (onto a rock's top,
     // the craft's wing): nothing of the levels above the view is drawn, and the unit's own would be hidden under it.
-    if (new_level && unit->is_visible() && tile.z != _visible_level) set_visible_level(tile.z);
+    if (new_level && unit->get_faction() != 1 && unit->is_visible() && tile.z != _visible_level) set_visible_level(tile.z);
     if (!unit->is_flying() && unit->is_visible())
         if (auto *pool=TftdPool::find(_level_roots[tile.z])) pool->splash(tile.x+.5f,tile.y+.5f,.84f,0);
     proximity_check(tile);

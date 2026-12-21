@@ -22,7 +22,7 @@ Dictionary TftdMapNode::tactical_snapshot() const {
     Dictionary out;
     if (_active_faction || _units.empty() || any_unit_moving() || get_door_motion_count()) return out;
     Array soldiers, items, doors;
-    Dictionary alien_state;
+    Dictionary alien_state, bodies;
     for (size_t i = 0; i < _units.size(); ++i) {
         auto *u = _units[i];
         if (u->_dying || u->_rise_delay > 0) return Dictionary();
@@ -32,6 +32,7 @@ Dictionary TftdMapNode::tactical_snapshot() const {
         PackedInt32Array seen;
         for (int j = 0; j < int(_units.size()); ++j)
             if (u->has_sighted(_units[j]->get_instance_id())) seen.push_back(j);
+        if (u->has_meta("corpse_item")) bodies[int(i)] = u->get_meta("corpse_item");
         if (u->has_meta("alien_role"))
             alien_state[int(i)] = fields(u->get_meta("alien_role"), u->get_meta("stun_points", 0), u->has_meta("captured"));
         soldiers.push_back(fields(u->get_type_key(), u->_grid_pos, u->_facing, u->_tu, u->_max_tu,
@@ -56,6 +57,7 @@ Dictionary TftdMapNode::tactical_snapshot() const {
     }
     out["tiles"] = tiles;
     out["shape"] = Vector3i(_map_data.cols, _map_data.rows, _map_data.levels);
+    out["bodies"] = bodies;
     out["alien_state"] = alien_state;
     out["units"] = soldiers; out["items"] = items; out["doors"] = doors;
     out["fog"] = bytes_of(_fog); out["seen"] = bytes_of(_seen);
@@ -131,6 +133,13 @@ bool TftdMapNode::restore_tactical(const Dictionary &s) {
         u->_armor=a[15]; u->_firing_accuracy=a[16]; u->_reactions=a[17]; u->_strength=a[18]; u->_melee_skill=a[19]; u->_faction=a[20];
         u->_blow=a[23]; u->_blow_damage=a[24];
         if (u->_health <= 0) {
+            const Dictionary bodies = s.get("bodies", Dictionary());
+            if (!s.has("bodies")) u->set_meta("legacy_corpse", true);
+            else if (bodies.has(i)) {
+                const int id = bodies[i];
+                if (id < 0 || id >= items.size()) return false;
+                u->set_meta("corpse_item", id);
+            }
             u->clear_held_item();
             u->begin_death(); u->animate_death(100.0f); u->_dying=false; u->_dead=true;
             if (bool(a[12])) u->vanish();

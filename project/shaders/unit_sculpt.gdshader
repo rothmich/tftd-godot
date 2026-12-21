@@ -329,7 +329,17 @@ void vertex() {
 	v_cam_dist = distance(CAMERA_POSITION_WORLD, world_pos);
 }
 
+// Negative on the host, positive on the emerging zombie.
+instance uniform float infection = 0.0;
 void fragment() {
+	float wound = 0.0;
+	if (infection != 0.0) {
+		vec3 delta = v_body_pos - vec3(0.09,1.83,-0.13);
+		float veins = value_noise3(v_body_pos*10.0) + 0.45*value_noise3(v_body_pos*26.0);
+		float edge = length(delta * vec3(1.48,1.,1.1)) + veins*0.24 - abs(infection)*2.65;
+		if ((infection < 0.0 && edge < -0.045) || (infection > 0.0 && edge > 0.055)) discard;
+		wound = 1.0 - smoothstep(0.04,0.34,abs(edge));
+	}
 	float w_cloth    = v_c0.r;
 	float w_hard     = v_c0.g;
 	float w_rubber   = v_c0.b;
@@ -531,7 +541,7 @@ void fragment() {
 		clearcoat *= 1.0 - soot;
 		metal *= 1.0 - soot;
 	}
-	ALBEDO = albedo;
+	ALBEDO = mix(albedo,vec3(.145,.009,.024),wound*.92);
 	AO = v_ao;
 	AO_LIGHT_AFFECT = 0.4;
 	ROUGHNESS = clamp(rough, 0.05, 0.95);

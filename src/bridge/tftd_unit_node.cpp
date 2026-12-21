@@ -1,3 +1,5 @@
+#include <godot_cpp/classes/sphere_mesh.hpp>
+#include <godot_cpp/classes/standard_material3d.hpp>
 #include "bridge/tftd_unit_node.h"
 
 #include <algorithm>
@@ -53,6 +55,7 @@ void TftdUnitNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_max_health"), &TftdUnitNode::get_max_health);
     ClassDB::bind_method(D_METHOD("is_moving"), &TftdUnitNode::is_moving);
     ClassDB::bind_method(D_METHOD("aim_at", "world_target"), &TftdUnitNode::aim_at);
+    ClassDB::bind_method(D_METHOD("play_transformation", "next"), &TftdUnitNode::play_transformation);
     ClassDB::bind_method(D_METHOD("take_damage", "raw_damage"), &TftdUnitNode::take_damage);
     ClassDB::bind_method(D_METHOD("set_death_blow", "travel", "damage"), &TftdUnitNode::set_death_blow);
     ClassDB::bind_method(D_METHOD("set_death_delay", "seconds"), &TftdUnitNode::set_death_delay);
@@ -261,6 +264,7 @@ void TftdUnitNode::update_skeleton() {
                 boot.basis = Basis(shin.basis.get_rotation_quaternion().slerp(
                         Quaternion(Vector3(1,0,0), roll), _stride_blend * (1.f - _kneel)));
             }
+            if (_vanish_pending && String(_type->key)!="ZOMBIE") boot.basis=Basis();
             _skeleton->set_bone_pose(foot, boot);
         }
         if (i == tftd::RIG_HEAD && _shell) _shell->set_transform(bones[owner]->get_transform() * joint * Transform3D(Basis(), -_rig->joint[i])); // the glass of a helmet
@@ -646,10 +650,143 @@ void TftdUnitNode::vanish() {
     if (!_vanish_pending) finish_vanish();
 }
 
-void TftdUnitNode::set_rise_delay(float seconds) {
-    _rise_delay = seconds;
-    if (_body_pivot && seconds > 0.0f) _body_pivot->set_visible(false);
+// Combat assigns the tile immediately. Both rigs share an impact clock for the handoff.
+static constexpr float CHANGE_TIME = 1.85f;
+static float phase(float t, float a, float b) {
+    const float f = std::clamp((t-a)/(b-a),0.f,1.f);
+    return f*f*(3.f-2.f*f);
 }
+
+void TftdUnitNode::play_transformation(TftdUnitNode *next) {
+    if (!next || next == this || !_dying || _vanished || !next->is_alive()) return;
+    _vanished = _vanish_pending = true;
+    next->_rise_delay = CHANGE_TIME + std::max(0.f, -_death.clock);
+    if (next->_body_pivot) next->_body_pivot->hide();
+}
+
+// Tendrils unfurl from the rib cage, wrap the host and recoil as the new body emerges.
+void TftdUnitNode::animate_change(float t) {
+    const bool hatch = _type->gait == tftd::Gait::Hover;
+    if (!_body_pivot || t < 0.f) return;
+    // Both humanoid rigs perform the same motion, with the infection advancing
+    // through corresponding areas of their rest meshes during the crouch.
+    const bool host = _vanished && String(_type->key) != "ZOMBIE";
+    if (host || (!hatch && !_vanished)) {
+        using namespace tftd;
+        const float change = phase(t,.31f,1.20f);
+        const float wave = t >= 1.20f ? 0.f : (host ? -1.f : 1.f)*(.001f+change);
+        Node *root = _skeleton ? static_cast<Node *>(_skeleton) : _body_pivot;
+        for (int i=0; i<root->get_child_count(); ++i) {
+            auto *part = Object::cast_to<MeshInstance3D>(root->get_child(i));
+            if (!part || part==_shell) continue;
+            if (host) part->set_instance_shader_parameter("cut_radii", Vector4(1,1,1,wave));
+            part->set_instance_shader_parameter("infection", wave);
+            if (auto *far=Object::cast_to<MeshInstance3D>(part->get_node_or_null(NodePath("Far"))))
+                far->set_instance_shader_parameter("infection", wave);
+        }
+        if (_shell && host && change>.36f) _shell->hide();
+        _body_pivot->set_visible(host ? change<1.f : change>0.f);
+        if (!_rig || !_rig->knees || !_body_pivot->is_visible() || t>=CHANGE_TIME) return;
+        const float recoil = phase(t,0,.15f)*(1-phase(t,.15f,.40f));
+        const float crouch = phase(t,.18f,.76f)*(1-phase(t,.92f,1.58f));
+        const float reach = phase(t,.87f,1.32f)*(1-phase(t,1.39f,CHANGE_TIME));
+        const float spasm = std::sin(30*t)*phase(t,.18f,.42f)*(1-phase(t,1.08f,1.53f));
+        const float weight = phase(t,0,.14f)*(1-phase(t,1.55f,CHANGE_TIME));
+        const Vector3 x(1,0,0), y(0,1,0), z(0,0,1);
+        const auto &j = _rig->joint;
+        const float bend = .70f*crouch+.08f*reach;
+        const float hip = j[RIG_THIGH_L].y;
+        const float drop = (hip-.10f)*(1-std::cos(bend));
+        const Basis torso = Basis(z,.13f*crouch+.065f*spasm)*Basis(y,.32f*crouch-.19f*reach)*
+                            Basis(x,.33f*recoil-.67f*crouch-.22f*reach+.06f*spasm);
+        const Vector3 waist(0,hip,0);
+        auto pose = [&](Node3D *part, const Basis &b, Vector3 p) {
+            if (!part) return;
+            Transform3D target(b,p);
+            part->set_transform(part->get_transform().interpolate_with(target,weight));
+        };
+        pose(_torso,torso,waist+torso.xform(j[RIG_TORSO]-waist));
+        for (int i=0;i<2;++i) {
+            const float side=i ? -1.f : 1.f;
+            const Vector3 shoulder=waist+torso.xform(j[RIG_ARM_L+i]-waist);
+            const Basis arm=Basis(z,-side*(.14f+.39f*recoil+.09f*spasm+.15f*crouch))*
+                Basis(x,.32f*recoil+(.30f+.15f*side)*crouch+(1.04f+.21f*side)*reach);
+            const Basis fore=Basis(y,-side*.67f*crouch)*arm*Basis(x,.16f+(.73f+.51f*side)*crouch+.10f*spasm+.48f*recoil);
+            pose(i?_right_arm:_left_arm,arm,shoulder);
+            pose(i?_right_forearm:_left_forearm,fore,shoulder+arm.xform(j[RIG_FORE_L+i]-j[RIG_ARM_L+i]));
+            pose(i?_right_leg:_left_leg,Basis(x,bend),j[RIG_THIGH_L+i]);
+            _bend[i]=_bend[i].slerp(Quaternion(x,-2*bend),weight);
+        }
+        _bend[2]=_bend[2].slerp(Quaternion(z,.25f*crouch-.21f*reach)*Quaternion(x,.32f*recoil-.31f*crouch+.28f*reach+.13f*spasm),weight);
+        _body_pivot->set_position(_body_pivot->get_position().lerp(Vector3(0,-drop,0),weight));
+        _body_pivot->set_rotation(Vector3(0,_current_yaw,0));
+        apply_bends();
+        return;
+    }
+
+    if (t >= CHANGE_TIME) {
+        if (_growth) { _growth->queue_free(); _growth = nullptr; }
+        _body_pivot->set_scale(Vector3(1,1,1));
+        _body_pivot->show();
+        return;
+    }
+    if (!_growth) {
+        _growth = memnew(Node3D);
+        _growth->set_name("Tendrils");
+        add_child(_growth);
+        Ref<SphereMesh> bead;
+        bead.instantiate();
+        bead->set_radial_segments(9);
+        bead->set_rings(5);
+        Ref<StandardMaterial3D> tissue[3];
+        for (int i=0;i<3;++i) {
+            tissue[i].instantiate();
+            tissue[i]->set_albedo(i==0 ? Color(.37,.018,.075) : i==1 ? Color(.91,.22,.29) : Color(.07,.47,.34));
+            tissue[i]->set_roughness(.24f);
+        }
+        for (int i=0;i<8;++i) {
+            for (int j=0;j<7;++j) {
+                auto *seg=memnew(MeshInstance3D);
+                seg->set_mesh(bead);
+                seg->set_material_override(tissue[j>=5 ? 2 : i%3==1 ? 1 : 0]);
+                _growth->add_child(seg);
+            }
+        }
+    }
+    const float unfurl = phase(t,.02f,.59f)*(1.f-phase(t,.90f,1.55f));
+    const float rise = phase(t,.58f,hatch ? 1.45f : 1.62f);
+    const float pulse = std::sin(24.f*t);
+    const float base = 1.18f-.70f*phase(t,0,.57f)+.65f*rise;
+    _growth->set_visible(unfurl>.01f);
+    for (int i=0;i<8;++i) {
+        const float a=i*PI_F*.25f;
+        Vector3 p(0,base,0);
+        for (int j=0;j<7;++j) {
+            const float u=(j+1)/7.f, twist=a+u*(1.15f+.54f*std::sin(8*t+i));
+            const float r=unfurl*(.62f*std::sin(2.3f*u)+.14f*u*std::cos(i+t*10));
+            const Vector3 q(r*std::cos(twist),base+unfurl*u*(.42f+.64f*std::sin(a*3+6*t+u*2)),r*std::sin(twist));
+            auto *seg=Object::cast_to<MeshInstance3D>(_growth->get_child(i*7+j));
+            const float width=std::max(.002f,unfurl*(.23f-.17f*u+.02f*pulse));
+            const Vector3 v=q-p;
+            Basis b = v.length_squared()>.000001f ? Basis(Quaternion(Vector3(0,1,0),v.normalized())) : Basis();
+            seg->set_transform(Transform3D(b.scaled_local(Vector3(width,v.length()+width*.65f,width)), (p+q)*.5f));
+            p=q;
+        }
+    }
+    if (t<.49f) return;
+    _body_pivot->show();
+    const float open=phase(t,.49f,.86f), slack=1.f-phase(t,1.15f,CHANGE_TIME);
+    const float twitch=slack*std::sin(18*t);
+    auto tr=_body_pivot->get_transform();
+    const float size=.05f+.95f*open;
+    tr.basis=tr.basis.orthonormalized()*Basis(Vector3(1,0,0),-.50f*(1-rise)+.09f*twitch)
+            *Basis(Vector3(0,0,1),.14f*twitch);
+    tr.basis=tr.basis.scaled(Vector3(size,size*(.42f+.58f*rise),size));
+    tr.origin.y += .42f*(1-open)+(hatch ? .20f : .06f)*std::sin(PI_F*rise);
+    _body_pivot->set_transform(tr);
+
+}
+
 
 void TftdUnitNode::finish_vanish() {
     _vanish_pending = false;
@@ -854,6 +991,10 @@ void TftdUnitNode::lose_health(int net) {
     if (_dead || _dying || (debug_invincible && _faction == 0)) return;
     _health = std::max(0, _health - net);
     if (_health == 0) {
+        if (_rise_delay>0.f) {
+            animate_change(CHANGE_TIME);
+            _rise_delay=0.f;
+        }
         _moving = false;
         _dying = true;
         clear_gear();
@@ -886,13 +1027,31 @@ void TftdUnitNode::start_path(
 }
 
 void TftdUnitNode::_process(double delta) {
-    if (_rise_delay > 0.0f) {
-        _rise_delay -= static_cast<float>(delta);
-        if (_rise_delay <= 0.0f && _body_pivot) _body_pivot->set_visible(true);
+    if (_rise_delay > 0.f) {
+        _rise_delay = std::max(0.f,_rise_delay-static_cast<float>(delta));
+        _life_time += static_cast<float>(delta);
+        animate(static_cast<float>(delta));
+        animate_change(CHANGE_TIME-_rise_delay);
+        update_skeleton();
+        return;
     }
     if (_vanish_pending) {
         _death.clock += static_cast<float>(delta);
-        if (_death.clock < 0.0f) return;
+        const float t=_death.clock;
+        if (t < 0.f) return;
+        if (String(_type->key) != "ZOMBIE") {
+            animate_change(t);
+            update_skeleton();
+        } else if (t < .70f && _body_pivot) {
+            const float fold=phase(t,.10f,.65f);
+            const float shrink=1.f-.97f*phase(t,.38f,.70f);
+            const float shake=std::sin(37.f*t);
+            _body_pivot->set_rotation(Vector3(.21f*shake-.56f*fold,_current_yaw,.12f*shake));
+            _body_pivot->set_position(Vector3(0,.31f*(1-shrink),0));
+            _body_pivot->set_scale(Vector3(shrink,shrink*(1-.39f*fold),shrink));
+        } else if (_body_pivot) _body_pivot->hide();
+        if (_weapon && _rig) drop_weapon(t);
+        if (t < CHANGE_TIME) return;
         finish_vanish();
         emit_signal("death_finished");
         return;

@@ -155,6 +155,8 @@ private:
     int _blow_damage = 0;
     float _death_delay = 0.0f, _corpse_floor = 0.0f, _fall_height = 0.0f;
     bool _vanished = false, _vanish_pending = false;
+    Node3D *_growth = nullptr;
+    void animate_change(float t);
     float _rise_delay = 0.0f;
     uint8_t _corpse_neighbours = 0;
     void finish_vanish();
@@ -353,7 +355,7 @@ public:
     }
     void vanish(); // the body is gone when the shot arrives: something else stands up in its place
     bool has_vanished() const { return _vanished; }
-    void set_rise_delay(float seconds); // it is seen only then
+    void play_transformation(TftdUnitNode *next);
     float get_death_delay() const { return _death_delay; }
     // The rude gesture: asks for it toward a place in the world; it starts as soon as he stands free (not walking,
     // aiming, throwing, striking or getting up) and is dropped if that takes too long. Costs nothing, moves nothing.

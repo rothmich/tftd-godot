@@ -11,6 +11,9 @@
 #include <utility>
 
 #include <godot_cpp/classes/mesh.hpp>
+#include <godot_cpp/classes/standard_material3d.hpp>
+#include <godot_cpp/classes/surface_tool.hpp>
+#include <godot_cpp/classes/sphere_mesh.hpp>
 
 using namespace godot;
 using namespace tftd; // RigPart
@@ -503,6 +506,92 @@ void TftdUnitNode::set_part_parameter(const char *name, const Variant &value) {
 }
 
 // The lift fails: a shudder, then it comes down, strikes, and comes to rest.
+// Soft hoverers release fluid on impact. Keep it on the unit, outside the
+// collapsing body pivot, so the whole pose follows the same inventory item.
+static void spill(TftdUnitNode *unit, bool jelly, float age, float floor, float seed) {
+    if (age < 0.f) return;
+    auto *pool = Object::cast_to<Node3D>(unit->get_node_or_null(NodePath("Spill")));
+    if (!pool) {
+        pool = memnew(Node3D);
+        pool->set_name("Spill");
+        unit->add_child(pool);
+        Ref<StandardMaterial3D> liquid;
+        liquid.instantiate();
+        liquid->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
+        liquid->set_roughness(.21f);
+        liquid->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
+        const Color dark = jelly ? Color(.036,.055,.17) : Color(.115,.005,.033);
+        const Color light = jelly ? Color(.11,.51,.54) : Color(.56,.045,.11);
+        const Color pulp = jelly ? Color(1,.36,.17) : Color(.95,.33,.32);
+        Ref<SurfaceTool> st;
+        st.instantiate();
+        st->begin(Mesh::PRIMITIVE_TRIANGLES);
+        auto vertex = [&](const Vector3 &p, const Color &c) {
+            st->set_color(c);
+            st->set_normal(Vector3(0,1,0));
+            st->add_vertex(p);
+        };
+        // Unequal lobes, a thin coloured rim and a darker pool underneath.
+        auto patch = [&](float x,float z,float r,float ratio,float a,float h,Color c,int n) {
+            auto point = [&](int i,float scale) {
+                const float t = i*2*PI_F/n;
+                const float radius = scale*r*(.89f+.11f*std::sin(7*t+a)+.074f*std::sin(13*t+2*a));
+                const float u = radius*std::cos(t), v = ratio*radius*std::sin(t);
+                return Vector3(x+u*std::cos(a)-v*std::sin(a),h*(1.f-.68f*scale*scale),z+u*std::sin(a)+v*std::cos(a));
+            };
+            for (int i=0;i<n;++i) {
+                vertex(point(0,0),c.darkened(.24f)); vertex(point(i,.86f),c); vertex(point(i+1,.86f),c);
+                const Color edge = c.lerp(light,.4f);
+                vertex(point(i,.86f),c); vertex(point(i,1),edge); vertex(point(i+1,1),edge);
+                vertex(point(i,.86f),c); vertex(point(i+1,1),edge); vertex(point(i+1,.86f),c);
+            }
+        };
+        patch(0,0,.99f,.93f,seed,.037f,dark,72);
+        for (int i=0;i<56;++i) {
+            const float a = seed + i*2.39996f, k=.5f+.5f*std::sin(i*9.74f+seed);
+            const float d = i<14 ? .71f : .78f + .45f*k;
+            const float r = i<14 ? .26f+.26f*k : .025f+.063f*(1-k);
+            patch(d*std::cos(a),d*std::sin(a),r,i<14?.32f:.76f,a,.046f+.007f*std::cos(a*3),dark.lerp(light,.37f*k),16);
+        }
+        auto *film=memnew(MeshInstance3D);
+        film->set_mesh(st->commit());
+        film->set_material_override(liquid);
+        film->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
+        pool->add_child(film);
+        Ref<SphereMesh> bead;
+        bead.instantiate();
+        bead->set_radial_segments(9);
+        bead->set_rings(5);
+        for (int i=0;i<3;++i) {
+            Ref<StandardMaterial3D> mat;
+            mat.instantiate();
+            mat->set_albedo(i==0 ? pulp : i==1 ? light : dark);
+            mat->set_roughness(.22f);
+            for (int j=0;j<7;++j) {
+                auto *blob=memnew(MeshInstance3D);
+                blob->set_mesh(bead);
+                blob->set_material_override(mat);
+                pool->add_child(blob);
+            }
+        }
+    }
+    const float radius = jelly ? 2.08f : 1.03f;
+    pool->set_position(Vector3(0,floor+.019f,0));
+    const float spread = .06f+.94f*(1.f-std::pow(1.f-std::min(1.f,age/.76f),3.f));
+    Object::cast_to<Node3D>(pool->get_child(0))->set_scale(Vector3(radius*spread,1,radius*spread));
+    for (int i=0;i<21;++i) {
+        auto *drop=Object::cast_to<Node3D>(pool->get_child(i+1));
+        const float a=seed+i*2.39996f, k=.5f+.5f*std::cos(13.23f*i+seed);
+        const float u=std::clamp(age/(.39f+.32f*k),0.f,1.f);
+        const float d=radius*(.16f+(.56f+.54f*k)*u*(1.5f-.5f*u));
+        const float h=.053f+(.32f+.43f*k)*4*u*(1-u);
+        const float size=radius*(i<7?.19f:.097f)*(1.f-.52f*k);
+        drop->set_position(Vector3(d*std::cos(a),h,d*std::sin(a)));
+        drop->set_rotation(Vector3(0,-a,0));
+        drop->set_scale(Vector3(size*(1.f+.63f*u),size*(1.3f-.92f*u),size*.86f));
+    }
+}
+
 void TftdUnitNode::die_hovering(float t) {
     const Death &d = _death;
     const bool machine = std::string_view(_type->key) == "BIODRON", jelly = std::string_view(_type->key) == "HALLUCIN";
@@ -514,8 +603,10 @@ void TftdUnitNode::die_hovering(float t) {
     const float after = std::clamp((t - down) / 0.35f, 0.0f, 1.0f);
     const float bounce = (machine ? 0.16f : large ? 0.04f : 0.07f) * std::sin(after * PI_F) * (1.0f - 0.4f * after);
 
-    // The drone comes to rest on its rim, the brain on its side, the great ones lean over.
-    const float lean_end = machine ? 33.0f : jelly ? 7.0f : large ? 24.0f : 74.0f;
+    // Keep the soft creatures over the impact point as they collapse.
+    const bool brain = std::string_view(_type->key) == "TENTAC";
+    const bool ruptures = (jelly || brain) && !has_meta("captured");
+    const float lean_end = machine ? 33.0f : jelly ? 7.0f : large ? 24.0f : ruptures ? 3.0f : 74.0f;
     const float sway = large ? 9.0f * std::sin(t * 4.2f) * (1.0f - ramp(0.5f, 1.0f, u)) * ramp(0.0f, 0.3f, t) : 0.0f;
     const float lean = lean_end * ramp(machine ? 0.1f : 0.35f, 1.0f, t / (down + 0.25f)) + sway + shudder * 7.0f;
     const float yaw = d.yaw_from + (machine ? 1.4f : 0.35f) * d.side * ramp(0.0f, down + 0.4f, t) + shudder * 0.10f;
@@ -552,6 +643,18 @@ void TftdUnitNode::die_hovering(float t) {
         leg[i].origin += body.origin;
         if (fall > 0.0f) leg[i] = sink(RIG_THIGH_L + i, leg[i], ramp(down - 0.1f, down + 0.4f, t), (jelly ? 8.0f : 80.0f) * DEG);
         nodes[i]->set_transform(inv * leg[i]);
+    }
+    if (ruptures && t >= down) {
+        const float burst = ramp(down,down+.36f,t);
+        const float spread = ramp(down,down+.72f,t);
+        auto flat = _body_pivot->get_transform();
+        const Vector3 scale(1.f-.15f*spread, 1.f-.91f*burst, 1.f-.19f*spread);
+        flat.basis = flat.basis.scaled(scale);
+        flat.origin.x *= 1.f - burst;
+        flat.origin.z *= 1.f - burst;
+        flat.origin.y = _corpse_floor + (flat.origin.y-_corpse_floor)*scale.y + .038f*burst;
+        _body_pivot->set_transform(flat);
+        spill(this,jelly,t-down,_corpse_floor,d.rnd[4]*6.28f);
     }
 }
 

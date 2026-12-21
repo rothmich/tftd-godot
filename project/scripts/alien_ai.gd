@@ -48,7 +48,7 @@ func _run_single_alien(alien: TftdUnitNode, battle: int) -> void:
 			if alien.get_tu() >= snap_tu and _map.has_clear_shot(alien, _last_known):
 				var fired := _map.unit_fire(alien, _last_known, false)
 				if fired.fired:
-					await _wait_seconds(maxf(0.35,float(fired.get("flight_time",0.0))+.18))
+					await _wait_seconds(maxf(0.55,float(fired.get("flight_time",0.0))+.36))
 					if fired.get("melee", false):
 						# A blow by hand takes longer than a shot: the next one waits until this one is over,
 						# and a moment more, so that each reads as a blow of its own.

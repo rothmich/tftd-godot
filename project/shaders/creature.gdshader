@@ -156,7 +156,17 @@ float relief(vec3 p, vec4 w, float fp) {
 	return h;
 }
 
+// All 16 instance slots are occupied. A negative cut_radii.w carries
+// the host's infection front, independent of the xyz visibility cut.
 void fragment() {
+	float wound = 0.0;
+	if (cut_radii.w < 0.0) {
+		vec3 delta = v_pos - vec3(.09,1.83,-.13);
+		float veins = noise3(v_pos*10.0) + .45*noise3(v_pos*26.0);
+		float edge = length(delta*vec3(1.48,1.,1.1)) + veins*.24 + cut_radii.w*2.65;
+		if (edge < -.07) discard;
+		wound = 1.0 - smoothstep(.04,.34,abs(edge));
+	}
 	if (v_hidden > 0.0) discard; // the body's hand while the rude one stands in for it
 	if (cut_centre.w > 0.5) {
 		vec3 cq = ((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz - cut_centre.xyz) / cut_radii.xyz;
@@ -210,7 +220,7 @@ void fragment() {
 		coat *= 1.0 - soot;
 		metal *= 1.0 - soot;
 	}
-	ALBEDO = albedo;
+	ALBEDO = mix(albedo,vec3(.145,.009,.024),wound*.92);
 	AO = ao;
 	AO_LIGHT_AFFECT = 0.45;
 	ROUGHNESS = clamp(rough, 0.05, 0.95);

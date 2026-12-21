@@ -451,6 +451,15 @@ bool TftdMapNode::unit_reload(TftdUnitNode *unit) {
     return unit && unit->uses_items() && reload(unit, true);
 }
 
+static int corpse_type(TftdUnitNode *unit) {
+    static const std::pair<const char *, int> BODIES[] = {{"TDXCOM_0", 31}, {"TDXCOM_0F", 31}, {"TDXCOM_1", 32}, {"TDXCOM_1F", 32},
+        {"TDXCOM_2", 33}, {"TDXCOM_2F", 33}, {"AQUA", 50}, {"GILLMAN", 51}, {"LOBSTER", 52}, {"TASOTH", 53}, {"TASOTHS", 53},
+        {"CALCIN", 54}, {"DEEPONE", 55}, {"BIODRON", 56}, {"TENTAC", 57}, {"CIVIL_1", 78}, {"CIVIL_2", 79}};
+    const std::string key = unit->get_type_key().utf8().get_data();
+    for (const auto &[k, body] : BODIES) if (key == k) return body;
+    return -1;
+}
+
 // The dead drop what they carry where they fall, and their body lies there too.
 void TftdMapNode::_on_unit_died(TftdUnitNode *unit) {
     if (!unit || _item_types.empty()) return;
@@ -461,12 +470,10 @@ void TftdMapNode::_on_unit_died(TftdUnitNode *unit) {
         set_item_place(i, nullptr, tftd::GROUND, 0, 0, at);
     }
     if (unit->has_meta("captured")) return;
-    static const std::pair<const char *, int> BODIES[] = {{"TDXCOM_0", 31}, {"TDXCOM_0F", 31}, {"TDXCOM_1", 32}, {"TDXCOM_1F", 32},
-        {"TDXCOM_2", 33}, {"TDXCOM_2F", 33}, {"AQUA", 50}, {"GILLMAN", 51}, {"LOBSTER", 52}, {"TASOTH", 53}, {"TASOTHS", 53},
-        {"CALCIN", 54}, {"DEEPONE", 55}, {"BIODRON", 56}, {"TENTAC", 57}, {"CIVIL_1", 78}, {"CIVIL_2", 79}};
-    const std::string key = unit->get_type_key().utf8().get_data();
-    for (const auto &[k, body] : BODIES) {
-        if (key == k && body < static_cast<int>(_item_types.size())) new_item(body, nullptr, tftd::GROUND, 0, 0, at);
+    const int body = corpse_type(unit);
+    if (body >= 0 && body < int(_item_types.size())) {
+        const int id = new_item(body, nullptr, tftd::GROUND, 0, 0, landing_tile(at));
+        unit->set_meta("corpse_item", id);
     }
 }
 
@@ -665,13 +672,50 @@ void TftdMapNode::refresh_ground_items() {
         if (node) node->queue_free();
     }
     _ground_item_nodes.clear();
-    if (_item_types.empty() || _level_roots.empty() || !ensure_bigobs()) return;
+    if (_item_types.empty() || _level_roots.empty()) return;
+    // Inventory slots keep stable indices, even after a clip or grenade is consumed.
+    // A linked corpse uses the original pose rather than a second ground mesh.
+    std::vector<bool> linked(_items.size(), false);
+    for (auto *u : _units) {
+        if (u->is_alive() || u->has_meta("captured") || u->has_vanished()) continue;
+        const int id = int(u->get_meta("corpse_item", -1));
+        if (id >= 0 && id < int(_items.size())) linked[id] = true;
+    }
+    for (auto *u : _units) {
+        if (u->is_alive() || u->is_dying() || u->has_meta("captured") || u->has_vanished()) continue;
+        int id = int(u->get_meta("corpse_item", -1));
+        if (id < 0 && u->has_meta("legacy_corpse")) {
+            // Pre-link saves: prefer an exact match, then a moved body of the same type.
+            const int type = corpse_type(u);
+            u->remove_meta("legacy_corpse");
+            if (type < 0) continue;
+            for (int i = 0; i < int(_items.size()); ++i) {
+                if (linked[i] || _items[i].type != type) continue;
+                id = i;
+                if (!_items[i].owner && _items[i].tile == u->get_grid_pos()) break;
+            }
+            if (id < 0) continue;
+            linked[id] = true;
+            u->set_meta("corpse_item", id);
+        }
+        if (id < 0 || id >= int(_items.size())) continue;
+        const auto &body = _items[id];
+        const bool down = body.type >= 0 && !body.owner && body.container == tftd::GROUND &&
+                body.tile.z >= 0 && body.tile.z < int(_level_roots.size());
+        if (down && body.tile != u->get_grid_pos()) {
+            u->set_grid_pos(body.tile);
+            show_place(u);
+        }
+        u->set_meta("corpse_carried", !down);
+        u->set_visible(down && get_tile_fog(body.tile) != 0);
+    }
+    if (!ensure_bigobs()) return;
     std::unordered_map<Vector3i, int, tftd::Vec3iHash> top;
     for (int i = 0; i < static_cast<int>(_items.size()); ++i) {
         const tftd::Item &it = _items[i];
         if (it.type < 0 || it.owner || it.loaded_in >= 0) continue;
         const tftd::ItemType &t = _item_types[it.type];
-        if (t.corpse || it.tile.z < 0 || it.tile.z >= static_cast<int>(_level_roots.size())) continue;
+        if (linked[i] || it.tile.z < 0 || it.tile.z >= static_cast<int>(_level_roots.size())) continue;
         auto found = top.find(it.tile);
         if (found == top.end() || _item_types[_items[found->second].type].priority < t.priority) top[it.tile] = i;
     }
@@ -701,6 +745,11 @@ void TftdMapNode::refresh_ground_items() {
 }
 
 void TftdMapNode::show_ground_items() {
+    for (auto *u : _units) {
+        if (u->has_meta("corpse_item") && !u->is_dying() && !u->has_vanished()) {
+            u->set_visible(!bool(u->get_meta("corpse_carried", false)) && get_tile_fog(u->get_grid_pos()) != 0);
+        }
+    }
     for (auto &[tile, node] : _ground_item_nodes) {
         if (node) node->set_visible(get_tile_fog(tile) != 0);
     }
@@ -788,7 +837,16 @@ Dictionary TftdMapNode::throw_item(TftdUnitNode *unit, int item, const Vector3i 
     res["from"] = unit->get_global_position() + Vector3(0.0f, unit->get_stand_height() * 0.1f * 0.8f, 0.0f); // voxels: 24 to a level of 2.4
     res["to"] = unit_world_pos(lands) + Vector3(0.0f, 0.05f, 0.0f);
     res["underwater"] = _depth > 0;
-    emit_signal("item_thrown", unit, res); // it is drawn lying there once it has landed (refresh_ground_items)
+    if (unit->get_faction() == 1) {
+        auto *defender = unit_at(target);
+        if (defender && defender->get_faction() == 0) {
+            res["defended_tile"] = target;
+            res["shooter_seen"] = unit->is_visible();
+        }
+    }
+    const bool animated = has_connections("item_thrown");
+    emit_signal("item_thrown", unit, res); // the animation refreshes the floor on landing
+    if (!animated) refresh_ground_items();
     return res;
 }
 

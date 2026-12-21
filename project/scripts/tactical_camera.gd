@@ -57,6 +57,8 @@ func _exit_tree() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 func recenter() -> void:
+	_watching = false
+	_contact_hold = 0.0
 	if _map and _map.get_map_cols() > 0:
 		_pivot = Vector3(_map.get_map_cols(), 0.0, _map.get_map_rows())
 		if _map.get("battlefield") and _map.get_unit_count() > 0: # too large to look at as a whole: start at the squad
@@ -296,6 +298,7 @@ var _shown_level := -1
 var _watching := false
 var _return_pivot := Vector3.ZERO
 var _return_level := 0
+var _attack_hold := .55
 var _attack_clock := 0.0
 var _attack_length := 0.0
 var _attack_start := Vector3.ZERO
@@ -303,48 +306,85 @@ var _attack_target := Vector3.ZERO
 var _attack_decks := Vector2i.ZERO
 var _shared_frame := false
 
+var _contact_hold := 0.0
+
+func _remember_view() -> void:
+	if not _watching and _contact_hold <= 0.0:
+		_return_pivot = _pivot
+		_return_level = _map.get_visible_level()
+	_velocity = Vector3.ZERO
+
+func _restore_view() -> void:
+	_watching = false
+	_contact_hold = 0.0
+	_map.set_visible_level(_return_level)
+	_pivot = _return_pivot
+	_update_camera_transform()
+
+func _event_focus(pos: Vector3) -> void:
+	_pivot = Vector3(pos.x,0.0,pos.z) if original_view else pos
+	_update_camera_transform()
+
+func watch_contact(unit: TftdUnitNode) -> void:
+	if _watching or _map.get_active_faction() != 1 or not is_instance_valid(unit):
+		return
+	# Visibility persists for the turn. Only track a live line of sight.
+	if unit.get_faction() != 1 or not unit.is_alive() or not unit.visible or not unit.get_meta("in_sight", false):
+		return
+	_remember_view()
+	_contact_hold = .58
+	var deck := unit.get_grid_pos().z
+	if deck != _map.get_visible_level():
+		_map.set_visible_level(deck)
+	_event_focus(unit.global_position)
+
 func watch_attack(shooter: TftdUnitNode, result: Dictionary) -> void:
 	if not result.has("defended_tile") or shooter.get_faction()!=1:
 		return
-	if not _watching:
-		_return_pivot = _pivot
-		_return_level = _map.get_visible_level()
+	_remember_view()
+	_contact_hold = 0.0
 	_watching = true
-	_velocity = Vector3.ZERO
+	_attack_hold = 1.95 if result.get("transformation",false) else .55
 	_attack_clock = 0.
 	_attack_length = maxf(.06,float(result.get("flight_time",.15)))
 	var target: Vector3i = result.defended_tile
-	var source := shooter.get_grid_pos() if result.get("shooter_seen",false) else target
+	var source := shooter.get_grid_pos() if result.get("shooter_seen",false) and shooter.get_meta("in_sight",shooter.visible) else target
 	_attack_decks = Vector2i(source.z,target.z)
 	_attack_start = _map.unit_world_pos(source)
 	_attack_target = _map.unit_world_pos(target)
 	_map.set_visible_level(source.z)
 	# Frame both ends when they fit above the bottom panel. Otherwise travel with the shot.
-	focus((_attack_start+_attack_target)*.5)
+	_event_focus(_attack_target)
 	var size_px := get_viewport().get_visible_rect().size
 	var safe := Rect2(size_px*.10,size_px*Vector2(.80,.61))
 	_shared_frame = source.z==target.z and safe.has_point(unproject_position(_attack_start)) and safe.has_point(unproject_position(_attack_target))
 	if not _shared_frame:
-		focus(_attack_start)
+		_event_focus(_attack_start)
 
 func _advance_attack(delta: float) -> void:
 	_attack_clock += delta
-	if _attack_clock >= _attack_length+.55:
-		_watching = false
-		_map.set_visible_level(_return_level)
-		_pivot = _return_pivot
-		_update_camera_transform()
+	if _attack_clock >= _attack_length+_attack_hold:
+		_restore_view()
 	elif not _shared_frame:
 		var progress := clampf(_attack_clock/_attack_length,0.,1.)
 		var level := roundi(lerpf(_attack_decks.x,_attack_decks.y,progress))
 		if level!=_map.get_visible_level():
 			_map.set_visible_level(level)
-		focus(_attack_start.lerp(_attack_target,progress))
+		_event_focus(_attack_start.lerp(_attack_target,progress))
 
 
 func _process(delta: float) -> void:
 	if _watching:
 		_advance_attack(delta)
+		return
+	if _map and _map.get_active_faction() == 1 and _map.any_unit_moving():
+		for mover in _map.get_units():
+			if mover.get_faction() == 1 and mover.is_moving():
+				watch_contact(mover)
+	if _contact_hold > 0.0:
+		_contact_hold -= delta
+		if _contact_hold <= 0.0 or _map.get_active_faction() != 1:
+			_restore_view()
 		return
 	_animate_cursor()
 	if original_view and _map and _map.get_visible_level() != _shown_level: # a level chosen anywhere: follow it

@@ -816,6 +816,8 @@ func _on_unit_selected(_unit: TftdUnitNode) -> void:
 	_last_hover_tile = Vector3i(-1, -1, -1)
 
 func _on_unit_moved(_unit: TftdUnitNode, _new_tile: Vector3i) -> void:
+	if _cam and _cam.has_method("watch_contact"):
+		_cam.watch_contact(_unit)
 	_refresh_hud()
 
 func _on_turn_changed(_turn: int, active_faction: int) -> void:
@@ -1539,6 +1541,9 @@ func _on_item_thrown(unit: TftdUnitNode, res: Dictionary) -> void:
 	# Under water the jet starts it fast and the water takes the speed off; in the air it arcs at an even pace.
 	var drag := 2.4 + weight * 0.12 if wet else 0.0
 	var time := clampf(0.30 + dist / 11.0, 0.45, 2.2)
+	if res.has("defended_tile") and _cam and _cam.has_method("watch_attack"):
+		res["flight_time"] = PRESENT_TIME + time
+		_cam.watch_attack(unit, res)
 	if not wet:
 		# Release above shoulder height. Rise to the apex and fall under the same gravity.
 		var release_y: float = res.from.y + .28
