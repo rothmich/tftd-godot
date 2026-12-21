@@ -1,3 +1,5 @@
+#include "bridge/sws_wear.h"
+#include "bridge/tftd_map_node.h"
 #include <godot_cpp/classes/sphere_mesh.hpp>
 #include <godot_cpp/classes/standard_material3d.hpp>
 #include "bridge/tftd_unit_node.h"
@@ -152,7 +154,9 @@ void TftdUnitNode::setup_from_model(
     // the ceiling (the deck lifts him 2). A model sculpted taller is made smaller, all of it alike.
     {
         const float fit_to = static_cast<float>(_stand_height - 1) * 2.4f / 24.0f; // a voxel's room under the ceiling
-        const float fit = _stand_height > 0 && model.height > fit_to ? std::max(0.7f, fit_to / model.height) : 1.0f;
+        // The tracked chassis was authored to fill a four-tile bay. Its
+        // combat loft height describes the hull, not the sight on the turret.
+        const float fit = type.gait != tftd::Gait::Tracks && _stand_height > 0 && model.height > fit_to ? std::max(0.7f, fit_to / model.height) : 1.0f;
         set_scale(Vector3(fit, fit, fit));
     }
     _current_yaw = -static_cast<float>(_facing) * (PI_F / 4.0f);
@@ -991,7 +995,7 @@ void TftdUnitNode::lose_health(int net) {
     if (_dead || _dying || (debug_invincible && _faction == 0)) return;
     _health = std::max(0, _health - net);
     if (tftd::gait_has_turret(_type->gait) && _health > 0)
-        set_part_parameter("burnt", .8f * (1.f - float(_health) / std::max(1, _max_health)));
+        set_part_parameter("burnt", tftd::sws_wear(_health, _max_health));
     if (_health == 0) {
         if (_rise_delay>0.f) {
             animate_change(CHANGE_TIME);
@@ -1068,11 +1072,30 @@ void TftdUnitNode::_process(double delta) {
         return;
     }
     if (_dead) return;
+    if (_moving && !_free_walk && _path_idx + 1 < _path_tiles.size() && _step_progress == 0.f) {
+        Node *level = get_parent();
+        auto *map = level ? Object::cast_to<TftdMapNode>(level->get_parent()) : nullptr;
+        if (map && map->waiting_for_door(_path_tiles[_path_idx], _path_tiles[_path_idx + 1], get_size())) return;
+    }
+    const float old_yaw = _current_yaw;
     _life_time += static_cast<float>(delta);
     animate(static_cast<float>(delta));
     update_skeleton();
+    // Local forward is -Z. Integrate the rolling distance, including
+    // opposite motion around the yaw axis when turning on the spot.
+    auto drive = [&](float metres, float yaw) {
+        if (_type->gait != tftd::Gait::Tracks) return;
+        constexpr float radius = .49f * 1.60f; // roller radius in tank01.py
+        for (auto *wheel : {_left_leg, _right_leg}) {
+            if (!wheel) continue;
+            wheel->rotate_object_local(Vector3(1,0,0), -(metres + wheel->get_position().x * yaw) / radius);
+        }
+    };
+    if (_type->gait == tftd::Gait::Tracks) drive(0.f, wrap_angle(_current_yaw-old_yaw));
     if (_free_walk) {
+        const Vector3 before = get_position();
         walk_freely(static_cast<float>(delta));
+        drive(before.distance_to(get_position()), 0.f);
         return;
     }
     if (_moving && _path_idx + 1 >= _path_world.size()) { // called off before the next step began: the walk is over
@@ -1108,6 +1131,7 @@ void TftdUnitNode::_process(double delta) {
     _step_progress = std::min(1.0f, _step_progress + static_cast<float>(delta) * tiles_per_sec);
     // Footfalls fire before step_completed commits the logical tile.
     set_position(_path_world[_path_idx].lerp(_path_world[_path_idx + 1], _step_progress));
+    if (leg.x != 0.f || leg.z != 0.f) drive(leg.length() * (_step_progress-before), 0.f);
     const float gait_before = _gait;
     _gait += (_step_progress - before) * across * 2.0f / (2.0f * stride_step());
     for (int foot = 0; foot < 2; ++foot) { // a foot comes down at 0 (left) and at 0.5 (right) of the cycle

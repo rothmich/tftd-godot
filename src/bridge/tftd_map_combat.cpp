@@ -259,6 +259,9 @@ Dictionary TftdMapNode::get_part_info(int part) const {
     d["art_row"] = sh.art_row;
     d["tile_type"] = r.tile_type;
     d["armor"] = r.armor;
+    d["fuel"] = r.fuel;
+    d["flammable"] = r.flammable;
+    d["block_fire"] = r.block_fire != 0;
     d["he_block"] = r.he_block;
     d["material"] = r.u51;
     d["he_strength"] = r.he_strength;
@@ -505,6 +508,7 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
         hurt(victim, damage, shooter, false, nullptr, wt.damage_type == 5);
         res["unit"] = victim;
     } else if (hit.type == tftd::VoxelHitType::TERRAIN) { // the game's own roll for terrain, not the one for units
+        res["hit_part"] = hit.part;
         const int type = tftd::terrain_damage_type(wt);
         const int pct = terrain_modifier(type, hit.tile, hit.part);
         const int dealt = type == 5 ? -1 : tftd::roll_terrain_hit(wt.power, pct); // stun does nothing to terrain
@@ -623,6 +627,103 @@ void TftdMapNode::explode(const Vector3i &center, const tftd::WeaponType &weapon
     blasts({{center, weapon.power, 0}}, weapon.blast_radius, tftd::terrain_damage_type(weapon), attacker, delay, res);
 }
 
+Dictionary TftdMapNode::fire_tiles() const {
+    Dictionary result;
+    for (const auto &[tile, turns] : _fires) result[tile] = turns;
+    return result;
+}
+
+// Silicate seabeds and steel decks cannot sustain fire. Phosphor brings its
+// own oxidizer, so its residue can still burn briefly on those surfaces.
+void TftdMapNode::ignite(const Vector3i &tile, int power, bool phosphor) {
+    if (power <= 0 || (_depth && !phosphor)) return;
+    const auto &cell = _map_data.at(tile.x, tile.y, tile.z);
+    if (!cell.object && (!cell.floor || _mcd_table[cell.floor].rec.no_floor)) return;
+    int turns = phosphor ? std::clamp(1 + power / 25, 2, 4) : 0;
+    if (!_depth) {
+        int fuel = 0, resistance = 255;
+        for (auto part : {cell.object, cell.floor}) {
+            if (!part || part >= _mcd_table.size()) continue;
+            const auto &r = _mcd_table[part].rec;
+            if (!r.fuel || r.flammable == 255) continue;
+            resistance = std::min(resistance, int(r.flammable));
+            fuel = std::max(fuel, int(r.fuel));
+        }
+        if (fuel && (phosphor || power >= resistance || roll(0, 255) < power - resistance / 2))
+            turns = std::max(turns, std::clamp(fuel + 1, 2, 10));
+    }
+    if (turns) _fires[tile] = std::max(_fires[tile], turns);
+}
+
+void TftdMapNode::expose_to_fire(TftdUnitNode *u, bool round_start) {
+    if (!u->is_alive()) return;
+    int burning = int(u->get_meta("burn_rounds", 0));
+    if (_fires.empty() && !burning) return;
+    bool touching = false;
+    const int n = u->get_size();
+    for (int k = 0; k < n * n && !touching; ++k)
+        touching = _fires.count(u->get_grid_pos() + Vector3i(k % n, k / n, 0)) != 0;
+    if (!touching && (!round_start || !burning)) return;
+    // One exposure for the whole footprint, even across multiple burning tiles.
+    if (int(u->get_meta("fire_contact", -1)) == _turn_number) return;
+    u->set_meta("fire_contact", _turn_number);
+    if (touching && !tftd::gait_has_turret(u->get_type().gait))
+        burning = std::max(burning, _depth ? 1 : 2);
+    else if (round_start && burning) --burning;
+    u->set_meta("burn_rounds", burning);
+    const int damage = std::max(0, (touching ? roll(5, 10) : roll(2, 5)) - u->get_armor() / 12);
+    if (!damage) return;
+    prepare_death(u);
+    u->set_death_delay(0.f);
+    u->set_death_blow(Vector3(), 0);
+    u->lose_health(damage);
+    if (!u->is_alive()) {
+        if (u == _selected_unit) _selected_unit = nullptr;
+        if (u->is_flying()) settle(u, 0.f);
+    }
+}
+
+void TftdMapNode::advance_fires() {
+    const auto units = _units; // a death can spawn another unit
+    for (auto *u : units) expose_to_fire(u, true);
+    if (_fires.empty()) return;
+    const auto previous = _fires;
+    std::vector<Vector3i> spent;
+    for (const auto &[t, remaining] : previous) {
+        if (--_fires[t] <= 0) {
+            _fires.erase(t);
+            if (!_depth) spent.push_back(t);
+        }
+        if (_depth) continue;
+        const auto &src = _map_data.at(t.x, t.y, t.z);
+        auto blocks = [&](uint16_t part) { return part && _mcd_table[part].rec.block_fire; };
+        if (blocks(src.object)) continue;
+        for (const auto &d : {Vector3i(1,0,0), Vector3i(-1,0,0), Vector3i(0,1,0), Vector3i(0,-1,0)}) {
+            const Vector3i next = t + d;
+            if (next.x < 0 || next.y < 0 || next.x >= _map_data.cols || next.y >= _map_data.rows ||
+                previous.count(next) || _fires.count(next)) continue;
+            const auto &dst = _map_data.at(next.x, next.y, next.z);
+            const auto wall = d.x ? (d.x > 0 ? dst.west_wall : src.west_wall)
+                                  : (d.y > 0 ? dst.north_wall : src.north_wall);
+            if (!blocks(wall)) ignite(next, roll(12, 64), false);
+        }
+    }
+    // Burn through fuel only on land. Use the ordinary destruction path for
+    // replacements, secondary explosions, redraw and falling through decks.
+    for (const auto &t : spent) {
+        const auto cell = _map_data.at(t.x, t.y, t.z);
+        for (int slot : {3, 0}) {
+            const auto part = slot ? cell.object : cell.floor;
+            if (!part || part >= _mcd_table.size()) continue;
+            const auto &r = _mcd_table[part].rec;
+            if (!r.fuel || r.flammable == 255 || r.armor == 255) continue;
+            const auto &now = _map_data.at(t.x, t.y, t.z);
+            if ((slot ? now.object : now.floor) == part)
+                damage_terrain(t, slot, 2 * r.armor, 100, 0.f);
+        }
+    }
+}
+
 // One blast after the other: the first of the given radius and damage type, then those of the parts it broke that the
 // game queues (HE type not 0, radius power / 10: smoke, which is not made yet; a high explosive part broken by a blast
 // does not go off in the original). By the original's rules,
@@ -644,6 +745,8 @@ void TftdMapNode::blasts(std::vector<tftd::SecondaryBlast> queue, int radius, in
         const std::vector<TftdUnitNode *> units = _units; // what a body sets free is not hurt any more
         std::vector<int> power(units.size(), 0); // a large unit takes the worst of its tiles, once
         for (const tftd::BlastTile &t : blast) {
+            if (damage_type == 1 || (damage_type == 2 && !_depth))
+                ignite(t.tile, t.power, damage_type == 1);
             for (size_t i = 0; i < units.size(); ++i) {
                 if (units[i]->is_alive() && units[i]->covers(t.tile)) power[i] = std::max(power[i], t.power);
             }
@@ -1036,6 +1139,7 @@ void TftdMapNode::_on_unit_step(const Vector3i &tile, TftdUnitNode *unit) {
     if (!unit->is_flying() && unit->is_visible())
         if (auto *pool=TftdPool::find(_level_roots[tile.z])) pool->splash(tile.x+.5f,tile.y+.5f,.84f,0);
     proximity_check(tile);
+    if (unit->is_alive() && !_fires.empty()) expose_to_fire(unit, false);
     if (!unit->is_alive()) return;
     const int spotted = update_visibility();
     if (unit->get_faction() == 0) {

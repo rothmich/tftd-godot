@@ -20,7 +20,6 @@
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/classes/scene_tree.hpp>
-#include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
@@ -215,7 +214,7 @@ struct TftdMapNode::DoorMotion {
     };
     std::vector<Anim> anims;
     bool ticking = false;
-    uint64_t last_usec = 0;
+    uint64_t last_frame = 0;
     float hold = -1.0f; // tests and pictures: every door held at this much of its way
 };
 
@@ -550,9 +549,27 @@ Ref<ArrayMesh> pose_mesh(const Rig &rig, float k) {
 } // namespace
 
 void TftdMapNode::bind_door_motion_methods() {
+    ClassDB::bind_method(D_METHOD("get_terrain_instance", "tile", "slot"), &TftdMapNode::door_model_instance);
     ClassDB::bind_method(D_METHOD("get_door_motion_count"), &TftdMapNode::get_door_motion_count);
     ClassDB::bind_method(D_METHOD("set_door_motion_hold", "fraction"), &TftdMapNode::set_door_motion_hold);
     ClassDB::bind_method(D_METHOD("get_door_rig", "part", "slot"), &TftdMapNode::get_door_rig);
+}
+
+// DoorKeeper updates the collision map immediately. Wait for the visible leaves
+// across the leading edge, including both halves of a platform's exit.
+bool TftdMapNode::waiting_for_door(const Vector3i &from, const Vector3i &to, int size) const {
+    if (!_door_motion || from.z != to.z) return false;
+    for (const auto &a : _door_motion->anims) {
+        if (!a.opening || a.tile.z != from.z) continue;
+        const bool west = a.slot == 1;
+        const int axis = west ? 0 : 1;
+        const int cross = 1 - axis;
+        if (from[axis] == to[axis]) continue;
+        const int edge = to[axis] > from[axis] ? from[axis] + size : from[axis];
+        if (a.tile[axis] == edge && a.tile[cross] >= std::min(from[cross], to[cross])
+            && a.tile[cross] < std::max(from[cross], to[cross]) + size) return true;
+    }
+    return false;
 }
 
 int TftdMapNode::get_door_motion_count() const { return _door_motion ? static_cast<int>(_door_motion->anims.size()) : 0; }
@@ -711,7 +728,7 @@ void TftdMapNode::start_door_motion(const Vector3i &tile, int slot, uint16_t clo
     if (_depth > 0 && rig && rig->kind != HINGE && rig->puff.has_volume() && part_seen(tile, slot, closed)) door_puff(mi->get_position(), rig->puff, opening);
     if (!_door_motion->ticking) {
         _door_motion->ticking = true;
-        _door_motion->last_usec = Time::get_singleton()->get_ticks_usec();
+        _door_motion->last_frame = Engine::get_singleton()->get_process_frames();
         get_tree()->connect("process_frame", callable_mp(this, &TftdMapNode::door_motion_tick));
     }
     door_motion_tick();
@@ -768,9 +785,12 @@ void TftdMapNode::end_door_motion(size_t i) {
 void TftdMapNode::door_motion_tick() {
     if (!_door_motion) return;
     auto &anims = _door_motion->anims;
-    const uint64_t now = Time::get_singleton()->get_ticks_usec();
-    const float dt = std::min(0.1f, float(now - _door_motion->last_usec) * 1e-6f) * float(Engine::get_singleton()->get_time_scale());
-    _door_motion->last_usec = now;
+    // Starting another leaf can tick this several times in one frame. Use
+    // movement's scaled frame delta exactly once, including at fixed frame rates.
+    const uint64_t frame = Engine::get_singleton()->get_process_frames();
+    const float dt = frame == _door_motion->last_frame || !can_process()
+        ? 0.f : std::min(0.1f, static_cast<float>(get_process_delta_time()));
+    _door_motion->last_frame = frame;
     for (size_t i = 0; i < anims.size();) {
         DoorMotion::Anim &a = anims[i];
         auto *mi = Object::cast_to<MeshInstance3D>(ObjectDB::get_instance(a.node));

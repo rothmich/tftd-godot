@@ -100,6 +100,13 @@ def hull(cell):
     # Tow sockets and replaceable front skid plates.
     for i in range(-3,4):
         F.add(box((i*.115,.205,.866),(.052,.049,.019),.009),0,DARK,METAL)
+    # Hydraulic lines are fixed to the chassis and clear the rotating hubs.
+    for s in [-1,1]:
+        x1=.765
+        X=lambda x,y,z: V3(s*x,AXLE[1]+y,AXLE[2]+z)
+        F.add(tube([X(x1 + 0.02, -0.445, -0.02), X(x1 + 0.085, -0.425, 0.14), X(x1 + 0.095, -0.31, 0.32), X(x1 + 0.085, -0.10, 0.455), X(x1 + 0.02, 0.02, 0.50), X(x1 - 0.12, 0.03, 0.50)],
+                    [0.026] * 6), 0.006, HOSE, RUBBER)
+        F.add(cylinder(X(x1 - 0.06, -0.445, -0.02), X(x1 + 0.05, -0.445, -0.02), 0.038, 0.006), 0.004, STEEL, METAL)
     return F.mesh("torso")
 
 
@@ -141,9 +148,9 @@ def roller(cell, side):
     for i in range(8):
         a = i / 8 * math.tau
         F.add(sphere(X(x1 + 0.096) + V3(0, math.sin(a), math.cos(a)) * 0.262, 0.014), 0.003, "#c3cbcc", METAL)
-    F.add(tube([X(x1 + 0.02, -0.445, -0.02), X(x1 + 0.085, -0.425, 0.14), X(x1 + 0.095, -0.31, 0.32), X(x1 + 0.085, -0.10, 0.455), X(x1 + 0.02, 0.02, 0.50), X(x1 - 0.12, 0.03, 0.50)],
-                [0.026] * 6), 0.006, HOSE, RUBBER)
-    F.add(cylinder(X(x1 - 0.06, -0.445, -0.02), X(x1 + 0.05, -0.445, -0.02), 0.038, 0.006), 0.004, STEEL, METAL)
+    # Two contrasting timing marks so that the rotating hub reads at map scale.
+    F.add(box(X(x1+.094,.224,0),(.014,.080,.034),.009),0,YELLOW,HARD)
+    F.add(box(X(x1+.094,-.224,0),(.014,.080,.022),.006),0,"#eee6c9",HARD)
     return F.mesh(side + "_leg")
 
 
@@ -198,9 +205,17 @@ def gun(cell, jet):
 def build_variant(cell,jet):
     h,r,l,g=hull(cell),roller(cell,"right"),roller(cell,"left"),gun(cell,jet)
     for p,others in [(h,(r,l,g)),(r,(h,)),(l,(h,)),(g,(h,))]:finish(p,others,.17)
-    t=list(map(float,TURRET))
-    return [h,r,l,g], {"height":1.54,"shoulder":t,"elbow":[0,t[1]+.21,.30],"palm":[0,t[1]+.21,.50],
-        "hip":[0,.50,-.14],"hold":[0,t[1]+.21,.56 if jet else 1.22],"has_neck":False,
+    # Fit the two by two bay in world units. Both wheel axes and the
+    # turret socket stay aligned with the corresponding rig pivots.
+    h.P *= (1.88,1.60,1.82)
+    for wheel in (r,l):
+        wheel.P -= AXLE
+        wheel.P *= (1.88,1.60,1.60)
+        wheel.P += AXLE*(1.88,1.60,1.82)
+    t=list(map(float,TURRET*(1.88,1.60,1.82)))
+    g.P[:] = (g.P-TURRET)*(1.69,1.0,1.57)+t
+    return [h,r,l,g], {"height":2.18,"shoulder":t,"elbow":[0,t[1]+.21,.49],"palm":[0,t[1]+.21,.80],
+        "hip":[1.128,.80,-.2548],"hold":[0,t[1]+.21,.895 if jet else 1.931],"has_neck":False,
         "uniforms":{"shell_gloss":.64,"shell_bumps":.24,"lamp_color":[.79,.95,1.],"lamp_power":.82,"rim_strength":.06}}
 
 def build(cell):

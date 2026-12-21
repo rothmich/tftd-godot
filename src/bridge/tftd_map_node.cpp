@@ -91,6 +91,7 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("debug_place_unit", "unit", "tile"), &TftdMapNode::debug_place_unit);
     ClassDB::bind_method(D_METHOD("order_move_toward", "dest", "keep_tu"), &TftdMapNode::order_move_toward);
     ClassDB::bind_method(D_METHOD("end_turn"), &TftdMapNode::end_turn);
+    ClassDB::bind_method(D_METHOD("fire_tiles"), &TftdMapNode::fire_tiles);
     ClassDB::bind_method(D_METHOD("get_turn_number"), &TftdMapNode::get_turn_number);
     ClassDB::bind_method(D_METHOD("get_active_faction"), &TftdMapNode::get_active_faction);
 
@@ -257,6 +258,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
     _chunk_meshes.clear();
     _bubble_columns.clear();
     _selected_unit = nullptr;
+    _fires.clear();
     _turn_number = 1;
     _active_faction = 0;
     _doors.clear();
@@ -1261,6 +1263,7 @@ void TftdMapNode::end_turn() {
     _active_faction = (_active_faction == 0) ? 1 : 0;
     if (_active_faction == 0) {
         ++_turn_number;
+        advance_fires();
     }
     for (TftdUnitNode *u : _units) {
         if (u && u->get_faction() == _active_faction) {

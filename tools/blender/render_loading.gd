@@ -31,7 +31,7 @@ func run():
 	cam.size=3.15
 	world.add_child(cam)
 	var sample=false
-	var specs=[["TDXCOM_0",2.94,1.12],["TDXCOM_2F",2.94,1.12],["LOBSTER",3.2,1.14],["GILLMAN",2.78,1.02],["AQUA",2.4,.84],["TASOTHS",3.3,1.17],["TENTAC",2.92,1.12],["HALLUCIN",4.95,1.32],["XARQUID",5.0,1.15],["TANK01",3.24,.78]]
+	var specs=[["TDXCOM_0",2.94,1.12],["TDXCOM_2F",2.94,1.12],["LOBSTER",3.2,1.14],["GILLMAN",2.78,1.02],["AQUA",2.4,.84],["TASOTHS",3.3,1.17],["TENTAC",2.92,1.12],["HALLUCIN",4.95,1.32],["XARQUID",5.0,1.15],["TANK01",5.15,1.08]]
 	for spec in specs:
 		var actor=spec[0]
 		if "--sws" in OS.get_cmdline_user_args() and actor!="TANK01":continue

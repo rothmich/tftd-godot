@@ -36,6 +36,190 @@ var _bursts: Array[Dictionary] = []
 var _blows: Array[Dictionary] = [] # strikes by hand, followed on the striker's blade until they are over
 
 
+var battlefield: TftdMapNode
+var _faults := {}
+var _scan_time := 0.0
+var _fx_rng := RandomNumberGenerator.new()
+var _scars: Array[MeshInstance3D] = []
+var _scar_meshes := {}
+
+
+# Damage is resolved when a shot is fired. Show the electrical fault only after impact.
+func _check_platforms(delta: float) -> void:
+	_scan_time -= delta
+	if _scan_time > 0.0 or not is_instance_valid(battlefield) or is_flying():
+		return
+	_scan_time = 0.15
+	for unit in battlefield.get_units():
+		if not unit.is_alive() or not unit.get_type_key().begins_with("TANK01"):
+			continue
+		var hp: int = unit.get_health()
+		var id: int = unit.get_instance_id()
+		if hp >= unit.get_max_health():
+			_faults.erase(id)
+			continue
+		var state: Dictionary = _faults.get(id, {"hp": hp, "wait": 0.0})
+		state.wait -= _scan_time
+		if state.hp <= hp and state.wait > 0.0:
+			continue
+		var severity: float = 1.0 - float(hp) / unit.get_max_health()
+		_faults[id] = {"hp": hp, "wait": _fx_rng.randf_range(0.8, 1.3) * lerpf(4.0, 1.1, severity)}
+		var pivot := unit.get_node_or_null("BodyPivot") as Node3D
+		if not pivot or not pivot.is_visible_in_tree():
+			continue
+		var side := -1.0 if _fx_rng.randf() < 0.5 else 1.0
+		var outward := pivot.global_basis.x.normalized() * side
+		var at: Vector3 = pivot.global_position + outward * 1.25 + Vector3.UP * 1.68
+		var specks := []
+		for i in 3 + int(4 * severity):
+			var v := outward * _fx_rng.randf_range(0.8, 3.6) + Vector3.UP * _fx_rng.randf_range(1.2, 4.0)
+			v += pivot.global_basis.z.normalized() * _fx_rng.randf_range(-2.4, 2.4)
+			specks.append({"p": at, "v": v, "life": _fx_rng.randf_range(0.14, 0.32), "size": 0.062})
+		_add_cloud(specks, _ball(), _glow_material(Color.WHITE, Color(1, 0.53, 0.1), 0), 19.0, 1.7, false)
+		_flash(at, Color(0.52, 0.83, 1.0), 2.0, 1.85, 0.105)
+
+
+# Use the struck model's own triangles. The collision voxels can be offset from the
+# rendered surface, particularly on bevelled walls and slopes.
+func _leave_scar(f: Dictionary) -> void:
+	if not is_instance_valid(f.get("surface")):
+		return
+	var surface := f.surface as MeshInstance3D
+	if not surface.is_inside_tree() or not surface.is_visible_in_tree() or not surface.mesh:
+		return
+	var dir: Vector3 = (f.to - f.path[-2]).normalized()
+	var triangles := surface.mesh.generate_triangle_mesh()
+	if not triangles:
+		return
+	var hit := triangles.intersect_segment(surface.to_local(f.to - dir * 0.85), surface.to_local(f.to + dir * 0.85))
+	if hit.is_empty():
+		return
+	var normal: Vector3 = (surface.global_basis.inverse().transposed() * hit.normal).normalized()
+	if normal.dot(dir) > 0.0:
+		normal = -normal
+	var mark := MeshInstance3D.new()
+	mark.name = "ImpactScar"
+	mark.mesh = _scar_mesh(f.kind == Shot.SONIC or f.kind == Shot.ACID)
+	mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	surface.add_child(mark)
+	var up := Vector3.RIGHT if absf(normal.y) > 0.95 else Vector3.UP
+	var axes := Basis.looking_at(-normal, up).rotated(normal, _fx_rng.randf() * TAU)
+	mark.global_transform = Transform3D(axes, surface.to_global(hit.position) + normal * 0.009)
+	_scars.append(mark)
+	if _scars.size() > 96:
+		var oldest: MeshInstance3D = _scars.pop_front()
+		if is_instance_valid(oldest):
+			oldest.queue_free()
+
+
+func _scar_mesh(burn: bool) -> QuadMesh:
+	if _scar_meshes.has(burn):
+		return _scar_meshes[burn]
+	var image := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for y in 64:
+		for x in 64:
+			var p := (Vector2(x, y) - Vector2(31.5, 31.5)) / 32.0
+			var a := p.angle()
+			var r := p.length() * (1.0 + 0.09 * sin(7*a) + 0.06 * cos(13*a) + _fx_rng.randf_range(-0.09, 0.09))
+			var c := Color(0.075, 0.044, 0.027, 0.82 * (1.0 - smoothstep(0.16, 0.96, r)))
+			if r < 0.29:
+				c = Color(0.019, 0.014, 0.014, 0.96)
+			elif not burn and r < 0.43:
+				c = Color(0.61, 0.55, 0.46, 0.94) if p.y > 0 else Color(0.16, 0.12, 0.095, 0.91)
+			image.set_pixel(x, y, c)
+	image.generate_mipmaps()
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_texture = ImageTexture.create_from_image(image)
+	mat.roughness = 1.0
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE * (0.66 if burn else 0.44)
+	quad.material = mat
+	_scar_meshes[burn] = quad
+	return quad
+
+
+const FIRE_SHADER := preload("res://shaders/tactical_fire.gdshader")
+var _flames := {}
+var _fire_clock := 0.0
+var _fire_poll := 0.0
+var _flame_meshes := {}
+
+
+func _fire_sprite(small: bool, wet: bool) -> MeshInstance3D:
+	var key := int(small) + 2 * int(wet)
+	if not _flame_meshes.has(key):
+		var mat := ShaderMaterial.new()
+		mat.shader = FIRE_SHADER
+		mat.set_shader_parameter("submerged", wet)
+		var quad := QuadMesh.new()
+		quad.material = mat
+		quad.size = Vector2(0.85, 1.2) if small else Vector2(2.12, 2.35)
+		_flame_meshes[key] = quad
+	var node := MeshInstance3D.new()
+	node.mesh = _flame_meshes[key]
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.extra_cull_margin = 1.0
+	return node
+
+
+func _update_fire(delta: float) -> void:
+	if not is_instance_valid(battlefield):
+		return
+	_fire_clock += delta
+	_fire_poll -= delta
+	for flame in _flames.values():
+		if is_instance_valid(flame) and flame.has_node("Glow"):
+			flame.get_node("Glow").light_energy = 1.65 + 0.38*sin(_fire_clock*13.0 + flame.position.x) + 0.22*sin(_fire_clock*22.8 + flame.position.z)
+	if _fire_poll > 0.0 or is_flying():
+		return
+	_fire_poll = 0.1
+	var fires := battlefield.fire_tiles()
+	var wet: bool = battlefield.get("depth") != 0
+	var visible := {}
+	var lights := 0
+	var cam := get_viewport().get_camera_3d()
+	for tile in fires:
+		if tile.z > battlefield.get_visible_level() or battlefield.get_tile_fog(tile) != 255:
+			continue
+		# A fixed offset per tile breaks up rows without shifting on camera moves.
+		var seed_xy := Vector2(sin(tile.x * 18.41 + tile.y * 3.75), cos(tile.y * 7.79 + tile.x * 2.67))
+		var pos := battlefield.unit_world_pos(tile) + Vector3(seed_xy.x * 0.36, 1.16, seed_xy.y * 0.36)
+		if cam and not cam.is_position_in_frustum(pos):
+			continue
+		if not _flames.has(tile):
+			var sprite := _fire_sprite(false, wet)
+			add_child(sprite)
+			_flames[tile] = sprite
+		var flame: MeshInstance3D = _flames[tile]
+		flame.global_position = pos
+		visible[tile] = true
+		if lights < 8:
+			if not flame.has_node("Glow"):
+				var lamp := _lamp(Color(0.3,1.0,0.74) if wet else Color(1.0,0.39,0.085), 3.25)
+				lamp.name = "Glow"
+				lamp.reparent(flame, false)
+				lamp.position.y = -0.45
+			lights += 1
+		elif flame.has_node("Glow"):
+			flame.get_node("Glow").queue_free()
+	for u in battlefield.get_units():
+		if not u.is_alive() or int(u.get_meta("burn_rounds", 0)) <= 0 or not u.is_visible_in_tree():
+			continue
+		var id: int = u.get_instance_id()
+		if not _flames.has(id) or not is_instance_valid(_flames[id]):
+			var small := _fire_sprite(true, wet)
+			u.add_child(small)
+			small.position = Vector3(0.23, 0.92, 0.12)
+			_flames[id] = small
+		visible[id] = true
+	for key in _flames.keys():
+		if not visible.has(key):
+			if is_instance_valid(_flames[key]):
+				_flames[key].queue_free()
+			_flames.erase(key)
+
+
 func _ready() -> void: # what takes long is made before the first shot
 	_harpoon().free()
 	_torpedo().free()
@@ -59,6 +243,8 @@ func play(result: Dictionary) -> void:
 		return
 	_launch(kind, result.get("path", PackedVector3Array([from, to])), result.get("flight_time", 0.2), struck, result.get("underwater", true))
 
+	if battlefield and result.has("hit_part") and not result.get("destroyed", false):
+		_flights[-1].surface = battlefield.get_terrain_instance(result.hit_tile, result.hit_part)
 
 # A grenade or a charge going off where it lies.
 func explosion(at: Vector3, wet := true) -> void:
@@ -134,6 +320,8 @@ func _launch(kind: int, path: PackedVector3Array, time: float, struck: bool, wet
 
 
 func _process(delta: float) -> void:
+	_update_fire(delta)
+	_check_platforms(delta)
 	for i in range(_flights.size() - 1, -1, -1):
 		if not _fly(_flights[i], delta):
 			_flights.remove_at(i)
@@ -179,6 +367,8 @@ func _fly(f: Dictionary, delta: float) -> bool:
 			f.landed = true
 			f.head.queue_free()
 			if f.struck:
+				if f.has("surface"):
+					_leave_scar(f)
 				_strike(f.kind, f.to, f.to - f.path[-2], f.wet)
 	# The tail runs on into the point of impact.
 	var tail_t: float = t - look.tail / length

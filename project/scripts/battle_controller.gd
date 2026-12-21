@@ -104,6 +104,7 @@ func _ready() -> void:
 	_build_preview_assets()
 	_build_hud()
 	_effects = ShotEffects.new()
+	_effects.battlefield = _map
 	add_child(_effects)
 	_music = AudioStreamPlayer.new()
 	_music.bus = "Campaign Music"
@@ -1374,6 +1375,10 @@ func _show_shots() -> void:
 	_show_hand_menu(2)
 
 # What can be done with what is in a hand: the weapon's shots, priming a grenade, throwing anything.
+# BIGOBS indices for the fixed mounts. These fire through the unit weapon,
+# so they must never become loose inventory items or throw targets.
+const MOUNTS := {"TANK01":40, "TANK01J":42, "TANK01S":54, "TANK01P":43}
+
 func _show_hand_menu(hand: int) -> void:
 	var u: TftdUnitNode = _map.get_selected_unit()
 	if u == null or not _mine():
@@ -1388,11 +1393,12 @@ func _show_hand_menu(hand: int) -> void:
 			var rt: Dictionary = types[it.type]
 			right_weapon = rt.firearm or rt.melee or not (rt.ammo as Array).is_empty()
 	_shots_menu.clear()
-	if held.is_empty() and not types.is_empty():
+	var mounted := hand == 2 and MOUNTS.has(u.get_type_key())
+	if held.is_empty() and not types.is_empty() and not mounted:
 		return
 	var t: Dictionary = types[held.type] if not held.is_empty() else {}
 	var is_weapon: bool = not t.is_empty() and (t.firearm or t.melee or not (t.ammo as Array).is_empty())
-	var shots := types.is_empty() or (is_weapon and (hand == 2 or not right_weapon)) # the engine fights with this one
+	var shots := mounted or types.is_empty() or (is_weapon and (hand == 2 or not right_weapon)) # the engine fights with this one
 	_menu_item = held.get("id", -1)
 	if not t.is_empty():
 		_shots_menu.action(11, "Throw", u.get_max_tu() * 25 / 100)
@@ -1947,6 +1953,12 @@ func _refresh_panel() -> void:
 		var pic := _panel_hand_pics[i]
 		pic.texture = null
 		_panel_hand_rounds[i].text = ""
+		if i == 1 and u and MOUNTS.has(u.get_type_key()):
+			pic.texture = ItemPictures.picture(_map, MOUNTS[u.get_type_key()])
+			pic.position = Vector2(280,4) * _panel_scale
+			if not pic.texture:
+				_panel_hand.text = "FIRE"
+			continue
 		if it.is_empty() or types.is_empty():
 			continue
 		var t: Dictionary = types[it.type]

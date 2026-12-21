@@ -101,6 +101,7 @@ void TftdMapNode::update_light() {
             stamp_light(_terrain_light, it.tile.x, it.tile.y);
         }
     }
+    for (const auto &[tile, turns] : _fires) stamp_light(_terrain_light, tile.x, tile.y);
     _unit_light.assign(n, DARK);
     for (const TftdUnitNode *u : _units) {
         if (!u->is_alive() || u->get_faction() != 0) continue;

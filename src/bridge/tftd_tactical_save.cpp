@@ -1,3 +1,4 @@
+#include "bridge/sws_wear.h"
 // Data only. Scene objects, resources, signal connections and native pointers
 // are rebuilt from the installed assets. Item links and owners use stable indices.
 #include "bridge/tftd_map_node.h"
@@ -56,6 +57,14 @@ Dictionary TftdMapNode::tactical_snapshot() const {
         tiles.push_back(t.north_wall); tiles.push_back(t.object);
     }
     out["tiles"] = tiles;
+    out["fires"] = fire_tiles();
+    Dictionary burning;
+    for (int i = 0; i < int(_units.size()); ++i) {
+        const auto *u = _units[i];
+        if (u->is_alive() && (u->has_meta("burn_rounds") || u->has_meta("fire_contact")))
+            burning[i] = fields(u->get_meta("burn_rounds", 0), u->get_meta("fire_contact", -1));
+    }
+    out["burning"] = burning;
     out["shape"] = Vector3i(_map_data.cols, _map_data.rows, _map_data.levels);
     out["bodies"] = bodies;
     out["alien_state"] = alien_state;
@@ -104,6 +113,13 @@ bool TftdMapNode::restore_tactical(const Dictionary &s) {
     }
     if (!changed.empty()) show_broken(changed, 0);
     _turn_number = std::max(1, int(s.get("turn", 1)));
+    const Dictionary fires = s.get("fires", Dictionary()), burning = s.get("burning", Dictionary());
+    _fires.clear();
+    const Array sites = fires.keys();
+    for (int j = 0; j < sites.size(); ++j) {
+        const Vector3i t = sites[j];
+        if (valid(t) && int(fires[t]) > 0) _fires[t] = std::min(12, int(fires[t]));
+    }
     _squads = s.get("squads", 0);
     _alien_sight.resize(units.size());
     for (int i = 0; i < units.size(); ++i) {
@@ -124,9 +140,16 @@ bool TftdMapNode::restore_tactical(const Dictionary &s) {
         }
         if (key.begins_with("TDXCOM_")) u->set_look(int(a[8]));
         place_unit(u);
+        if (burning.has(i)) {
+            const Array state = burning[i];
+            if (state.size() == 2) {
+                u->set_meta("burn_rounds", std::clamp(int(state[0]), 0, 3));
+                u->set_meta("fire_contact", int(state[1]));
+            }
+        }
         u->_tu = a[3]; u->_max_tu = a[4]; u->_health = a[5]; u->_max_health = a[6];
         if (tftd::gait_has_turret(u->get_type().gait) && u->_health > 0)
-            u->set_part_parameter("burnt", .8f * (1.f - float(u->_health) / std::max(1, u->_max_health)));
+            u->set_part_parameter("burnt", tftd::sws_wear(u->_health, u->_max_health));
         u->_kneeling = a[7]; u->_kneel = u->_kneeling ? 1.0f : 0.0f;
         const PackedByteArray wounds = a[9];
         for (int j=0; j<6; ++j) u->_wounds[j]=wounds[j];

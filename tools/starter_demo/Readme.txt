@@ -7,6 +7,9 @@ The platform occupies four deck tiles at the ramp. Select it and move
 it onto the seabed to clear the exit for the squad. The crew carries
 six Jet-Harpoon Guns, a Gas Cannon and a Hydro-Jet Cannon.
 
+Click the right-hand cannon icon to pick Snap Shot or Aimed Shot.
+Hold Ctrl while aiming to fire at a tile without a visible target.
+
 Tab cycles soldiers. C centres the camera. WASD pans, Q/E changes deck,
 V switches view and the wheel zooms. Use 1 to move, 2 for a snap shot,
 3 to aim, K to kneel, I for inventory and M for the map. Restart replays

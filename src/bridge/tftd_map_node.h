@@ -2,6 +2,7 @@
 
 #include "game/items.h"
 #include <deque>
+#include <map>
 #include <memory>
 #include <unordered_map>
 
@@ -117,6 +118,11 @@ private:
     int _visible_level = 0;
     TftdUnitNode *_selected_unit = nullptr;
     int _turn_number = 1;
+    std::map<Vector3i, int> _fires; // rounds remaining, in stable spread order
+    void advance_fires();
+    void expose_to_fire(TftdUnitNode *unit, bool round_start);
+    void ignite(const Vector3i &tile, int power, bool phosphor);
+    Dictionary fire_tiles() const;
     int _active_faction = 0; // 0 = X-COM, 1 = Alien
 
     std::vector<tftd::LoftSlice> _loftemps;
@@ -253,6 +259,7 @@ private:
     Ref<Mesh> _door_puff_mesh;
     void door_puff(const Vector3 &origin, const AABB &box, bool opening);
 public:
+    bool waiting_for_door(const Vector3i &from, const Vector3i &to, int size) const;
     int get_door_motion_count() const;
     void set_door_motion_hold(float fraction); // tests, pictures: every moving door held there (0..1); -1 runs
     Dictionary get_door_rig(int part, int slot);
