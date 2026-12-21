@@ -183,7 +183,40 @@ void TftdMapNode::load_map_block(
         std::vector<std::string> sets;
         for (int i = 0; i < mcd_names.size(); ++i) sets.push_back(mcd_names[i].utf8().get_data());
         const std::string path = std::string(tftd_root.utf8().get_data()) + "/MAPS/" + map_name.utf8().get_data() + ".MAP";
-        show_map(tftd_root, sets, tftd::load_map(path), depth, map_name);
+        if (map_name == "XBASESPEN" || map_name == "XBASESDEF") {
+            // Standalone base-defense exercise or the original four-quadrant gallery pen.
+            const bool defense = map_name == "XBASESDEF";
+            const int side = defense ? 3 : 2;
+            const int modules[3][3] = {{16,17,2}, {18,19,8}, {1,3,0}};
+            tftd::MapData pen;
+            pen.rows = pen.cols = side*10;
+            pen.levels = 4;
+            pen.tiles.resize(pen.rows*pen.cols*4);
+            for (int by=0; by<side; ++by) for (int bx=0; bx<side; ++bx) {
+                const auto name = std::to_string(100+modules[by][bx]).substr(1);
+                const auto part = tftd::load_map(std::string(tftd_root.utf8().get_data()) +
+                        "/MAPS/XBASES" + name + ".MAP");
+                if (part.cols!=10 || part.rows!=10 || part.levels!=4)
+                    throw std::runtime_error("Invalid base facility dimensions");
+                for (int z=0; z<4; ++z) for (int y=0; y<10; ++y) for (int x=0; x<10; ++x)
+                    pen.at(x+10*bx, y+10*by, z) = part.at(x,y,z);
+            }
+            if (defense) {
+                // Join the two-wide service corridors on the pen deck. The pen's
+                // internal quadrants already meet, including the open water.
+                const auto deck = pen.at(4,4,1).floor;
+                for (int seam : {10,20}) for (int wing=0; wing<3; ++wing) {
+                    if (seam==10 && wing<2) continue;
+                    for (int t : {wing*10+4,wing*10+5}) for (int line : {seam-1,seam}) {
+                        pen.at(line,t,1) = {deck,0,0,0};
+                        pen.at(t,line,1) = {deck,0,0,0};
+                    }
+                }
+            }
+            show_map(tftd_root, sets, std::move(pen), depth, map_name);
+        } else {
+            show_map(tftd_root, sets, tftd::load_map(path), depth, map_name);
+        }
     } catch (const std::exception &e) {
         UtilityFunctions::push_error("TFTD load failed: ", e.what());
     }
@@ -418,6 +451,12 @@ bool TftdMapNode::find_room(const TftdUnitNode *unit, Vector3i &tile) const {
 }
 
 void TftdMapNode::spawn_demo_units(const String &map_name) {
+    if (map_name=="XBASESDEF" && _map_data.cols==30 && _map_data.rows==30) {
+        spawn_squads({{5,9,1},{4,7,1},{4,11,1},{13,8,1},{15,10,1},{9,16,1}},
+                     {{23,4,1},{25,14,1},{24,24,1},{14,25,1},{4,24,1},{22,22,1}},6);
+        reveal_map();
+        return;
+    }
     if (_tftd_root.empty() || _map_data.tiles.empty()) return;
 
     const std::string map_file = map_name.utf8().get_data();

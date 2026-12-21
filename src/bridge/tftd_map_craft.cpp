@@ -443,6 +443,11 @@ String paint_key(const Ref<Material> &m) {
 // of its pieces modelled in Blender, placed on its tiles), its placed pieces taken out and joined into one mesh (a
 // surface for each paint: a few dozen draws instead of hundreds), the map thrown away.
 Node3D *TftdMapNode::build_craft_model(const String &tftd_root, const String &craft) {
+    auto *map = craft_map(tftd_root, craft);
+    return map ? join_models(map, craft) : nullptr;
+}
+
+TftdMapNode *TftdMapNode::craft_map(const String &tftd_root, const String &craft) {
     tftd::Battlefield field;
     try {
         field = tftd::craft_alone(tftd_root.utf8().get_data(), craft.utf8().get_data());
@@ -456,7 +461,7 @@ Node3D *TftdMapNode::build_craft_model(const String &tftd_root, const String &cr
     map->_field = std::move(field);
     map->_model_only = true;
     map->show_map(tftd_root, map->_field.sets, std::move(map->_field.map), 1, craft);
-    return join_models(map, craft);
+    return map;
 }
 
 // The map an alien sub is fought on, by its type (OpenXcom's xcom2 ufos.rul, battlescapeTerrainData; every one of them

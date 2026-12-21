@@ -1,3 +1,4 @@
+#include "bridge/tftd_pool.h"
 // Visibility, shooting and terrain destruction for TftdMapNode.
 // Rules follow OpenXcom (GPL-3.0); weapon numbers are placeholders until rulesets are loaded.
 #include "bridge/tftd_map_node.h"
@@ -619,6 +620,10 @@ void TftdMapNode::blasts(std::vector<tftd::SecondaryBlast> queue, int radius, in
             radius = b.power / 10, damage_type = 2;
         }
         const auto blast = tftd::spread_blast(_map_data, _mcd_table, b.tile, b.power, radius);
+        if (b.tile.z>=0 && b.tile.z<int(_level_roots.size())) {
+            if (auto *pool=TftdPool::find(_level_roots[b.tile.z]))
+                pool->splash(b.tile.x+.5f,b.tile.y+.5f,std::clamp(b.power*.027f,1.2f,3.f),delay);
+        }
         const std::vector<TftdUnitNode *> units = _units; // what a body sets free is not hurt any more
         std::vector<int> power(units.size(), 0); // a large unit takes the worst of its tiles, once
         for (const tftd::BlastTile &t : blast) {
@@ -990,6 +995,8 @@ void TftdMapNode::_on_unit_step(const Vector3i &tile, TftdUnitNode *unit) {
     // As in the game, the view goes up or down a level with a unit one sees stepping onto another (onto a rock's top,
     // the craft's wing): nothing of the levels above the view is drawn, and the unit's own would be hidden under it.
     if (new_level && unit->is_visible() && tile.z != _visible_level) set_visible_level(tile.z);
+    if (!unit->is_flying() && unit->is_visible())
+        if (auto *pool=TftdPool::find(_level_roots[tile.z])) pool->splash(tile.x+.5f,tile.y+.5f,.84f,0);
     proximity_check(tile);
     if (!unit->is_alive()) return;
     const int spotted = update_visibility();

@@ -1,3 +1,5 @@
+#include <godot_cpp/classes/omni_light3d.hpp>
+#include "bridge/tftd_pool.h"
 // Terrain parts modelled in Blender (tools/blender/terrain: a script for each MCD record, SET_NN.py), written by
 // Blender into cache/terrain/models/SET_NN.glb. A part that has one is drawn by it, placed on each tile that has
 // the part, instead of from its picture; its shape from the picture stays for picking. Damage swaps a part for its
@@ -213,7 +215,90 @@ void TftdMapNode::set_wear(float v) {
     apply_wear();
 }
 
+// A pen can be shown as one XBASES16..19 quadrant, joined, or inside a larger base.
+// The pen's bow (8..10,10..12) matches TRITON.MAP (3..5,9..11) at 1:1 scale.
+void TftdMapNode::load_docked_tritons() {
+    std::vector<Vector3i> origins;
+    for (int y=0; y<_map_data.rows; ++y) for (int x=0; x<_map_data.cols; ++x) {
+        const auto id = _map_data.at(x,y,0).object;
+        if (!id || id>=_mcd_names.size()) continue;
+        const auto &key = _mcd_names[id];
+        Vector3i origin(x,y,0);
+        if (key=="XBASES01_25") origin-=Vector3i(5,2,0);
+        else if (key=="XBASES01_12") origin-=Vector3i(11,3,0);
+        else if (key=="XBASES01_08") origin-=Vector3i(8,10,0);
+        else if (key=="XBASES01_02") origin-=Vector3i(10,10,0);
+        else continue;
+        if (std::find(origins.begin(),origins.end(),origin)==origins.end()) origins.push_back(origin);
+    }
+    if (origins.empty()) return;
+    // Same assembly path as the strategy pen. Keep the meshes separate for deck cuts and fog.
+    auto *source=craft_map(String(_tftd_root.c_str()), "TRITON");
+    if (!source) return;
+    std::vector<std::pair<Vector3i,DockPiece>> pieces;
+    for (auto *level:source->_level_roots) {
+        for (int i=0; i<level->get_child_count(); ++i) {
+            Node *chunk=level->get_child(i);
+            if (!String(chunk->get_name()).begins_with("Models_")) continue;
+            for (int j=0; j<chunk->get_child_count(); ++j) {
+                auto *mi=Object::cast_to<MeshInstance3D>(chunk->get_child(j));
+                if (!mi || !mi->has_meta("tile")) continue;
+                pieces.push_back({mi->get_meta("tile"), {mi->get_mesh(), mi->get_transform()}});
+            }
+        }
+    }
+    memdelete(source);
+    if (pieces.empty()) return;
+    const int w=_map_data.cols, h=_map_data.rows;
+    auto inside=[&](Vector3i p) { return p.x>=0 && p.x<w && p.y>=0 && p.y<h && p.z<_map_data.levels; };
+    auto index=[&](Vector3i p) { return (p.z*h+p.y)*w+p.x; };
+    for (const auto &origin:origins) {
+        std::vector<Vector3i> anchors;
+        for (int z=0; z<=1; ++z) for (int y=2; y<=12; ++y) for (int x=5; x<=13; ++x) {
+            const Vector3i pos=origin+Vector3i(x,y,z);
+            if (!inside(pos)) continue;
+            const auto &t=_map_data.at(pos.x,pos.y,pos.z);
+            // Two open cells inside the cabin have a base grille instead of a hull object.
+            const bool grille=z==0 && x==9 && (y==4 || y==5) && t.floor<_mcd_names.size()
+                    && _mcd_names[t.floor]=="XBASES01_52";
+            const int slot=(z || grille) ? 0 : 3;
+            const uint16_t part=slot==0 ? t.floor : t.object;
+            if (!part || part>=_mcd_names.size()) continue;
+            const auto &key=_mcd_names[part];
+            if (!grille && (!key.starts_with("XBASES01_") || key>"XBASES01_29")) continue;
+            anchors.push_back(pos);
+            _dock_cells[index(pos)]={slot,part,{}};
+        }
+        const auto offset=origin+Vector3i(5,1,0);
+        for (const auto &[tile,mesh]:pieces) {
+            const Vector3i pos=tile+offset;
+            if (!inside(pos)) continue;
+            // The base has fewer damage records than the transport. Mount trim, seats and
+            // wing tips on the nearest hull record without moving their geometry.
+            int best=-1, distance=1000;
+            for (const auto &a:anchors) {
+                if (a.z!=pos.z) continue;
+                const int d=(a-pos).length_squared();
+                if (d<distance) { best=index(a); distance=d; }
+            }
+            // When just the NE quadrant is previewed, the roof's NW attachment
+            // points are outside this map. Use the east roof edge on that deck.
+            if (best<0 && pos.z==1 && origin.x<0) {
+                const Vector3i edge(0,pos.y,1);
+                best=index(edge);
+                _dock_cells.try_emplace(best,DockCell{0,_map_data.at(0,pos.y,1).floor,{}});
+            }
+            if (best<0) continue;
+            DockPiece placed=mesh;
+            placed.transform.origin+=Vector3(offset.x*tftd::TILE_XY,0,offset.y*tftd::TILE_XY);
+            _dock_cells[best].pieces.push_back(placed);
+        }
+    }
+    UtilityFunctions::print("Docked Triton: ",int64_t(pieces.size())," battle pieces, ",int64_t(origins.size())," pen(s)");
+}
+
 void TftdMapNode::load_terrain_models() {
+    _dock_cells.clear();
     if (_grain_bumps.is_null()) {
         _grain_bumps = grain(true);
         _grain_shine = grain(false);
@@ -243,9 +328,13 @@ void TftdMapNode::load_terrain_models() {
     if ((cargo || liner) && !has_meta("cargo_original")) {
         deck_shader = ResourceLoader::get_singleton()->load("res://shaders/freighter.gdshader");
     }
-    const bool original_scenery = std::any_of(_mcd_names.begin(), _mcd_names.end(), [](const std::string &key) {
+    const bool base_tiles = std::any_of(_mcd_names.begin(), _mcd_names.end(), [](const std::string &key) {
         return key.starts_with("XBASES01_");
     });
+    Ref<Shader> base_shader;
+    if (base_tiles && !has_meta("cargo_original"))
+        base_shader = ResourceLoader::get_singleton()->load("res://shaders/xcom_base.gdshader");
+    if (base_tiles && !has_meta("cargo_original")) load_docked_tritons();
     int found = 0;
     // A door's open record: the game draws what is left of the door there (a sliding door's jamb, the end of its leaf,
     // the sill it ran on), though nothing of it is solid.
@@ -259,11 +348,23 @@ void TftdMapNode::load_terrain_models() {
         // Nothing drawn (or the craft's own), unless it is a piece of the craft drawn from its Blender pieces that the
         // rules raise units on though it has no solid (the Triton's wing slat, TRITON 11, T -4): its model carries them.
         const bool craft = is_craft_part(static_cast<uint16_t>(i));
-        if (!craft && (original_scenery || ((cargo || liner) && has_meta("cargo_original")))) continue;
+        if (!craft && (base_tiles || cargo || liner) && has_meta("cargo_original")) continue;
+        // The airlock and pen are a shared physical surface, not solid blocks.
+        const auto &name = _mcd_names[i];
+        if (base_tiles && ((name.starts_with("XBASES03_") && name >= "XBASES03_33") ||
+                           (name.starts_with("XBASES04_") && name <= "XBASES04_04"))) {
+            _part_models[i].instantiate();
+            _part_models[i]->set_meta("base_pool", true);
+            _tile_shapes[i].modelled = true;
+            continue;
+        }
         const bool stood_on = _craft_model == "blender" && craft && _mcd_table[i].rec.t_level < 0;
         const bool shows_open = open_door[i] && (!craft || _craft_model == "blender");
-        if (_tile_shapes[i].voxels.empty() && !stood_on && !shows_open) continue;
-        const String model_dir = (cargo || liner) && !craft ? dir.path_join(liner ? "liner" : "freighter") : dir;
+        // Grilles, water and lift marks in this set can be decorative even without a collision volume.
+        const bool base_part = base_tiles && _mcd_names[i].starts_with("XBASES");
+        if (_tile_shapes[i].voxels.empty() && !stood_on && !shows_open && !base_part) continue;
+        const String model_dir = base_tiles && !craft ? dir.path_join("xcom_base") :
+                (cargo || liner) && !craft ? dir.path_join(liner ? "liner" : "freighter") : dir;
         const Ref<ArrayMesh> mesh = tftd::load_glb_mesh(model_dir.path_join(String(_mcd_names[i].c_str()) + ".glb"), Transform3D());
         if (mesh.is_null()) continue;
         // Under water there is nothing bright for metal to mirror, so a metal surface goes black where the game's
@@ -274,6 +375,25 @@ void TftdMapNode::load_terrain_models() {
         for (int s = 0; s < mesh->get_surface_count(); ++s) {
             Ref<BaseMaterial3D> m = mesh->surface_get_material(s);
             if (m.is_null()) continue;
+            if (!craft && base_shader.is_valid()) {
+                Ref<ShaderMaterial> finish;
+                finish.instantiate();
+                finish->set_shader(base_shader);
+                if (_mcd_names[i]=="XBASES03_26" || _mcd_names[i]=="XBASES03_31")
+                    finish->set_shader_parameter("workstation", true);
+                const auto &key = _mcd_names[i];
+                // These two records also form the shield's radial power feeds.
+                if (key == "XBASES04_15" || key == "XBASES04_17") {
+                    const String path = model_dir.path_join(String(key.c_str()) + "_feed.glb");
+                    Ref<ArrayMesh> feed = tftd::load_glb_mesh(path, Transform3D());
+                    if (feed.is_valid() && feed->get_surface_count()) {
+                        feed->surface_set_material(0, finish);
+                        mesh->set_meta("shield_feed", feed);
+                    }
+                }
+                mesh->surface_set_material(s, finish);
+                continue;
+            }
             if (!craft && deck_shader.is_valid() && (mesh->surface_get_format(s) & Mesh::ARRAY_FORMAT_COLOR)) {
                 Ref<ShaderMaterial> paint;
                 paint.instantiate();
@@ -393,7 +513,7 @@ void TftdMapNode::load_terrain_models() {
         }
         // (Only a part modelled thin: the Triton's wings look flat to their pictures, but their models are solid from
         // the seabed up to where units stand on them, at the game's heights.)
-        if (top == 0 && mesh->get_aabb().size.y < 0.6f) _part_lift[i] = tftd::VOXEL_Z + 0.012f;
+        if ((top == 0 || (base_part && _mcd_table[i].rec.tile_type == 0)) && mesh->get_aabb().size.y < 0.6f) _part_lift[i] = tftd::VOXEL_Z + 0.012f;
         ++found;
     }
     if (found > 0) UtilityFunctions::print("Terrain parts modelled in Blender: ", found);
@@ -407,10 +527,16 @@ void TftdMapNode::place_chunk_models(int cx, int cy, int level) {
         root->queue_free();
         root = nullptr;
     }
+    TftdPool *pool=TftdPool::find(_level_roots[level]);
+    if (pool) {
+        for (int y=cy*tftd::CHUNK_TILES; y<(cy+1)*tftd::CHUNK_TILES; ++y)
+            for (int x=cx*tftd::CHUNK_TILES; x<(cx+1)*tftd::CHUNK_TILES; ++x) pool->mark(x,y,false);
+    }
     bool any = false;
     for (int ty = cy * tftd::CHUNK_TILES; ty < std::min<int>(_map_data.rows, (cy + 1) * tftd::CHUNK_TILES) && !any; ++ty) {
         for (int tx = cx * tftd::CHUNK_TILES; tx < std::min<int>(_map_data.cols, (cx + 1) * tftd::CHUNK_TILES) && !any; ++tx) {
             const tftd::MapTile &t = _map_data.at(tx, ty, level);
+            if (!_dock_cells.empty() && _dock_cells.count((level*_map_data.rows+ty)*_map_data.cols+tx)) any = true;
             for (const uint16_t part : {t.floor, t.west_wall, t.north_wall, t.object}) {
                 if (part != 0 && part < _part_models.size() && _part_models[part].is_valid()) any = true;
             }
@@ -423,17 +549,75 @@ void TftdMapNode::place_chunk_models(int cx, int cy, int level) {
     for (int ty = cy * tftd::CHUNK_TILES; ty < std::min<int>(_map_data.rows, (cy + 1) * tftd::CHUNK_TILES); ++ty) {
         for (int tx = cx * tftd::CHUNK_TILES; tx < std::min<int>(_map_data.cols, (cx + 1) * tftd::CHUNK_TILES); ++tx) {
             const tftd::MapTile &t = _map_data.at(tx, ty, level);
+            const Vector3i tile(tx,ty,level);
+            const auto dock=_dock_cells.find((level*_map_data.rows+ty)*_map_data.cols+tx);
+            const DockCell *cell=dock==_dock_cells.end() ? nullptr : &dock->second;
+            if (cell && (cell->slot==0 ? t.floor : t.object)==cell->part) {
+                for (const auto &piece:cell->pieces) {
+                    auto *mi=memnew(MeshInstance3D);
+                    mi->set_mesh(piece.mesh);
+                    mi->set_transform(piece.transform);
+                    mi->set_meta("dock_triton",true);
+                    mi->set_meta("tile",tile);
+                    mi->set_meta("slot",cell->slot);
+                    mi->set_meta("part",cell->part);
+                    show_as_seen(this,mi,part_seen(tile,cell->slot,cell->part));
+                    root->add_child(mi);
+                    cut_at_ceiling(mi,level);
+                }
+            } else cell=nullptr;
             int slot = -1; // 0 floor, 1 west wall, 2 north wall, 3 object
             for (const uint16_t part : {t.floor, t.west_wall, t.north_wall, t.object}) {
                 ++slot;
                 if (part == 0 || part >= _part_models.size() || _part_models[part].is_null()) continue;
+                // Preserve the pool below the craft, but not the old shell or its inset grilles.
+                if (cell && !_part_models[part]->has_meta("base_pool")) continue;
                 auto *mi = memnew(MeshInstance3D);
                 Ref<ArrayMesh> placed = _part_models[part];
                 if (slot == 3 && placed->has_meta("drive_end") &&
                         (ty + 1 >= _map_data.rows || _map_data.at(tx, ty + 1, level).object != part)) {
                     placed = placed->get_meta("drive_end");
                 }
+                if (slot == 3 && placed->has_meta("shield_feed")) {
+                    for (const auto &off : {Vector3i(1,0,0), Vector3i(-1,0,0), Vector3i(0,1,0), Vector3i(0,-1,0)}) {
+                        const int nx = tx + off.x, ny = ty + off.y;
+                        if (nx < 0 || ny < 0 || nx >= _map_data.cols || ny >= _map_data.rows) continue;
+                        const auto id = _map_data.at(nx, ny, level).object;
+                        if (id >= _mcd_names.size()) continue;
+                        const auto &name = _mcd_names[id];
+                        if (name.starts_with("XBASES05_") && name >= "XBASES05_11" && name <= "XBASES05_14") {
+                            placed = placed->get_meta("shield_feed");
+                            break;
+                        }
+                    }
+                }
+                if (placed->has_meta("base_pool")) {
+                    if (!pool) pool=TftdPool::attach(_level_roots[level],_map_data.cols,_map_data.rows);
+                    // The submerged hull displaces water. Waves reflect at solid cells.
+                    pool->mark(tx,ty,t.object==0);
+                    mi->set_mesh(pool->patch);
+                    mi->set_extra_cull_margin(.25f);
+                    mi->set_position(Vector3((tx+.5f)*tftd::TILE_XY,level*tftd::TILE_Z+.104f,(ty+.5f)*tftd::TILE_XY));
+                    mi->set_meta("tile", Vector3i(tx,ty,level));
+                    mi->set_meta("slot", slot);
+                    mi->set_meta("part", part);
+                    show_as_seen(this,mi,part_seen(Vector3i(tx,ty,level),slot,part));
+                    root->add_child(mi);
+                    continue;
+                }
                 mi->set_mesh(placed);
+                // Keep the light attached to the equipment so damage removes it too.
+                const auto &id = _mcd_names[part];
+                const bool monitor = id=="XBASES03_26" || id=="XBASES03_31";
+                if (monitor || id=="XBASES03_20" || id=="XBASES03_21") {
+                    auto *spill = memnew(OmniLight3D);
+                    spill->set_name("EquipmentGlow");
+                    spill->set_position(Vector3(1,1.55f,monitor ? 1.45f : 1.f));
+                    spill->set_color(monitor ? Color(.23f,.93f,1.f) : Color(.5f,1.f,.22f));
+                    spill->set_param(Light3D::PARAM_RANGE,3.6f);
+                    spill->set_param(Light3D::PARAM_ENERGY,monitor ? .94f : .62f);
+                    mi->add_child(spill);
+                }
                 mi->set_position(Vector3(tx * tftd::TILE_XY, level * tftd::TILE_Z + _part_lift[part], ty * tftd::TILE_XY));
                 // A wall that stands a level high under a modelled roof reaches up to it (the roof lies on the floor
                 // layer of the level above), so no gap shows between them.

@@ -133,6 +133,12 @@ private:
     std::vector<float> _part_lift;
     Ref<Texture2D> _grain_bumps, _grain_shine; // the metal's grain on every model            // how far a model is raised: a flat one onto the floor's surface
     std::vector<Node3D *> _chunk_models;      // as _chunk_meshes
+    // A docked craft reuses the battle meshes, grouped by their base-map damage records.
+    struct DockPiece { Ref<Mesh> mesh; Transform3D transform; };
+    struct DockCell { int slot; uint16_t part; std::vector<DockPiece> pieces; };
+    std::unordered_map<size_t, DockCell> _dock_cells;
+    static TftdMapNode *craft_map(const String &tftd_root, const String &craft);
+    void load_docked_tritons();
     void load_terrain_models();
     void place_chunk_models(int cx, int cy, int level);
     void show_terrain_models(); // a model shows once its tile has been seen

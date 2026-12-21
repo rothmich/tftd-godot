@@ -23,12 +23,7 @@ func run():
 	var again=model_count(g.map)
 	var ok=n>0 and orig==0 and again==n and fixed and pos==g.cam.transform and g.cam.size==19 and g.level==1
 	print("CARGO MODELS ",n," ORIGINAL ",orig," RESTORED ",again," CAMERA ",fixed)
-	for k in ["XBASES"]:
-		g.select_family(g.BANKS.keys().find(k))
-		ok=ok and not g.cargo_view.visible and model_count(g.map)==0
-		print(k," ",model_count(g.map))
-		await process_frame
-	for k in ["LINERT","LINERB"]:
+	for k in ["LINERT","LINERB","XBASES"]:
 		g.select_family(g.BANKS.keys().find(k))
 		var count=model_count(g.map)
 		var where=g.cam.transform

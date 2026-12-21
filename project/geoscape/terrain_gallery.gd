@@ -172,6 +172,7 @@ var cam: Camera3D
 var level := 0
 var bar := HBoxContainer.new()
 var cargo_view := OptionButton.new()
+var help := Label.new()
 
 func _ready() -> void:
 	var ui := CanvasLayer.new()
@@ -193,7 +194,6 @@ func _ready() -> void:
 	button("+", step.bind(1))
 	button("Reset view",reset_view)
 	button("Menu",leave)
-	var help := Label.new()
 	help.text = "  Drag to pan   •   Wheel to zoom"
 	bar.add_child(help)
 	select_family(1)
@@ -207,7 +207,8 @@ func button(title: String, action: Callable) -> void:
 func select_family(idx: int) -> void:
 	family.select(idx)
 	var key := family.get_item_text(idx)
-	cargo_view.visible = key in ["CARGO","LINERT","LINERB"]
+	help.text = "  Drag to pan   •   Wheel to zoom" + ("   •   Click water to splash" if key=="XBASES" else "")
+	cargo_view.visible = key in ["CARGO","LINERT","LINERB","XBASES"]
 	block.clear()
 	var selected := 0
 	for file in DirAccess.get_files_at(Kit.root().path_join("MAPS")):
@@ -216,6 +217,8 @@ func select_family(idx: int) -> void:
 		if stem != key and not stem.trim_prefix(key).is_valid_int(): continue
 		if stem == DEFAULTS[key]: selected = block.item_count
 		block.add_item(stem)
+	if key == "XBASES" and block.item_count >= 20:
+		block.add_item("XBASESPEN")
 	if block.item_count: select_block(selected)
 	else: deck.text = "Map data unavailable"
 
@@ -231,16 +234,19 @@ func select_block(idx: int) -> void:
 	cam.set_script(null)
 	add_child(world)
 	map.set_textures_enhanced(true)
-	if key in ["CARGO","LINERT","LINERB"] and cargo_view.selected==1:
+	if key in ["CARGO","LINERT","LINERB","XBASES"] and cargo_view.selected==1:
 		map.set_meta("cargo_original",true)
 	var surface := key in preload("res://scripts/map_lighting.gd").SURFACE_SETS
 	map.load_map_block(Kit.root(),PackedStringArray(BANKS[key]),block.get_item_text(idx),0 if surface else 1)
 	map.set_battle_time(12,0)
 	map.reveal_map()
-	level = 0 if key in ["XBASES","GRUNGE","CARGO","LINERB","ALSHIP","A_BASE","CRYPT","LEVEL"] else map.get_level_count()-1
+	level = 0 if key in ["GRUNGE","CARGO","LINERB","ALSHIP","A_BASE","CRYPT","LEVEL"] else map.get_level_count()-1
+	if key == "XBASES":
+		var module := 16 if block.get_item_text(idx) == "XBASESPEN" else int(block.get_item_text(idx).right(2))
+		level = 2 if module >= 1 and module <= 15 else (1 if module in [16,17,18,19] else 0)
 	step(0)
 	preload("res://scripts/map_lighting.gd").apply(world,surface,0.0,true)
-	if key in ["CARGO","LINERT","LINERB"]:
+	if key in ["CARGO","LINERT","LINERB","XBASES"]:
 		world.get_node("WorldEnvironment").environment.ssao_enabled = true
 	reset_view()
 
@@ -253,6 +259,8 @@ func step(delta: int) -> void:
 func reset_view() -> void:
 	if not map: return
 	var target := Vector3(map.get_map_cols(),1.6,map.get_map_rows())
+	if family.get_item_text(family.selected) == "XBASES":
+		target.y += level * 2.4
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	cam.size = maxf(map.get_map_cols(),map.get_map_rows())*2.42
 	cam.look_at_from_position(target+Vector3(1,1.17,1).normalized()*maxf(34,cam.size),target)
@@ -266,12 +274,17 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
 		cam.position += (cam.basis.y*event.relative.y-cam.basis.x*event.relative.x)*cam.size/get_viewport().get_visible_rect().size.y
 	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_LEFT and map and family.get_item_text(family.selected) == "XBASES":
+			var pool := map.get_node_or_null("Level_0/PoolPhysics")
+			if pool:
+				var hit = Plane(Vector3.UP,0.104).intersects_ray(cam.project_ray_origin(event.position),cam.project_ray_normal(event.position))
+				if hit != null: pool.splash(hit.x/2.0,hit.z/2.0,2.45,0.0)
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP: cam.size = maxf(4,cam.size*.87)
 		if event.button_index == MOUSE_BUTTON_WHEEL_DOWN: cam.size = minf(180,cam.size/.87)
 
 # Keep the selected deck and camera framing identical when comparing a map.
 func _compare_cargo(_index: int) -> void:
-	if not map or family.get_item_text(family.selected) not in ["CARGO","LINERT","LINERB"]: return
+	if not map or family.get_item_text(family.selected) not in ["CARGO","LINERT","LINERB","XBASES"]: return
 	var transform_before := cam.transform
 	var size_before := cam.size
 	var deck_before := level
