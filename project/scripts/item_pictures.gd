@@ -8,6 +8,26 @@ extends RefCounted
 # the background (not in test runs, which are run with --script). The corpses are rendered by the game itself, from
 # the units' own models (render_corpses).
 
+# Vehicle weapons are part of the turret. Keep their pictures separate from
+# BIGOBS so a handheld item can never replace the fixed weapon or vice versa.
+const MOUNTS := {"TANK01":"gas","TANK01J":"jet","TANK01S":"sonic","TANK01P":"pwt"}
+const LABELS := {"TANK01":"Gas Cannon","TANK01J":"Aqua Jet","TANK01S":"Sonic Oscillator","TANK01P":"Pulse Wave Torpedo"}
+
+static func mount(model:String)->Texture2D:
+	if not MOUNTS.has(model):return null
+	if _textures.has(model):return _textures[model]
+	var path="res://art/mounts/%s.png"%MOUNTS[model]
+	var tex:Texture2D
+	if FileAccess.file_exists(path):
+		var img=Image.new()
+		if img.load_png_from_buffer(FileAccess.get_file_as_bytes(path))==OK:
+			img.generate_mipmaps()
+			tex=ImageTexture.create_from_image(img)
+	elif ResourceLoader.exists(path):
+		tex=load(path)
+	if tex:_textures[model]=tex
+	return tex
+
 const CACHE := "res://../cache/items"
 static var _textures := {} # bigobs index -> Texture2D
 static var _started := false

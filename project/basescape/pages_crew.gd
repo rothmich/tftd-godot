@@ -30,7 +30,7 @@ class SoldierList extends "res://basescape/page.gd":
 		var colours := []
 		for s in soldiers:
 			var c: Dictionary = state.find(state.crafts, int(s.get("craft", -1)))
-			rows.append([s.name, Text.name(str(s.rank)), c.get("name", Text.line(308, "NONE"))])
+			rows.append([s.name, Text.name(str(s.rank)), "Wounded %dd" % s.recovery_days if s.get("recovery_days",0)>0 else c.get("name", Text.line(308, "NONE"))])
 			colours.append(244 if not c.is_empty() else 239)
 		list(px, 8, 40, 288, 128, [[16, 114, 0], [130, 92, 0], [222, 74, 0]], rows, colours,
 			func(i): go(SoldierInfo.new(host, soldiers, i)))
@@ -109,6 +109,8 @@ class SoldierInfo extends "res://basescape/page.gd":
 		Kit.text(px, 220, 48, 100, 9, Text.label(806, "KILLS>", int(s.get("kills", 0))), 1)
 		var c: Dictionary = state.find(state.crafts, int(s.get("craft", -1)))
 		Kit.text(px, 0, 56, 130, 9, Text.label(245, "CRAFT>", c.get("name", Text.line(50, "None"))), 1)
+		if s.get("recovery_days",0)>0:
+			Kit.text(px, 0, 67, 320, 9, "WOUNDED   %d DAYS TO RECOVERY" % s.recovery_days, 1)
 		var stats: Dictionary = s.get("stats", {})
 		for r in STAT_ROWS.size():
 			var row: Array = STAT_ROWS[r]
@@ -210,12 +212,13 @@ class CraftList extends "res://basescape/page.gd":
 		Kit.text(px, 210, 40, 58, 9, Text.line(643, "CREW"), 1)
 		Kit.text(px, 268, 40, 46, 9, Text.line(644, "SWSs"), 1)
 		var crafts := Ops.crafts_of(state, base)
-		var rows := crafts.map(func(c): return [c.name, _status(c), "0/0", str(Ops.crew_of(state, c).size()), "0"])
+		var rows := crafts.map(func(c): return [c.name, _status(c), "%d/%d" % [c.get("weapons",[]).size(),Ops.mounts(c)], str(Ops.crew_of(state, c).size()), str(c.get("vehicles",[]).size())])
 		list(px, 8, 58, 288, 118, [[16, 94, 0], [110, 50, 0], [160, 50, 1], [210, 58, 1], [268, 28, 1]], rows, 244,
 			func(i): _open(crafts[i]))
 		btn(px, 16, 176, 288, 16, Text.line(76, "OK"), back)
 
 	static func _status(c: Dictionary) -> String:
+		if c.get("service","")!="":return c.service.to_upper()
 		match c.get("status", "home"):
 			"home":
 				return Text.line(268, "READY")
@@ -243,21 +246,60 @@ class CraftInfo extends "res://basescape/page.gd":
 	func paint(px) -> void:
 		Kit.window(px, 0, 0, 320, 200, 1, "BACK14.SCR")
 		Kit.text(px, 80, 8, 140, 16, str(c.name), 1, true, 1)
-		Kit.text(px, 14, 24, 100, 17, Text.label(645, "DAMAGE>", "0%"), 1)
-		var fuel_max: int = {"TRITON": 1400, "HAMMER": 60, "LEVIATH": 50}.get(c.type, 100)
+		var kind:=preload("res://interception/rules.gd").craft_key(c.type)
+		var hull:int=preload("res://interception/rules.gd").CRAFT.get(kind,{}).get("damage_max",160)
+		Kit.text(px, 14, 24, 100, 17, Text.label(645, "DAMAGE>", "%d%%" % ceili(100.0*c.get("damage",0)/hull)), 1)
+		var fuel_max: int = Rules.TRANSPORTS[c.type].fuel
 		Kit.text(px, 228, 24, 82, 17, Text.label(306, "FUEL>", "%d%%" % clampi(int(float(c.get("fuel", fuel_max)) * 100.0 / fuel_max), 0, 100)), 1)
 		Kit.draw_bit(px, int(Rules.CRAFT_PICTURE.get(c.type, 33)), 144, 52)
 		btn(px, 14, 96, 64, 16, Text.line(323, "CREW"), func(): go(CraftCrew.new(host, c)))
 		btn(px, 14, 120, 64, 16, Text.line(324, "EQUIPMENT"), func(): go(CraftEquipment.new(host, c)))
 		btn(px, 128, 168, 64, 24, Text.line(76, "OK"), back)
+		var guns:Array=c.get("weapons",[])
+		for slot in mini(Ops.mounts(c),guns.size()+1):
+			var label:="Fit weapon"
+			if slot<guns.size():label="%s  %d" % [Ops.Intercept.WEAPONS[guns[slot].type].short,guns[slot].ammo]
+			btn(px,14+198*slot,52,94,18,label,_choose.bind(slot))
+		if c.get("shortage","")!="":
+			Kit.text(px,12,148,296,9,"Required: "+str(c.shortage),1,false,1)
 		var crew := Ops.crew_of(state, c).size()
 		for k in crew:
-			Kit.draw_bit(px, 38, 85 + k * 10, 96)
+			Kit.draw_bit(px, 38, 85 + (k % 20) * 10, 91 + (k / 20) * 13)
 		var items := 0
 		for n in c.get("items", {}):
 			items += int(c.items[n])
 		for k in ceili(items / 4.0):
 			Kit.draw_bit(px, 40, 85 + k * 10, 121)
+
+	func _choose(slot:int) -> void:
+		go(ChooseWeapon.new(host,c,slot))
+
+class ChooseWeapon extends "res://basescape/page.gd":
+	var craft:Dictionary
+	var slot:int
+	func _init(h,c:Dictionary,index:int) -> void:
+		super(h)
+		craft=c
+		slot=index
+		pal=Kit.PAL_BASESCAPE
+		backpal=4
+
+	func paint(px) -> void:
+		Kit.window(px,0,0,320,200,1,"BACK14.SCR")
+		Kit.text(px,10,10,300,17,craft.name+"   /   Weapon "+str(slot+1),1,true,1)
+		var y:=35
+		for n in Ops.Intercept.WEAPONS:
+			if base.stores.get(n,0)<=0:continue
+			var clip:String=Ops.Intercept.WEAPONS[n].clip
+			btn(px,20,y,168,16,n,_select.bind(n))
+			Kit.text(px,200,y+4,110,9,"Ammo  %d" % base.stores.get(clip,0) if clip!="" else "Self charging",1)
+			y+=19
+		if slot<craft.get("weapons",[]).size():btn(px,20,168,128,18,"Remove",_select.bind(""))
+		btn(px,172,168,128,18,"Cancel",back)
+
+	func _select(weapon:String) -> void:
+		Ops.fit(base,craft,slot,weapon)
+		back()
 
 ## Choosing the crew: every aquanaut at the base, those aboard in another colour; a click puts one on or takes him
 ## off; a right click opens his sheet.
@@ -284,7 +326,7 @@ class CraftCrew extends "res://basescape/page.gd":
 		var colours := []
 		for s in soldiers:
 			var on: Dictionary = state.find(state.crafts, int(s.get("craft", -1)))
-			rows.append([s.name, Text.name(str(s.rank)), on.get("name", Text.line(308, "NONE"))])
+			rows.append([s.name, Text.name(str(s.rank)), "Wounded %dd" % s.recovery_days if s.get("recovery_days",0)>0 else on.get("name", Text.line(308, "NONE"))])
 			colours.append(239 if int(s.get("craft", -1)) == int(c.id) else (244 if on.is_empty() else 1))
 		list(px, 8, 40, 288, 128, [[16, 106, 0], [122, 102, 0], [224, 72, 0]], rows, colours, _toggle.bind(soldiers),
 			func(i): go(SoldierInfo.new(host, soldiers, i)))
@@ -305,13 +347,21 @@ class CraftEquipment extends "res://basescape/page.gd":
 		pal = Kit.PAL_GEOSCAPE
 		backpal = 2
 
+	func _aboard(n: String) -> int:
+		return c.get("vehicles",[]).count(n) if n in Rules.PLATFORMS else int(c.get("items",{}).get(n,0))
+
+	func _load(n: String, count: int) -> void:
+		if n in Rules.PLATFORMS: Ops.load_vehicle(state,base,c,n,count)
+		else: Ops.load_craft(base,c,n,count)
+
 	func _names() -> Array:
 		var names := {}
 		for n in base.stores:
-			if Rules.item(n).get("kind", "") == "equipment" and not Rules.item(n).get("armour", false):
+			if n in Rules.PLATFORMS or (Rules.item(n).get("kind", "") == "equipment" and not Rules.item(n).get("armour", false)):
 				names[n] = true
 		for n in c.get("items", {}):
 			names[n] = true
+		for n in c.get("vehicles",[]): names[n]=true
 		var out: Array = names.keys()
 		out.sort_custom(func(a, b):
 			var ia := Rules.BUY_ORDER.find(a)
@@ -333,8 +383,8 @@ class CraftEquipment extends "res://basescape/page.gd":
 		Kit.text(px, 245, 32, 50, 9, Text.line(337, "CRAFT"), 1)
 		var names := _names()
 		var rows := names.map(func(n): return [("  " if Rules.item(n).get("ammo", false) else "") + Text.name(n),
-			str(base.stores.get(n, 0)), str(c.get("items", {}).get(n, 0))])
-		var colours := names.map(func(n): return 239 if int(c.get("items", {}).get(n, 0)) > 0 else 244)
+			str(base.stores.get(n, 0)), str(_aboard(n))])
+		var colours := names.map(func(n): return 239 if _aboard(n) > 0 else 244)
 		list(px, 8, 40, 288, 128, [[16, 156, 0], [172, 30, 2], [255, 41, 0]], rows, colours, Callable(), Callable(), true)
 		var visible := 16
 		for k in visible:
@@ -343,6 +393,6 @@ class CraftEquipment extends "res://basescape/page.gd":
 				break
 			var n: String = names[r]
 			var y := 40 + k * 8
-			arrow(px, 203, y, 10, 7, "left", func(): Ops.load_craft(base, c, n, -1), func(): Ops.load_craft(base, c, n, -999), 1, 8)
-			arrow(px, 215, y, 10, 7, "right", func(): Ops.load_craft(base, c, n, 1), func(): Ops.load_craft(base, c, n, 999), 1, 8)
+			arrow(px, 203, y, 10, 7, "left", func(): _load(n, -1), func(): _load(n, -999), 1, 8)
+			arrow(px, 215, y, 10, 7, "right", func(): _load(n, 1), func(): _load(n, 999), 1, 8)
 		btn(px, 16, 176, 288, 16, Text.line(76, "OK"), back)

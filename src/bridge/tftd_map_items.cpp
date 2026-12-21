@@ -822,7 +822,20 @@ Dictionary TftdMapNode::throw_item(TftdUnitNode *unit, int item, const Vector3i 
     unit->spend_tu(cost);
     unit->set_facing(facing_to(from, target));
     Vector3i lands = target;
-    if (roll(0, 99) >= unit->get_firing_accuracy()) { // astray, the more the farther
+    const Dictionary stats = unit->get_meta("campaign_stats", Dictionary());
+    if (unit->has_meta("soldier_id")) {
+        Dictionary record = unit->get_meta("career", Dictionary());
+        record["throwing"] = int(record.get("throwing", 0)) + 1;
+        if (_item_types[it.type].grenade) {
+            for (auto *other : _units) if (other->has_meta("career")) {
+                Dictionary prior = other->get_meta("career");
+                prior.erase(item);
+            }
+            record[item] = true;
+        }
+        unit->set_meta("career", record);
+    }
+    if (roll(0, 99) >= int(stats.get("throwing", unit->get_firing_accuracy()))) { // astray, the more the farther
         const int spread = 1 + static_cast<int>(far / 4.0f);
         lands.x += roll(-spread, spread);
         lands.y += roll(-spread, spread);
@@ -868,7 +881,18 @@ void TftdMapNode::grenade_goes_off(int item) {
     Dictionary res;
     res["center"] = center;
     res["world"] = unit_world_pos(center);
-    explode(center, blast, nullptr, 0.0f, res);
+    TftdUnitNode *thrower = nullptr;
+    for (auto *person : _units) if (person->has_meta("career")) {
+        Dictionary record = person->get_meta("career");
+        if (record.has(item)) {
+            thrower = person;
+            record.erase(item);
+            break;
+        }
+    }
+    if (thrower) thrower->set_meta("grenade_blast", true);
+    explode(center, blast, thrower, 0.0f, res);
+    if (thrower) thrower->remove_meta("grenade_blast");
     if (holder) sync_unit_weapon(holder);
     update_visibility();
     refresh_ground_items();
@@ -910,6 +934,45 @@ void TftdMapNode::issue_manifest(const Dictionary &stock) {
     for (int i = 0; i < int(left.size()); ++i)
         left[i] = std::clamp(int(stock.get(i, 0)), 0, 999);
     const Vector3i pile = _field.squad.front();
+    size_t store_index = 0;
+    if (has_meta("stage_inventory")) {
+        // Rebuild the actual hand, belt and pack layouts, including attached clips.
+        const Dictionary carried=get_meta("stage_inventory");
+        for(auto *u:_units) if(u->has_meta("soldier_id")) {
+            const Array gear=carried.get(String::num_int64(int(u->get_meta("soldier_id"))),Array());
+            for(int i=0;i<gear.size();++i) {
+                const Dictionary row=gear[i];
+                const int type=row["type"], slot=row["container"], clip=row["clip_type"];
+                if(type<0 || type>=int(left.size()) || !left[type] || slot<2 || slot>=tftd::CONTAINERS) continue;
+                const auto p=u->get_grid_pos();
+                const int item=new_item(type,u,slot,row["x"],row["y"],p);
+                --left[type];
+                _items[item].rounds=std::max(0,int(row["rounds"]));
+                _items[item].fuse=int(row["fuse"]);
+                if(clip>=0 && clip<int(left.size()) && left[clip]) {
+                    const int ammo=new_item(clip,u,-1,0,0,p);
+                    --left[clip];
+                    _items[item].clip=ammo;
+                    _items[ammo].loaded_in=item;
+                    _items[ammo].rounds=std::max(0,int(row["clip_rounds"]));
+                }
+            }
+            sync_unit_weapon(u);
+        }
+        const Array ground=get_meta("remaining_rounds",Array());
+        for(int i=0;i<ground.size();++i){
+            const Array entry=ground[i];
+            const int type=entry[0];
+            if(type<0 || type>=int(left.size()) || !left[type]) continue;
+            --left[type];
+            const int item=new_item(type,nullptr,tftd::GROUND,0,0,pile);
+            _items[item].rounds=std::max(0,int(entry[1]));
+        }
+        for(int i=0;i<int(left.size());++i)
+            for(int j=0;j<left[i];++j) new_item(i,nullptr,tftd::GROUND,0,0,pile);
+        refresh_ground_items();
+        return;
+    }
     std::vector<std::pair<TftdUnitNode *, int>> issued;
     for (auto *u : _units) {
         if (u->get_faction() != 0) continue;
@@ -940,6 +1003,9 @@ void TftdMapNode::issue_manifest(const Dictionary &stock) {
         if (left.size() > 19 && left[19]) { --left[19]; new_item(19, u, tftd::BELT, 2, 0, u->get_grid_pos()); }
     }
     for (int i = 0; i < int(left.size()); ++i)
-        for (int j = 0; j < left[i]; ++j) new_item(i, nullptr, tftd::GROUND, 0, 0, pile);
+        for (int j = 0; j < left[i]; ++j) {
+            const auto location = has_meta("base_modules") ? _field.squad[store_index++ % _field.squad.size()] : pile;
+            new_item(i, nullptr, tftd::GROUND, 0, 0, location);
+        }
     refresh_ground_items();
 }

@@ -35,7 +35,7 @@ const GEOSCAPE := "res://geoscape/geoscape.tscn"
 const LAYER_GAP := 80.0          # metres between the layers' mid-planes
 const BASE_BEARING := 25.0       # the craft come in from the USO's starboard quarter (degrees from its stern)
 const EPILOGUE := 4.0            # fight seconds after the end before the window closes
-const USO_COLOUR := Color(0.45, 1.0, 0.75)   # its weapon's charge and pulse
+const USO_COLOUR := Color(0.66, .91, 0.69)   # its weapon's charge and pulse
 const DRIVE_COLOUR := Color(0.3, 0.95, 0.85)
 
 var fight = null                 # fight.gd
@@ -71,6 +71,9 @@ var _uso_cur := Vector3.ZERO
 var _acc := 0.0
 var _clock := 0.0                # fight seconds shown
 var _epilogue := 0.0
+const Wreck := preload("res://interception/raid_wreck.gd")
+var wreck: Wreck
+var _settled := 0.0
 var _sink_v := 0.0
 var _serial := 0
 var _status_left := 0.0
@@ -183,16 +186,16 @@ func _build_uso() -> void:
 	var ring := MeshInstance3D.new()
 	var tor := TorusMesh.new()
 	tor.inner_radius = _uso_radius * 0.32
-	tor.outer_radius = _uso_radius * 0.38
+	tor.outer_radius = _uso_radius * 0.34
 	ring.mesh = tor
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = DRIVE_COLOUR
+	mat.albedo_color = DRIVE_COLOUR * .2
 	mat.emission_enabled = true
 	mat.emission = DRIVE_COLOUR
-	mat.emission_energy_multiplier = 3.0
+	mat.emission_energy_multiplier = .33
 	ring.material_override = mat
-	ring.position.y = -size.y * 0.5 * _uso_scale - 0.15
+	ring.position.y = -size.y * 0.5 * _uso_scale + 0.12
 	ring.name = "Ring"
 	_drive.add_child(ring)
 	var l := OmniLight3D.new()
@@ -348,7 +351,9 @@ func _process(delta: float) -> void:
 		_status_left -= delta
 	if finished:
 		_epilogue += delta * ts
-		if _epilogue >= EPILOGUE:
+		if wreck != null:
+			_follow_wreck(delta * ts)
+		elif _epilogue >= EPILOGUE:
 			_close()
 	frame_ms.append((Time.get_ticks_usec() - t0) / 1000.0)
 	if frame_ms.size() > 300:
@@ -395,7 +400,9 @@ func _craft_world(i: int) -> Vector3:
 	var p := Vector3(sin(bearing) * r, -float(c.y) * LAYER_GAP, cos(bearing) * r)
 	if c.evade > 0: # jinking: hard turns across the line
 		var side := Vector3(cos(bearing), 0, -sin(bearing))
-		p += side * sin(float(c.evade) * 0.55) * 14.0 + Vector3.UP * cos(float(c.evade) * 0.4) * 4.0
+		# Zero lateral speed at entry and recovery.
+		var phase := PI * float(c.evade) / float(R.ORDERS.evade.steps)
+		p += (side * 7.0 - Vector3.UP * 1.8) * pow(sin(phase), 2)
 	return p
 
 # ---- what happened ----
@@ -493,10 +500,8 @@ func _launch(e: Dictionary) -> void:
 		var hit := bool(t.get("fate", false))
 		var end := uso_node.to_global(best[0]) if hit else uso_pos() + miss
 		_beams[e.torpedo] = {"aim": best[0], "normal": best[1], "start": start}
-		fx.pulse_beam(start, end, Color(.22, .81, 1.0), hit)
+		fx.pulse_beam(start, end, Color(.54, .84, .91), hit)
 		sfx.play("pulse", _cam_dist(start), 1.0, -2.0, Sfx.FIRE[wp.data.model])
-		if i == selected:
-			cam.cue("sonic", .68, {"craft": i})
 		return
 	var node := Models.torpedo(wp.data)
 	add_child(node)
@@ -518,10 +523,12 @@ func _launch(e: Dictionary) -> void:
 		"curve": Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-0.5, 0.5), _rng.randf_range(-1, 1)) * 3.0,
 		"passed": false, "vel": dir * -1.0, "craft": i, "weapon": wp.data, "pos": start}
 	fx.flash(start, Color(0.8, 0.95, 1.0), 10.0, 20.0, 0.3)
-	fx.glow_ball(start, Color(0.85, 0.95, 1.0), 0.3, 2.0, 3.0, 0.25)
+	fx.glow_ball(start, Color(0.85, 0.95, 1.0), 0.2, .72, 1.7, 0.14)
 	sfx.play("launch", _cam_dist(start), 1.0, -2.0, Sfx.FIRE.get(wp.data.model, -1))
 	fx.bubbles(start, 30, 0.6, 2.0, 0.3, 2.0)
-	if cam.mode == "auto" and (i == selected or cam.shot.get("kind", "") != "torpedo"):
+	# Keep rapid cannon bursts in the current view. They share the torpedo
+	# simulation, but a single round can arrive in one tenth of a second.
+	if wp.data.get("track_round",true) and cam.mode == "auto" and (i == selected or cam.shot.get("kind", "") != "torpedo"):
 		cam.cue("torpedo", 12.0, {"torpedo": e.torpedo})
 
 ## The torpedo's place along its run: from the muzzle to its aim on the hull (or past the sub), bowed a little.
@@ -550,10 +557,13 @@ func _torpedo_hit(e: Dictionary) -> void:
 	if str(e.get("uso_state", "fighting")) != "fighting":
 		_apply_hits()
 	fx.blast(p, 0.8 + float(e.damage) / 110.0, Color(0.3, 0.33, 0.3), 24)
-	sfx.play("blast", _cam_dist(p), 1.0, -1.0, Sfx.HIT.get(e.uso_state, 21))
-	_shake_at(p, 1.0)
-	_serial += 1
-	cam.cue("impact", 1.65 if beam else 2.4, {"from": tv.start, "serial": _serial})
+	sfx.play("blast", _cam_dist(p), 1.0, -7.0 if e.uso_state == "destroyed" else -1.0, Sfx.HIT.get(e.uso_state, 21))
+	if beam or tv.weapon.get("track_round",true):
+		_shake_at(p, 1.0)
+		_serial += 1
+		cam.cue("impact", 1.65 if beam else 2.4, {"from": tv.start, "serial": _serial})
+	else:
+		_shake_at(p, 0.12)
 	if beam:
 		_beams.erase(id)
 	else:
@@ -590,7 +600,7 @@ func _torpedo_end(id: int, detonate: bool) -> void:
 		if detonate:
 			fx.blast(node.global_position, 0.6, Color(0.3, 0.3, 0.3), 6)
 			sfx.play("blast", _cam_dist(node.global_position), 1.25, -6.0)
-			_shake_at(node.global_position, 0.5)
+			_shake_at(node.global_position, 0.5 if tv.weapon.get("track_round",true) else 0.06)
 		var trail: CPUParticles3D = tv.trail
 		if is_instance_valid(trail):
 			trail.emitting = false
@@ -675,7 +685,8 @@ func _craft_hit(i: int, p: Array) -> void:
 	var model: Node3D = rig.get_meta("hull")
 	var world := model.to_global(p[0])
 	fx.flash(world, Color(1.0, 0.7, 0.4), 12.0, 14.0, 0.4)
-	fx.glow_ball(world, Color(1.0, 0.75, 0.5), 0.2, 1.6, 4.0, 0.3)
+	fx.glow_ball(world, Color(1.0, 0.75, 0.5), 0.13, 0.84, 2.1, 0.13)
+	fx.murk(world, 2.0, Color(.12,.20,.21,.38), 2.7)
 	fx.debris(world, 10, 8.0, Color(0.35, 0.37, 0.4), 3.0, 0.5)
 	fx.bubbles(world, 25, 0.4, 2.5, 0.25, 2.5)
 	var c: Dictionary = fight.crafts[i]
@@ -767,9 +778,9 @@ func _craft_look(i: int, look: String) -> void:
 func _craft_lost(i: int) -> void:
 	var v: Dictionary = _crafts_v[i]
 	var p := craft_pos(i)
-	fx.flash(p, Color(0.9, 0.95, 1.0), 50.0, 60.0, 0.6)
-	fx.shock_shell(p, 30.0, 0.6, 1.2)
-	fx.ring(p, Vector3.UP, 18.0, Color(0.8, 0.9, 1.0), 0.6)
+	fx.flash(p, Color(0.9, 0.95, 1.0), 22.0, 34.0, .25)
+	fx.shock_shell(p, 18.0, .48, .49)
+	fx.murk(p, 8.0, Color(.16,.28,.30,.63), 4.7)
 	fx.debris(p, 40, 10.0, Color(0.3, 0.32, 0.35), 6.0, 1.0)
 	fx.bubbles(p, 90, 3.0, 6.0, 0.5, 4.0)
 	sfx.play("implode", _cam_dist(p), 1.0, 2.0)
@@ -795,20 +806,54 @@ func _burst() -> void:
 		var s: Array = _uso_samples[_rng.randi_range(0, _uso_samples.size() - 1)]
 		var at := uso_node.to_global(s[0])
 		fx._later(k * 0.12, fx.blast.bind(at, 1.1, Color(0.3, 0.35, 0.3), 16))
-	for k in 3:
-		fx._later(k * 0.15, func(): sfx.play("blast", _cam_dist(c), 0.9 + 0.1 * k, 0.0))
+	fx._later(0.35, func(): _wreck_audio(preload("res://interception/raid_audio/collapse.res"), 1.0, -4.0))
 	fx._later(0.55, func():
-		sfx.play("implode", _cam_dist(c), 0.8, 4.0)
-		fx.flash(c, Color(1.0, 0.9, 0.7), 120.0, 160.0, 1.2)
-		fx.glow_ball(c, Color(1.0, 0.85, 0.6), 2.0, _uso_radius * 1.6, 6.0, 0.6)
-		fx.shock_shell(c, 90.0, 1.0, 1.4)
-		fx.ring(c, Vector3.UP, 60.0, Color(0.8, 0.95, 1.0), 0.9, 2.0)
+		fx.flash(c, Color(1.0, 0.9, 0.7), 65.0, 90.0, .32)
+		fx.glow_ball(c, Color(1.0, 0.85, 0.6), 2.0, _uso_radius * .69, 3.3, .26)
+		fx.shock_shell(c, 54.0, .77, .56)
+		fx.murk(c, _uso_radius, Color(.38,.52,.54,.68), 3.1)
 		fx.debris(c, 120, 22.0, Color(0.3, 0.35, 0.3), 7.0, 2.0)
 		fx.bubbles(c, 200, _uso_radius * 0.6, 7.0, 0.7, 5.0)
 		fx.murk(c, 18.0, Color(0.05, 0.06, 0.06, 0.6), 9.0)
+		if uso_t.live:
+			wreck = Wreck.new()
+			add_child(wreck)
+			wreck.prepare_ocean(fx, arena.prepare_landing())
+			wreck.fracture(uso_t, uso_rig, c)
+			wreck.set_rate(fx.speed)
+			wreck.landed.connect(_landing_sound)
 		uso_node.visible = false
 		_shake_at(c, 1.5))
 	cam.cue("burst", 60.0)
+
+func _landing_sound(strength: float) -> void:
+	_wreck_audio(preload("res://interception/raid_audio/impact.res"), .64 + .2 * strength, -11.0 + 6.0 * strength)
+
+func _wreck_audio(stream: AudioStream, pitch: float, db: float) -> void:
+	var voice := AudioStreamPlayer.new()
+	voice.stream = stream
+	voice.pitch_scale = pitch
+	voice.volume_db = db
+	add_child(voice)
+	voice.finished.connect(voice.queue_free)
+	voice.play()
+
+func _follow_wreck(dt: float) -> void:
+	wreck.set_rate(fx.speed)
+	if dt <= 0:
+		return
+	if wreck.pieces.is_empty():
+		if _epilogue >= EPILOGUE:
+			_close()
+		return
+	if wreck.age >= 1.65 and not wreck.at_bottom:
+		wreck.cut_to_bottom()
+		for body in wreck.pieces:
+			fx.bubbles(body.position, 18, 1.5, 2.9, .21, 3.2)
+	var resting := wreck.follow(dt)
+	_settled = _settled + dt if resting else 0.0
+	if _settled > 1.32 or wreck.age > 11.0:
+		_close()
 
 func _cam_dist(p: Vector3) -> float:
 	return cam.global_position.distance_to(p) if cam else 0.0
@@ -844,7 +889,7 @@ func _update_visuals(alpha: float, dt: float) -> void:
 		elif tg >= 0 and tg < _crafts_v.size():
 			var d := craft_pos(tg) - uso_rig.global_position
 			want_yaw = atan2(-d.x, -d.z)
-		uso_rig.rotation.y = lerp_angle(uso_rig.rotation.y, want_yaw, 1.0 - exp(-dt * 0.6))
+		uso_rig.rotation.y = lerp_angle(uso_rig.rotation.y, want_yaw, 1.0 - exp(-dt * 0.28))
 		# its drive glow, stuttering past a quarter's damage
 		var dmg: float = float(fight.uso.damage) / float(fight.uso.data.damage_max)
 		var glow: OmniLight3D = _drive.get_node("Glow")
@@ -920,19 +965,24 @@ func _update_craft(i: int, alpha: float, dt: float, t: float) -> void:
 		rig.rotation.y = lerp_angle(rig.rotation.y, atan2(-away.x, -away.z), 1.0 - exp(-dt * 1.5))
 		return
 	var p: Vector3 = (v.prev as Vector3).lerp(v.cur, alpha)
-	rig.position = p + Vector3(0, sin(t * 0.7 + i) * 0.25, 0)
+	rig.position = p + Vector3(0, sin(t * 0.47 + i) * 0.12, 0)
 	# heading: at the sub when closing or holding; away when opening the range in Standoff or Disengage
 	var to_uso := uso_pos() - p
 	var want := atan2(-to_uso.x, -to_uso.z)
 	if c.vel > 1 and c.stance in ["standoff", "disengage"]:
 		want += PI
-	var old_yaw: float = v.yaw
-	v.yaw = lerp_angle(v.yaw, want, 1.0 - exp(-dt * (2.5 if c.evade > 0 else 0.9)))
-	var turn := angle_difference(old_yaw, v.yaw) / maxf(dt, 0.0001) if dt > 0.0 else 0.0
-	v.bank = lerpf(v.bank, clampf(-turn * 0.6, -0.6, 0.6), 1.0 - exp(-dt * 3.0))
+	if not v.has("rudder"):
+		v.yaw = want
+		v.rudder = 0.0
+	if c.evade > 0:
+		want -= .26 * sin(TAU * float(c.evade) / float(R.ORDERS.evade.steps))
+	var rate := clampf(angle_difference(v.yaw, want) * 1.55, -.62, .62)
+	v.rudder = move_toward(v.rudder, rate, dt * .84)
+	v.yaw += v.rudder * dt
+	v.bank = lerpf(v.bank, -v.rudder * .32, 1.0 - exp(-dt * 2.1))
 	var pitch := 0.0
 	if c.dive > 0:
-		pitch = deg_to_rad(-20.0) if int(c.dive_to) == 1 else deg_to_rad(20.0)
+		pitch = deg_to_rad(-13.0) if int(c.dive_to) == 1 else deg_to_rad(13.0)
 	rig.rotation = Vector3(lerp_angle(rig.rotation.x, pitch, 1.0 - exp(-dt * 2.0)), v.yaw, v.bank)
 	var trim: Node3D = rig.get_meta("trim")
 	trim.rotation = trim.rotation.lerp(v.trim, 1.0 - exp(-dt * 0.8))
@@ -959,6 +1009,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if k == null or not k.pressed or k.echo:
 		return
 	match k.keycode:
+		KEY_ESCAPE:
+			if not finished or fight.uso.state != "destroyed":
+				return
+			_close()
 		KEY_1: order("hold0" if k.shift_pressed else "fire0")
 		KEY_2: order("hold1" if k.shift_pressed else "fire1")
 		KEY_E: order("evade")
@@ -1019,6 +1073,8 @@ func order(id: String) -> void:
 		time_speed = maxi(1, time_speed >> 1)
 	elif id == "faster":
 		time_speed = mini(4, time_speed << 1)
+	if wreck != null:
+		wreck.set_rate(0.0 if paused else float(time_speed))
 	# an order given between steps shows what it did at once (a launch, an evade, a refusal)
 	var events: Array = fight._events
 	for k in range(n0, events.size()):

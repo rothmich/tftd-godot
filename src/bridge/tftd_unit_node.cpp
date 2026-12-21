@@ -1142,6 +1142,8 @@ void TftdUnitNode::_process(double delta) {
 
     if (_step_progress >= 1.0f) {
         _step_progress = 0.0f;
+        if (get_size()==1 && !debug_free_tu)
+            set_meta("energy",std::max(0,int(get_meta("energy",60))-_path_costs[_path_idx]/2));
         spend_tu(_path_costs[_path_idx]);
         ++_path_idx;
         _grid_pos = _path_tiles[_path_idx];

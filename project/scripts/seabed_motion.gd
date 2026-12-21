@@ -42,7 +42,7 @@ func _added(node: Node) -> void:
 				chunk.set_surface_override_material(index,lit[key])
 			var cell: Vector3i = chunk.get_meta("tile")
 			if slot == 0 and (cell.x*13+cell.y*7)%8 == 0:
-				_scatter.call_deferred(chunk, chunk.mesh.get_aabb().end.y)
+				_scatter.call_deferred(weakref(chunk), chunk.mesh.get_aabb().end.y)
 		return
 	if not chunk.mesh or chunk.mesh.get_surface_count() == 0: return
 	var top := chunk.mesh.get_aabb().end.y
@@ -54,9 +54,10 @@ func _added(node: Node) -> void:
 		materials[part] = mat
 	chunk.set_surface_override_material(0,materials[part])
 	chunk.extra_cull_margin = .3
-	if vent: _plume.call_deferred(chunk, top)
+	if vent: _plume.call_deferred(weakref(chunk), top)
 
-func _plume(chunk: MeshInstance3D, top: float) -> void:
+func _plume(pending: WeakRef, top: float) -> void:
+	var chunk := pending.get_ref() as MeshInstance3D
 	if not is_instance_valid(chunk) or not chunk.is_inside_tree(): return
 	if not bubbles:
 		var ball := SphereMesh.new()
@@ -81,7 +82,8 @@ func _plume(chunk: MeshInstance3D, top: float) -> void:
 	chunk.add_child(jet)
 	vents.append(jet)
 
-func _scatter(chunk: MeshInstance3D, top: float) -> void:
+func _scatter(pending: WeakRef, top: float) -> void:
+	var chunk := pending.get_ref() as MeshInstance3D
 	if not is_instance_valid(chunk) or not chunk.is_inside_tree(): return
 	if not dust:
 		var mote := QuadMesh.new()

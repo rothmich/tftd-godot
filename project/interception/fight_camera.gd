@@ -22,6 +22,7 @@ var _look_off := Vector3.ZERO
 var _subject_key := ""
 var _clock := 0.0             # real time
 var _drag := false
+var _cut_time := -10.0
 var _manual_until := 0.0
 
 func _reset_view() -> void:
@@ -49,10 +50,17 @@ func cycle_mode() -> void:
 
 ## The director's cue: a shot of `kind` for `hold` seconds (fight time is not needed: real seconds), if it outranks the
 ## shot running.
-const RANK := {"chase": 0, "torpedo": 2, "sonic": 2, "charge": 3, "impact": 4, "sink": 5, "burst": 5}
+const RANK := {"chase": 0, "torpedo": 2, "charge": 3, "impact": 4, "sink": 5, "burst": 5}
 func cue(kind: String, hold: float, data := {}) -> void:
 	if mode != "auto" or ((_drag or _clock < _manual_until) and kind not in ["sink", "burst"]):
 		return
+	# Keep the axis across a salvo. Sonic fire is already visible from chase.
+	if kind not in ["burst", "sink"]:
+		if _clock - _cut_time < 1.65 and not _subject_key.begins_with("torpedo"):
+			return
+		if kind in ["impact", "charge"] and _subject_key == "contact":
+			return
+		hold = maxf(hold, 2.9 if kind == "impact" else 2.25)
 	var now_rank: int = RANK.get(shot.get("kind", "chase"), 0) if _clock < float(shot.get("until", 0.0)) else -1
 	if int(RANK.get(kind, 0)) < now_rank:
 		return
@@ -121,6 +129,7 @@ func _process(delta: float) -> void:
 	off = Vector3(sin(bearing)*cos(angle), sin(angle), cos(bearing)*cos(angle)) * radius
 	look_off = Basis(Vector3.UP, yaw) * look_off * minf(zoom, 1.0)
 	if key != _subject_key: # a cut
+		_cut_time = _clock
 		_subject_key = key
 		fov = float(want.fov)
 		_off = off
@@ -133,7 +142,7 @@ func _process(delta: float) -> void:
 	var at := subject + _look_off
 	if _shake > 0.0:
 		var s := _shake * _shake
-		pos += Vector3(sin(_clock * 53.0), sin(_clock * 61.0 + 1.0), sin(_clock * 47.0 + 2.0)) * s * 0.6
+		pos += Vector3(sin(_clock * 53.0), sin(_clock * 61.0 + 1.0), sin(_clock * 47.0 + 2.0)) * s * 0.17
 		_shake = maxf(0.0, _shake - delta * 1.8)
 	global_position = pos
 	if pos.distance_to(at) > 0.01:
@@ -153,6 +162,15 @@ func _frame() -> Dictionary:
 		kind = shot.get("kind", "chase") if _clock < float(shot.get("until", 0.0)) else "chase"
 		if kind == "torpedo" and not v.torpedo_alive(int(shot.get("torpedo", -1))):
 			kind = "chase"
+	if kind == "burst" or (kind == "target" and v.wreck != null):
+		var debris = v.wreck
+		var d := ur * 2.25 + 13.0
+		if debris != null and debris.at_bottom:
+			var angle: float = .38 + .068 * debris.age
+			var off := Vector3(sin(angle), .57, cos(angle)) * (d + 6.0)
+			return {"subject": debris.center, "off": off, "look": Vector3.ZERO, "key":"landing", "fov":47.0}
+		return {"subject":debris.center if debris != null and not debris.pieces.is_empty() else uso, "off":Vector3(1,.32,.3) * d,
+			"look":Vector3.ZERO, "key":"fracture", "fov":47.0}
 	match kind:
 		"torpedo":
 			var id: int = shot.torpedo
@@ -167,15 +185,15 @@ func _frame() -> Dictionary:
 			dir.y = 0.0
 			dir = dir.normalized() if dir.length() > 0.1 else Vector3.BACK
 			var side := dir.cross(Vector3.UP).normalized()
-			var d := ur * 2.16 + 4.0
-			var off := side * d * 0.9 + dir * d * (0.55 if kind == "impact" else -0.6) + Vector3.UP * d * 0.43
+			var d := ur * 2.54 + 4.0
+			var off := side * d * 0.9 + dir * d * (0.55 if kind == "impact" else -0.6) + Vector3.UP * d * (0.36 + 0.13 * sin(_clock * .4))
 			return {"subject": uso, "off": off, "look": dir * (ur * 0.4 if kind == "impact" else ur * .6),
-				"key": "%s%d" % [kind, int(shot.get("serial", 0))], "fov": 50.0}
-		"sink", "burst":
+				"key": "contact", "fov": 39.0}
+		"sink":
 			var side := Vector3(1, 0, 0.3).normalized()
 			var d := ur * 3.6 + 24.0
-			return {"subject": uso, "off": side * d + Vector3.UP * d * (0.15 if kind == "sink" else 0.35),
-				"look": Vector3.DOWN * (ur * 0.3 if kind == "sink" else 0.0), "key": kind, "fov": 50.0}
+			return {"subject": uso, "off": side * d + Vector3.UP * d * 0.15,
+				"look": Vector3.DOWN * ur * .3, "key": kind, "fov": 50.0}
 		"tactical":
 			var far_ := 60.0
 			for i in n:
@@ -197,13 +215,9 @@ func _frame() -> Dictionary:
 		return {"subject": uso, "off": (-flat + side * .68 + Vector3.UP * .56) * reach,
 			"look": Vector3.DOWN * ur * .14, "key": "target%d" % focus, "fov": 47.0}
 	var span: float = v.craft_span(focus)
-	if kind == "sonic":
-		# Low on the starboard quarter, clear of the emitters under the wings.
-		return {"subject": c, "off": (-flat * 1.05 + side * 1.08 - Vector3.UP * .34) * span,
-			"look": dir * span * .35, "key": "sonic%d" % focus, "fov": 50.0}
 	# An establishing view of the selected ship, with headroom for the contact.
-	var sweep := sin(_clock * .16) * .18 if mode == "auto" and _clock >= _manual_until else 0.0
-	var shoulder := .86 + sweep if mode == "auto" else .27
-	return {"subject": c, "off": (-flat * 1.42 + Vector3.UP * .62 + side * shoulder) * span,
-		"look": dir * span * .18 - Vector3.UP * span * .055,
-		"key": "chase%d" % focus, "fov": 52.0}
+	var sweep := cos(_clock * .36) * .46 if mode == "auto" and _clock >= _manual_until else 0.0
+	var shoulder := 1.48 + sweep if mode == "auto" else .27
+	return {"subject": c, "off": (-flat * 1.60 + Vector3.UP * (.32 + sweep * 1.38) + side * shoulder) * span,
+		"look": dir * span * .25 - Vector3.UP * span * .055,
+		"key": "chase%d" % focus, "fov": 39.0}

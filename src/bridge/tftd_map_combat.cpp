@@ -161,6 +161,12 @@ int TftdMapNode::update_visibility() {
     int newly_spotted = 0;
     for (size_t i = 0; i < _units.size(); ++i) {
         TftdUnitNode *u = _units[i];
+        if (u->get_faction()==2) {
+            bool seen=false;
+            for(auto *v:_units) if(v->is_alive() && v->get_faction()==0 && can_see(v,u)){seen=true;break;}
+            u->set_visible(seen);
+            continue;
+        }
         if (u->get_faction() != 1) continue;
         if (!u->is_alive()) { // corpses stay on show once they or their tile have been seen
             // Not before it lies there: one hidden alien must not show up while the torpedo is still on its way.
@@ -235,6 +241,7 @@ PackedByteArray TftdMapNode::compare_sight(const Vector3i &tile, int facing) con
 Dictionary TftdMapNode::get_part_info(int part) const {
     Dictionary d;
     if (part <= 0 || part >= static_cast<int>(_tile_shapes.size()) || part >= static_cast<int>(_mcd_table.size())) return d;
+    d["special"] = int(_mcd_table[part].rec.special);
     const tftd::TileShape &sh = _tile_shapes[part];
     int solid = 0, lowest = 99;
     for (size_t i = 0; i < sh.voxels.size(); ++i) {
@@ -311,12 +318,17 @@ int TftdMapNode::get_hit_chance(TftdUnitNode *shooter, bool aimed) const {
     if (!shooter) return 0;
     const auto &w = shooter->get_weapon_type();
     if (w.waypoints) return tftd::GUIDED_ACCURACY;
+    return adjusted_accuracy(shooter, aimed ? w.aimed_accuracy : w.snap_accuracy);
+}
+
+int TftdMapNode::adjusted_accuracy(TftdUnitNode *shooter, int accuracy) const {
+    const auto &w = shooter->get_weapon_type();
     const int skill = w.melee ? shooter->get_melee_skill() : shooter->get_firing_accuracy();
     const int steady = !w.melee && shooter->is_kneeling() ? 115 : 100; // on one knee
     // A wound to the head or an arm takes a tenth of the aim each.
     const int hurt_aim = w.melee ? 100 : std::max(10, 100 - 10 * (shooter->get_wounds(TftdUnitNode::WOUND_HEAD) +
         shooter->get_wounds(TftdUnitNode::WOUND_RIGHT_ARM) + shooter->get_wounds(TftdUnitNode::WOUND_LEFT_ARM)));
-    return std::clamp(skill * (aimed ? w.aimed_accuracy : w.snap_accuracy) * steady / 10000 * hurt_aim / 100, 5, 100);
+    return std::clamp(skill * accuracy * steady / 10000 * hurt_aim / 100, 5, 100);
 }
 
 // Voxel to aim at: the first of chest, head, legs that the shooter has a clear line to.
@@ -366,6 +378,49 @@ bool TftdMapNode::has_shot_from(TftdUnitNode *shooter, const Vector3i &from, con
     boxes[si].base_z_offset = ground_height(from, shooter->get_size());
     Vector3i aim;
     return find_aim_point(boxes, si, target, aim);
+}
+
+// OBDATA carries independent automatic accuracy and a percentage TU cost for
+// the complete burst. Only a loaded weapon in the active hand can fire.
+Dictionary TftdMapNode::auto_shot_info(TftdUnitNode *shooter) const {
+    Dictionary info;
+    if (!shooter || !shooter->is_alive() || !can_shoot(shooter, false)) return info;
+    int percent = 0, accuracy = 0, rounds = 3;
+    if (shooter->uses_items()) {
+        const int id = weapon_item(shooter);
+        if (id < 0) return info;
+        const auto &item = _items[id];
+        const auto &type = _item_types[item.type];
+        percent = type.tu_auto;
+        accuracy = type.accuracy_auto;
+        if (item.clip >= 0) rounds = std::min(rounds, _items[item.clip].rounds);
+    } else if (shooter->get_type_key() == "DEEPONE") {
+        // OpenXcom DEEP_ONE_WEAPON is intrinsic and has no OBDATA record.
+        percent = 35;
+        accuracy = 50;
+    }
+    if (percent <= 0 || accuracy <= 0 || rounds <= 0) return info;
+    info["tu"] = std::max(1, shooter->get_max_tu() * percent / 100);
+    info["chance"] = adjusted_accuracy(shooter, accuracy);
+    info["rounds"] = rounds;
+    return info;
+}
+
+Dictionary TftdMapNode::fire_auto_shot(const Vector3i &tile) {
+    Dictionary res;
+    res["fired"] = false;
+    auto *u = _selected_unit;
+    if (!u || unit_index(u) < 0 || u->get_faction() != _active_faction || any_unit_moving() ||
+        u->covers(tile) || tile.x < 0 || tile.y < 0 || tile.z < 0 || tile.x >= _map_data.cols ||
+        tile.y >= _map_data.rows || tile.z >= _map_data.levels) return res;
+    const Dictionary info = auto_shot_info(u);
+    if (info.is_empty() || u->get_tu() < int(info["tu"])) return res;
+    u->spend_tu(info["tu"]);
+    int fired = 0;
+    for (; fired < int(info["rounds"]) && u->is_alive() && can_shoot(u, false); ++fired)
+        res = execute_shot(u, tile, false, fired);
+    res["rounds"] = fired;
+    return res;
 }
 
 Dictionary TftdMapNode::fire_shot(const Vector3i &target_tile, bool aimed) {
@@ -433,7 +488,7 @@ void TftdMapNode::flinch_near(const Vector3 &from, const Vector3 &to, float flig
 }
 
 // The shot itself, shared by orders and reaction fire. The caller has checked that it is allowed.
-Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed) {
+Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed, int burst_index) {
     Dictionary res;
     // Snapshot before damage updates sight or removes the intended target.
     if (shooter->get_faction() == 1) {
@@ -444,12 +499,13 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
         }
     }
     const int si = unit_index(shooter);
-    const int cost = get_shot_tu(shooter, aimed);
+    const int chance = burst_index >= 0 ? int(auto_shot_info(shooter)["chance"]) : get_hit_chance(shooter, aimed);
+    if (burst_index >= 0) res["burst_index"] = burst_index;
     if (!shooter->is_melee()) use_round(shooter);
     const TftdUnitNode *target = unit_at(target_tile);
     shooter->set_facing(direction_to(shooter->get_grid_pos(), target ? target->get_grid_pos() : target_tile,
         shooter->get_size(), target ? target->get_size() : 1));
-    shooter->spend_tu(cost);
+    if (burst_index < 0) shooter->spend_tu(get_shot_tu(shooter, aimed));
     if (shooter->is_melee()) return execute_strike(shooter, target_tile);
 
     const auto boxes = unit_boxes();
@@ -457,7 +513,7 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
     find_aim_point(boxes, si, target_tile, aim);
     const Vector3i eye = tftd::unit_eye_voxel(boxes[si]);
 
-    aim = scattered(eye, aim, get_hit_chance(shooter, aimed));
+    aim = scattered(eye, aim, chance);
     const auto hit = tftd::trace_voxel_ray(
         _map_data, _mcd_table, _loftemps, boxes, eye, Vector3(aim - eye), 1000, si, boxes[si].tile, boxes[si].size);
     const int damage = roll(0, shooter->get_weapon_type().power * 2);
@@ -822,8 +878,19 @@ void TftdMapNode::prepare_death(TftdUnitNode *victim) {
 
 // Damage to a unit, and what may come of its death. by_hand: a blow of claws or tentacles.
 // blast: where it came from, if not from the attacker himself.
+// Experience belongs to the acting soldier, never the selected HUD unit.
+static void credit_action(const TftdUnitNode *actor, const char *key) {
+    if (!actor || !actor->has_meta("soldier_id")) return;
+    Dictionary record = actor->get_meta("career", Dictionary());
+    record[key] = int(record.get(key, 0)) + 1;
+    const_cast<TftdUnitNode *>(actor)->set_meta("career", record);
+}
+
 void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *attacker, bool by_hand, const Vector3 *blast, bool stun) {
     const int before = victim->get_health();
+    const bool hostile_hit = before > 0 && attacker && victim->get_faction() == 1 && attacker->get_faction() == 0;
+    if (hostile_hit && (!blast || !attacker->has_meta("grenade_blast")))
+        credit_action(attacker, by_hand ? "melee" : "firing");
     // A subdued alien stays out of combat. Keep the rank for containment rather
     // than spawning a corpse and granting a second specimen at debriefing.
     if (stun && victim->get_faction() == 1 && victim->has_meta("alien_role") && before > 0) {
@@ -843,8 +910,21 @@ void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *att
     }
     prepare_death(victim);
     victim->take_damage(damage);
+    if (before>0 && !victim->is_alive() && attacker)
+        victim->set_meta("killed_by",attacker->get_faction());
+    if (before>0 && !victim->is_alive()) {
+        for(auto *ally:_units) if(ally->is_alive() && ally->get_size()==1 && ally->get_faction()==victim->get_faction()) {
+            const Dictionary st=ally->get_meta("campaign_stats",Dictionary());
+            ally->set_meta("morale",std::max(0,int(ally->get_meta("morale",100))-(110-int(st.get("bravery",50)))/5));
+        }
+        if(attacker && attacker->get_faction()!=victim->get_faction() && victim->get_faction()!=2)
+            const_cast<TftdUnitNode *>(attacker)->set_meta("morale",std::min(100,int(attacker->get_meta("morale",100))+20));
+    }
+    if (hostile_hit && !victim->is_alive()) credit_action(attacker, "kills");
     // A fatal wound: only the squad's own people, only from what got through the armour and did not kill.
     const int through = before - victim->get_health();
+    if(through>0 && victim->get_size()==1)
+        victim->set_meta("morale",std::max(0,int(victim->get_meta("morale",100))-through));
     if (victim->is_alive() && through > 0 && victim->can_be_wounded() && tftd::roll(0, 10) < through) {
         int side = _hit_side;
         if (blast || by_hand) { // from where the blast or the blow came, against the way he faces
@@ -1126,6 +1206,7 @@ bool TftdMapNode::check_reaction_fire(TftdUnitNode *mover) {
         best_score = e->reaction_score();
     }
     if (!best) return false;
+    credit_action(best, "reactions");
     execute_shot(best, mover->get_grid_pos(), false);
     return true;
 }

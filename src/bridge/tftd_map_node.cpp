@@ -1,3 +1,4 @@
+#include "game/dice.h"
 #include "bridge/tftd_map_node.h"
 #include "game/pathfinder.h"
 #include "mesh/voxel_mesh_builder.h"
@@ -18,6 +19,8 @@
 using namespace godot;
 
 void TftdMapNode::_bind_methods() {
+    ClassDB::bind_method(D_METHOD("molecular_attack","actor","target","panic"), &TftdMapNode::molecular_attack);
+    ClassDB::bind_method(D_METHOD("objective_count","special"), &TftdMapNode::objective_count);
     ClassDB::bind_method(D_METHOD("tactical_snapshot"), &TftdMapNode::tactical_snapshot);
     ClassDB::bind_method(D_METHOD("restore_tactical", "state"), &TftdMapNode::restore_tactical);
     bind_gesture_methods();
@@ -149,6 +152,8 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("unit_launch", "shooter", "waypoints"), &TftdMapNode::unit_launch);
     ClassDB::bind_method(D_METHOD("get_shot_tu", "shooter", "aimed"), &TftdMapNode::get_shot_tu);
     ClassDB::bind_method(D_METHOD("get_hit_chance", "shooter", "aimed"), &TftdMapNode::get_hit_chance);
+    ClassDB::bind_method(D_METHOD("auto_shot_info", "shooter"), &TftdMapNode::auto_shot_info);
+    ClassDB::bind_method(D_METHOD("fire_auto_shot", "target_tile"), &TftdMapNode::fire_auto_shot);
     ClassDB::bind_method(D_METHOD("fire_shot", "target_tile", "aimed"), &TftdMapNode::fire_shot);
     ClassDB::bind_method(D_METHOD("unit_fire", "shooter", "target_tile", "aimed"), &TftdMapNode::unit_fire);
     ClassDB::bind_method(D_METHOD("apply_terrain_damage", "tile", "part", "damage"), &TftdMapNode::apply_terrain_damage);
@@ -185,17 +190,57 @@ void TftdMapNode::load_map_block(
         std::vector<std::string> sets;
         for (int i = 0; i < mcd_names.size(); ++i) sets.push_back(mcd_names[i].utf8().get_data());
         const std::string path = std::string(tftd_root.utf8().get_data()) + "/MAPS/" + map_name.utf8().get_data() + ".MAP";
-        if (map_name == "XBASESPEN" || map_name == "XBASESDEF") {
+        if (has_meta("interior_blocks")) {
+            const Array blocks=get_meta("interior_blocks");
+            const Vector3i dims=get_meta("interior_size");
+            tftd::MapData interior;
+            interior.cols=dims.x; interior.rows=dims.y; interior.levels=dims.z;
+            interior.tiles.resize(dims.x*dims.y*dims.z);
+            for (int i=0;i<blocks.size();++i) {
+                const Array block=blocks[i];
+                const int bx=10*int(block[1]), by=10*int(block[2]);
+                const auto part=tftd::load_map(std::string(tftd_root.utf8().get_data())+"/MAPS/"+String(block[0]).utf8().get_data()+".MAP");
+                if (bx<0 || by<0 || bx+part.cols>dims.x || by+part.rows>dims.y || part.levels!=dims.z)
+                    throw std::runtime_error("Invalid mission block dimensions");
+                for(int z=0;z<dims.z;++z) for(int y=0;y<part.rows;++y) for(int x=0;x<part.cols;++x)
+                    interior.at(bx+x,by+y,z)=part.at(x,y,z);
+            }
+            // OpenXcom mapScripts.rul digTunnel levels. Preserve internal seams of large rooms.
+            const int drill=map_name.begins_with("A_BASE")?3:
+                (map_name.begins_with("ALSHIP") || map_name.begins_with("GRUNGE"))?1:0;
+            for(int i=0;i<blocks.size() && drill;++i) {
+                const Array b=blocks[i];
+                int x=10*int(b[1]), y=10*int(b[2]);
+                const int width=String(b[0]).right(2).to_int()>=11?20:10;
+                for(int z=0;z<drill;++z) for(int k=0;k<width;++k) {
+                    if(k%10<3 || k%10>5) continue;
+                    if(x>0) {
+                        auto &l=interior.at(x-1,y+k,z), &r=interior.at(x,y+k,z);
+                        if(l.floor && r.floor){l.object=r.object=r.west_wall=0;}
+                    }
+                    if(y>0) {
+                        auto &a=interior.at(x+k,y-1,z), &b2=interior.at(x+k,y,z);
+                        if(a.floor && b2.floor){a.object=b2.object=b2.north_wall=0;}
+                    }
+                }
+            }
+            show_map(tftd_root,sets,std::move(interior),depth,map_name);
+        } else if (map_name == "XBASESPEN" || map_name == "XBASESDEF") {
             // Standalone base-defense exercise or the original four-quadrant gallery pen.
             const bool defense = map_name == "XBASESDEF";
-            const int side = defense ? 3 : 2;
+            const Array layout = get_meta("base_modules", Array());
+            const bool campaign = defense && layout.size() == 36;
+            const int side = campaign ? 6 : defense ? 3 : 2;
             const int modules[3][3] = {{16,17,2}, {18,19,8}, {1,3,0}};
+            auto module = [&](int x, int y) {
+                return campaign ? std::clamp(int(layout[y*6+x]),0,20) : modules[y][x];
+            };
             tftd::MapData pen;
             pen.rows = pen.cols = side*10;
             pen.levels = 4;
             pen.tiles.resize(pen.rows*pen.cols*4);
             for (int by=0; by<side; ++by) for (int bx=0; bx<side; ++bx) {
-                const auto name = std::to_string(100+modules[by][bx]).substr(1);
+                const auto name = std::to_string(100+module(bx,by)).substr(1);
                 const auto part = tftd::load_map(std::string(tftd_root.utf8().get_data()) +
                         "/MAPS/XBASES" + name + ".MAP");
                 if (part.cols!=10 || part.rows!=10 || part.levels!=4)
@@ -203,7 +248,20 @@ void TftdMapNode::load_map_block(
                 for (int z=0; z<4; ++z) for (int y=0; y<10; ++y) for (int x=0; x<10; ++x)
                     pen.at(x+10*bx, y+10*by, z) = part.at(x,y,z);
             }
-            if (defense) {
+            if (campaign) {
+                const auto sample = tftd::load_map(std::string(tftd_root.utf8().get_data()) + "/MAPS/XBASES16.MAP");
+                const auto deck = sample.at(4,4,1).floor;
+                for (int y=0; y<6; ++y) for (int x=0; x<6; ++x) {
+                    const int id=module(x,y);
+                    if (id==20) continue;
+                    for (int i : {4,5}) for (int j : {9,10}) {
+                        if (x<5 && module(x+1,y)!=20 && !(id==16 || id==18))
+                            pen.at(10*x+j,10*y+i,1)={deck,0,0,0};
+                        if (y<5 && module(x,y+1)!=20 && !(id==16 || id==17))
+                            pen.at(10*x+i,10*y+j,1)={deck,0,0,0};
+                    }
+                }
+            } else if (defense) {
                 // Join the two-wide service corridors on the pen deck. The pen's
                 // internal quadrants already meet, including the open water.
                 const auto deck = pen.at(4,4,1).floor;
@@ -421,6 +479,11 @@ TftdUnitNode *TftdMapNode::create_unit(const String &key, const Vector3i &tile, 
 }
 
 void TftdMapNode::place_unit(TftdUnitNode *unit) {
+    if(!unit->has_meta("energy")){
+        const Dictionary stats=unit->get_meta("campaign_stats",Dictionary());
+        unit->set_meta("energy",stats.get("stamina",60));
+        unit->set_meta("morale",100);
+    }
     const Vector3i tile = unit->get_grid_pos();
     unit->set_position(world_pos_of(unit, tile));
     _level_roots[tile.z]->add_child(unit);
@@ -454,8 +517,69 @@ bool TftdMapNode::find_room(const TftdUnitNode *unit, Vector3i &tile) const {
 }
 
 void TftdMapNode::spawn_demo_units(const String &map_name) {
+    if (has_meta("interior_blocks")) {
+        const Array blocks=get_meta("interior_blocks");
+        _field.squad.clear(); _field.aliens.clear(); _field.aliens_inside=0;
+        for(int i=0;i<blocks.size();++i) {
+            const Array b=blocks[i];
+            try {
+                for(const auto &n:tftd::load_rmp(_tftd_root+"/ROUTES/"+String(b[0]).utf8().get_data()+".RMP",_map_data.levels)) {
+                    Vector3i p(10*int(b[1])+n.x,10*int(b[2])+n.y,n.z);
+                    if(is_standable(p)) _field.aliens.push_back(p);
+                }
+            } catch(const std::exception &) {}
+        }
+        for(int z=0;z<_map_data.levels;++z) for(int y=0;y<_map_data.rows;++y) for(int x=0;x<_map_data.cols;++x) {
+            Vector3i p(x,y,z);
+            const auto id=_map_data.at(x,y,z).floor;
+            if(!id || id>=_mcd_table.size()) continue;
+            if(_mcd_table[id].rec.special==1 || (map_name=="CRYPT01" && x<20 && y<20 && _mcd_table[id].rec.special==13)) {
+                if(is_standable(p)) _field.squad.push_back(p);
+            } else if((x*97+y*43+z)%37==0 && is_standable(p)) _field.aliens.push_back(p);
+        }
+        std::erase_if(_field.aliens,[&](Vector3i p){
+            for(auto start:_field.squad) if((p-start).length_squared()<36) return true;
+            return false;
+        });
+        spawn_battlefield_units(Array(get_meta("campaign_crew",Array())).size());
+        return;
+    }
+    if (map_name=="XBASESDEF" && _map_data.cols==60) {
+        const Array layout = get_meta("base_modules", Array());
+        if (layout.size()!=36) return;
+        std::vector<Vector3i> defenders, attackers, reserve, stores;
+        for (int k=0; k<36; ++k) {
+            const int id=layout[k];
+            if (id==20) continue;
+            const int x=10*(k%6), y=10*(k/6);
+            const auto file=_tftd_root + "/ROUTES/XBASES"+std::to_string(100+id).substr(1)+".RMP";
+            try {
+                for (const auto &n:tftd::load_rmp(file,4)) {
+                    const Vector3i p(x+n.x,y+n.y,n.z);
+                    if (n.x>=10 || n.y>=10 || !is_standable(p)) continue;
+                    (n.rank==1 ? defenders : attackers).push_back(p);
+                }
+            } catch (const std::exception &) {} // standable positions below remain available
+            for (int i=0; i<100; ++i) {
+                int n=(i*37+44)%100;
+                Vector3i p(x+n%10,y+n/10,1);
+                if (!is_standable(p)) continue;
+                reserve.push_back(p);
+                if (id==7 && stores.size()<5 && (stores.empty() || stores.back().x/10!=k%6 || stores.back().y/10!=k/6))
+                    stores.push_back(p);
+            }
+        }
+        defenders.insert(defenders.end(),reserve.begin(),reserve.end());
+        attackers.insert(attackers.end(),reserve.rbegin(),reserve.rend());
+        if (defenders.empty()) return;
+        _field.squad = stores.empty() ? std::vector<Vector3i>{defenders.front()} : stores;
+        spawn_squads(defenders,attackers,std::clamp(int(get_meta("defenders",6)),1,256));
+        if (has_meta("craft_stock")) issue_manifest(get_meta("craft_stock"));
+        reveal_map();
+        return;
+    }
     if (map_name=="XBASESDEF" && _map_data.cols==30 && _map_data.rows==30) {
-        const int defenders = std::clamp(int(get_meta("defenders", 6)), 1, 12);
+        const int defenders = std::clamp(int(get_meta("defenders", 6)), 1, 256);
         spawn_squads({{5,9,1},{4,7,1},{4,11,1},{13,8,1},{15,10,1},{9,16,1},
                       {4,13,1},{6,16,1},{12,16,1},{15,6,1},{15,12,1},{4,5,1}},
                      {{23,4,1},{25,14,1},{24,24,1},{14,25,1},{4,24,1},{22,22,1}},defenders);
@@ -510,34 +634,70 @@ void TftdMapNode::spawn_battlefield_units(int count) {
         if (i < inside) aliens.push_back(_field.aliens[i]);
         if (inside + i < _field.aliens.size()) aliens.push_back(_field.aliens[inside + i]);
     }
-    // The starter Triton has two rows of paired embarkation spots at the ramp.
-    // Reserve all four for the SWS before assigning the crew and floor stores.
-    TftdUnitNode *platform = nullptr;
-    const String sws = get_meta("demo_platform", "");
-    if ((sws == "TANK01" || sws == "TANK01J") && _squad_craft == "TRITON" && _field.squad.size() >= 12) {
-        const Vector3i anchor = _field.squad[3];
-        Vector3i candidate = anchor;
-        platform = create_unit(sws, anchor, 2);
-        if (platform && find_room(platform, candidate) && candidate == anchor) {
-            _field.squad.erase(_field.squad.begin(), _field.squad.begin()+4);
-        } else {
-            if (platform) memdelete(platform);
-            platform = nullptr;
-            UtilityFunctions::push_warning("No clear two-by-two Triton bay for the platform");
+    // Reserve contiguous 2x2 bays in embarkation order, before issuing equipment.
+    Array vehicles = get_meta("campaign_vehicles", Array());
+    if (vehicles.is_empty() && has_meta("demo_platform")) vehicles.push_back(get_meta("demo_platform"));
+    std::vector<TftdUnitNode *> platforms;
+    for (int i = 0; i < vehicles.size(); ++i) {
+        const String model = vehicles[i];
+        if (!model.begins_with("TANK01")) continue;
+        for (const auto anchor : std::vector<Vector3i>(_field.squad)) {
+            auto bay = [&](const Vector3i &t) {
+                return t.z == anchor.z && t.x >= anchor.x && t.x <= anchor.x+1 && t.y >= anchor.y && t.y <= anchor.y+1;
+            };
+            if (std::count_if(_field.squad.begin(), _field.squad.end(), bay) != 4) continue;
+            auto *platform = create_unit(model, anchor, 2);
+            Vector3i candidate = anchor;
+            if (!platform) break;
+            if (!find_room(platform, candidate) || candidate != anchor) {
+                memdelete(platform);
+                continue;
+            }
+            std::erase_if(_field.squad, bay);
+            platforms.push_back(platform);
+            break;
         }
     }
     spawn_squads(_field.squad, aliens, count);
     if (has_meta("craft_stock") && !_field.squad.empty()) issue_manifest(get_meta("craft_stock"));
-    if (platform) {
-        place_unit(platform);
-        update_visibility();
+    const Array hp=get_meta("vehicle_hp",Array());
+    for(int i=0;i<int(platforms.size());++i){
+        auto *p=platforms[i];
+        if(i<hp.size()) p->_health=std::clamp(int(hp[i]),1,p->_max_health);
+        place_unit(p);
     }
+    const Array carry=has_meta("stage_inventory")?Array():Array(get_meta("remaining_rounds",Array()));
+    std::vector<bool> matched(_items.size());
+    for(int i=0;i<carry.size();++i) {
+        const Array entry=carry[i];
+        for(size_t j=0;j<_items.size();++j) if(!matched[j] && _items[j].type==int(entry[0]) && _items[j].rounds>0) {
+            _items[j].rounds=std::min(_items[j].rounds,int(entry[1]));
+            matched[j]=true;
+            break;
+        }
+    }
+    if (has_meta("civilian_models")) {
+        const Array models=get_meta("civilian_models");
+        const int n=_map_data.rows*_map_data.cols*_map_data.levels;
+        int placed=0;
+        for(int k=0;k<n && placed<models.size();++k){
+            const int i=(k*7919+137)%n;
+            Vector3i p(i%_map_data.cols,(i/_map_data.cols)%_map_data.rows,i/(_map_data.cols*_map_data.rows));
+            if(!is_standable(p) || unit_at(p) || is_craft_tile(p)) continue;
+            auto *civilian=create_unit(models[placed],p,k%8);
+            if(!civilian) continue;
+            place_unit(civilian);
+            ++placed;
+        }
+    }
+    if (!platforms.empty() || has_meta("civilian_models")) update_visibility();
 }
 
 void TftdMapNode::spawn_squads(const std::vector<Vector3i> &xcom, const std::vector<Vector3i> &aliens, int count) {
     if (_level_roots.empty()) return;
     ++_squads;
     const Array roster = get_meta("alien_roster", Array());
+    const Array crew = get_meta("campaign_crew", Array());
     int spawned[2] = {0, 0};
     tftd::OccupiedSet ashore; // where the squad can walk; aliens that walk stay within it
     for (int side = 0; side < 2; ++side) {
@@ -546,11 +706,17 @@ void TftdMapNode::spawn_squads(const std::vector<Vector3i> &xcom, const std::vec
         const auto &nodes = is_xcom ? xcom : aliens;
         const int limit = scripted ? int(roster.size()) : count;
         size_t inner = 0, outer = _field.aliens_inside;
-        for (size_t attempt = 0; attempt < nodes.size() + (scripted ? 3 * limit : 0) && !nodes.empty(); ++attempt) {
+        for (size_t attempt = 0; attempt < nodes.size() + (scripted || (is_xcom && !crew.is_empty()) ? 3 * limit : 0) && !nodes.empty(); ++attempt) {
             int &number = spawned[side];
             if (number >= limit) break;
             const Dictionary row = scripted ? Dictionary(roster[number]) : Dictionary();
             String key = is_xcom ? _xcom_armour : String(row.get("model", _alien_race));
+            const Dictionary person = is_xcom && number < crew.size() ? Dictionary(crew[number]) : Dictionary();
+            if (!person.is_empty()) {
+                const String suit = person.get("armour", "Diving Suit");
+                key = suit == "Plastic Aqua Armour" ? "TDXCOM_1" :
+                      suit == "Ion Armour" || suit == "Magnetic Ion Armour" ? "TDXCOM_2" : "TDXCOM_0";
+            }
             Vector3i tile = nodes[attempt % nodes.size()];
             if (scripted && !_field.aliens.empty()) {
                 // Exhaust the preferred route nodes, then borrow from the other pool.
@@ -580,13 +746,35 @@ void TftdMapNode::spawn_squads(const std::vector<Vector3i> &xcom, const std::vec
             }
             if (scripted) {
                 unit->set_meta("alien_role", row["role"]);
+                unit->set_meta("campaign_stats",row.get("mental",Dictionary()));
                 unit->set_meta("alien_stats", row["stats"]);
                 unit->set_meta("alien_kit", row["items"]);
                 unit->apply_alien_difficulty(int(get_meta("alien_difficulty", 0)));
                 unit->set_name(String(row["role"]).replace("_", " ").capitalize());
             }
             unit->set_grid_pos(spot);
-            unit->set_name(unit->get_name() + String("_") + String::num_int64(number++));
+            if (!person.is_empty()) {
+                const Dictionary stats = person.get("stats", Dictionary());
+                auto stat = [&](const char *name, int fallback) { return std::clamp(int(stats.get(name, fallback)), 1, 255); };
+                unit->_tu = unit->_max_tu = stat("tu", unit->_max_tu);
+                unit->_health = unit->_max_health = stat("health", unit->_max_health);
+                unit->_health = std::clamp(int(person.get("current_health",unit->_health)),1,unit->_max_health);
+                const PackedByteArray wounds=person.get("wounds",PackedByteArray());
+                if (wounds.size()==6) for(int j=0;j<6;++j) unit->_wounds[j]=wounds[j];
+                unit->_strength = stat("strength", unit->_strength);
+                unit->_reactions = stat("reactions", unit->_reactions);
+                unit->_firing_accuracy = stat("firing", unit->_firing_accuracy);
+                unit->_melee_skill = stat("melee", unit->_melee_skill);
+                unit->set_meta("soldier_id", person.get("id", -1));
+                unit->set_meta("campaign_stats", stats);
+                unit->set_meta("energy",person.get("energy",stats.get("stamina",60)));
+                unit->set_meta("morale",person.get("morale",100));
+                unit->set_meta("career", person.get("career", Dictionary()));
+                unit->set_name(String(person.get("name", "Aquanaut")).validate_node_name());
+            } else {
+                unit->set_name(unit->get_name() + String("_") + String::num_int64(number));
+            }
+            ++number;
             place_unit(unit);
             if (!is_xcom) unit->set_visible(false);
         }
@@ -1084,12 +1272,17 @@ Array TftdMapNode::get_reachable_tiles() const {
     return reachable_tiles_for(_selected_unit, _selected_unit ? _selected_unit->get_tu() : 0);
 }
 
+static int walk_budget(TftdUnitNode *u,int tu) {
+    if(u->get_size()!=1) return tu;
+    return std::min(tu,2*int(u->get_meta("energy",60)));
+}
+
 Array TftdMapNode::reachable_tiles_for(TftdUnitNode *unit, int max_tu) const {
     Array out;
     if (!unit || !unit->is_alive() || _map_data.tiles.empty()) return out;
     const auto pf = pathfinder_for(unit);
     for (const auto &t : pf.get_reachable_tiles(
-            unit->get_grid_pos(), unit->get_facing(), max_tu, collect_occupied(_units, unit))) {
+            unit->get_grid_pos(), unit->get_facing(), walk_budget(unit,max_tu), collect_occupied(_units, unit))) {
         out.push_back(t);
     }
     return out;
@@ -1162,7 +1355,7 @@ bool TftdMapNode::unit_move(TftdUnitNode *unit, const Vector3i &dest) {
     if (unit->get_tu() < rise) return false;
     const auto pf = pathfinder_for(unit);
     auto res = pf.find_path(
-        unit->get_grid_pos(), unit->get_facing(), dest, unit->get_tu() - rise, collect_occupied(_units, unit));
+        unit->get_grid_pos(), unit->get_facing(), dest, walk_budget(unit,unit->get_tu() - rise), collect_occupied(_units, unit));
     if (!res.valid || res.tiles.size() < 2) return false;
     return start_walk(unit, res, rise);
 }
@@ -1190,7 +1383,7 @@ int TftdMapNode::order_move_toward(const Vector3i &dest, int keep_tu) {
     if (!unit || !unit->is_alive() || any_unit_moving() || _map_data.tiles.empty()) return 0;
     if (unit->get_faction() != _active_faction) return 0;
     const int rise = unit->is_kneeling() ? STAND_UP_TU : 0;
-    const int budget = unit->get_tu() - rise - std::max(0, keep_tu);
+    const int budget = walk_budget(unit,unit->get_tu() - rise - std::max(0, keep_tu));
     if (budget <= 0) return 0;
     constexpr int ANY_TU = 1 << 20; // the way itself, whatever it costs
     const auto pf = pathfinder_for(unit);
@@ -1250,16 +1443,56 @@ bool TftdMapNode::is_craft_tile(const Vector3i &t) const {
     if (t.x < 0 || t.x >= _map_data.cols || t.y < 0 || t.y >= _map_data.rows || t.z < 0 || t.z >= _map_data.levels) return false;
     for (int z = t.z; z >= 0; --z) { // standing over its deck counts
         const auto &tile = _map_data.at(t.x, t.y, z);
+        if(has_meta("interior_blocks") && tile.floor && tile.floor<_mcd_table.size() && _mcd_table[tile.floor].rec.special==1) return true;
         if (is_craft_part(tile.floor) || is_craft_part(tile.object)) return true;
         if (tile.floor) return false;
     }
     return false;
 }
 
+int TftdMapNode::objective_count(int special) const {
+    int count=0;
+    for(const auto &t:_map_data.tiles)
+        for(auto id:{t.floor,t.object,t.west_wall,t.north_wall})
+            if(id && id<_mcd_table.size() && _mcd_table[id].rec.special==special) ++count;
+    return count;
+}
+
+int TftdMapNode::molecular_attack(TftdUnitNode *actor,TftdUnitNode *target,bool panic) {
+    if (!actor || !target || unit_index(actor)<0 || unit_index(target)<0 || !actor->is_alive() || !target->is_alive()
+        || actor->get_tu()<25 || actor->get_faction()!=_active_faction || target->get_faction()!=1-_active_faction
+        || target->get_size()!=1 || any_unit_moving() || !can_see(actor,target)) return -1;
+    const Dictionary a=actor->get_meta("campaign_stats",Dictionary()), b=target->get_meta("campaign_stats",Dictionary());
+    if(int(a.get("psi_skill",0))<=0) return -1;
+    if(actor->get_faction()==0) {
+        bool equipped=false;
+        for(const auto &it:_items) if(it.owner==actor && it.type==25 && (it.container==2 || it.container==3)) equipped=true;
+        if(!equipped) return -1;
+    }
+    actor->spend_tu(25);
+    int power=int(a.get("psi_strength",0))*int(a.get("psi_skill",0))/50 + (panic?55:35);
+    int defense=int(b.get("psi_strength",30))+int(b.get("psi_skill",0))/5+int((actor->get_grid_pos()-target->get_grid_pos()).length());
+    if(power-defense<=tftd::roll(0,99)) return 0;
+    if(panic) target->set_meta("morale",std::max(0,int(target->get_meta("morale",100))-std::max(0,110-int(b.get("bravery",50)))));
+    else {
+        target->set_meta("original_side",target->_faction);
+        target->_faction=_active_faction;
+        target->reset_tu();
+        target->set_visible(true);
+        update_visibility();
+    }
+    return 1;
+}
+
 void TftdMapNode::end_turn() {
     if (any_unit_moving()) return;
     grenades_at_turn_end(_active_faction == 1);
     close_doors();
+    for(auto *u:_units) if(u->has_meta("original_side")){
+        u->_faction=int(u->get_meta("original_side"));
+        u->remove_meta("original_side");
+        if(u==_selected_unit) _selected_unit=nullptr;
+    }
     _active_faction = (_active_faction == 0) ? 1 : 0;
     if (_active_faction == 0) {
         ++_turn_number;
@@ -1275,6 +1508,20 @@ void TftdMapNode::end_turn() {
                 if (!u->is_alive() && u == _selected_unit) _selected_unit = nullptr;
             }
             u->reset_tu();
+            const Dictionary stats=u->get_meta("campaign_stats",Dictionary());
+            const int stamina=stats.get("stamina",60);
+            u->set_meta("energy",std::min(stamina,int(u->get_meta("energy",stamina))+u->get_max_tu()/3));
+            const int morale=u->get_meta("morale",100);
+            if (u->is_alive() && morale<50 && u->has_meta("soldier_id")) {
+                Dictionary career=u->get_meta("career",Dictionary());
+                career["bravery"]=int(career.get("bravery",0))+1;
+                u->set_meta("career",career);
+            }
+            if(u->is_alive() && morale<50 && tftd::roll(0,99)<100-2*morale) {
+                u->spend_tu(u->get_tu());
+                u->set_meta("morale",std::min(100,morale+15));
+                u->set_meta("panic_turn",_turn_number);
+            }
             if (_active_faction == 1 && u->is_alive() && u->uses_items()) reload(u, true); // an empty weapon is loaded again
         }
     }

@@ -510,7 +510,7 @@ func _news() -> void:
 			break
 	_check(Research.known(s, "Gauss Technology"), "news: the research done across midnight")
 	var w := _words(d)
-	_check(d.visible and w.has("Research Completed") and w.has("Gauss Technology") and w.has("Laboratory") and d.button_ids().size() == 2
+	_check(d.visible and w.has("Research Completed") and w.has("Gauss Technology") and w.has("Laboratory") and w.has("OK - 5 secs") and d.button_ids().size() == 3
 		and d.snapshot().cmds.any(func(c): return c[0] == "button" and c[3] == false), "news: Research Completed, the topic, OK (%s)" % [w])
 	_check(s.clock.paused, "news: the clock stops while it is open")
 	var t: int = s.clock.seconds
@@ -519,10 +519,10 @@ func _news() -> void:
 	await _ok(d)
 	w = _words(d)
 	_check(d.visible and w.has("We can now research") and w.has("Gauss Pistol") and w.has("OK")
-		and w.has("Allocate Research") and d.button_ids().size() == 2, "news: We can now research, OK and Allocate Research (%s)" % [w])
+		and w.has("Allocate Research") and w.has("OK - 5 secs") and d.button_ids().size() == 3, "news: We can now research, OK and Allocate Research (%s)" % [w])
 	_check(s.clock.paused, "news: the clock still stopped for the next")
 	# Allocate Research: that base's Current Research
-	_press(d, d.button_ids()[1])
+	_press(d, d.button_ids()[2])
 	await _frames(10)
 	_check(_in_scene(BASE_SCENE) and int(Engine.get_meta("tftd_base_id", -1)) == int(base.id), "news: Allocate Research opens that base")
 	_check(_in_scene(BASE_SCENE) and current_scene.stack.back().get_script() == Work.CurrentResearch,
@@ -545,10 +545,10 @@ func _news() -> void:
 	await _ok(d)
 	w = _words(d)
 	_check(w.has("We can now produce") and w.has("Item D") and not w.has("Item E") and w.has("Facility F")
-		and not w.has("Facility G") and w.has("Allocate Manufacture") and d.button_ids().size() == 2,
+		and not w.has("Facility G") and w.has("Allocate Manufacture") and w.has("OK - 5 secs") and d.button_ids().size() == 3,
 		"news: four productions and a facility, Allocate Manufacture (%s)" % [w])
 	_check(not w.has("We can now research"), "news: no research list when nothing new to research")
-	_press(d, d.button_ids()[1])
+	_press(d, d.button_ids()[2])
 	await _frames(10)
 	_check(_in_scene(BASE_SCENE) and current_scene.stack.back().get_script() == Work.CurrentProduction,
 		"news: Allocate Manufacture opens Current Production")
@@ -559,7 +559,7 @@ func _news() -> void:
 	await _ok(d)
 	w = _words(d)
 	_check(w.has("We can now produce") and w.has("Facility F") and not w.has("Allocate Manufacture")
-		and d.button_ids().size() == 1, "news: a facility alone, OK only (%s)" % [w])
+		and w.has("OK - 5 secs") and d.button_ids().size() == 2, "news: a facility alone, both OK speeds (%s)" % [w])
 	await _ok(d)
 	# a long list fits the window
 	var many := []
@@ -582,7 +582,7 @@ func _news() -> void:
 		{"kind": "production", "item": "Sonic Pistol", "base": bid, "why": "materials"}])
 	var seen := []
 	while d.visible:
-		seen.append(" ".join(_words(d).slice(0, _words(d).size() - 1)))
+		seen.append(" ".join(_words(d).slice(0, _words(d).size() - d.button_ids().size())))
 		_check(s.clock.paused, "news: the clock stopped for each")
 		await _ok(d)
 	_check(seen.size() == 3, "news: three news, three popups (%s)" % [seen])

@@ -54,7 +54,7 @@ func _init(setup := {}, seed_ := 0, difficulty_ := 0, fighting_elsewhere := 0) -
 		key = "Survey Ship"
 	var data: Dictionary = R.USOS[key]
 	var layers: Array = R.LAYERS[depth]
-	uso = {"id": u.get("id", -1), "type": key, "data": data, "damage": int(u.get("damage", 0)), "state": "fighting",
+	uso = {"id": u.get("id", -1), "contact_name": u.get("contact_name",key), "type": key, "data": data, "damage": int(u.get("damage", 0)), "state": "fighting",
 		"countdown": R.USO_CHARGE_STEPS, "break_off": R.break_off_steps(int(data.break_off), difficulty, rng),
 		"escaping": false, "target": -1, "reacquire": 0, "charging": false, "degrade_pending": false,
 		"immune": false, "layer": int(layers[2]), "y": float(layers[2]), "crossing": 0, "follow_wait": -1,

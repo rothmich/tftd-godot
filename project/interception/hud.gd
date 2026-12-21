@@ -122,8 +122,9 @@ func refresh() -> void:
 	overlay.queue_redraw()
 
 func _panel(cv, r: Rect2i) -> void:
-	Kit.window(cv, r.position.x, r.position.y, r.size.x, r.size.y, C_UI)
-	Kit.fill(cv, r.position.x + 4, r.position.y + 4, r.size.x - 8, r.size.y - 8, C_DARK)
+	Kit.fill(cv, r.position.x, r.position.y, r.size.x, r.size.y, C_DARK)
+	var edge := r.end.y - 1 if r.position.y == 0 else r.position.y
+	Kit.fill(cv, r.position.x, edge, r.size.x, 1, P_FRAME)
 
 func _paint_top(cv) -> void:
 	var f = view.fight
@@ -148,7 +149,7 @@ func _paint_top(cv) -> void:
 		sc = C_ALERT
 	elif u.crossing > 0:
 		state = "CROSSING THE LAYER"
-	Kit.text(cv, 6, 3, 90, 9, "ALIEN SUB: %s" % str(u.type).to_upper(), C_TITLE, false, 0, 0, false, 6.5)
+	Kit.text(cv, 6, 3, 90, 9, "ALIEN SUB: %s" % str(u.contact_name).to_upper(), C_TITLE, false, 0, 0, false, 6.5)
 	Kit.text(cv, 6, 11, 60, 9, state, sc, false, 0, 0, false, 6.0)
 	var hull := 1.0 - float(u.damage) / float(u.data.damage_max)
 	var bar_c := P_GREEN if hull > 0.75 else (P_YELLOW if hull > 0.5 else P_RED)
@@ -259,7 +260,7 @@ class _Overlay extends Control:
 		# the USO, while there is one to see
 		var up: Vector3 = v.uso_pos()
 		if v.uso_shown():
-			var label := "%s  %s" % [str(f.uso.type).to_upper(), _hull_text(f.uso.damage, f.uso.data.damage_max)]
+			var label := "%s  %s" % [str(f.uso.contact_name).to_upper(), _hull_text(f.uso.damage, f.uso.data.damage_max)]
 			_bracket(cam, up, v.uso_radius(), Color(1.0, 0.35, 0.3), label, font, fs, top_y, bot_y,
 				float(f.uso.countdown) if f.uso.charging else -1.0, 0, tactical)
 		for i in f.crafts.size():

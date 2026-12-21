@@ -60,6 +60,9 @@ func _ready() -> void:
 		var result: Dictionary = Engine.get_meta("tftd_mission_result")
 		Engine.remove_meta("tftd_mission_result")
 		state.apply_result(result)
+		if result.has("report"):_news.append({"what":"debrief","data":result.report})
+		for start in range(0,state.service_news.size(),5):
+			_news.append({"what":"service","names":state.service_news.slice(start,start+5)})
 		var recovered := []
 		if state.containment_shortfall>0:
 			recovered.append("No containment space for %d live aliens." % state.containment_shortfall)
@@ -67,12 +70,12 @@ func _ready() -> void:
 			recovered.append("%d × %s" % [state.recovery[key],key])
 		if not recovered.is_empty():
 			_news.append({"what":"salvage","names":recovered})
-	state.clock.paused = false
+	state.clock.paused = state.strategy.has("ending")
 	_music = GeoMusic.shared(get_tree()) # the one player, going on from the base screens and into them
 	_geo_music()
 	var b: Dictionary = state.bases[0] if not state.bases.is_empty() else {"lat": 0.0, "lon": 0.0}
 	_look_at(b.lat, b.lon)
-	if Engine.has_meta("tftd_new_base") and Engine.get_meta("tftd_new_base"): # Build New Base, from the base screens
+	if state.strategy.get("placing",false) or Engine.get_meta("tftd_new_base",false): # Build New Base, from the base screens
 		_begin_new_base()
 	# news not yet shown when the Geoscape was left (Allocate Research, a battle) go on being shown on coming back
 	var kept: Dictionary = Engine.get_meta("tftd_geo_news", {})
@@ -92,6 +95,7 @@ func _build_world() -> void:
 	env.environment.background_canvas_max_layer = -1
 	add_child(env)
 	world = TftdGeoWorld.new()
+	state.sea_map = world
 	var tex: Texture2D = null
 	if world.load(TFTD_ROOT):
 		tex = ImageTexture.create_from_image(world.render_map(2048, 0))
@@ -221,7 +225,7 @@ func _clicked(screen: Vector2) -> void: # where on Earth: the new base's site, e
 			var site := chosen.begins_with("site")
 			var choices := []
 			for cr in state.crafts:
-				if cr.status!="home": continue
+				if not BaseOps.ready(cr): continue
 				if site:
 					if int(GeoState.CRAFT_TYPES.get(cr.type,{}).get("soldiers",0))<1: continue
 					if BaseOps.crew_of(state,cr).is_empty(): continue
@@ -261,16 +265,27 @@ func _run_clock(ticks: int) -> int:
 	for i in ticks:
 		var left: int = GeoClock.SPEEDS[state.clock.speed][1]
 		while left > 0:
-			var piece := mini(left, 3600 - state.clock.seconds % 3600)
+			var interval:=600 if state.strategy.get("classic",false) else 3600
+			var piece := mini(left, interval - state.clock.seconds % interval)
 			left -= piece
 			state.clock.seconds += piece
 			moved += piece
 			if state.clock.seconds % 86400 == 0 and Prefs.value("pause_day",false):
 				state.clock.paused = true
 			var arrived: Array = state.move(piece)
-			for craft in arrived:
-				_arrive(craft)
+			# One dialog at a time. Other eligible fighters at this contact join the same battle.
+			if not arrived.is_empty():
+				var first: Dictionary = arrived[0]
+				var group: Array = []
+				if first.target.kind == "uso":
+					group = state.interceptors_at(first.target.id)
+					if not group.is_empty(): first = group[0]
+				for craft in arrived:
+					if craft != first and craft not in group: craft.status = "out"
+				_arrive(first)
 			var told: Array = BaseOps.advance(state, piece) # facilities built, research at midnight, the workshops by the hour
+			if state.strategy.get("classic",false) and state.clock.seconds%600==0:
+				told.append_array(GeoState.Strategy.ocean_tick(state,state.clock.seconds))
 			news(told)
 			if not arrived.is_empty() or not told.is_empty() or state.clock.paused:
 				state.clock.drop()
@@ -282,6 +297,7 @@ func _run_clock(ticks: int) -> int:
 func _update_marks() -> void:
 	var seen := {}
 	for b in state.bases:
+		if state.strategy.get("placing",false):continue
 		_mark("base", b.id, b.name, b.lat, b.lon, seen)
 	for cr in state.crafts:
 		if cr.status != "home":
@@ -346,6 +362,18 @@ func _arrive(craft: Dictionary) -> void:
 	_window(["%s has reached" % craft.name, "the %s." % where, "", "Begin the mission?"],
 		[["Begin", _begin_battle], ["Not now", _not_now]])
 
+func confirm_final(cr:Dictionary)->void:
+	state.clock.paused=true
+	_window(["T’leth • Final assault",cr.name,"Three stages. No return.","Launch the expedition?"],
+		[["Launch",_launch_final.bind(cr)],["Cancel",_not_now]])
+
+func _launch_final(cr:Dictionary)->void:
+	var plan:Dictionary=state.start_final(cr)
+	if plan.is_empty():return
+	Engine.set_meta("tftd_geo_state",state)
+	Engine.set_meta("tftd_mission",plan)
+	_go(BATTLE_SCENE)
+
 func _defend(id:int) -> void:
 	var site:Dictionary=state.find(state.sites,id)
 	if site.is_empty():return
@@ -370,7 +398,7 @@ func _intercept() -> void:
 	var rows := []
 	for cr in state.crafts:
 		var id := int(cr.id)
-		if cr.status == "home":
+		if BaseOps.ready(cr):
 			if int(GeoState.CRAFT_TYPES.get(cr.type, {}).get("soldiers", 0)) > 0 and not BaseOps.crew_of(state,cr).is_empty(): # a transport, to a battle site
 				for k in state.sites.size():
 					var site: Dictionary = state.sites[k]
@@ -406,9 +434,15 @@ func _engage(craft: Dictionary) -> void:
 	_music.play_set(GeoMusic.INTERCEPTION)
 	state.add_log("%s is in range of the USO." % craft.name)
 	var uso_id := int(craft.target.get("id", -1))
-	if state.interceptors_at(uso_id).is_empty():
-		_window(["%s is in range" % craft.name, "of the alien sub,", "but carries no weapons."],
-			[["Break off", func(): _break_off(craft, "%s breaks off." % craft.name)]])
+	var reason: String = state.engagement_block(craft, state.find(state.usos, uso_id))
+	if not reason.is_empty():
+		var options := [["Disengage", func(): _break_off(craft, "%s breaks off." % craft.name)]]
+		if not craft.get("weapons", []).is_empty() and not state.find(state.usos, uso_id).is_empty():
+			options.push_front(["Keep tracking", func():
+				craft.status = "out"
+				craft.shadowing = true
+				_after_fight()])
+		_window([craft.name, reason], options)
 		return
 	_window(["%s is in range" % craft.name, "of the alien sub.", "", "Engage?"],
 		[["Attack", func(): _attack(craft)], ["Disengage", func(): _break_off(craft, "%s breaks off." % craft.name)]])
@@ -418,7 +452,7 @@ func _engage(craft: Dictionary) -> void:
 func _attack(craft: Dictionary) -> void:
 	var uso_id := int(craft.target.get("id", -1))
 	var fighters: Array = state.interceptors_at(uso_id)
-	if state.find(state.usos, uso_id).is_empty() or fighters.is_empty():
+	if craft not in fighters:
 		_break_off(craft, "%s breaks off." % craft.name)
 		return
 	state.add_log("%s attacks the USO." % ", ".join(fighters.map(func(c): return str(c.name))))
@@ -447,13 +481,18 @@ func _back_from_interception() -> void:
 	if lines.is_empty():
 		return
 	state.clock.paused = true
-	_window(lines, [["OK", _after_fight]])
+	_notice(lines, [["OK", _after_fight]])
 
 func _break_off(craft: Dictionary, text: String) -> void:
+	# Other fighters sharing this prompt still need their own orders if we disengage.
+	if craft.target.get("kind") == "uso":
+		for other in state.interceptors_at(craft.target.id):
+			if other != craft: other.status = "out"
+	craft.erase("shadowing")
 	craft.target = {}
 	craft.status = "back"
 	state.add_log(text)
-	_window([text], [["OK", _after_fight]])
+	_notice([text], [["OK", _after_fight]])
 
 func _after_fight() -> void:
 	state.clock.paused = false
@@ -492,7 +531,7 @@ func pick_site(lat: float, lon: float) -> void:
 		_window([why], [["OK", func(): pass]])
 		return
 	_site = Vector2(lat, fposmod(lon, 360.0))
-	_window(["COST> %s" % Kit.money(BaseOps.base_cost(lat, lon)), "AREA> %s" % BaseOps.region_at(lat, lon)],
+	_window(["FIRST BASE" if state.strategy.get("placing",false) else "COST> %s" % Kit.money(BaseOps.base_cost(lat, lon)), "AREA> %s" % BaseOps.region_at(lat, lon)],
 		[["OK", confirm_new_base], ["Cancel", func(): _site = Vector2(NAN, NAN)]])
 
 ## Why no base may go here ("" if it may): land, then whatever the base rules refuse (no sea region, the money, the
@@ -506,7 +545,12 @@ func site_refused(lat: float, lon: float) -> String:
 func confirm_new_base() -> void:
 	if is_nan(_site.x):
 		return
-	var base: Dictionary = BaseOps.found_base(state, "", _site.x, _site.y)
+	var base:Dictionary
+	if state.strategy.get("placing",false):
+		state.place_first_base(_site.x,_site.y)
+		base=state.bases[0]
+	else:
+		base=BaseOps.found_base(state,"",_site.x,_site.y)
 	if base.is_empty():
 		_window([BaseOps.why_not_found(state, _site.x, _site.y)], [["OK", func(): pass]])
 		return
@@ -518,6 +562,9 @@ func confirm_new_base() -> void:
 ## Cancel: back to the base screens, to the base they showed.
 func cancel_new_base() -> void:
 	_end_new_base()
+	if state.strategy.get("placing",false):
+		_to_menu()
+		return
 	_go(BASE_SCENE)
 
 func _end_new_base() -> void:
@@ -693,6 +740,17 @@ func _zoom(k: float) -> void:
 
 var _dialog_actions := {}
 
+# Only acknowledgement windows can resume time. Preserve the normal OK
+# callback (for example, restarting the Geoscape music after a fight).
+func _notice(lines: Array, choices: Array) -> void:
+	var buttons := choices.duplicate()
+	var acknowledge: Callable = buttons[0][1]
+	buttons.insert(1, ["OK - 5 secs", func():
+		acknowledge.call()
+		state.clock.drop()
+		_on_panel("speed0")])
+	_window(lines, buttons)
+
 ## A window in the game's look over the Geoscape: lines of text, then a button for each choice; the clock stops
 ## while it is open.
 func _window(lines: Array, choices: Array) -> void:
@@ -736,7 +794,7 @@ const NEWS_TEXT_W := 232.0 # a line's width in the window, inside its frame
 func news(items: Array) -> void:
 	for e in items:
 		match String(e.get("kind", "")):
-			"contact","budget","facility": _news.append(e.merged({"what":e.kind}))
+			"base_raid","contact","budget","facility","arrivals": _news.append(e.merged({"what":e.kind}))
 			"research":
 				_news.append({"what": "queued" if e.get("queued",false) else "done", "topic": e.topic, "base":e.base})
 				if not (e.get("can_research", []) as Array).is_empty():
@@ -751,32 +809,85 @@ func news(items: Array) -> void:
 	_next_news()
 
 ## The first waiting popup, if no window is open and no site is being picked.
+var _ending_played:=false
 func _next_news() -> void:
-	if has_node("CampaignDesk") or _news.is_empty() or _dialog.visible or picking or _leaving or not is_inside_tree():
+	if has_node("Ending"):return
+	if has_node("BaseRaid") or has_node("CampaignDesk") or _dialog.visible or picking or _leaving or not is_inside_tree():
 		return
+	if state.strategy.has("ending") and _news.is_empty():
+		state.clock.paused=true
+		var won=state.strategy.ending=="victory"
+		if not _ending_played:
+			_ending_played=true
+			var slides=preload("res://geoscape/ending.gd").new()
+			slides.name="Ending"
+			add_child(slides)
+			slides.finished.connect(func():
+				slides.name="FinishedSlides"
+				_next_news.call_deferred())
+			slides.start(TFTD_ROOT,won)
+			return
+		var ending=["T’LETH DESTROYED","The Sleeper is dead.","X-COM has saved Earth."] if won else ["PROJECT TERMINATED","The expedition to T’leth failed."]
+		_window(ending+["Final score %d"%state.score],[["Main menu",_to_menu]])
+		return
+	if state.bases.is_empty() and state.strategy.has("defeat"):
+		_window(["PROJECT TERMINATED",state.strategy.defeat],[["Main menu",_to_menu]])
+		return
+	if _news.is_empty(): return
 	var n: Dictionary = _news.pop_front()
 	var base_id := int(n.get("base", -1))
 	var ok := ["OK", func(): pass]
 	match n.what:
+		"base_raid":
+			var b: Dictionary = state.find(state.bases, base_id)
+			if b.is_empty():
+				_next_news.call_deferred()
+				return
+			var raid := preload("res://interception/base_raid.gd").new()
+			var prior_mode := process_mode
+			var prior_pause: bool = state.clock.paused
+			state.clock.paused = true
+			process_mode = Node.PROCESS_MODE_DISABLED
+			raid.process_mode = Node.PROCESS_MODE_ALWAYS
+			raid.name = "BaseRaid"
+			add_child(raid)
+			raid.finished.connect(func():
+				process_mode = prior_mode
+				state.clock.paused = prior_pause
+				remove_child(raid)
+				raid.queue_free()
+				_next_news.call_deferred(), CONNECT_ONE_SHOT)
+			raid.begin(state, b, n)
+		"arrivals":
+			_notice(["Arrivals at %s" % n.location] + _list(n.names), [ok, ["View base",_allocate.bind(base_id,"")]])
+		"debrief":
+			var report:Dictionary=n.data
+			_notice(["Mission debriefing","Aliens killed %d     Captured %d"%[report.kills,report.live],
+				"Civilians saved %d     Lost %d"%[report.saved,report.dead],"Mission score %d"%report.points],[ok])
+		"service":
+			_notice(["Personnel report"] + _list(n.names),[ok])
 		"salvage":
-			_window(["Recovered at base"]+_list(n.names),[ok,["Research archive",_desk.bind("ufopaedia")]])
+			_notice(["Recovered at base"]+_list(n.names),[ok,["Research archive",_desk.bind("ufopaedia")]])
 		"contact":
 			var choices := [ok]
 			var site:Dictionary=state.find(state.sites,int(n.target))
 			if site.get("kind","")=="defense" and not state.defenders(site.base_id).is_empty():
 				choices.append(["Defend",_defend.bind(site.id)])
 			elif n.target>=0: choices.append(["Dispatch",_desk.bind("missions")])
-			_window([n.title]+_wrap(n.message.replace(" â€¢ "," - ")),choices)
+			_notice([n.title]+_wrap(n.message.replace(" â€¢ "," - ")),choices)
 		"budget":
-			_window(["Monthly report - "+n.row.period,"X-COM %d   Aliens %d   Rating %+d" % [n.row.xcom,n.row.alien,n.row.rating],
+			if state.strategy.has("defeat"):
+				_window(["PROJECT TERMINATED",state.strategy.defeat,n.row.period],[["Main menu",_to_menu]])
+				return
+			_notice([n.row.get("warning","Monthly report")+" - "+n.row.period,"X-COM %d   Aliens %d   Rating %+d" % [n.row.xcom,n.row.alien,n.row.rating],
 				"Funding $%d" % n.row.income,"Upkeep $%d" % n.row.cost,"Balance $%d" % n.row.funds,
 				"Next funding $%d (%+d)" % [n.row.next_income,n.row.change]],[ok,["Council report",_desk.bind("funding")]])
 		"facility":
-			_window(["Construction complete",n.facility],[ok,["View base",_allocate.bind(base_id,"")]])
+			_notice(["Construction complete",n.facility],[ok,["View base",_allocate.bind(base_id,"")]])
 		"queued","done":
-			_window(["Research started" if n.what=="queued" else "Research Completed",""]+_wrap(n.topic),[ok,["Laboratory",_allocate.bind(base_id,"research")]])
+			_notice(["Research started" if n.what=="queued" else "Research Completed",""]+_wrap(n.topic),[ok,["Laboratory",_allocate.bind(base_id,"research")]])
 		"research":
-			_window(["We can now research", ""] + _list(n.names),
+			_notice(["We can now research", ""] + _list(n.names),
 				[ok, ["Allocate Research", func(): _allocate(base_id, "research")]])
 		"produce":
 			var names: Array = n.names.duplicate()
@@ -785,7 +896,7 @@ func _next_news() -> void:
 			var choices := [ok]
 			if not (n.names as Array).is_empty():
 				choices.append(["Allocate Manufacture", func(): _allocate(base_id, "manufacture")])
-			_window(["We can now produce", ""] + _list(names), choices)
+			_notice(["We can now produce", ""] + _list(names), choices)
 		"production":
 			var base_name := String(state.find(state.bases, base_id).get("name", ""))
 			var at := " at %s" % base_name if base_name != "" else "" # no base of that id: the item alone
@@ -794,7 +905,7 @@ func _next_news() -> void:
 				text = "Not enough money to produce %s%s" % [n.item, at]
 			elif n.why == "materials":
 				text = "Not enough special materials to produce %s%s" % [n.item, at]
-			_window(_wrap(text), [ok])
+			_notice(_wrap(text), [ok])
 
 ## Names one to a line (each wrapped to the window), no more than will fit: past NEWS_LIST_MAX, "and N more".
 func _list(names: Array) -> Array:

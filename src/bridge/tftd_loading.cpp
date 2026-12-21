@@ -9,7 +9,7 @@
 #include <windows.h>
 #endif
 using namespace godot;
-static constexpr int W=1440,H=840;
+static constexpr int W=2880,H=1680;
 
 void TftdLoading::_bind_methods() {
     ClassDB::bind_method(D_METHOD("start","window","frames","title","category"),&TftdLoading::start);
@@ -61,8 +61,13 @@ void TftdLoading::play(int64_t window) {
     void *bits=nullptr;
     HBITMAP bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
     auto old=SelectObject(dc,bitmap);
+    // Keep layout in the original design coordinates, rasterize at 2x.
+    SetMapMode(dc,MM_ANISOTROPIC);
+    SetWindowExtEx(dc,1440,840,nullptr);
+    SetViewportExtEx(dc,W,H,nullptr);
     SetBkMode(dc,TRANSPARENT);
     SetStretchBltMode(win,HALFTONE);
+    SetBrushOrgEx(win,0,0,nullptr);
     auto text=[&](int x,int y,int size,COLORREF color,const std::wstring &s,bool bold=false){
         HFONT font=CreateFontW(-size,0,0,0,bold?700:400,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,
                               size<=21?L"Consolas":L"Segoe UI");
@@ -89,15 +94,15 @@ void TftdLoading::play(int64_t window) {
         while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
         double t=std::chrono::duration<double>(tick-begin).count();
         int n=int(t*28)%frames.size();
-        if (frame->load_jpg_from_buffer(frames[n])!=OK || frame->get_width()!=576 || frame->get_height()!=672) break;
+        if (frame->load_jpg_from_buffer(frames[n])!=OK || frame->get_width()!=1152 || frame->get_height()!=1344) break;
         frame->convert(Image::FORMAT_RGB8);
         PackedByteArray rgb=frame->get_data();
         const auto *p=rgb.ptr();
         COLORREF bg=RGB(p[0],p[1],p[2]);
-        rect(0,0,W,H,bg);
+        rect(0,0,1440,840,bg);
         GdiFlush();
-        for (int y=0;y<672;++y) for (int x=0;x<576;++x,p+=3)
-            pix[(y+84)*W+147+x]=(p[0]<<16)|(p[1]<<8)|p[2];
+        for (int y=0;y<1344;++y) for (int x=0;x<1152;++x,p+=3)
+            pix[(y+168)*W+294+x]=(p[0]<<16)|(p[1]<<8)|p[2];
         auto pen=SelectObject(dc,GetStockObject(DC_PEN));
         for (int j=0;j<180;++j) {
             double a=j*6.283185307/180, c=std::cos(a),s=std::sin(a);
@@ -145,7 +150,7 @@ void TftdLoading::play(int64_t window) {
             RECT margins[]={{0,0,w,top},{0,top+ch,w,h},{0,top,left,top+ch},{left+cw,top,w,top+ch}};
             for(auto &r:margins) FillRect(win,&r,border);
             DeleteObject(border);
-            StretchBlt(win,left,top,cw,ch,dc,0,0,W,H,SRCCOPY);
+            StretchBlt(win,left,top,cw,ch,dc,0,0,1440,840,SRCCOPY);
         } else if (IsWindowVisible(panel)) ShowWindow(panel,SW_HIDE);
         ++presented;
         std::this_thread::sleep_until(tick+std::chrono::milliseconds(33));

@@ -110,7 +110,8 @@ static func save(battle,slot:int) -> String:
 static func load_slot(tree:SceneTree,slot:int) -> bool:
 	var data:=read(slot)
 	if data.is_empty():return false
-	var next=load("res://scenes/main.tscn").instantiate()
+	var path_scene="res://scenes/battle.tscn" if not data.mission.is_empty() else "res://scenes/main.tscn"
+	var next=load(path_scene).instantiate()
 	var map=next.get_node("TftdMapNode")
 	for field in FIELDS: map.set(field,data.setup[field])
 	map.pending_restore=data.state
@@ -118,8 +119,13 @@ static func load_slot(tree:SceneTree,slot:int) -> bool:
 	var old_camera=tree.root.get_camera_3d()
 	if old_camera and old_camera.has_meta("playable_mission"):
 		next.get_node("Camera3D").set_meta("playable_mission",true)
+	var old_plan:Dictionary=Engine.get_meta("tftd_mission",{})
+	if Engine.has_meta("tftd_mission"):Engine.remove_meta("tftd_mission")
+	if not data.mission.is_empty():Engine.set_meta("tftd_mission",data.mission)
 	tree.root.add_child(next)
 	if not map.restored:
+		if Engine.has_meta("tftd_mission"):Engine.remove_meta("tftd_mission")
+		if not old_plan.is_empty():Engine.set_meta("tftd_mission",old_plan)
 		next.queue_free()
 		if old_camera:old_camera.make_current()
 		return false

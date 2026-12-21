@@ -11,7 +11,9 @@ const BATTLE := "res://scenes/battle.tscn"
 
 func _ready() -> void:
 	preload("res://scripts/tactical_records.gd").watch_shutdown(get_tree())
-	if not OS.get_cmdline_user_args().is_empty():
+	if Engine.has_meta("tftd_returning_to_menu"):
+		Engine.remove_meta("tftd_returning_to_menu")
+	elif not OS.get_cmdline_user_args().is_empty():
 		_battle_only.call_deferred()
 		return
 	super()
@@ -69,7 +71,7 @@ func _new_game() -> void:
 	push(LevelPage.new(self))
 
 func _begin_game(level: int) -> void:
-	Engine.set_meta("tftd_geo_state", MenuGeoState.new_game(level))
+	Engine.set_meta("tftd_geo_state", MenuGeoState.new_campaign(level))
 	_clear_mission()
 	get_tree().change_scene_to_file(GEOSCAPE_SCENE)
 

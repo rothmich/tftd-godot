@@ -219,7 +219,8 @@ private:
     void _on_unit_fallen();
     int unit_index(const TftdUnitNode *unit) const;
     bool find_aim_point(const std::vector<tftd::UnitVoxelBox> &boxes, int shooter, const Vector3i &tile, Vector3i &aim) const;
-    Dictionary execute_shot(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed);
+    Dictionary execute_shot(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed, int burst_index = -1);
+    int adjusted_accuracy(TftdUnitNode *shooter, int accuracy) const;
     Dictionary execute_launch(TftdUnitNode *shooter, const std::vector<Vector3i> &way);
     Dictionary execute_strike(TftdUnitNode *attacker, const Vector3i &target_tile);
     bool check_reaction_fire(TftdUnitNode *mover);
@@ -413,6 +414,8 @@ public:
     // 0 = no step possible, 1 = all the way, 2 = part of the way, 3 = toward the nearest place it can reach.
     int order_move_toward(const Vector3i &dest, int keep_tu);
     void end_turn();
+    int molecular_attack(TftdUnitNode *actor, TftdUnitNode *target, bool panic);
+    int objective_count(int special) const;
     int get_turn_number() const { return _turn_number; }
     int get_active_faction() const { return _active_faction; }
     // tftd_map_combat.cpp
@@ -439,6 +442,8 @@ public:
     int get_max_waypoints(TftdUnitNode *shooter) const; // 0: its shots are not steered
     int get_shot_tu(TftdUnitNode *shooter, bool aimed) const;
     int get_hit_chance(TftdUnitNode *shooter, bool aimed) const;
+    Dictionary auto_shot_info(TftdUnitNode *shooter) const;
+    Dictionary fire_auto_shot(const Vector3i &target_tile);
     Dictionary fire_shot(const Vector3i &target_tile, bool aimed);
     Dictionary launch(const Array &waypoints); // tiles; the selected unit
     Dictionary unit_launch(TftdUnitNode *shooter, const Array &waypoints);

@@ -1,6 +1,9 @@
 extends SceneTree
 func _initialize():run.call_deferred()
 func run():
+	# Render the whole rotation at double the old linear resolution.
+	root.size=Vector2i(1152,1344)
+	root.msaa_3d=Viewport.MSAA_4X
 	var world=Node3D.new()
 	root.add_child(world)
 	var env=WorldEnvironment.new()
@@ -47,7 +50,7 @@ func run():
 			await RenderingServer.frame_post_draw
 			if j>=0:
 				var im=root.get_texture().get_image()
-				frames.append(im.save_jpg_to_buffer(.93))
+				frames.append(im.save_jpg_to_buffer(.96))
 		unit.free()
 		if not sample:
 			var data=Resource.new()

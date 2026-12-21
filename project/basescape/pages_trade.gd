@@ -234,7 +234,7 @@ class TransferItems extends "res://basescape/page.gd":
 		Kit.text_wrapped(px, 248, 36, 60, Text.line(853, "AMOUNT AT DESTINATION"), 1)
 		var rows: Array = _rows.map(func(r): return [r.label, str(int(r.here) - _picked(r)), str(_picked(r)), str(r.there)])
 		var colours: Array = _rows.map(func(r): return 239 if _picked(r) > 0 else 244)
-		list(px, 8, 54, 287, 120, [[16, 120, 0], [140, 34, 2], [190, 30, 2], [250, 40, 2]], rows, colours,
+		list(px, 8, 54, 295, 120, [[16, 120, 0], [140, 34, 2], [180, 40, 2], [250, 53, 2]], rows, colours,
 			Callable(), Callable(), true)
 		for k in 15:
 			var i := k + scroll

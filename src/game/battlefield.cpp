@@ -129,6 +129,10 @@ public:
         }
         place_vessels();
         std::vector<std::string> large = _large;
+        if (_terrain=="ALART") {
+            place_somewhere("ALART09",2,2,Place::GROUND);
+            std::erase(large,"ALART09");
+        }
         shuffle(large, _rng);
         const size_t wanted = std::max(1, _bx * _by / 10);
         for (size_t i = 0; i < wanted && !large.empty(); ++i) place_somewhere(large[i % large.size()], 2, 2, Place::GROUND);

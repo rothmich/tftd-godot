@@ -36,7 +36,7 @@ uniform vec4 edge : source_color = vec4(0.8, 0.95, 1.0, 1.0);
 void fragment() {
 	float rim = 1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0);
 	float shell = smoothstep(0.35, 0.95, rim) * (1.0 - smoothstep(0.95, 1.0, rim));
-	vec2 off = NORMAL.xy * shell * 0.035 * strength;
+	vec2 off = NORMAL.xy * shell * 0.021 * strength;
 	ALBEDO = textureLod(screen, SCREEN_UV - off, 0.0).rgb + edge.rgb * shell * 0.12 * strength;
 	ALPHA = clamp(shell * 1.2, 0.0, 1.0) * strength;
 }
@@ -51,7 +51,7 @@ uniform float t = 0.0;
 void fragment() {
 	float across = 1.0 - abs(dot(NORMAL, VIEW));
 	float core = pow(1.0 - across, 3.0);
-	float pulse = 0.6 + 0.4 * sin(UV.y * 60.0 - t * 40.0);
+	float pulse = 0.6 + 0.4 * sin(UV.y * 23.0 - t * 14.0);
 	ALBEDO = col.rgb * energy * core * pulse;
 }
 """
@@ -66,8 +66,10 @@ void fragment() {
 
 func _process(delta: float) -> void:
 	var dt := delta * speed
-	var keep: Array = []
-	for e in _live:
+	# Delayed impacts may enqueue more effects during update.
+	var active := _live
+	_live = []
+	for e in active:
 		if not is_instance_valid(e.node):
 			continue
 		e.age += dt
@@ -76,8 +78,7 @@ func _process(delta: float) -> void:
 		if e.age >= e.life:
 			e.node.queue_free()
 		else:
-			keep.append(e)
-	_live = keep
+			_live.append(e)
 	_particles = _particles.filter(func(p): return is_instance_valid(p))
 	for p in _particles:
 		(p as CPUParticles3D).speed_scale = speed
@@ -151,29 +152,6 @@ func shock_shell(pos: Vector3, radius: float, life: float, strength := 1.0) -> v
 	_run(mi, life, func(e, k):
 		(e.node as Node3D).scale = Vector3.ONE * maxf(0.1, radius * pow(k, 0.6))
 		mat.set_shader_parameter("strength", strength * (1.0 - k)))
-
-## A flat ring of light spreading in a plane (the shock seen edge-on, and the pulse beam's rings).
-func ring(pos: Vector3, normal: Vector3, radius: float, colour: Color, life: float, energy := 2.0) -> void:
-	var mi := MeshInstance3D.new()
-	var tor := TorusMesh.new()
-	tor.inner_radius = 0.92
-	tor.outer_radius = 1.0
-	tor.rings = 48
-	tor.ring_segments = 6
-	mi.mesh = tor
-	var mat := ShaderMaterial.new()
-	mat.shader = _glow_shader
-	mat.set_shader_parameter("col", colour)
-	mi.material_override = mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.position = pos
-	var n := normal.normalized() if normal.length() > 0.01 else Vector3.UP
-	mi.basis = _basis_up(n)
-	_run(mi, life, func(e, k):
-		var r := maxf(0.05, radius * (1.0 - pow(1.0 - k, 2.5)))
-		var b := _basis_up(n)
-		(e.node as Node3D).basis = Basis(b.x * r, b.y * (r * 0.4 + 0.2), b.z * r)
-		mat.set_shader_parameter("energy", energy * (1.0 - k)))
 
 static func _basis_up(n: Vector3) -> Basis:
 	var side := n.cross(Vector3.RIGHT if absf(n.x) < 0.9 else Vector3.FORWARD).normalized()
@@ -296,30 +274,25 @@ func murk(pos: Vector3, radius: float, colour: Color, life: float) -> void:
 
 ## A torpedo's blast: flash, shock shell and ring, the gas bubble swelling and collapsing, debris, rising bubbles.
 func blast(pos: Vector3, size := 1.0, hull_colour := Color(0.3, 0.32, 0.34), debris_count := 24) -> void:
-	flash(pos, Color(1.0, 0.85, 0.6), 40.0 * size, 60.0 * size, 0.8)
-	glow_ball(pos, Color(1.0, 0.9, 0.7), 0.5 * size, 4.0 * size, 6.0, 0.35)
-	shock_shell(pos, 40.0 * size, 0.7)
-	ring(pos, Vector3.UP, 22.0 * size, Color(0.7, 0.9, 1.0), 0.6, 1.5)
-	# the gas bubble: out to its full size and back (a blast's bubble pulse), glassy at its edge
-	var bub := _glow_mesh(Color(0.6, 0.8, 0.9), 0.8)
-	bub.position = pos
-	_run(bub, 1.1, func(e, k):
-		var r := 6.0 * size * sin(PI * minf(k * 1.1, 1.0))
-		(e.node as Node3D).scale = Vector3.ONE * maxf(0.05, r)
-		((e.node as MeshInstance3D).material_override as ShaderMaterial).set_shader_parameter("energy", 0.6 * (1.0 - k)))
-	debris(pos, debris_count, 14.0 * size, hull_colour, 5.0, size)
-	bubbles(pos, 60, 2.5 * size, 5.0, 0.45 * size, 5.0)
-	murk(pos, 7.0 * size, Color(0.08, 0.1, 0.1, 0.55), 6.0)
+	# Short ignition, then a discoloured cloud of water with a rising core.
+	var r := clampf(sqrt(size), .4, 2.6)
+	flash(pos, Color(1.0, .79, .55), 16.0 * r, 20.0 * r, .21)
+	glow_ball(pos, Color(1.0, .86, .66), .23 * r, 1.65 * r, 3.1, .135)
+	shock_shell(pos, 10.0 * r, .34, .38)
+	debris(pos, debris_count, 10.0 * r, hull_colour, 3.9, r)
+	bubbles(pos, 145, 1.75 * r, 4.6, .28 * r, 4.7)
+	murk(pos, 4.8 * r, Color(.42, .60, .63, .48), 1.55)
+	murk(pos, 3.8 * r, Color(.055, .09, .105, .66), 5.6)
 
-## The USO's shot: a sonic pulse beam from `a` to `b`, rings racing along it, a shudder where it lands.
+## A pressure front runs from the emitter to the contact in the shot's flight time.
 func pulse_beam(a: Vector3, b: Vector3, colour: Color, hit: bool) -> void:
 	var dist := a.distance_to(b)
 	if dist < 0.5:
 		return
 	var mi := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
-	cyl.top_radius = 0.6
-	cyl.bottom_radius = 0.6
+	cyl.top_radius = .22
+	cyl.bottom_radius = .36
 	cyl.height = 1.0
 	cyl.radial_segments = 12
 	cyl.rings = 1
@@ -331,23 +304,21 @@ func pulse_beam(a: Vector3, b: Vector3, colour: Color, hit: bool) -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var dir := (b - a) / dist
 	var bas := _basis_up(dir)
-	mi.position = (a + b) * 0.5
-	_run(mi, 0.45, func(e, k):
-		var w: float = 1.0 + k * 2.5
-		(e.node as Node3D).basis = Basis(bas.x * w, bas.y * dist, bas.z * w)
-		mat.set_shader_parameter("energy", 4.0 * (1.0 - k) * (1.0 - k))
+	_run(mi, .39, func(e, k):
+		var front := minf(1.0, k * 1.5)
+		var tail := maxf(0.0, k * 1.5 - .5)
+		var w: float = .65 + k * .65
+		var node: Node3D = e.node
+		node.position = a.lerp(b, .5 * (front + tail))
+		node.basis = Basis(bas.x * w, bas.y * maxf(.01, dist * (front - tail)), bas.z * w)
+		mat.set_shader_parameter("energy", 1.85 * (1.0 - k))
 		mat.set_shader_parameter("t", e.age))
-	var n := int(clampf(dist / 12.0, 3, 14))
-	for i in n:
-		var at := a.lerp(b, (i + 0.5) / n)
-		var r_ := ring.bind(at, dir, 3.5, colour, 0.5, 2.5)
-		_later(0.25 * float(i) / n, r_)
-	flash(a, colour, 18.0, 40.0, 0.35)
-	_later(0.25, func():
-		flash(b, colour, 25.0 if hit else 10.0, 35.0, 0.5)
-		shock_shell(b, 14.0, 0.45, 0.8)
-		if hit:
-			bubbles(b, 30, 1.5, 3.0, 0.3, 3.0))
+	flash(a, colour, 8.0, 16.0, .18)
+	bubbles(a, 32, .53, 1.6, .11, 1.6)
+	if hit:
+		_later(.26, func():
+			flash(b, colour, 8.0, 12.0, .16)
+			bubbles(b, 40, .88, 2.8, .2, 3.0))
 
 ## Calls f after `delay` seconds of fight time.
 func _later(delay: float, f: Callable) -> void:

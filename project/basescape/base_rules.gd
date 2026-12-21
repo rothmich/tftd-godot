@@ -110,8 +110,17 @@ const SCIENTIST_SALARY := 30000
 const PERSONNEL_HOURS := 72
 
 ## Craft that can be bought, and their monthly rent; the others are built by X-COM once the aliens' secrets are known.
-const CRAFT_BUY := {"TRITON": {"cost": 500000, "rent": 500000, "hours": 72}}
+const CRAFT_BUY := {"BARRACUDA": {"cost": 600000, "rent": 600000, "hours": 72}, "TRITON": {"cost": 500000, "rent": 500000, "hours": 72}}
 const CRAFT_PICTURE := {"TRITON": 33, "HAMMER": 34, "LEVIATH": 35, "BARRACUDA": 36, "MANTA": 37} # BASEBITS frames
+# OpenXcom standard/xcom2/crafts.rul. Keys follow the DOS map names.
+const TRANSPORTS := {
+	"TRITON":{"name":"Triton","speed":790,"fuel":1400,"soldiers":14,"vehicles":3,"refuel":50},
+	"HAMMER":{"fuel_item":"Zrbite","name":"Hammerhead","speed":4030,"fuel":60,"soldiers":12,"vehicles":0,"refuel":5},
+	"LEVIATH":{"fuel_item":"Zrbite","name":"Leviathan","speed":5800,"fuel":50,"soldiers":26,"vehicles":4,"refuel":5},
+	"BARRACUDA":{"name":"Barracuda","speed":2400,"fuel":800,"soldiers":0,"vehicles":0,"refuel":50},
+	"MANTA":{"fuel_item":"Zrbite","name":"Manta","speed":4600,"fuel":30,"soldiers":0,"vehicles":0,"refuel":5}}
+const PLATFORMS := {"Coelacanth/Gas Cannon":"TANK01","Coelacanth/Aqua Jet":"TANK01J",
+	"Displacer/Sonic":"TANK01S","Displacer/P.W.T.":"TANK01P"}
 const CRAFT_ITEMS_MAX := {"TRITON": 80, "HAMMER": 80, "LEVIATH": 80}
 
 ## The armour an aquanaut can wear, and the item it is kept as in the stores.

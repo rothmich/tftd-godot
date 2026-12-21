@@ -208,7 +208,7 @@ func select_family(idx: int) -> void:
 	family.select(idx)
 	var key := family.get_item_text(idx)
 	help.text = "  Drag to pan   •   Wheel to zoom" + ("   •   Click water to splash" if key=="XBASES" else "")
-	cargo_view.visible = key in ["CARGO","LINERT","LINERB","XBASES","A_BASE","LEVEL"]
+	cargo_view.visible = key in ["CARGO","LINERT","LINERB","XBASES","A_BASE","LEVEL","PIPES"]
 	block.clear()
 	var selected := 0
 	for file in DirAccess.get_files_at(Kit.root().path_join("MAPS")):
@@ -234,7 +234,7 @@ func select_block(idx: int) -> void:
 	cam.set_script(null)
 	add_child(world)
 	map.set_textures_enhanced(true)
-	if key in ["CARGO","LINERT","LINERB","XBASES","A_BASE","LEVEL"] and cargo_view.selected==1:
+	if key in ["CARGO","LINERT","LINERB","XBASES","A_BASE","LEVEL","PIPES"] and cargo_view.selected==1:
 		map.set_meta("cargo_original",true)
 	var surface := key in preload("res://scripts/map_lighting.gd").SURFACE_SETS
 	map.load_map_block(Kit.root(),PackedStringArray(BANKS[key]),block.get_item_text(idx),0 if surface else 1)

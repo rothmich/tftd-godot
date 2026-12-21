@@ -11,7 +11,8 @@ var _preview_mat_ok: StandardMaterial3D
 var _preview_mat_bad: StandardMaterial3D
 var _last_hover_tile := Vector3i(-1, -1, -1)
 
-var _fire_mode: int = 0 # 0 = Move, 1 = Snap, 2 = Aimed
+var _fire_mode: int = 0 # 0 move, 1 snap, 2 aimed, 3 throw, 4 auto
+var _burst_pending := 0
 var _mode_btn_move: Button
 var _mode_btn_snap: Button
 var _mode_btn_aimed: Button
@@ -61,6 +62,7 @@ var _reserve_kneel := false
 var _reserve_btns: Array[Button] = []
 var _reserve_kneel_btn: Button
 var _layers_btn: Button
+var _mental_action:=0
 var _menu_item := -1 # the item the hand menu is about
 var _throw_item := -1 # the item a click throws (mode 3)
 var _fuse_menu: PopupMenu
@@ -72,6 +74,7 @@ var _spotted_clock := 0.0
 var _done_units: Array = [] # not offered again this turn
 var _visited: Array = [] # this round of "next unit"
 var _abort_ask: ConfirmationDialog
+const Stages=preload("res://geoscape/stages.gd")
 var _abort_counts := Vector2i.ZERO
 var _sheet: PanelContainer
 var _minimap: PanelContainer
@@ -506,7 +509,7 @@ func _change_level(step: int) -> void:
 	_refresh_hud()
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not _map or not event.pressed or event.echo or _battle_over or _map.get_active_faction() != 0:
+	if _burst_pending > 0 or not _map or not event.pressed or event.echo or _battle_over or _map.get_active_faction() != 0:
 		return
 	if _inventory and is_instance_valid(_inventory):
 		if event.keycode == KEY_ESCAPE or event.keycode == KEY_I:
@@ -524,9 +527,13 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			if not _mode_btn_snap.disabled:
 				_set_fire_mode(1)
 		KEY_3: _on_aimed_pressed()
+		KEY_4:
+			if not _map.auto_shot_info(_map.get_selected_unit()).is_empty():
+				_set_fire_mode(4)
 		KEY_C: _centre_on_selected()
 		KEY_K: _kneel()
 		KEY_M: _toggle_map()
+		KEY_P:_mental_attack(_last_hover_tile,event.shift_pressed)
 		KEY_I: _toggle_inventory()
 		_: return
 	get_viewport().set_input_as_handled()
@@ -544,7 +551,7 @@ func _keep_music() -> void:
 		create_tween().tween_property(_music, "volume_db", 0.0, 2.5).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not _map or not _cam:
+	if _burst_pending > 0 or not _map or not _cam:
 		return
 	if _battle_over or _map.get_active_faction() != 0:
 		return
@@ -561,7 +568,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.position.distance_to(_right_press) < 6.0 and not _waypoints.is_empty():
 			_waypoints.pop_back() # takes the last waypoint back
 			_show_waypoints()
-		elif event.position.distance_to(_right_press) < 6.0 and _fire_mode > 0:
+		elif event.position.distance_to(_right_press) < 6.0 and (_fire_mode > 0 or _mental_action>0):
 			_set_fire_mode(0) # as in the game: a right-click puts the weapon down again
 		elif event.position.distance_to(_right_press) < 6.0:
 			var toward := _pick_under_mouse(event.position)
@@ -571,6 +578,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _cam.is_scroll_click(event.position): return
 		var tile := _pick_under_mouse(event.position)
 		if tile.x < 0:
+			return
+		if _mental_action:
+			_mental_attack(tile,_mental_action==13)
 			return
 		if _steering():
 			_add_waypoint(tile + Vector3i(0, 0, 1) if event.shift_pressed else tile)
@@ -588,9 +598,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			if not _has_target(tile) and not event.ctrl_pressed:
 				_cost_label.text = "No target: hold Ctrl to fire at it anyway"
 				return
-			var shot: Dictionary = _map.fire_shot(tile, _fire_mode == 2)
+			var shot: Dictionary = _map.fire_auto_shot(tile) if _fire_mode == 4 else _map.fire_shot(tile, _fire_mode == 2)
 			if not shot.fired and _map.get_selected_unit() != null:
-				_cost_label.text = "Not enough TUs to fire"
+				_cost_label.text = "Auto Shot unavailable" if _fire_mode == 4 and _map.auto_shot_info(_map.get_selected_unit()).is_empty() else "Not enough TUs to fire"
 			else: # the shot stays chosen, as in the game: another click fires again; a right-click puts it down
 				_refresh_hud()
 			return
@@ -618,6 +628,8 @@ func _process(delta: float) -> void:
 	if _lamp_clock > 0.25 and _map: # aquanauts fall, flares are thrown and picked up
 		_lamp_clock = 0.0
 		_update_lamps()
+		if not _battle_over and _objective()>0 and _map.get_map_cols()>0 and not _effects.is_flying():
+			_check_win_loss()
 	_spotted_clock -= delta
 	if _spotted_clock <= 0.0:
 		_spotted_clock = 0.2
@@ -631,7 +643,24 @@ func _process(delta: float) -> void:
 	if _map and _map.any_unit_moving():
 		_refresh_hud() # TUs drop with every step
 
+func _mental_attack(tile:Vector3i,panic:bool)->void:
+	if not _mine():return
+	var user=_map.get_selected_unit()
+	var target=_map.unit_at(tile)
+	_set_fire_mode(0)
+	if not user or not target or not target.visible:
+		_cost_label.text="Hover over a visible alien. P controls, Shift+P panics."
+		return
+	var hit=_map.molecular_attack(user,target,panic)
+	if hit>0 and user.has_meta("career"):
+		var record:Dictionary=user.get_meta("career")
+		record.psi_skill=int(record.get("psi_skill",0))+1
+	_squad_units.clear()
+	_refresh_hud()
+	_cost_label.text=["M.C. resisted","Panic attack succeeded" if panic else "Alien controlled for this turn"][hit] if hit>=0 else "Needs M.C. training, held Disruptor, sight and 25 TU"
+
 func _set_fire_mode(mode: int) -> void:
+	_mental_action=0
 	_fire_mode = mode
 	if _cam and _cam.has_method("set_cursor_mode"): # the game's crosshair while a click shoots, its arc to throw
 		_cam.set_cursor_mode(mode > 0, "throw" if mode == 3 else "launch" if _steering() else "aim")
@@ -755,14 +784,18 @@ func _update_hover(tile: Vector3i) -> void:
 	if shooter == null or tile.x < 0:
 		return
 	var aimed := _fire_mode == 2
+	var burst: Dictionary = _map.auto_shot_info(shooter) if _fire_mode == 4 else {}
 	var target: TftdUnitNode = _map.unit_at(tile)
-	if not _map.can_shoot(shooter, aimed):
+	if not _map.can_shoot(shooter, aimed) or (_fire_mode == 4 and burst.is_empty()):
 		_cost_label.text = "This weapon has no such shot"
 	elif not _has_target(tile):
 		_cost_label.text = "No target (Ctrl: fire anyway)"
 	elif target and target.visible and target.get_faction() == 1:
 		if _map.has_clear_shot(shooter, tile):
-			_cost_label.text = "Accuracy: %d%%  (%d TU)" % [_map.get_hit_chance(shooter, aimed), _map.get_shot_tu(shooter, aimed)]
+			if not burst.is_empty():
+				_cost_label.text = "Auto Shot × %d   %d%%  (%d TU)" % [burst.rounds, burst.chance, burst.tu]
+			else:
+				_cost_label.text = "Accuracy: %d%%  (%d TU)" % [_map.get_hit_chance(shooter, aimed), _map.get_shot_tu(shooter, aimed)]
 		else:
 			_cost_label.text = "Line of fire blocked"
 
@@ -808,7 +841,7 @@ func _update_path_preview(dest: Vector3i) -> void:
 		_preview_root.add_child(dot)
 
 func _on_end_turn_pressed() -> void:
-	if _map and _map.get_active_faction() == 0 and not _map.any_unit_moving():
+	if _mine():
 		_clear_preview()
 		_map.end_turn()
 
@@ -825,7 +858,11 @@ func _on_unit_moved(_unit: TftdUnitNode, _new_tile: Vector3i) -> void:
 func _on_turn_changed(_turn: int, active_faction: int) -> void:
 	_done_units.clear()
 	_visited.clear()
+	_squad_units.clear()
 	_refresh_hud()
+	if active_faction==0:
+		for member in _squad():
+			if member.get_meta("panic_turn",-1)==_turn:_cost_label.text="%s panicked and lost this turn"%member.name
 	_end_turn_btn.disabled = active_faction == 1 or _battle_over
 	_waypoints.clear()
 	var map_name: String = _map.map_name
@@ -860,7 +897,8 @@ func _build_result_panel(canvas: CanvasLayer) -> void:
 	vbox.add_child(hbox)
 	var buttons := [["Restart", _on_restart_pressed], ["Next Map", _on_next_map_pressed]]
 	if Engine.has_meta("tftd_mission"): # sent from the Geoscape: the way back to it with what happened
-		buttons = [["Back to the Geoscape", _back_to_geoscape]]
+		buttons = [["Continue", _back_to_geoscape]]
+	buttons.append(["Main Menu", _leave_mission])
 	for entry in buttons:
 		var b := Button.new()
 		b.text = entry[0]
@@ -868,20 +906,56 @@ func _build_result_panel(canvas: CanvasLayer) -> void:
 		b.pressed.connect(entry[1])
 		hbox.add_child(b)
 
+func _leave_mission() -> void:
+	if not Engine.has_meta("tftd_geo_state"):
+		_return_to_menu()
+		return
+	var ask := ConfirmationDialog.new()
+	ask.title = "Return to Main Menu?"
+	ask.dialog_text = "This result and unsaved campaign progress will be lost.\nChoose Continue to keep playing."
+	ask.ok_button_text = "Leave campaign"
+	ask.confirmed.connect(_return_to_menu)
+	ask.canceled.connect(ask.queue_free)
+	add_child(ask)
+	ask.popup_centered()
+
+func _return_to_menu() -> void:
+	for key in ["tftd_geo_state","tftd_mission","tftd_mission_result","tftd_geo_news","tftd_base_id","tftd_open","tftd_battle_level"]:
+		if Engine.has_meta(key): Engine.remove_meta(key)
+	Engine.set_meta("tftd_returning_to_menu",true)
+	get_tree().change_scene_to_file("res://geoscape/main_menu.tscn")
+
+var _transfer_exit:=false
+func _deployment()->String:
+	return Engine.get_meta("tftd_mission",{}).get("deployment","")
+
+func _objective()->int:
+	match _deployment():
+		"TLETH_P3":return 14
+		"ARTIFACT_SITE_P2","ALIEN_COLONY_P2":return 3
+	return 0
+
+func _on_exit(u)->bool:
+	var p=_map.get_tile_parts_xyz(u.get_grid_pos())
+	return _map.get_part_info(p.x).get("special",0)==13 or _map.get_part_info(p.y).get("special",0)==13
+
 func _check_win_loss() -> void:
 	if _battle_over:
 		return
 	var alive := [0, 0, 0] # X-COM, aliens, civilians
 	for u in _map.get_units():
 		if u.is_alive():
-			alive[u.get_faction()] += 1
-	if alive[0] > 0 and alive[1] > 0:
+			alive[int(u.get_meta("original_side",u.get_faction()))] += 1
+	var objective=_objective()
+	if alive[0]>0 and (_map.objective_count(objective)>0 if objective>0 else alive[1]>0):
 		return
 	_battle_over = true
 	_result_label.text = "MISSION COMPLETE\nAll aliens killed." if alive[0] > 0 else "MISSION FAILED\nThe squad is dead."
+	if alive[0]>0 and objective>0:_result_label.text="MISSION COMPLETE\nObjective destroyed."
+	elif alive[0]>0 and Stages.NEXT.has(_deployment()):_result_label.text="AREA SECURED\nContinue to the next stage."
 	_end_turn_btn.disabled = true
 	var map_name: String = _map.map_name
-	while is_inside_tree() and _battle_over and (_map.any_unit_dying() or _effects.is_flying()): # let the last one fall first
+	while is_inside_tree() and _battle_over and (_burst_pending > 0 or _map.any_unit_dying() or _effects.is_flying()): # let the last one fall first
 		await get_tree().process_frame
 	if is_inside_tree() and _battle_over and _map.map_name == map_name:
 		_result_panel.visible = true
@@ -902,7 +976,12 @@ func _start_battle(map_name: String) -> void:
 # the squad came home. Campaign roster order follows deployment order.
 func _back_to_geoscape() -> void:
 	var mission: Dictionary = Engine.get_meta("tftd_mission")
-	Engine.set_meta("tftd_mission_result",_mission_result(mission))
+	var result=_mission_result(mission)
+	if result.outcome=="won" and Stages.NEXT.has(mission.get("deployment","")):
+		Engine.set_meta("tftd_mission",Stages.advance(mission,result,_map))
+		get_tree().change_scene_to_file("res://scenes/battle.tscn")
+		return
+	Engine.set_meta("tftd_mission_result",result)
 	Engine.remove_meta("tftd_mission")
 	get_tree().change_scene_to_file("res://geoscape/geoscape.tscn")
 
@@ -910,17 +989,30 @@ func _mission_result(mission: Dictionary) -> Dictionary:
 	var alive := [0, 0, 0]
 	for u in _map.get_units():
 		if u.is_alive():
-			alive[u.get_faction()] += 1
+			alive[int(u.get_meta("original_side",u.get_faction()))] += 1
 	var outcome := "aborted" if _result_label.text.begins_with("MISSION ABORTED") else "won" if alive[1] == 0 and alive[0] > 0 else "lost"
+	if _transfer_exit or (_objective()>0 and _map.objective_count(_objective())==0 and alive[0]>0):outcome="won"
+	elif _objective()>0 and outcome=="won":outcome="lost"
 	var survivors: int = _abort_counts.x if outcome == "aborted" else alive[0]
 	var lost_ids := []
+	var service := {}
+	var lost_vehicles := []
 	var crew: Array = mission.get("crew",[])
 	var index := 0
 	for u in _map.get_units():
-		if u.get_faction() != 0: continue
-		if index < crew.size() and (not u.is_alive() or (outcome=="aborted" and not _map.is_craft_tile(u.get_grid_pos()))):
-			lost_ids.append(int(crew[index].id))
-		index += 1
+		if u.get_meta("original_side",u.get_faction()) != 0: continue
+		var lost:bool=not u.is_alive() or (outcome=="aborted" and not _map.is_craft_tile(u.get_grid_pos()))
+		if _transfer_exit and not lost and not _on_exit(u):lost=true
+		if u.get_type_key().begins_with("TANK01"):
+			if lost:lost_vehicles.append(u.get_type_key())
+			continue
+		if index < crew.size():
+			var id := int(u.get_meta("soldier_id",crew[index].id))
+			var record: Dictionary = u.get_meta("career",{}).duplicate(true)
+			record.injury = maxi(0,u.get_max_health()-u.get_health())
+			service[str(id)] = record
+			if lost: lost_ids.append(id)
+		index+=1
 	var captives := []
 	if outcome=="won":
 		for alien in _map.get_units():
@@ -928,9 +1020,23 @@ func _mission_result(mission: Dictionary) -> Dictionary:
 			var role:=str(alien.get_meta("alien_role","")).capitalize()
 			captives.append(role.replace("Gillman","Gill Man").replace("Lobsterman","Lobster Man").replace("Biodrone","Bio-drone"))
 	var loot := _recovered_items(mission.get("loadout",{})) if outcome=="won" else {}
-	return {"craft_id":mission.get("craft_id",-1),"site_id":mission.get("site_id",-1),
+	if _transfer_exit:
+		loot.salvage={}
+		captives.clear()
+	var result := {"craft_id":mission.get("craft_id",-1),"site_id":mission.get("site_id",-1),
 		"outcome":outcome,"survivors":survivors,"aliens_left":alive[1],"salvage":loot.get("salvage",{}),
-		"returned":loot.get("returned",{}),"lost_ids":lost_ids,"captives":captives}
+		"returned":loot.get("returned",{}),"issued":mission.get("loadout",{}),"service":service,"lost_ids":lost_ids,"lost_vehicles":lost_vehicles,"captives":captives}
+	# An item picked up in an earlier stage can be in the current kit
+	# without being part of the transport's original loadout.
+	if mission.has("prior"):
+		for item in result.returned:
+			var extra=maxi(0,int(result.returned[item])-int(mission.prior.issued.get(item,0)))
+			if extra>0:result.salvage[item]=int(result.salvage.get(item,0))+extra
+	result.crossing=_transfer_exit
+	result.deployment=mission.get("deployment","")
+	result.report=preload("res://geoscape/debrief.gd").tally(mission,result,_map.get_units())
+	Stages.merge(result,mission.get("prior",{}))
+	return result
 
 func _on_restart_pressed() -> void:
 	_start_battle(_map.map_name)
@@ -949,6 +1055,14 @@ func _on_enemy_spotted(_unit: TftdUnitNode, _count: int) -> void:
 	_cost_label.text = "Alien spotted!"
 
 func _on_shot_fired(shooter: TftdUnitNode, result: Dictionary) -> void:
+	# The simulation resolves the burst as a single order. Space out the
+	# muzzle reports and projectiles even when the first hit kills the target.
+	var index := int(result.get("burst_index", 0))
+	if index > 0:
+		_burst_pending += 1
+		await get_tree().create_timer(0.14 * index, false).timeout
+		_burst_pending -= 1
+		if not is_inside_tree() or not is_instance_valid(shooter): return
 	if _cam and _cam.has_method("watch_attack") and is_instance_valid(shooter):
 		_cam.watch_attack(shooter, result)
 	_play_shot_sounds(shooter, result)
@@ -1132,7 +1246,7 @@ func _read_panel() -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 # Time units (row 41) and health (row 49) from x 170, a point to a pixel up to 101: rows 0 and 2 and an end cap
-# to the most, the middle row to what is left. Energy and morale (rows 45, 53) are not kept by this engine.
+# to the most, the middle row to what is left. Energy and morale occupy rows 45 and 53.
 # `ci` is the node being drawn: a panel being rebuilt can still draw once before it is freed, and must draw
 # on itself, not on the new panel's bars.
 func _draw_panel_bars(ci: Control) -> void:
@@ -1140,11 +1254,15 @@ func _draw_panel_bars(ci: Control) -> void:
 	if u == null or _palette.size() < 256:
 		return
 	var k := _panel_scale
+	var energy:int=u.get_meta("energy",60)
+	var stamina:int=u.get_meta("campaign_stats",{}).get("stamina",60)
+	var morale:int=u.get_meta("morale",100)
 	if not _panel_old_art: # the same bars, smooth, over the panel's own art
 		HudArt.draw_bars(ci, k, [[41, u.get_tu(), u.get_max_tu(), _palette[0x97], _palette[0x94]],
+			[45,energy,stamina,_palette[0x37],_palette[0x34]],[53,morale,100,_palette[0x57],_palette[0x54]],
 			[49, u.get_health(), u.get_max_health(), _palette[0x0B], _palette[9]]])
 		return
-	for bar in [[41, u.get_tu(), u.get_max_tu(), 0x97, 0x94], [49, u.get_health(), u.get_max_health(), 0x0B, 9]]:
+	for bar in [[41, u.get_tu(), u.get_max_tu(), 0x97, 0x94], [45,energy,stamina,0x37,0x34],[53,morale,100,0x57,0x54],[49, u.get_health(), u.get_max_health(), 0x0B, 9]]:
 		var most := mini(bar[2], 101)
 		var now := clampi(bar[1], 0, most)
 		var y: float = bar[0]
@@ -1344,6 +1462,11 @@ func _build_original_panel(root: Control) -> void:
 		_shots_menu.id_pressed.connect(func(id: int):
 			if id == 2: _on_aimed_pressed()
 			elif id == 10: _prime()
+			elif id in [12,13]:
+				_set_fire_mode(0)
+				_mental_action=id
+				_cam.set_cursor_mode(true,"aim")
+				_cost_label.text="Select a visible alien"
 			elif id == 11:
 				_set_fire_mode(3)
 				_throw_item = _menu_item
@@ -1364,7 +1487,7 @@ func _build_original_panel(root: Control) -> void:
 	_panel_built = true
 
 func _mine() -> bool: # may the player give an order now?
-	return _map != null and not _battle_over and _map.get_active_faction() == 0 and not _map.any_unit_moving()
+	return _burst_pending == 0 and _map != null and not _battle_over and _map.get_active_faction() == 0 and not _map.any_unit_moving()
 
 func _show_options() -> void:
 	if get_tree().paused or _battle_over or not _map or _map.get_active_faction()!=0 or is_instance_valid(_inventory): return
@@ -1375,9 +1498,8 @@ func _show_shots() -> void:
 	_show_hand_menu(2)
 
 # What can be done with what is in a hand: the weapon's shots, priming a grenade, throwing anything.
-# BIGOBS indices for the fixed mounts. These fire through the unit weapon,
-# so they must never become loose inventory items or throw targets.
-const MOUNTS := {"TANK01":40, "TANK01J":42, "TANK01S":54, "TANK01P":43}
+# Vehicle guns are fixed parts of the rig.
+const MOUNTS := ItemPictures.MOUNTS
 
 func _show_hand_menu(hand: int) -> void:
 	var u: TftdUnitNode = _map.get_selected_unit()
@@ -1401,9 +1523,15 @@ func _show_hand_menu(hand: int) -> void:
 	var shots := mounted or types.is_empty() or (is_weapon and (hand == 2 or not right_weapon)) # the engine fights with this one
 	_menu_item = held.get("id", -1)
 	if not t.is_empty():
+		if held.type==25:
+			_shots_menu.action(12,"Molecular Control",25)
+			_shots_menu.action(13,"Panic",25)
 		_shots_menu.action(11, "Throw", u.get_max_tu() * 25 / 100)
 		if t.grenade > 0 and held.fuse < 0:
 			_shots_menu.action(10, "Prime Grenade", u.get_max_tu() * 50 / 100)
+	var burst: Dictionary = _map.auto_shot_info(u)
+	if shots and not burst.is_empty():
+		_shots_menu.action(4, "Auto Shot", burst.tu, burst.chance)
 	if shots and _map.can_shoot(u, false):
 		_shots_menu.action(1, "Snap Shot", _map.get_shot_tu(u, false), _map.get_hit_chance(u, false))
 	if shots and _map.can_shoot(u, true):
@@ -1729,12 +1857,25 @@ func _ask_abort() -> void:
 			else: out += 1
 	_abort_counts = Vector2i(aboard, out)
 	_abort_ask.dialog_text = "%d aboard the craft would return.\n%d outside would be left behind." % [aboard, out]
+	_transfer_exit=false
+	if not _abort_ask.canceled.is_connected(_cancel_transfer):_abort_ask.canceled.connect(_cancel_transfer)
+	if Stages.NEXT.has(_deployment()):
+		var crossing=0
+		for u in _squad():
+			if u.is_alive() and _on_exit(u):crossing+=1
+		if crossing>0:
+			_transfer_exit=true
+			_abort_ask.dialog_text="Advance %d units on the exit tiles? All others will be left behind."%crossing
 	_abort_ask.popup_centered()
+
+func _cancel_transfer()->void:
+	_transfer_exit=false
 
 func _abort() -> void:
 	_battle_over = true
 	_clear_preview()
 	_result_label.text = "MISSION ABORTED\n%d returned with the craft, %d left behind." % [_abort_counts.x, _abort_counts.y]
+	if _transfer_exit:_result_label.text="ADVANCING TO NEXT STAGE"
 	_end_turn_btn.disabled = true
 	_result_panel.visible = true
 
@@ -1831,6 +1972,9 @@ func _toggle_sheet() -> void:
 		["Armour", str(u.get_armor())], ["Firing accuracy", str(u.get_firing_accuracy())], ["Reactions", str(u.get_reactions())],
 		["Fatal wounds", _wounds_text(u)], ["Stance", "Kneeling" if u.is_kneeling() else "Standing"], ["In the right hand", str(u.get_weapon_key()).replace("_", " ").capitalize()]]
 	if _map.can_shoot(u, false):
+		var burst: Dictionary = _map.auto_shot_info(u)
+		if not burst.is_empty():
+			rows.append(["Auto Shot", "%d%%, %d TU" % [burst.chance, burst.tu]])
 		rows.append(["Snap shot", "%d%%, %d TU" % [_map.get_hit_chance(u, false), _map.get_shot_tu(u, false)]])
 	if _map.can_shoot(u, true):
 		rows.append(["Launch" if _map.get_max_waypoints(u) > 0 else "Aimed shot", "%d%%, %d TU" % [_map.get_hit_chance(u, true), _map.get_shot_tu(u, true)]])
@@ -1941,7 +2085,7 @@ func _refresh_panel() -> void:
 	_panel_hp.text = str(u.get_health()) if u else ""
 	_panel_bars.queue_redraw()
 	_panel_move.text = ""
-	_panel_hand.text = ["", "\n\n\nSNAP", "\n\n\nLAUNCH" if u and _map.get_max_waypoints(u) > 0 else "\n\n\nAIMED", "\n\n\nTHROW"][_fire_mode]
+	_panel_hand.text = ["", "\n\n\nSNAP", "\n\n\nLAUNCH" if u and _map.get_max_waypoints(u) > 0 else "\n\n\nAIMED", "\n\n\nTHROW", "\n\n\nAUTO"][_fire_mode]
 	var types: Array = _map.get_item_types()
 	var in_hand := {}
 	if u:
@@ -1954,7 +2098,7 @@ func _refresh_panel() -> void:
 		pic.texture = null
 		_panel_hand_rounds[i].text = ""
 		if i == 1 and u and MOUNTS.has(u.get_type_key()):
-			pic.texture = ItemPictures.picture(_map, MOUNTS[u.get_type_key()])
+			pic.texture = ItemPictures.mount(u.get_type_key())
 			pic.position = Vector2(280,4) * _panel_scale
 			if not pic.texture:
 				_panel_hand.text = "FIRE"

@@ -76,6 +76,9 @@ static func craft_rig(craft: Dictionary) -> Node3D:
 	holder.name = "Trim"
 	rig.add_child(holder)
 	holder.add_child(model)
+	# Keep the researched craft's smooth alien-alloy finishes from Blender.
+	if data.model == R.CRAFT.BARRACUDA.model and DisplayServer.get_name() != "headless":
+		_plate_finish(model)
 	var box := bounds(model)
 	model.position = -box.get_center()
 	rig.set_meta("hull", model)
@@ -116,3 +119,61 @@ static func _stand_in(size: Vector3, colour: Color) -> Node3D:
 	mi.mesh = box
 	root.add_child(mi)
 	return root
+
+
+# Plates share model coordinates so the seams continue across mesh boundaries.
+# Preserve the original windows, light strips, weapon pods and small fittings.
+static func _plate_finish(model: Node3D) -> void:
+	var shader := Shader.new()
+	shader.code = """
+shader_type spatial;
+uniform vec4 paint : source_color;
+uniform mat4 local_frame;
+varying vec3 p;
+varying vec3 n;
+void vertex(){
+	p = (local_frame * vec4(VERTEX,1.)).xyz;
+	n = normalize(mat3(local_frame)*NORMAL);
+}
+float hash(vec2 x) {
+	vec3 a = fract(vec3(x.xyx)*vec3(.1031,.11369,.13787));
+	a += dot(a,a.yzx+19.19);
+	return fract((a.x+a.y)*a.z);
+}
+void fragment(){
+	vec2 uv = abs(n.y) > .48 ? p.xz : (abs(n.x)>abs(n.z) ? p.yz : p.xy);
+	uv *= vec2(.72,.51);
+	vec2 fw = max(fwidth(uv), vec2(.0001));
+	uv.y += floor(uv.x)*.5;
+	vec2 f = abs(fract(uv)-.5);
+	vec2 seam = 1.-smoothstep(vec2(0.),fw+.009,.5-f);
+	float join = max(seam.x,seam.y);
+	float panel = hash(floor(uv));
+	float salt = hash(floor(uv*80.));
+	float rivet = 1.-smoothstep(.009,.023+fw.x*.25,length(f-.451));
+	float wear = smoothstep(.38,.49,max(f.x,f.y))*(salt-.35);
+	float mask = 1.-smoothstep(.035,.16,max(fw.x,fw.y));
+	vec3 steel = mix(paint.rgb,vec3(.11,.15,.17),.34);
+	ALBEDO = steel * (.86 + mask*((panel-.5)*.19 - .56*join + .16*wear - .54*rivet));
+	ROUGHNESS = .42 + .17*panel + .12*join + .08*salt;
+	METALLIC = .47;
+}
+"""
+	for m in model.find_children("*", "MeshInstance3D", true, false):
+		var xf := Transform3D.IDENTITY
+		var parent: Node = m
+		while parent != model:
+			if parent is Node3D:
+				xf = parent.transform * xf
+			parent = parent.get_parent()
+		for i in m.mesh.get_surface_count():
+			var src := m.get_active_material(i) as StandardMaterial3D
+			if not src or src.albedo_texture or src.emission_enabled:
+				continue
+			var key := src.resource_name.to_lower()
+			if "hull" in key or "belly" in key or "deck" in key or "plate" in key:
+				var panel := ShaderMaterial.new()
+				panel.shader = shader
+				panel.set_shader_parameter("paint",src.albedo_color)
+				panel.set_shader_parameter("local_frame",xf)
+				m.set_surface_override_material(i,panel)

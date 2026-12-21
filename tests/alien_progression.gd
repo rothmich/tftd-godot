@@ -63,7 +63,9 @@ func run():
 		var enemies=map.get_units().filter(func(u):return u.get_faction()==1)
 		print("DEPLOY ",mission.deployment," ",enemies.size(),"/",roster.size()," on ",map.terrain)
 		check(enemies.size()==roster.size(),fixture)
-		check(map.get_units().size()-enemies.size()==mission.squad,"squad size")
+		check(map.get_units().filter(func(u):return u.get_faction()==0).size()==mission.squad,"squad size")
+		var civilians=map.get_units().filter(func(u):return u.get_faction()==2)
+		check(civilians.size()==(16 if fixture[0] in ["terror","ship"] else 0),"civilians")
 		for j in mini(enemies.size(),roster.size()):
 			var enemy=enemies[j]
 			var row=roster[j]

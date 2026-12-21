@@ -7,6 +7,8 @@ from pathlib import Path
 from math import sin,cos,pi,tau
 from mathutils import Vector
 args=sys.argv[sys.argv.index('--')+1:]
+sys.path.insert(0,str(Path(__file__).parent))
+import pipe_tiles
 root,out=map(Path,args[:2])
 out.mkdir(parents=True,exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -112,11 +114,6 @@ def prop(kind,i,r):
    u=.125+.25*j
    if abs(sx)>abs(sy):block(u if sx>0 else 2-u,1,0,.25,2,(j+1)*h/8,2,.008)
    else:block(1,u if sy>0 else 2-u,0,2,.25,(j+1)*h/8,2,.008)
- elif name=='PIPES' and h>.42:
-  rad=min(h*.44,min(w,d)*.41);H=z+rad
-  def at(t):return (x,t,H) if d>w else (t,y,H)
-  tube(at(0),at(2),rad,1,14)
-  for p in [.05,.34,1.66,1.95]:tube(at(p-.045),at(p+.045),rad*1.14,3 if p in [.34,1.66] else 2,14)
  elif kind in ['ruins','brass'] and h>.4:
   if min(w,d)<1.13 or i%5==1:
    R0=min(w,d)*.46
@@ -192,15 +189,18 @@ nodes=material.node_tree.nodes;vc=nodes.new('ShaderNodeVertexColor');vc.layer_na
 material.node_tree.links.new(vc.outputs[0],nodes['Principled BSDF'].inputs['Base Color'])
 row=0;total=0
 for name in sorted(set(sum(banks.values(),[]))-preserve):
+ if '--pipes-only' in args and name!='PIPES':continue
  col=bpy.data.collections.new(name);scene.collection.children.link(col)
  kind=theme(name);pal=list(map(color,palette[kind].split()))
+ if name=='PIPES':pal=list(map(color,pipe_tiles.COLORS.split()))
  raw=(root/'TERRAIN'/(name+'.MCD')).read_bytes()
  records=[raw[j:j+62] for j in range(0,len(raw),62)]
  opened={r[46] for r in records if (r[30] or r[35]) and r[46]}
  count=0
  for i,r in enumerate(records):
   v=[];faces=[];paints=[];R=random.Random(name+str(i));key='%s_%02d'%(name,i)
-  if i in opened and not any(r[8:20]):
+  if name=='PIPES':pipe_tiles.build(i,block,tube,face,R)
+  elif i in opened and not any(r[8:20]):
    panel(r[53]==1,2.4,False,True)
   elif r[53]==0:
    if r[32] and kind!='sea':continue
@@ -213,7 +213,7 @@ for name in sorted(set(sum(banks.values(),[]))-preserve):
  row+=math.ceil(count/12)*2.8+3;total+=count
  print(name,count,flush=True)
 print('TOTAL',total,flush=True)
-if len(args)>2:
+if len(args)>2 and not args[2].startswith('--'):
  for area in bpy.context.screen.areas:
   if area.type=='VIEW_3D':
    view=area.spaces.active;view.overlay.show_overlays=False;view.shading.color_type='VERTEX'

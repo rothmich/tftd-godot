@@ -23,7 +23,7 @@ Dictionary TftdMapNode::tactical_snapshot() const {
     Dictionary out;
     if (_active_faction || _units.empty() || any_unit_moving() || get_door_motion_count()) return out;
     Array soldiers, items, doors;
-    Dictionary alien_state, bodies;
+    Dictionary alien_state, bodies, identities, service, status;
     for (size_t i = 0; i < _units.size(); ++i) {
         auto *u = _units[i];
         if (u->_dying || u->_rise_delay > 0) return Dictionary();
@@ -33,6 +33,12 @@ Dictionary TftdMapNode::tactical_snapshot() const {
         PackedInt32Array seen;
         for (int j = 0; j < int(_units.size()); ++j)
             if (u->has_sighted(_units[j]->get_instance_id())) seen.push_back(j);
+        Dictionary meta;
+        for(const char *key:{"energy","morale","original_side","killed_by","panic_turn","campaign_stats"})
+            if(u->has_meta(key)) meta[key]=u->get_meta(key);
+        status[int(i)]=meta;
+        if (u->has_meta("soldier_id")) service[int(i)] = fields(Dictionary(u->get_meta("career", Dictionary())).duplicate(true), u->get_meta("campaign_stats", Dictionary()));
+        if (u->has_meta("soldier_id")) identities[int(i)] = u->get_meta("soldier_id");
         if (u->has_meta("corpse_item")) bodies[int(i)] = u->get_meta("corpse_item");
         if (u->has_meta("alien_role"))
             alien_state[int(i)] = fields(u->get_meta("alien_role"), u->get_meta("stun_points", 0), u->has_meta("captured"));
@@ -66,6 +72,9 @@ Dictionary TftdMapNode::tactical_snapshot() const {
     }
     out["burning"] = burning;
     out["shape"] = Vector3i(_map_data.cols, _map_data.rows, _map_data.levels);
+    out["soldier_ids"] = identities;
+    out["status"]=status;
+    out["service"] = service;
     out["bodies"] = bodies;
     out["alien_state"] = alien_state;
     out["units"] = soldiers; out["items"] = items; out["doors"] = doors;
@@ -130,6 +139,14 @@ bool TftdMapNode::restore_tactical(const Dictionary &s) {
         auto *u = create_unit(key, a[1], a[2]);
         if (!u) return false;
         u->set_name(String(a[22]));
+        const Dictionary identities = s.get("soldier_ids", Dictionary());
+        if (identities.has(i)) u->set_meta("soldier_id", identities[i]);
+        const Dictionary service = s.get("service", Dictionary());
+        if (service.has(i)) {
+            const Array entry = service[i];
+            u->set_meta("career", entry[0]);
+            u->set_meta("campaign_stats", entry[1]);
+        }
         const Dictionary alien_state = s.get("alien_state", Dictionary());
         if (alien_state.has(i) && u->get_faction() == 1) {
             const Array data = alien_state[i];
@@ -139,6 +156,10 @@ bool TftdMapNode::restore_tactical(const Dictionary &s) {
             if (bool(data[2])) u->set_meta("captured", true);
         }
         if (key.begins_with("TDXCOM_")) u->set_look(int(a[8]));
+        const Dictionary status=s.get("status",Dictionary());
+        const Dictionary meta=status.get(i,Dictionary());
+        for(const char *key:{"energy","morale","original_side","killed_by","panic_turn","campaign_stats"})
+            if(meta.has(key)) u->set_meta(key,meta[key]);
         place_unit(u);
         if (burning.has(i)) {
             const Array state = burning[i];

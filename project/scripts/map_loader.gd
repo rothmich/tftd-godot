@@ -11,7 +11,7 @@ extends TftdMapNode
 @export_range(-1, 23) var battle_hour := -1 ## local time when the craft lands, for the light (day 6:45 am to 5:15 pm, night 7:15 pm to 4:45 am, twilight between); -1: a time that goes with the seed
 @export_range(0, 59) var battle_minute := 0
 @export_range(2, 6) var blocks := 4 ## along each side, 10 tiles each
-@export_range(1, 12) var squad_size := 8
+@export_range(1, 26) var squad_size := 8
 ## The squad's craft: "blender" (its own map tiles, each piece modelled in Blender: tools/blender/terrain/models/TRITON), "original" (from the game files, refined), "triton" (built in code) or a sculpted model such as "petrel" (meshes/craft)
 @export var craft := "blender"
 ## Which of X-COM's craft carried the squad: "TRITON", "HAMMER" (the Hammerhead) or "LEVIATH" (the Leviathan): the name its map and terrain files share
@@ -74,17 +74,23 @@ const STOCK_IDS := {"Dart Gun":0,"Dart Clip":1,"Jet Harpoon":2,"Harpoon Clip":3,
 	"Vibro Blade":28,"Thermic Lance":29,"Heavy Thermic Lance":30,"Sonic Cannon":34,"Sonic Pistol":38,
 	"Gauss Pistol Clip":47,"Gauss Rifle Clip":48,"Heavy Gauss Clip":49,"Sonic Pulser":44,
 	"Cannon Power Clip":35,"Blasta Power Clip":37,"Pistol Power Clip":39,"Disruptor Pulse Launcher":40,
-	"Disruptor Ammo":41,"Thermal Shok Launcher":42,"Thermal Shok Bomb":43,"M.C. Reader":46}
+	"Disruptor Ammo":41,"Thermal Shok Launcher":42,"Thermal Shok Bomb":43,"M.C. Reader":46,"M.C. Disruptor":25}
 var pending_restore: Dictionary = {}
 var restored := false
 func _stock() -> void:
 	if has_meta("craft_stock"): remove_meta("craft_stock")
 	var mission:Dictionary=Engine.get_meta("tftd_mission",{})
 	var kit:Dictionary=mission.get("loadout",{})
-	if not kit.is_empty():
+	if mission.has("loadout") or not kit.is_empty():
 		var stock:Dictionary={}
+		# The transport limit applies on dispatch. Gear picked up in combat
+		# does not disappear when survivors descend to another deck.
+		var room := 999999 if mission.has("base_modules") or mission.has("stage_inventory") else 80
 		for key in kit:
-			if STOCK_IDS.has(key): stock[STOCK_IDS[key]]=maxi(int(kit[key]),0)
+			if not STOCK_IDS.has(key):continue
+			var qty:=clampi(int(kit[key]),0,room)
+			stock[STOCK_IDS[key]]=qty
+			room-=qty
 		set_meta("craft_stock",stock)
 	elif starter_triton or (ship=="TRITON" and (terrain in ["LINERT","CARGO","ENTRY"] or not mission.is_empty())):
 		set_meta("craft_stock",STARTER_STOCK.duplicate())
@@ -111,6 +117,47 @@ func start() -> void:
 		_loading=null
 
 func _build_mission() -> void:
+	if has_meta("base_modules"): remove_meta("base_modules")
+	var deployment: Dictionary = Engine.get_meta("tftd_mission",{})
+	const Stages=preload("res://geoscape/stages.gd")
+	for key in ["interior_blocks","interior_size","remaining_rounds","vehicle_hp","stage_inventory"]:
+		if has_meta(key):remove_meta(key)
+	var stage_name:String=deployment.get("deployment","")
+	if has_meta("civilian_models"):remove_meta("civilian_models")
+	if stage_name in ["PORT_TERROR","ISLAND_TERROR","CARGO_SHIP_P1","CARGO_SHIP_P2","CRUISE_SHIP_P1","CRUISE_SHIP_P2"]:
+		var models=[]
+		for i in 16:
+			if stage_name.begins_with("CARGO"):models.append("CIVIL_2" if i%2 else "CIVIL_1")
+			else:models.append("CIVIL_2F" if i%2 else "CIVIL_1T")
+		set_meta("civilian_models",models)
+	if Stages.BANK.has(stage_name):
+		battlefield=false
+		terrain=Stages.BANK[stage_name]
+		depth=deployment.depth
+		squad_size=deployment.squad
+		quick_level=deployment.difficulty
+		battle_hour=deployment.get("hour",12)
+		var layout=Stages.layout(terrain,deployment.seed)
+		map_name=layout[0][0]
+		mcd_names=PackedStringArray(preload("res://geoscape/terrain_gallery.gd").BANKS[terrain])
+		set_meta("interior_blocks",layout)
+		var dims=Vector3i(60,60,2)
+		if terrain in ["CARGO","LINERB"]:dims=Vector3i(30,70,4)
+		elif terrain=="A_BASE":dims=Vector3i(60,60,4)
+		elif terrain=="GRUNGE":dims=Vector3i(40,40,4)
+		set_meta("interior_size",dims)
+		if deployment.has("stage_inventory"):set_meta("stage_inventory",deployment.stage_inventory)
+		set_meta("remaining_rounds",deployment.get("remaining_rounds",[]))
+		set_meta("vehicle_hp",deployment.get("vehicle_hp",[]))
+		_stock()
+	if deployment.get("base_modules",[]).size()==36:
+		battlefield=false
+		terrain="XBASES"
+		map_name="XBASESDEF"
+		depth=0
+		mcd_names=PackedStringArray(preload("res://geoscape/terrain_gallery.gd").BANKS.XBASES)
+		set_meta("base_modules",deployment.base_modules)
+		_stock()
 	if not pending_restore.is_empty():
 		_restore_map()
 		return
@@ -132,9 +179,12 @@ func _build_mission() -> void:
 		if arg.begins_with("--wear="):
 			var w := arg.trim_prefix("--wear=").to_upper()
 			wear = WEAR_PRESETS[w] if WEAR_PRESETS.has(w) else clampf(float(w), 0.0, 1.0)
-	if has_meta("alien_roster"):remove_meta("alien_roster")
+	for tag in ["alien_roster","campaign_crew","campaign_vehicles"]:
+		if has_meta(tag): remove_meta(tag)
 	if Engine.has_meta("tftd_mission"):
 		var plan:Dictionary=Engine.get_meta("tftd_mission")
+		set_meta("campaign_crew",plan.get("crew",[]))
+		set_meta("campaign_vehicles",plan.get("vehicles",[]))
 		if not plan.get("alien_roster",[]).is_empty():
 			set_meta("alien_roster",plan.alien_roster)
 			alien_race=plan.alien_roster[0].model
@@ -191,7 +241,8 @@ func _build_mission() -> void:
 		battle_hour = clampi(int(m.get("hour", battle_hour)), 0, 23)
 		battle_minute = 0
 		depth = int(m.get("depth", depth))
-		squad_size = clampi(int(m.get("squad", squad_size)), 1, 12)
+		var capacity := preload("res://basescape/base_ops.gd").crew_space({"type":ship,"vehicles":m.get("vehicles",[])})
+		squad_size = clampi(int(m.get("squad", squad_size)), 0, capacity)
 		alien_sub = str(m.get("uso_type", "")) # a crash site: the sub that went down, and what hit it
 		if m.get("deployment","") in ["ARTIFACT_SITE_P1","ALIEN_BASE_ASSAULT"]:alien_sub="NONE"
 		crash_seed = int(m.get("crash_seed", 0))

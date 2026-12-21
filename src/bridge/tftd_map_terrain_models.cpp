@@ -324,6 +324,12 @@ void TftdMapNode::load_terrain_models() {
     const bool liner = std::any_of(_mcd_names.begin(), _mcd_names.end(), [](const std::string &key) {
         return key.starts_with("LINERA_");
     });
+    const bool pipes = std::any_of(_mcd_names.begin(), _mcd_names.end(), [](const std::string &key) {
+        return key.starts_with("PIPES_");
+    });
+    Ref<Shader> pipe_shader;
+    if (pipes && !has_meta("cargo_original"))
+        pipe_shader = ResourceLoader::get_singleton()->load("res://shaders/pipe_station.gdshader");
     Ref<Shader> deck_shader;
     if ((cargo || liner) && !has_meta("cargo_original")) {
         deck_shader = ResourceLoader::get_singleton()->load("res://shaders/freighter.gdshader");
@@ -355,7 +361,7 @@ void TftdMapNode::load_terrain_models() {
         // Nothing drawn (or the craft's own), unless it is a piece of the craft drawn from its Blender pieces that the
         // rules raise units on though it has no solid (the Triton's wing slat, TRITON 11, T -4): its model carries them.
         const bool craft = is_craft_part(static_cast<uint16_t>(i));
-        if (!craft && (base_tiles || colony || cargo || liner) && has_meta("cargo_original")) continue;
+        if (!craft && (base_tiles || colony || cargo || liner || pipes) && has_meta("cargo_original")) continue;
         // The airlock and pen are a shared physical surface, not solid blocks.
         const auto &name = _mcd_names[i];
         if (base_tiles && ((name.starts_with("XBASES03_") && name >= "XBASES03_33") ||
@@ -385,6 +391,14 @@ void TftdMapNode::load_terrain_models() {
         for (int s = 0; s < mesh->get_surface_count(); ++s) {
             Ref<BaseMaterial3D> m = mesh->surface_get_material(s);
             if (m.is_null()) continue;
+            if (pipe_shader.is_valid() && name.starts_with("PIPES_")) {
+                Ref<ShaderMaterial> enamel;
+                enamel.instantiate();
+                enamel->set_shader(pipe_shader);
+                enamel->set_shader_parameter("lamp", name == "PIPES_48");
+                mesh->surface_set_material(s, enamel);
+                continue;
+            }
             if (colony_part && colony_shader.is_valid()) {
                 Ref<ShaderMaterial> skin;
                 skin.instantiate();
@@ -683,6 +697,10 @@ void TftdMapNode::place_chunk_models(int cx, int cy, int level) {
                 mi->set_meta("tile", Vector3i(tx, ty, level));
                 mi->set_meta("slot", slot);
                 mi->set_meta("part", part);
+                // PIPES04 places a curved hull section in the north wall slot behind a stair.
+                // Leave the stair exposed without changing the saved parts or collision data.
+                if (slot == 2 && _mcd_names[part] == "PIPES_14" && t.object != 0)
+                    mi->set_scale(Vector3(1, 1, .065f));
                 show_as_seen(this, mi, part_seen(Vector3i(tx, ty, level), slot, part));
                 root->add_child(mi);
                 cut_at_ceiling(mi, level); // nothing above the level on show

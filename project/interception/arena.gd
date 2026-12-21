@@ -40,14 +40,14 @@ func setup(depth_band: int) -> void:
 	sm.shader = _sky_shader()
 	sm.set_shader_parameter("deep", water.darkened(0.75))
 	sm.set_shader_parameter("mid", water)
-	sm.set_shader_parameter("up", water.lightened(0.55 if b.shafts else 0.18))
+	sm.set_shader_parameter("up", water.lightened(0.34 if b.shafts else 0.18))
 	sm.set_shader_parameter("glow", float(b.sun))
 	sky.sky_material = sm
 	sky.radiance_size = Sky.RADIANCE_SIZE_64
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(.37, .59, .68).lerp(water, .24)
-	env.ambient_light_energy = 0.55 + 0.35 * float(b.sun)
+	env.ambient_light_energy = 0.39 + 0.29 * float(b.sun)
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	env.fog_density = float(b.fog)
@@ -61,20 +61,20 @@ func setup(depth_band: int) -> void:
 	env.ssao_radius = 1.5
 	env.ssao_intensity = 1.6
 	env.glow_enabled = true
-	env.glow_intensity = 0.9
-	env.glow_bloom = 0.012
+	env.glow_intensity = 0.51
+	env.glow_bloom = 0.0
 	env.glow_hdr_threshold = 1.1
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.06
+	env.adjustment_saturation = 0.86
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 	# The light from above, bluer and weaker deeper down.
 	sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-52, 32, 0)
-	sun.light_color = Color(0.62, 0.86, 0.95)
-	sun.light_energy = float(b.sun) * 1.55
+	sun.light_color = Color(0.76, 0.91, 0.94)
+	sun.light_energy = float(b.sun) * 1.20
 	sun.light_specular = .57
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 160.0
@@ -83,7 +83,7 @@ func setup(depth_band: int) -> void:
 	# Soft counterlight catches the edges of metallic wings against the deep.
 	var rim := DirectionalLight3D.new()
 	rim.rotation_degrees = Vector3(-24, -140, 0)
-	rim.light_color = Color(.36, .84, 1.0)
+	rim.light_color = Color(.42, .74, .85)
 	rim.light_energy = .32 + float(b.sun) * .69
 	rim.light_specular = .24
 	add_child(rim)
@@ -179,6 +179,13 @@ void fragment() {
 	_thermo.position.y = THERMOCLINE_Y
 	add_child(_thermo)
 
+func prepare_landing() -> float:
+	var y: float = BANDS[band].floor
+	if not _floor:
+		_build_floor(y, BANDS[band].water)
+	_floor.material_override.set_shader_parameter("landing", 1.0)
+	return y
+
 func _build_floor(y: float, water: Color) -> void:
 	_floor = MeshInstance3D.new()
 	_floor.name = "SeaFloor"
@@ -195,9 +202,11 @@ uniform vec4 sand : source_color;
 uniform float t = 0.0;
 uniform float caustics = 0.0;
 varying vec3 wp;
+uniform float landing = 0.0;
 float h(vec2 p) {
-	return sin(p.x * 0.031) * cos(p.y * 0.027) * 6.0 + sin(p.x * 0.11 + p.y * 0.07) * 1.6
+	float terrain = sin(p.x * 0.031) * cos(p.y * 0.027) * 6.0 + sin(p.x * 0.11 + p.y * 0.07) * 1.6
 		+ sin(p.y * 0.21 - p.x * 0.05) * 0.7;
+	return terrain * mix(1.0, smoothstep(120.,180.,length(p)), landing);
 }
 void vertex() {
 	vec3 w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -270,7 +279,7 @@ void fragment() {
 	float d = length(VERTEX);
 	a *= smoothstep(8.0, 40.0, d) * exp(-d * 0.006);
 	float fine = .52 + .27*sin(u*33.0 + phase + t*.19) + .17*sin(u*72.0-phase-t*.24);
-	ALBEDO = vec3(.14,.67,.95) * a * strength * fine;
+	ALBEDO = vec3(.36,.74,.81) * a * strength * fine;
 	ALPHA = 1.0;
 }
 """
@@ -287,7 +296,7 @@ void fragment() {
 		var mat := ShaderMaterial.new()
 		mat.shader = mat_shader
 		mat.set_shader_parameter("phase", rng.randf() * TAU)
-		mat.set_shader_parameter("strength", 0.155 if band == 1 else 0.088)
+		mat.set_shader_parameter("strength", 0.067 if band == 1 else 0.035)
 		mi.material_override = mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var a := rng.randf() * TAU
@@ -300,9 +309,9 @@ void fragment() {
 func _build_snow() -> void:
 	_snow = CPUParticles3D.new()
 	_snow.name = "Particulate"
-	_snow.amount = 1350
-	_snow.lifetime = 9.0
-	_snow.preprocess = 9.0
+	_snow.amount = 2200
+	_snow.lifetime = 3.8
+	_snow.preprocess = 3.8
 	_snow.local_coords = false
 	_snow.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	_snow.emission_box_extents = Vector3(45, 30, 45)
@@ -314,7 +323,7 @@ func _build_snow() -> void:
 	_snow.scale_amount_min = 0.5
 	_snow.scale_amount_max = 1.6
 	var q := QuadMesh.new()
-	q.size = Vector2(0.095, 0.095)
+	q.size = Vector2(0.064, 0.064)
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
@@ -351,12 +360,12 @@ uniform float glow = 1.0;
 void sky() {
 	float y = EYEDIR.y;
 	float scatter = smoothstep(-.63, .44, y);
-	vec3 c = mix(deep.rgb*.7, mid.rgb*1.38, pow(scatter, 1.65));
+	vec3 c = mix(deep.rgb*.7, mid.rgb*1.13, pow(scatter, 1.65));
 	c = mix(c, up.rgb, smoothstep(.025, .93, y));
 	c += up.rgb * pow(max(y, 0.0), 6.0) * glow * 0.6;
 	vec3 light_dir = normalize(vec3(-.35, .82, -.44));
 	float halo = pow(max(0.,dot(EYEDIR,light_dir)), 5.);
-	c += vec3(.08,.45,.58)*glow*halo;
+	c += vec3(.09,.23,.27)*glow*halo;
 	COLOR = c;
 }
 """

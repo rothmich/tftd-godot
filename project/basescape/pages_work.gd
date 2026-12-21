@@ -145,7 +145,7 @@ class CurrentProduction extends "res://basescape/page.gd":
 		Kit.text(px, 16, 62, 70, 9, Text.line(97, "ITEM"), 1)
 		for h in [[88, 52, Text.line(98, "Technicians Allocated")], [142, 44, Text.line(99, "Units Produced")],
 				[188, 40, Text.line(100, "Total to Produce")], [230, 40, Text.line(101, "Cost per Unit")],
-				[272, 42, Text.line(102, "Days/Hours Left")]]:
+				[274, 32, Text.line(102, "Days/Hours Left")]]:
 			Kit.text_wrapped(px, h[0], 44, h[1], h[2], 1, 1)
 		var mine := Production.projects(state, base)
 		var rows: Array = mine.map(func(m):
@@ -153,7 +153,7 @@ class CurrentProduction extends "res://basescape/page.gd":
 			return [Text.name(m.item), str(m.engineers), str(m.produced), str(m.total),
 				Kit.money(int(Production.project(m.item).get("cost", 0))),
 				"-" if h < 0 else "%d/%d" % [h / 24, h % 24]])
-		list(px, 8, 80, 288, 88, [[16, 72, 0], [88, 52, 1], [142, 44, 1], [188, 40, 1], [226, 46, 2], [272, 42, 1]],
+		list(px, 8, 80, 298, 88, [[16, 72, 0], [88, 52, 1], [142, 44, 1], [188, 40, 1], [226, 46, 2], [274, 32, 1]],
 			rows, 244, func(i): go(ProductionInfo.new(host, mine[i])))
 		btn(px, 8, 176, 148, 16, Text.line(103, "New Production"), func(): go(NewProduction.new(host)))
 		btn(px, 164, 176, 148, 16, Text.line(76, "OK"), back)

@@ -184,14 +184,18 @@ func missions() -> void:
 		count+=1
 		var sub: bool=obj.has("mission")
 		var k: String=obj.get("country",state.Strategy.nearest(obj.lat,obj.lon))
-		var title: String="USO %d   %s" % [obj.id,obj.type] if sub else "%s %d" % [host.site_name(obj),obj.id]
+		var title: String="USO %d" % obj.id if sub else "%s %d" % [host.site_name(obj),obj.id]
+		if obj.get("decoded",false):
+			title+="   "+str(obj.get("type",obj.get("uso_type","")))
 		var end:=int(obj.get("deadline",0))*3600 if sub else int(obj.get("expires",0))
 		var bar:=row()
 		line(title+"   •   "+k,true,bar)
 		button(bar,"Locate",locate.bind(obj))
 		var mission: Dictionary=state.find(state.missions,obj.get("mission",-1))
-		var text: String=mission.get("kind",obj.get("terrain",""))
-		if not mission.is_empty(): text+="   •   Wave %d of %d" % [mission.wave,state.Strategy.WAVES[mission.kind].size()]
+		var text: String=state.Strategy.contact_details(obj,mission) if sub else obj.get("terrain","")
+		if sub and obj.get("decoded",false) and not mission.is_empty():
+			var waves:Array=state.Strategy.Ocean.WAVES[state.Strategy.OBJECTIVES[mission.kind]] if mission.has("launch_at") else state.Strategy.WAVES[mission.kind]
+			text+="   •   Wave %d of %d" % [mission.wave,waves.size()]
 		if end: text+="   •   %d h remaining" % maxi(0,ceili((end-state.clock.seconds)/3600.0))
 		line(text)
 		if obj.get("kind","")=="defense":
@@ -200,22 +204,30 @@ func missions() -> void:
 			else:line("No defenders present. Recall a transport.")
 			continue
 		for cr in state.crafts:
-			if cr.status!="home": continue
+			if not Ops.ready(cr): continue
 			if sub and cr.get("weapons",[]).is_empty(): continue
 			if not sub and (state.CRAFT_TYPES[cr.type].soldiers<1 or Ops.crew_of(state,cr).is_empty()): continue
 			var dist:=preload("res://geoscape/geo_math.gd").distance_nm(cr.lat,cr.lon,obj.lat,obj.lon)
 			var eta:=dist/float(state.CRAFT_TYPES[cr.type].speed)
 			button(body,"Send %s   •   %.1f h to current position" % [cr.name,eta],dispatch.bind(cr.id,obj.id,sub))
 		body.add_child(HSeparator.new())
-	if count==0: line("No contacts. Completed sonar facilities scan once an hour.")
+	if count==0: line("No contacts. Checking for sonar contacts.")
 	for cr in state.crafts:
-		if cr.status=="home": continue
+		var condition:String=cr.get("service","") if cr.status=="home" else cr.status.capitalize()
+		if condition.is_empty():condition="Ready"
+		var pct:=int(cr.fuel)*100/int(state.CRAFT_TYPES[cr.type].fuel)
 		var r:=row()
-		line("%s    %s" % [cr.name,cr.status.capitalize()],false,r)
+		line("%s    %s    Fuel %d%%   %s" % [cr.name,condition,pct,cr.get("shortage","")],false,r)
+		if state.final_ready(cr):button(r,"Assault T’leth",_final.bind(cr))
+		if cr.status=="home":continue
 		if cr.status=="there": button(r,"Engage",engage.bind(cr))
 		if cr.status!="back": button(r,"Recall",recall.bind(cr.id))
 	line("Recent reports",true)
 	for i in range(state.log_lines.size()-1,maxi(-1,state.log_lines.size()-11),-1): line(state.log_lines[i])
+
+func _final(cr:Dictionary)->void:
+	close()
+	host.confirm_final(cr)
 
 func locate(obj: Dictionary) -> void:
 	close()

@@ -173,7 +173,7 @@ func _draw() -> void:
 		else:
 			for cell in CELLS[c]:
 				draw_rect(Rect2(_to_screen(o + Vector2(cell) * CELL), Vector2(CELL, CELL) * _k), edge, false, maxf(1.0, _k * 0.5))
-		_text(NAMES[c], o + Vector2(0, -7), 5.0, Color(0.55, 0.8, 0.95))
+		_text("MOUNT" if c==2 and unit and ItemPictures.MOUNTS.has(unit.get_type_key()) else NAMES[c], o + Vector2(0, -7), 5.0, Color(0.55, 0.8, 0.95))
 	for x in GROUND_COLS:
 		for y in GROUND_ROWS:
 			draw_rect(Rect2(_to_screen(Vector2(ORIGIN[0]) + Vector2(x, y) * CELL), Vector2(CELL, CELL) * _k), Color(edge, 0.45), false, maxf(1.0, _k * 0.5))
@@ -289,6 +289,16 @@ func _place_items() -> void:
 		c.queue_free()
 	if unit == null:
 		return
+	if ItemPictures.MOUNTS.has(unit.get_type_key()):
+		var mount:=TextureRect.new()
+		mount.name="FixedWeapon"
+		mount.texture=ItemPictures.mount(unit.get_type_key())
+		mount.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+		mount.texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		mount.size=Vector2(32,48)*_k
+		mount.position=_to_screen(Vector2(ORIGIN[2]))
+		mount.mouse_filter=Control.MOUSE_FILTER_IGNORE
+		_items_root.add_child(mount)
 	for it in map.get_unit_items(unit):
 		if not _held.is_empty() and it.id == _held.id:
 			continue
@@ -346,6 +356,9 @@ func _close() -> void:
 
 func _take(p: Vector2) -> void:
 	var c := _container_at(p)
+	if c==2 and ItemPictures.MOUNTS.has(unit.get_type_key()):
+		_say("%s • Fixed weapon"%ItemPictures.LABELS[unit.get_type_key()])
+		return
 	if c < 0:
 		return
 	if c == 0:
@@ -388,6 +401,9 @@ func _put_back() -> void:
 func _drop(p: Vector2) -> void:
 	var t: Dictionary = _types[_held.type]
 	var c := _container_at(p)
+	if c==2 and ItemPictures.MOUNTS.has(unit.get_type_key()):
+		_say("%s • Fixed weapon"%ItemPictures.LABELS[unit.get_type_key()])
+		return
 	if c < 0:
 		return
 	var cell := Vector2i.ZERO

@@ -42,6 +42,12 @@ func _run_single_alien(alien: TftdUnitNode, battle: int) -> void:
 
 		if target:
 			_last_known = target.get_grid_pos()
+			if _step==0 and target.get_faction()==0 and alien.get_meta("campaign_stats",{}).get("psi_skill",0)>0:
+				var panic=randf()<0.5
+				var outcome=_map.molecular_attack(alien,target,panic)
+				if outcome>=0:
+					await _wait_seconds(0.65)
+					continue
 			if alien.has_meta("alien_kit") and _throw_pulser(alien,_last_known):
 				await _wait_seconds(2.65)
 				continue
@@ -81,7 +87,7 @@ func _closest_visible_soldier(alien: TftdUnitNode) -> TftdUnitNode:
 	var best: TftdUnitNode = null
 	var best_d := INF
 	for u in _map.get_units():
-		if u.is_alive() and u.get_faction() == 0 and _map.can_see(alien, u):
+		if u.is_alive() and u.get_faction() in [0,2] and _map.can_see(alien, u):
 			var d := Vector3(alien.get_grid_pos()).distance_squared_to(Vector3(u.get_grid_pos()))
 			if d < best_d:
 				best_d = d

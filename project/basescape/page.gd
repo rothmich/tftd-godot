@@ -179,9 +179,14 @@ func list(px, x: int, y: int, w: int, h: int, cols: Array, rows: Array, colour, 
 			Kit.text(px, int(col[0]), y + i * 8, int(col[1]), 8, str(rows[r][k]), c, false, int(col[2]) if col.size() > 2 else 0)
 		if f.is_valid() or rf.is_valid():
 			add_hot(x, y + i * 8, w, 8, f.bind(r) if f.is_valid() else Callable(), "", rf.bind(r) if rf.is_valid() else Callable())
-	if rows.size() > visible: # the scroll arrows, at the list's right edge outside its columns: a row a step, held
-		arrow(px, x + w + 2, y, 9, 10, "up", func(): scroll -= 1; host.redraw())
-		arrow(px, x + w + 2, y + h - 10, 9, 10, "down", func(): scroll += 1; host.redraw())
+	if rows.size() > visible:
+		# The row highlight can end before the last numeric column.
+		# Leave a gap for the text outline and keep the hit box outside it.
+		var scroll_x := x + w + 2
+		for col in cols:
+			scroll_x = maxi(scroll_x, int(col[0]) + int(col[1]) + 3)
+		arrow(px, scroll_x, y, 9, 10, "up", func(): scroll -= 1; host.redraw())
+		arrow(px, scroll_x, y + h - 10, 9, 10, "down", func(): scroll += 1; host.redraw())
 
 func back() -> void:
 	host.pop()

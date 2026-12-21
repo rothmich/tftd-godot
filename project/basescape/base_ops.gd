@@ -393,6 +393,8 @@ static func sack(state, base: Dictionary, soldier: Dictionary) -> void:
 
 ## Puts an aquanaut on a craft, or takes him off it: "" when done, else why not.
 static func toggle_crew(state, craft: Dictionary, soldier: Dictionary) -> String:
+	if soldier.get("recovery_days",0)>0:
+		return "WOUNDED: %d DAYS" % soldier.recovery_days
 	if craft.get("status", "home") != "home":
 		return "CRAFT IS OUT!"
 	if int(soldier.get("craft", -1)) == int(craft.id):
@@ -410,19 +412,51 @@ static func crew_of(state, craft: Dictionary) -> Array:
 	return state.soldiers.filter(func(s): return int(s.get("craft", -1)) == int(craft.id) and not s.get("dead", false))
 
 static func crew_space(craft: Dictionary) -> int:
-	return int(state_craft_type(craft).get("soldiers", 14))
+	return maxi(0, int(state_craft_type(craft).get("soldiers", 0)) - 4 * craft.get("vehicles", []).size())
 
 static func state_craft_type(craft: Dictionary) -> Dictionary:
-	const T := {"TRITON": {"soldiers": 14}, "HAMMER": {"soldiers": 12}, "LEVIATH": {"soldiers": 26},
-		"BARRACUDA": {"soldiers": 0}, "MANTA": {"soldiers": 0}}
-	return T.get(craft.get("type", "TRITON"), {"soldiers": 14})
+	return Rules.TRANSPORTS.get(craft.get("type",""), {})
+
+static func equipment_count(craft: Dictionary) -> int:
+	var used := 0
+	for n in craft.get("items",{}).values(): used += maxi(0,int(n))
+	return used
+
+# Move whole vehicles separately from the equipment pile.
+static func load_vehicle(state, base: Dictionary, craft: Dictionary, what: String, count: int) -> int:
+	if craft.get("status","home")!="home" or not Rules.PLATFORMS.has(what):return 0
+	var aboard: Array = craft.get("vehicles",[])
+	if count>0:
+		count=mini(count,mini(int(base.stores.get(what,0)),int(state_craft_type(craft).get("vehicles",0))-aboard.size()))
+		count=mini(count,(crew_space(craft)-crew_of(state,craft).size())/4)
+		if count<=0:return 0
+		for i in count: aboard.append(what)
+	else:
+		count=-mini(-count,aboard.count(what))
+		for i in -count: aboard.erase(what)
+	craft.vehicles=aboard
+	base.stores[what]=int(base.stores.get(what,0))-count
+	if base.stores[what]==0:base.stores.erase(what)
+	return count
+
+# Repair old saves once. Put excess back in stores, preserving item order.
+static func normalize_manifest(base: Dictionary, craft: Dictionary) -> void:
+	var room := int(Rules.CRAFT_ITEMS_MAX.get(craft.type,0))
+	for key in craft.get("items",{}).keys():
+		var total:=maxi(0,int(craft.items[key]))
+		var aboard:=mini(total,room)
+		if total>aboard:base.stores[key]=int(base.stores.get(key,0))+total-aboard
+		if aboard>0:craft.items[key]=aboard
+		else:craft.items.erase(key)
+		room-=aboard
 
 ## Moves count of an item between the stores and a craft (count > 0 onto it, < 0 off it). Returns what moved.
 static func load_craft(base: Dictionary, craft: Dictionary, what: String, count: int) -> int:
+	if craft.get("status","home")!="home" or Rules.PLATFORMS.has(what): return 0
 	if not craft.has("items"):
 		craft.items = {}
 	if count > 0:
-		var room: int = Rules.CRAFT_ITEMS_MAX.get(craft.type, 80) - craft.items.values().reduce(func(a, n): return a + int(n), 0)
+		var room: int = maxi(0,int(Rules.CRAFT_ITEMS_MAX.get(craft.type, 0)) - equipment_count(craft))
 		count = mini(mini(count, int(base.stores.get(what, 0))), room)
 	else:
 		count = -mini(-count, int(craft.items.get(what, 0)))
@@ -435,6 +469,81 @@ static func load_craft(base: Dictionary, craft: Dictionary, what: String, count:
 			d.erase(what)
 	return count
 
+# Stores and craft condition travel with the campaign, including partially
+# serviced weapons. Refuelling ticks twice per hour, repairs and reloads hourly.
+const Intercept := preload("res://interception/rules.gd")
+
+static func _consume(b:Dictionary,key:String) -> bool:
+	if b.stores.get(key,0)<=0:return false
+	b.stores[key]-=1
+	if b.stores[key]==0:b.stores.erase(key)
+	return true
+
+static func service(s, at:int) -> Array:
+	var news:=[]
+	for c in s.crafts:
+		if c.status!="home":continue
+		var b:Dictionary=s.find(s.bases,c.base)
+		if b.is_empty():continue
+		var data:Dictionary=Rules.TRANSPORTS[c.type]
+		var full_hour:=at%3600==0
+		var previous:String=c.get("service","")
+		var problem:=""
+		c.service=""
+		if c.get("damage",0)>0:
+			if full_hour:c.damage-=1
+			if c.damage>0:
+				c.service="Repairs"
+				continue
+			full_hour=false
+		var rearming:=false
+		for w in c.get("weapons",[]):
+			var rule:Dictionary=Intercept.WEAPONS.get(w.type,{})
+			if rule.is_empty() or w.ammo>=rule.ammo_max:continue
+			if rule.clip!="" and b.stores.get(rule.clip,0)<=0:
+				problem=rule.clip
+				continue
+			if full_hour:
+				if rule.clip!="":_consume(b,rule.clip)
+				w.ammo=mini(rule.ammo_max,w.ammo+rule.rearm_rate)
+				full_hour=false
+			if w.ammo<rule.ammo_max:rearming=true
+		if rearming:c.service="Rearming"
+		elif c.get("fuel",data.fuel)<data.fuel:
+			if data.has("fuel_item") and not _consume(b,data.fuel_item):
+				problem="Zrbite"
+			else:c.fuel=mini(data.fuel,c.fuel+data.refuel)
+			if c.fuel<data.fuel:c.service="Refuelling"
+		if not problem.is_empty() and c.get("shortage","")!=problem:
+			var msg:="%s needs %s at %s." % [c.name,problem,b.name]
+			s.add_log(msg)
+			news.append({"kind":"contact","title":"Supplies required","message":msg,"target":-1})
+		c.shortage=problem
+		if previous!="" and c.service=="":s.add_log("%s ready at %s." % [c.name,b.name])
+	return news
+
+static func mounts(c:Dictionary) -> int:
+	return Intercept.CRAFT.get(Intercept.craft_key(c.type),{}).get("weapons",0)
+
+static func fit(b:Dictionary,c:Dictionary,slot:int,weapon:String) -> void:
+	if c.status!="home" or slot<0 or slot>=mounts(c):return
+	var guns:Array=c.get("weapons",[])
+	if slot>guns.size():return
+	if weapon!="" and (not Intercept.WEAPONS.has(weapon) or not _consume(b,weapon)):return
+	if slot<guns.size():
+		var old:Dictionary=guns.pop_at(slot)
+		var rule:Dictionary=Intercept.WEAPONS[old.type]
+		b.stores[old.type]=b.stores.get(old.type,0)+1
+		if rule.clip_size>0 and old.ammo>=rule.clip_size:
+			b.stores[rule.clip]=b.stores.get(rule.clip,0)+int(old.ammo)/int(rule.clip_size)
+	if weapon!="":
+		guns.insert(slot,{"type":weapon,"ammo":0})
+		if c.get("service","")=="":c.service="Rearming"
+	c.weapons=guns
+
+static func ready(c:Dictionary) -> bool:
+	return c.get("status","home")=="home" and c.get("service","")=="" and c.get("damage",0)==0
+
 # ---- time ----
 
 ## Moves the base's life on by game time: facilities get built a day at a time, research goes on at midnight, the
@@ -443,6 +552,9 @@ static func load_craft(base: Dictionary, craft: Dictionary, what: String, count:
 ## why: "done" / "money" / "materials"}].
 static func advance(state, seconds: int) -> Array:
 	var news := []
+	# Legacy campaigns also need repairs and servicing after fitting new weapons.
+	for half in range((int(state.clock.seconds)-seconds)/1800 + 1,int(state.clock.seconds)/1800+1):
+		news.append_array(service(state,half*1800))
 	var hour_before := int(state.clock.seconds - seconds) / 3600
 	var hour_now := int(state.clock.seconds) / 3600
 	for h in range(hour_before + 1, hour_now + 1):
@@ -452,6 +564,7 @@ static func advance(state, seconds: int) -> Array:
 			e.kind = "production"
 			news.append(e)
 		if h % 24 == 0:
+			preload("res://basescape/career.gd").recover(state)
 			for e in Research.day(state):
 				e.kind = "research"
 				news.append(e)
@@ -474,11 +587,15 @@ static func advance(state, seconds: int) -> Array:
 						state.add_log("%s completed at %s." % [f.type, base.name])
 						news.append({"kind":"facility","base":base.id,"facility":f.type})
 		var hours := seconds / 3600.0
+		var arrivals := []
 		for t in base.transfers.duplicate():
 			t.hours = float(t.hours) - hours
 			if float(t.hours) <= 0.0:
 				_arrive(state, base, t)
 				base.transfers.erase(t)
+				arrivals.append("%d × %s" % [t.count, t.what])
+		if not arrivals.is_empty():
+			news.append({"kind":"arrivals","base":base.id,"location":base.name,"names":arrivals})
 		refresh_counts(state, base)
 	return news
 
@@ -552,9 +669,10 @@ static func _arrive(state, base: Dictionary, t: Dictionary) -> void:
 			else:
 				var kind: Dictionary = (state.get_script() as Script).get_script_constant_map().get("CRAFT_TYPES", {}).get(t.what, {})
 				var n: int = state.crafts.filter(func(c): return c.type == t.what).size() + 1
+				var dry:bool=state.strategy.get("classic",false) and kind.has("fuel_item")
 				state.crafts.append({"id": state.take_id(), "type": t.what, "name": "%s-%d" % [kind.get("name",
 					String(t.what).capitalize()), n], "base": base.id, "lat": base.lat, "lon": base.lon, "status": "home",
-					"fuel": int(kind.get("fuel", 1400)), "target": {}, "items": {}})
+					"fuel": 0 if dry else int(kind.get("fuel", 1400)), "service":"Refuelling" if dry else "", "target": {}, "items": {}})
 	if not t.get("quiet", false):
 		state.add_log("%d %s arrived at %s." % [int(t.count), t.what, base.name])
 
@@ -567,7 +685,7 @@ const LAST := ["Ruiz", "Sato", "Olsen", "Dubois", "Berg", "Novak", "Mensah", "By
 static func new_soldier(state, base: Dictionary) -> Dictionary:
 	var n: int = state.take_id()
 	var rng := RandomNumberGenerator.new()
-	rng.seed = n * 7919 + int(state.clock.seconds)
+	rng.seed = n * 7919 + int(state.clock.seconds) + int(state.strategy.get("seed",0))
 	var s := {"id": n, "name": "%s %s" % [FIRST[rng.randi() % FIRST.size()], LAST[rng.randi() % LAST.size()]],
 		"base": base.id, "craft": -1, "rank": "Seaman", "armour": "Diving Suit", "missions": 0, "kills": 0,
 		"dead": false, "stats": {"tu": rng.randi_range(50, 60), "stamina": rng.randi_range(40, 70),

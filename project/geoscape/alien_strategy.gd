@@ -137,6 +137,33 @@ static func report(s, events: Array, title: String, message: String, target := -
 	s.add_log(title+" • "+message)
 	events.append({"kind":"contact","title":title,"message":message,"target":target})
 
+# A decoder identifies a particular contact inside its own sonar coverage.
+# Keep that identification with the track, including across saves.
+static func resolver_covers(s, u: Dictionary) -> bool:
+	for b in s.bases:
+		for facility in b.get("fac",[]):
+			if facility.type!="Transmission Resolver" or int(facility.days)>0:continue
+			if Math.distance_nm(b.lat,b.lon,u.lat,u.lon)<=Rules.facility(facility.type).radar:return true
+	return false
+
+static func contact_name(u:Dictionary)->String:
+	return str(u.type) if u.get("decoded",false) else "USO"
+
+static func contact_details(u:Dictionary, mission:Dictionary)->String:
+	if not u.get("decoded",false):return "Unidentified contact"
+	return "%s • %s"%[str(u.get("race","Unknown")).replace("_"," ").capitalize(),mission.get("kind","Unknown mission")]
+
+static func check_contact(s,u:Dictionary,m:Dictionary,step:int,events:Array)->void:
+	if u.get("decoded",false):return
+	var decoded:=resolver_covers(s,u)
+	if u.detected and not decoded:return
+	if not decoded and not scan(s,u,step):return
+	u.detected=true
+	u.decoded=decoded
+	var msg:="USO %d • %s"%[u.id,m.get("region",u.get("country",""))]
+	if decoded:msg+=" • "+contact_name(u)+" • "+contact_details(u,m)
+	report(s,events,"Transmission resolved" if decoded else "Sonar contact",msg,u.id)
+
 static func scan(s, u: Dictionary, hour: int) -> bool:
 	var rng := random_for(s,hour*10000+int(u.id))
 	for b in s.bases:
@@ -164,6 +191,40 @@ static func finish_wave(s, u: Dictionary, hour: int) -> void:
 		m.active = -1
 		m.next = hour+8
 
+const Combat := preload("res://interception/rules.gd")
+
+# Resolve once, before presentation. The replay has its own visual effects
+# and never advances the campaign RNG or writes to the incoming vessel.
+static func base_salvo(base: Dictionary, u: Dictionary, rng: RandomNumberGenerator) -> Dictionary:
+	var guns := []
+	var shields := 0
+	for f in base.get("fac", []):
+		if int(f.days) > 0:
+			continue
+		if f.type == "Bombardment Shield":
+			shields += 1
+		elif Rules.facility(f.type).get("defense", 0) > 0:
+			guns.append(f)
+	var hull: int = Combat.USOS[u.type].damage_max
+	var damage := int(u.get("damage", 0))
+	var shots := []
+	for volley in range(1 + shields):
+		if damage >= hull:
+			break
+		for f in guns:
+			var rule := Rules.facility(f.type)
+			var hit := rng.randi_range(1, 100) <= int(rule.hit)
+			var power := int(rule.defense)
+			var amount := power / 2 + rng.randi_range(0, power) if hit else 0
+			damage = mini(hull, damage + amount)
+			shots.append({"type": f.type, "x": f.x, "y": f.y, "volley": volley,
+				"hit": hit, "amount": amount, "remaining": hull - damage})
+			if damage >= hull:
+				break
+	return {"kind": "base_raid", "base": base.id, "ship": u.type, "shots": shots,
+		"hits": u.get("hits", []).duplicate(true), "hull": hull, "initial": int(u.get("damage", 0)),
+		"shield": shields > 0, "destroyed": damage >= hull}
+
 static func complete(s, u: Dictionary, m: Dictionary, hour: int, events: Array) -> void:
 	var k: String = m.country
 	var points := 0 if m.kind==PROBE else 10
@@ -175,13 +236,30 @@ static func complete(s, u: Dictionary, m: Dictionary, hour: int, events: Array) 
 				points=0
 				s.strategy.countries[k].pending=true
 				report(s,events,"Alien infiltration",k+" will leave the funding council at month end.")
-			TERROR,COLONY,SHIPPING,ARTIFACT,RETALIATION:
+			RETALIATION:
+				var base: Dictionary = s.find(s.bases, int(m.get("base_id", -1)))
+				points = 0
+				if not base.is_empty():
+					Ops.ensure(s, base)
+					var raid := base_salvo(base, u, random_for(s, int(u.id) * 37 + 511))
+					if resolver_covers(s,u):u.decoded=true
+					raid.contact_name=contact_name(u)
+					events.append(raid)
+					if raid.destroyed:
+						var reward := Combat.score_for("destroyed", Combat.USOS[u.type].score)
+						s.score += reward
+						activity(s, k, reward)
+						report(s, events, "Base defended", "%s destroyed the %s. X-COM +%d." % [base.name, contact_name(u), reward])
+					else:
+						objective_site(s, m, u, hour, events)
+						points = 10
+			TERROR,COLONY,SHIPPING,ARTIFACT:
 				objective_site(s,m,u,hour,events)
 				points=50 if m.kind==COLONY else 10
 			SUPPLY: points=50
 	activity(s,k,points,true)
-	if u.detected and not points: s.add_log("%s • %s left sonar range." % [k,u.type])
-	if points: s.add_log("%s • %s • Alien activity +%d" % [k,m.kind,points])
+	if u.detected and not points and m.kind != RETALIATION: s.add_log("%s • %s left sonar range." % [k,contact_name(u)])
+	if points: s.add_log("%s • %s • Alien activity +%d" % [k,m.kind if u.get("decoded",false) else "USO",points])
 	s.usos.erase(u)
 	finish_wave(s,u,hour)
 
@@ -191,11 +269,169 @@ static func just_arrived(s, id: int, hour: int) -> bool:
 	return s.crafts.any(func(c): return c.status=="there" and c.target.get("id",-1)==id and c.get("arrival_time",-1)==hour*HOUR)
 
 # Process the calendar once per campaign month even when the clock advances a day at a time.
+const Ocean := preload("res://geoscape/ocean_tables.gd")
+
+static func _draw(weights: Dictionary, rng: RandomNumberGenerator) -> String:
+	var total:=0
+	for n in weights.values():total+=int(n)
+	if not total:return ""
+	var n:=rng.randi_range(1,total)
+	for k in weights:
+		n-=int(weights[k])
+		if n<=0:return k
+	return ""
+
+static func _point(region: String, zone: int, rng: RandomNumberGenerator, index: int = -1) -> Array:
+	var groups:Array=Ocean.REGIONS[region].zones
+	var pool:Array=groups[zone] if zone<groups.size() and not groups[zone].is_empty() else groups[0]
+	var p:Array=pool[index if index>=0 else rng.randi_range(0,pool.size()-1)]
+	var east:=float(p[1]) + (360.0 if p[1]<p[0] else 0.0)
+	return [-rng.randf_range(p[2],p[3]),fposmod(rng.randf_range(p[0],east),360.0),int(p[4]) if p.size()>4 else 0]
+
+static func _region(b:Dictionary) -> String:
+	var region:=Ops.region_at(b.lat,b.lon)
+	if Ocean.REGIONS.has(region):return region
+	var nearest_region:="North Atlantic"
+	var best:=INF
+	for k in Ocean.REGIONS:
+		if not Ocean.REGIONS[k].weight:continue
+		for p in Ocean.REGIONS[k].zones[0]:
+			var d:=Math.distance_nm(b.lat,b.lon,-p[2],p[0])
+			if d<best:
+				best=d
+				nearest_region=k
+	return nearest_region
+
+static func _order(s, kind:String, region:String, at:int, delay:int, base_id:=-1) -> Dictionary:
+	var rng:=random_for(s,at/60+s.next_id)
+	var point:=_point(region,0,rng)
+	var m:=plan(s,kind,nearest(point[0],point[1]),at/HOUR)
+	m.region=region
+	m.base_id=base_id
+	var wave:Array=Ocean.WAVES[OBJECTIVES[kind]][0]
+	m.launch_at=at+60*(delay if delay else int(wave[1]))
+	return m
+
+# standard/xcom2/missionScripts.rul. The labels on artifact, ship and surface
+# scripts are mutually exclusive. Research supersedes the difficulty timers.
+static func _orders(s, month:int, hour:int, events:Array) -> void:
+	var at:=hour*HOUR
+	var a:Dictionary=s.strategy
+	var rng:=random_for(s,720000+month)
+	if month==0:
+		var probe:=_order(s,PROBE,_region(s.bases[0]),at,120)
+		probe.race="AQUATOID"
+	var kind:=TERROR
+	if month>=6 and a.get("artifacts",0)<12 and rng.randi_range(1,100)<=50:
+		kind=ARTIFACT
+		a.artifacts=int(a.get("artifacts",0))+1
+	elif month>=3 and rng.randi_range(1,100)<=60:kind=SHIPPING
+	if kind==TERROR:
+		var regions:=["North Atlantic","South Atlantic","North Pacific","South Pacific","Mediterranean","South China Sea","Indian Ocean","Sea of Japan","North Sea","Caribbean"]
+		_order(s,TERROR,regions[rng.randi_range(0,regions.size()-1)],at,150)
+	else:
+		var region:="Shipping Lanes" if kind==SHIPPING else "Artifact Sites"
+		var recent:Array=a.get("recent_"+kind,[])
+		var candidates:=range(Ocean.REGIONS[region].zones[0].size()).filter(func(i):return i not in recent)
+		var idx:int=candidates[rng.randi_range(0,candidates.size()-1)]
+		recent.append(idx)
+		if recent.size()>(5 if kind==SHIPPING else 12):recent.pop_front()
+		a["recent_"+kind]=recent
+		var where:=_point(region,0,rng,idx)
+		var direct:=plan(s,kind,nearest(where[0],where[1]),hour)
+		objective_site(s,direct,{"lat":where[0],"lon":where[1]},hour,events)
+		s.missions.erase(direct)
+	for slot in (2 if month>=6 else 1 if month>=1 else 0):
+		var weights:={}
+		for key in Ocean.REGIONS:
+			if Ocean.REGIONS[key].weight:weights[key]=Ocean.REGIONS[key].weight
+		var area:=_draw(weights,rng)
+		var missions:Dictionary=Ocean.REGIONS[area].missions.duplicate()
+		var used:Array=a.get("used_"+area,[])
+		for id in used:missions.erase(id)
+		if missions.is_empty():
+			used.clear()
+			missions=Ocean.REGIONS[area].missions
+		var objective:=_draw(missions,rng)
+		used.append(objective)
+		a["used_"+area]=used
+		_order(s,OBJECTIVES.find_key(objective),area,at,0)
+	if Progress.retaliation_due(s,month) and not s.bases.is_empty():
+		var base:Dictionary=s.bases[rng.randi_range(0,s.bases.size()-1)]
+		_order(s,RETALIATION,_region(base),at,150,base.id)
+
+static func _launch_wave(s,m:Dictionary) -> void:
+	var waves:Array=Ocean.WAVES[OBJECTIVES[m.kind]]
+	var wave:Array=waves[m.wave]
+	var rng:=random_for(s,m.id*113+m.wave)
+	var route:=[]
+	for leg in Ocean.PATHS[wave[2]]:
+		var pt:=_point(m.region,leg[0],rng)
+		route.append([pt[0],pt[1],leg[1],leg[2],pt[2]])
+	if m.kind==RETALIATION and m.wave==waves.size()-1:
+		var b:Dictionary=s.find(s.bases,m.base_id)
+		if not b.is_empty():route[-1]=[b.lat,b.lon,1,100,0]
+	var id:int=s.take_id()
+	var ship:String=wave[0]
+	var u:={"id":id,"type":ship,"mission":m.id,"race":m.race,"month":m.month,
+		"route":route,"leg":0,"lat":route[0][0],"lon":route[0][1],"detected":false,
+		"hits":[],"damage":0,"country":m.country,"final":m.wave==waves.size()-1,
+		"deadline":-1,"objective":wave[3]}
+	_leg(u)
+	s.usos.append(u)
+	m.active=id
+	m.wave+=1
+	if m.wave<waves.size():m.launch_at+=maxi(30,int(waves[m.wave][1]))*60
+
+static func _leg(u:Dictionary) -> void:
+	var p:Array=u.route[u.leg]
+	u.depth=clampi(p[2],1,4)
+	u.speed=int(Ocean.SPEED[u.type])*int(p[3])/100
+	u.to_lat=u.route[u.leg+1][0]
+	u.to_lon=u.route[u.leg+1][1]
+
+static func navigate(u:Dictionary, seconds:int) -> void:
+	var left:=float(seconds)
+	while left>0.0 and not u.get("finished",false):
+		var distance:=Math.distance_nm(u.lat,u.lon,u.to_lat,u.to_lon)
+		var travel:=left*float(u.speed)/HOUR
+		if travel+0.001<distance:
+			var p:=Math.move_toward(u.lat,u.lon,u.to_lat,u.to_lon,travel)
+			u.lat=p.x
+			u.lon=p.y
+			break
+		left-=distance*HOUR/maxi(1,u.speed)
+		u.lat=u.to_lat
+		u.lon=u.to_lon
+		u.leg+=1
+		if u.leg==u.route.size()-1 or (u.objective and u.route[u.leg][4] in [-1,-2]):
+			u.finished=true
+			u.country=nearest(u.lat,u.lon)
+			u.surface=u.route[u.leg][4]
+		else:_leg(u)
+
+static func ocean_tick(s, at:int) -> Array:
+	var events:=[]
+	for m in s.missions.duplicate():
+		if not m.has("launch_at"):continue
+		if m.active==-1 and at>=m.launch_at:_launch_wave(s,m)
+		var u:Dictionary=s.find(s.usos,m.active)
+		if u.is_empty():continue
+		if u.get("finished",false):
+			if not just_arrived(s,u.id,at/HOUR):complete(s,u,m,at/HOUR,events)
+		elif at%1800==0:
+			check_contact(s,u,m,at/1800,events)
+	return events
+
+
 static func monthly(s, hour: int, events: Array) -> void:
 	var a: Dictionary=s.strategy
 	var month := Progress.month_at(hour*HOUR)
 	if month<=int(a.get("last_month",0)): return
 	a.last_month=month
+	if a.get("classic",false):
+		_orders(s,month,hour,events)
+		return
 	var rng:=random_for(s,720000+month)
 	# OpenXcom missionScripts: an artifact preempts shipping, which preempts port terror.
 	var kind:=TERROR
@@ -223,7 +459,7 @@ static func objective_site(s, m:Dictionary, u:Dictionary, hour:int, events:Array
 	var rng:=random_for(s,int(m.id)+7810)
 	var site:Dictionary={"id":s.take_id(),"country":m.country,"lat":u.lat,"lon":u.lon,
 		"race":m.race,"month":Progress.month_at(hour*HOUR),"crew_seed":int(s.strategy.seed)+int(m.id),
-		"kind":"terror","terrain":"PORT" if m.id%2 else "ISLAND","depth":0,"expires":(hour+36)*HOUR}
+		"kind":"terror","terrain":"ISLAND" if u.get("surface",-1 if m.id%2 else -2)==-2 else "PORT","depth":0,"expires":(hour+36)*HOUR}
 	var title:="Surface attack"
 	var message:=str(m.country)+" needs help within 36 hours."
 	match m.kind:
@@ -253,10 +489,37 @@ static func objective_site(s, m:Dictionary, u:Dictionary, hour:int, events:Array
 
 
 
+static func lose_base(s, site: Dictionary) -> void:
+	var b: Dictionary = s.find(s.bases, site.base_id)
+	if b.is_empty(): return
+	s.bases.erase(b)
+	for c in s.crafts.duplicate():
+		if c.base != b.id: continue
+		if c.status != "home" and not s.bases.is_empty():
+			c.base = s.bases[0].id
+			c.status = "back"
+			c.target = {}
+		else:
+			s.crafts.erase(c)
+	for p in s.soldiers:
+		if p.base != b.id or p.dead: continue
+		var transport: Dictionary = s.find(s.crafts,int(p.craft))
+		if transport.is_empty(): p.dead = true
+		else: p.base = transport.base
+	for orders in [s.research,s.manufacture]:
+		for entry in orders.duplicate():
+			if entry.get("base",-1)==b.id: orders.erase(entry)
+	for other in s.sites.duplicate():
+		if other.get("base_id",-1)==b.id: s.sites.erase(other)
+	s.add_log("%s destroyed." % b.name)
+	if s.bases.is_empty():
+		s.strategy.defeat = "All X-COM bases lost."
+
 static func hour_step(s, hour: int) -> Array:
 	ensure(s)
 	var events := []
 	for site in s.sites.duplicate():
+		if not s.sites.has(site): continue
 		if site.kind=="colony" and hour>=site.supply:
 			plan(s,SUPPLY,site.country,hour,site.id)
 			site.supply=hour+120
@@ -264,22 +527,23 @@ static func hour_step(s, hour: int) -> Array:
 		if just_arrived(s,site.id,hour): continue
 		recall(s,"site",site.id)
 		s.sites.erase(site)
+		if site.kind=="defense": lose_base(s,site)
 		if site.kind in ["terror","artifact","ship","defense"]:
 			activity(s,site.country,200,true)
 			report(s,events,{"ship":"Ship lost","artifact":"Artifact site lost","defense":"Base overrun"}.get(site.kind,"Surface attack unanswered"),site.country+" • Alien activity +200")
 		else: s.add_log("Wreck %d is no longer accessible." % site.id)
 	monthly(s,hour,events)
-	schedule(s,hour)
+	if not s.strategy.get("classic",false):schedule(s,hour)
 	for m in s.missions.duplicate():
+		if m.has("launch_at"):continue
 		if m.active==-1 and hour>=m.next: launch(s,m,hour)
 		var u: Dictionary = s.find(s.usos,m.active)
 		if u.is_empty(): continue
 		if hour>=u.deadline:
 			if just_arrived(s,u.id,hour): continue
 			complete(s,u,m,hour,events)
-		elif not u.detected and scan(s,u,hour):
-			u.detected=true
-			report(s,events,"Sonar contact",u.type+" • "+u.country+" • "+m.kind,u.id)
+		else:
+			check_contact(s,u,m,hour,events)
 	return events
 
 static func intercepted(s, u: Dictionary, points: int) -> void:
@@ -287,12 +551,17 @@ static func intercepted(s, u: Dictionary, points: int) -> void:
 	activity(s,u.get("country",nearest(u.lat,u.lon)),maxi(0,points))
 	finish_wave(s,u,int(s.clock.seconds/HOUR))
 
-static func battle(s, site: Dictionary, won: bool, lost: int) -> void:
+static func battle(s, site: Dictionary, won: bool, lost: int, report:Dictionary={}) -> void:
 	var k: String = site.get("country",nearest(site.lat,site.lon))
 	var points := 250 if site.kind=="colony" else 180 if site.kind in ["terror","artifact","ship","defense"] else 75
-	if won:
-		activity(s,k,points)
+	if not report.is_empty():
+		points=int(report.points)
+		activity(s,k,absi(points),points<0)
 		s.score+=points
+	if won:
+		if report.is_empty():
+			activity(s,k,points)
+			s.score+=points
 		if site.kind=="colony":
 			for m in s.missions.duplicate():
 				if m.get("colony",-1)!=site.id: continue
@@ -302,10 +571,11 @@ static func battle(s, site: Dictionary, won: bool, lost: int) -> void:
 					s.usos.erase(u)
 				s.missions.erase(m)
 	else:
-		activity(s,k,200 if site.kind in ["terror","artifact","ship","defense"] else 50,true)
+		if report.is_empty():activity(s,k,200 if site.kind in ["terror","artifact","ship","defense"] else 50,true)
+		if site.kind=="defense": lose_base(s,site)
 		if site.kind=="colony": s.sites.append(site)
-	if lost>0: activity(s,k,lost*10,true)
-	s.add_log("%s • %s • %d points, %d casualties" % [k,site.kind,points if won else 0,lost])
+	if lost>0 and report.is_empty(): activity(s,k,lost*10,true)
+	s.add_log("%s • %s • %d points, %d casualties" % [k,site.kind,points if won or not report.is_empty() else 0,lost])
 
 static func totals(s) -> Dictionary:
 	ensure(s)
