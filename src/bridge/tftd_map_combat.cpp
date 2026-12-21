@@ -472,18 +472,26 @@ Vector3 TftdMapNode::drawn_hit(const tftd::VoxelHit &hit, const std::vector<tftd
 }
 
 // Whoever a shot passes close by winces as it goes past: not the one who fired, not the one it hit.
-void TftdMapNode::flinch_near(const Vector3 &from, const Vector3 &to, float flight, const TftdUnitNode *shooter, const TftdUnitNode *victim) {
+void TftdMapNode::flinch_near(const Vector3 &from, const Vector3 &to, float flight, float launch_delay, const TftdUnitNode *shooter, const TftdUnitNode *victim) {
     const Vector3 line = to - from;
     const float len2 = line.length_squared();
     if (len2 < 1.0f) return;
     for (TftdUnitNode *u : _units) {
         if (u == shooter || u == victim || !u->is_alive()) continue;
-        const Vector3 chest = u->get_global_position() + Vector3(0.0f, 1.1f, 0.0f);
+        const Vector3 chest = u->get_global_position() + Vector3(0.f, .061f * u->get_stand_height(), 0.f);
         const float t = std::clamp(static_cast<float>((chest - from).dot(line)) / len2, 0.0f, 1.0f);
         const Vector3 nearest = from + line * t;
         if (t * std::sqrt(len2) < 2.5f) continue; // beside the muzzle: his own side's shot going out
-        if (nearest.distance_to(chest) > 1.5f) continue; // tiles are 2 wide
-        u->flinch_from(nearest - chest, flight * t);
+        Vector3 offset = nearest - chest;
+        // A large alien is centered between four tiles. Measure clearance from the
+        // inner footprint so a round skimming the outer edge still registers.
+        if (u->get_size() > 1) {
+            const float radius = .5f * tftd::TILE_XY * (u->get_size() - 1);
+            offset.x -= std::clamp(float(offset.x), -radius, radius);
+            offset.z -= std::clamp(float(offset.z), -radius, radius);
+        }
+        if (offset.length_squared() > 1.42f * 1.42f) continue;
+        u->flinch_from(offset, launch_delay + flight * t + .065f);
     }
 }
 
@@ -500,7 +508,11 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
     }
     const int si = unit_index(shooter);
     const int chance = burst_index >= 0 ? int(auto_shot_info(shooter)["chance"]) : get_hit_chance(shooter, aimed);
-    if (burst_index >= 0) res["burst_index"] = burst_index;
+    const float launch_delay = .14f * std::max(0, burst_index);
+    if (burst_index >= 0) {
+        res["burst_index"] = burst_index;
+        res["burst_delay"] = launch_delay;
+    }
     if (!shooter->is_melee()) use_round(shooter);
     const TftdUnitNode *target = unit_at(target_tile);
     shooter->set_facing(direction_to(shooter->get_grid_pos(), target ? target->get_grid_pos() : target_tile,
@@ -571,7 +583,7 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
         res["destroyed"] = dealt >= 0 && damage_terrain(hit.tile, hit.part, dealt, pct, flight, shooter);
     }
     if (!shooter->get_weapon_type().arcing && shooter->get_weapon_type().blast_radius == 0) {
-        flinch_near(muzzle, struck, flight, shooter, hit.type == tftd::VoxelHitType::UNIT ? _units[hit.unit_index] : nullptr);
+        flinch_near(muzzle, struck, flight, launch_delay, shooter, hit.type == tftd::VoxelHitType::UNIT ? _units[hit.unit_index] : nullptr);
     }
     update_visibility();
     emit_signal("shot_fired", shooter, res);
@@ -1006,7 +1018,7 @@ Dictionary TftdMapNode::execute_strike(TftdUnitNode *attacker, const Vector3i &t
         victim->set_death_delay(impact);
         hurt(victim, damage, attacker, true, nullptr, attacker->get_strike_name() == "tazer" || attacker->get_weapon_type().damage_type == 5);
         res["unit"] = victim;
-        if (victim->is_alive()) victim->flinch_from(from - at, impact); // he reels from it as it lands
+        if (victim->is_alive()) victim->flinch_from((from - at).normalized() * .36f, impact); // he reels from it as it lands
     }
     if (victim && victim->has_vanished()) res["transformation"] = true;
     update_visibility();

@@ -303,7 +303,7 @@ public:
     bool get_debug_free_tu() const { return TftdUnitNode::debug_free_tu; }
     void set_debug_invincible(bool on) { TftdUnitNode::debug_invincible = on; }
     bool get_debug_invincible() const { return TftdUnitNode::debug_invincible; }
-    void flinch_near(const Vector3 &from, const Vector3 &to, float flight, const TftdUnitNode *shooter, const TftdUnitNode *victim);
+    void flinch_near(const Vector3 &from, const Vector3 &to, float flight, float launch_delay, const TftdUnitNode *shooter, const TftdUnitNode *victim);
     bool get_sound_enhanced() const;
     Ref<AudioStreamWAV> get_sound_stream(int entry, bool enhanced) const;
     TftdMapNode() = default;

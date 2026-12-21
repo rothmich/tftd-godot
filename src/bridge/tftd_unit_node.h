@@ -70,8 +70,10 @@ private:
     float _shudder_timer = 0.0f, _shudder_strength = 0.0f; // shaking under a blow that holds on him (the tazer's charge, the drill)
     Vector3 shudder_rotation() const;
     static void bind_strike_methods();
-    float _flinch_timer = 0.0f, _flinch_delay = 0.0f, _flinch_side = 1.0f; // wincing at a shot that passed close by; side: +1 it passed on his right
-    float flinch_amount() const; // 0..1, quick in and slow out
+    float _flinch_timer = 0.f, _flinch_delay = 0.f;
+    float _flinch_side = 0.f, _flinch_strength = 0.f;
+    float flinch_amount(float lag = 0.f) const;
+    Basis brace_rotation() const;
     // The pulse glove: the free hand held out toward a throw's target, then the kick of the water jet from its palm.
     float _present_timer = 0.0f, _present_in = 0.0f, _kick_timer = 0.0f, _present_pitch = 0.0f;
     static constexpr float KICK_TIME = 0.35f;

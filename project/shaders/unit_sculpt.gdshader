@@ -31,6 +31,10 @@ instance uniform vec4 tail_root = vec4(0.0);
 instance uniform vec4 tail_dir = vec4(0.0, 0.0, 1.0, 0.0);
 instance uniform vec3 tail_axis = vec3(1.0, 0.0, 0.0);
 instance uniform vec2 tail_bend = vec2(0.0);
+// On separate, unskinned limbs the unused hand_cut slot holds motion instead.
+// The creature shader already uses all 16 per-instance slots.
+#include "res://shaders/alien_reaction.gdshaderinc"
+instance uniform vec4 hand_cut = vec4(0.0);
 instance uniform vec3 part_offset = vec3(0.0); // joint of this part, so that patterns run on over the joints
 
 varying vec3 v_rest_pos;
@@ -297,6 +301,7 @@ void vertex() {
 	if (people_style == 1 && face_state.x > 0.0)
 		VERTEX += face_pose(v_body_pos*vec3(1.,1.,-1.), CUSTOM1.b);
 	v_rest_normal = normalize(NORMAL);
+	if (!skinned_body) VERTEX = react_limb(VERTEX, v_body_pos, part_offset, hand_cut);
 	if (joint_at.w != 0.0) {
 		float k = smoothstep(-1.0, 1.0, (VERTEX.y - joint_at.y) / joint_at.w);
 		vec4 q = normalize(mix(vec4(0.0, 0.0, 0.0, 1.0), joint_turn * (joint_turn.w < 0.0 ? -1.0 : 1.0), k));

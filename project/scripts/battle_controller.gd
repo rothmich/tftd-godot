@@ -1060,7 +1060,7 @@ func _on_shot_fired(shooter: TftdUnitNode, result: Dictionary) -> void:
 	var index := int(result.get("burst_index", 0))
 	if index > 0:
 		_burst_pending += 1
-		await get_tree().create_timer(0.14 * index, false).timeout
+		await get_tree().create_timer(float(result.burst_delay), false).timeout
 		_burst_pending -= 1
 		if not is_inside_tree() or not is_instance_valid(shooter): return
 	if _cam and _cam.has_method("watch_attack") and is_instance_valid(shooter):

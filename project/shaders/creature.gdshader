@@ -33,6 +33,9 @@ instance uniform vec4 tail_root = vec4(0.0);
 instance uniform vec4 tail_dir = vec4(0.0, 0.0, 1.0, 0.0);
 instance uniform vec3 tail_axis = vec3(1.0, 0.0, 0.0);
 instance uniform vec2 tail_bend = vec2(0.0);
+// On separate, unskinned limbs the unused hand_cut slot holds motion instead.
+// The creature shader already uses all 16 per-instance slots.
+#include "res://shaders/alien_reaction.gdshaderinc"
 instance uniform vec3 part_offset = vec3(0.0);
 // The rude gesture (tftd_unit_gesture.cpp): the body's hand gives way to a hand of its own. What hangs on the forearm
 // (bone hand_to.w) and lies beyond the wrist (rest space: hand_cut.xyz) along hand_axis.xyz, less far than hand_axis.w
@@ -92,6 +95,7 @@ void vertex() {
 			v_hidden = 1.0;
 		}
 	}
+	if (!skinned_body) VERTEX = react_limb(VERTEX, v_pos, part_offset, hand_cut);
 	if (joint_at.w != 0.0) {
 		float k = smoothstep(-1.0, 1.0, (VERTEX.y - joint_at.y) / joint_at.w);
 		vec4 q = normalize(mix(vec4(0.0, 0.0, 0.0, 1.0), joint_turn * (joint_turn.w < 0.0 ? -1.0 : 1.0), k));
