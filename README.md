@@ -2,7 +2,7 @@
 
 An unofficial 3D remake of *X-COM: Terror from the Deep* in Godot 4.6 and C++20. Build an underwater base, intercept alien subs and send a squad down the Triton ramp into the dark. The aim is to keep the tension of the original turn-based game while making depth, damage and movement easier to read.
 
-**[Download the Windows x64 beta](https://github.com/rothmich/tftd-godot/releases/download/v0.1.0-beta.2/TFTD-Godot-Win64-Setup.exe)** · [Release notes and checksum](https://github.com/rothmich/tftd-godot/releases/tag/v0.1.0-beta.2) · [Report a bug](https://github.com/rothmich/tftd-godot/issues/new)
+**[Download the Windows x64 beta](https://github.com/rothmich/tftd-godot/releases/download/v0.1.0-beta.3/TFTD-Godot-Win64-Setup.exe)** · [Release notes and checksum](https://github.com/rothmich/tftd-godot/releases/tag/v0.1.0-beta.3) · [Report a bug](https://github.com/rothmich/tftd-godot/issues/new)
 
 **Requires your own installed English copy of Terror from the Deep.** The beta includes the campaign, individual battles and terrain viewer. The original game data stays on your computer.
 
