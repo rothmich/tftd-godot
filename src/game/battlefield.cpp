@@ -127,6 +127,29 @@ public:
             stitch();
             return std::move(_out);
         }
+        if (_terrain == "PLANE") {
+            // PLANE04-12 are consecutive slices of one hull. Keep a clear
+            // 5x5 footprint before choosing submarine positions.
+            const int x = _bx - 5, y = pick(_rng, _by - 4);
+            auto segment = [&](int column, int row, int first, int count, int size=1) {
+                const int n = first + pick(_rng, count);
+                put({std::string("PLANE") + (n < 10 ? "0" : "") + std::to_string(n),
+                     column, row, size, size, Place::GROUND});
+            };
+            segment(x+2,y,13,2,2);
+            segment(x+2,y+3,15,2,2);
+            segment(x,y+2,12,1);
+            segment(x+1,y+2,8,4);
+            segment(x+2,y+2,8,4);
+            segment(x+3,y+2,6,2);
+            segment(x+4,y+2,4,2);
+            place_vessels();
+            for (int row=0; row<_by; ++row)
+                for (int col=0; col<_bx; ++col)
+                    if (!taken(col,row)) segment(col,row,1,3);
+            stitch();
+            return std::move(_out);
+        }
         place_vessels();
         std::vector<std::string> large = _large;
         if (_terrain=="ALART") {
@@ -436,6 +459,12 @@ Battlefield make_battlefield(
     const std::string &alien_sub
 ) {
     if (terrain == "PORT" || terrain == "ISLAND") blocks_x = blocks_y = 5; // as the game: five blocks by five
+    if (terrain == "PLANE") {
+        // A 30-tile wreck needs three spare rows and columns beside the wings.
+        const int minimum = alien_sub=="UFO06" || alien_sub=="UFO07" || alien_sub=="UFO08" ? 6 : 5;
+        blocks_x = std::max(blocks_x,minimum);
+        blocks_y = std::max(blocks_y,minimum);
+    }
     if (terrain == "ENTRY") blocks_x = blocks_y = 6;
     return Builder(tftd_root, terrain, terrain_sets, seed, std::clamp(blocks_x, 1, 10), std::clamp(blocks_y, 1, 10), craft, alien_sub).build();
 }

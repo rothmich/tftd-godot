@@ -1580,7 +1580,7 @@ func _local_time() -> String:
 
 func _apply_daylight() -> void:
 	_darkness = clampf(_map.get_sun_shade() / 16.0, 0.0, 1.0)
-	preload("res://scripts/map_lighting.gd").apply(self, int(_map.depth) == 0, _darkness)
+	preload("res://scripts/map_lighting.gd").apply(self, int(_map.depth) == 0, _darkness, false, _map.get("terrain") == "ISLAND" or str(_map.get("map_name")).begins_with("ISLAND"))
 	_update_lamps()
 
 func _make_lamp(colour: Color) -> OmniLight3D:

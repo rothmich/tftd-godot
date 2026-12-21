@@ -212,6 +212,30 @@ def scatter(n,h,rad=.91):
         size=U(.025,.13)
         peb((x,y,h(x,y)),(size,size*U(.6,1.2),size*U(.3,.8)),random.choice([sulfur,pyrite,ochre,basalt]))
 def volcano(i):
+    if i in (29,47,48,50,51,52,53,54):
+        # Striated edge of a volcanic shelf. Keep the wall on its owning boundary.
+        west=i in (47,48,53,54)
+        a,b={29:(2.4,2.4),47:(1,.04),48:(1.8,1),50:(2.4,2.4),51:(.04,.8),52:(.8,1.8),53:(2.4,1.8),54:(2.4,2.4)}[i]
+        rows=[]
+        for k in range(10):
+            row=[]
+            for j in range(48):
+                t=tau*j/48
+                u=cos(t)
+                d=.105+.085*sin(t)+.018*sin(15*u+2*k/9)
+                z=(a+(b-a)*(.5+.5*u))*k/9
+                row.append((-1+d,u,z) if west else (u,1-d,z))
+            rows.append(row)
+        rings('Basalt seam',rows,[ochre,sulfur,pyrite],[0,0,2,1,0,1,1,0,1])
+        return
+    if i in (18,34,35,36,37,38,39,42,44,45,46,49,55,56,57):
+        high={18:2,34:.8,35:.4,36:.4,37:.8,38:.8,39:1.6,42:.4,44:.2,45:.2,46:.2,49:2.4,55:.17,56:.17,57:.8}[i]
+        def shelf(x,y):
+            t={35:y,36:x,37:x-y,38:-x,44:y,45:x,46:-y}.get(i,0.)
+            return high*(1-.35*max(0,t))+.018*cos(3*pi*x)*cos(2*pi*y)+.024*(1-x*x)*(1-y*y)*sin(11*x+7*y)
+        patch('Striated shelf',20,shelf,ash if i in (42,44,45) else sulfur,-.02)
+        scatter(12,shelf)
+        return
     if i in [58,59,60,61,62]:
         for k in range([3,5,8,10,13][i-58]):
             x,y=U(-.72,.72),U(-.72,.72)
@@ -231,13 +255,13 @@ def volcano(i):
             chimney(.54*cos(a),.54*sin(a),high*U(.21,.68),U(.16,.32),False)
         scatter(33,lambda x,y:.218)
         return
-    if i in [26,28,30,32]:
+    if i in [23,26,28,30,32]:
         patch('Ripples',16,lambda x,y:SEA_FLOOR-FLOOR_LIFT+bed(x,y),sand,-.21)
         return
     if i in [21,22]:
         def ground(x,y):
             return .76*bed(x,y)
-        patch('Mineral bed',20,ground,sand if i in [26,28,30,32] else sulfur,-.21)
+        patch('Mineral bed',20,ground,sand if i in [23,26,28,30,32] else sulfur,-.21)
         scatter(6 if i in [21,22] else 3,ground)
         return
     tier=0 if i<63 else 1+(i-63)//8
@@ -258,7 +282,8 @@ def volcano(i):
         chimney(.02,.14,1.83,.56,False)
         chimney(-.45,.18,1.03,.23,True)
     scatter(9,surface)
-tiles=list(range(18))+[19,20,21,22,24,25,26,27,28,30,31,32,40,41,43]+list(range(58,79))
+# The animated plume at 33 is a sprite with no solid volume.
+tiles=[i for i in range(79) if i!=33]
 for index,i in enumerate(tiles):
     random.seed(836+i)
     name='VOLC_%02d'%i

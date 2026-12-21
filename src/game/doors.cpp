@@ -94,6 +94,44 @@ bool DoorKeeper::is_closed_door(const std::vector<ResolvedMcd> &mcd, uint16_t in
     return valid_alt_index(mcd, index, alt);
 }
 
+bool DoorKeeper::swung(const std::vector<ResolvedMcd> &mcd, uint16_t index, bool north_frame) {
+    uint16_t shut = 0, reverse = 0;
+    if (!valid_alt_index(mcd, index, shut) || !valid_alt_index(mcd, shut, reverse) || reverse != index) return false;
+    const auto &leaf = mcd[index].rec;
+    const auto &frame = mcd[shut].rec;
+    return frame.door && !frame.ufo_door && !leaf.ufo_door &&
+           frame.tile_type == (north_frame ? 2 : 1) && leaf.tile_type == (north_frame ? 1 : 2);
+}
+
+std::vector<godot::Vector3i> DoorKeeper::close_for_step(
+    MapData &map, const std::vector<ResolvedMcd> &mcd,
+    const godot::Vector3i &from, const godot::Vector3i &to, int unit_size
+) {
+    std::vector<godot::Vector3i> changed;
+    if (from.z != to.z) return changed;
+    const int size = std::max(1,unit_size);
+    // Only the leading edge crosses a new boundary. A west frame swings
+    // north, and a north frame swings west. No transient door list is needed.
+    for (int axis = 0; axis < 2; ++axis) {
+        if (from[axis] == to[axis]) continue;
+        const int cross = 1-axis;
+        const bool north_frame = axis == 0;
+        godot::Vector3i wall = from;
+        wall[axis] = to[axis] > from[axis] ? from[axis]+size : from[axis];
+        for (int i=0; i<size; ++i) {
+            wall[cross] = (to[axis] > from[axis] ? to[cross] : from[cross]) + i;
+            if (!in_bounds(map, wall.x, wall.y, wall.z)) continue;
+            uint16_t &slot = wall_slot(map.at(wall.x,wall.y,wall.z),north_frame);
+            if (!swung(mcd,slot,north_frame)) continue;
+            uint16_t shut = 0;
+            if (!valid_alt_index(mcd,slot,shut)) continue;
+            slot = shut;
+            push_unique(changed,wall);
+        }
+    }
+    return changed;
+}
+
 int DoorKeeper::crossing_cost(
     const MapData &map,
     const std::vector<ResolvedMcd> &mcd,
@@ -111,7 +149,7 @@ int DoorKeeper::crossing_cost(
     auto door_tu = [&](int x, int y, bool north) -> int {
         if (!in_bounds(map, x, y, from.z)) return 0;
         const uint16_t idx = wall_slot(map.at(x, y, from.z), north);
-        return is_closed_door(mcd, idx) ? static_cast<int>(mcd[idx].rec.tu_walk) : 0;
+        return !swung(mcd, idx, north) && is_closed_door(mcd, idx) ? static_cast<int>(mcd[idx].rec.tu_walk) : 0;
     };
     if (dx == 0 || dy == 0) {
         return dy != 0 ? door_tu(from.x, std::max(from.y, to.y), true) : door_tu(std::max(from.x, to.x), from.y, false);
@@ -146,7 +184,7 @@ std::vector<godot::Vector3i> DoorKeeper::open_for_step(
             return;
         }
         const uint16_t seed_idx = wall_slot(map.at(wx, wy, wz), north_wall);
-        if (!is_closed_door(mcd, seed_idx)) {
+        if (swung(mcd, seed_idx, north_wall) || !is_closed_door(mcd, seed_idx)) {
             return;
         }
 
@@ -190,7 +228,7 @@ std::vector<godot::Vector3i> DoorKeeper::open_for_step(
                 group.leaves.push_back({lx, ly, wz, north_wall, closed_idx, open_idx});
             }
         }
-        // Only sliding doors auto-close; hinged doors stay open permanently.
+        // Only sliders close at turn end. A hinge closes when its swung edge is crossed.
         if (sliding && !group.leaves.empty()) {
             _open_doors.push_back(std::move(group));
         }

@@ -17,6 +17,12 @@ class DoorKeeper {
 public:
     static bool is_closed_door(const std::vector<ResolvedMcd> &mcd, uint16_t index);
 
+    // The open record stays in the frame's slot but occupies the perpendicular edge.
+    static bool swung(const std::vector<ResolvedMcd> &mcd, uint16_t index, bool north_frame);
+    static std::vector<godot::Vector3i> close_for_step(
+        MapData &map, const std::vector<ResolvedMcd> &mcd,
+        const godot::Vector3i &from, const godot::Vector3i &to, int unit_size);
+
     // TU for going through, on top of the ground; 0 if no closed door is in the way of this step of one tile.
     static int crossing_cost(
         const MapData &map,

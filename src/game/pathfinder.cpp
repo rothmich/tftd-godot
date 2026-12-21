@@ -235,8 +235,11 @@ int Pathfinder::tile_step(const Vector3i &from, int dx, int dy, Vector3i &land) 
     auto walls_block = [&](int z, int &corner_tu) -> bool {
         corner_tu = 0;
         if (diagonal) {
-            // As in the game: a sliding door is a wall to a step on the slant (only a straight step opens one); a
-            // hinged one is not, it costs its time and stays shut.
+            // A diagonal around a hinge pivot can cross both the frame and
+            // the swung leaf. Approach that corner in two separate steps.
+            const auto &corner = _map.at(std::max(from.x,to.x),std::max(from.y,to.y),z);
+            if (DoorKeeper::swung(_mcd,corner.west_wall,false) ||
+                DoorKeeper::swung(_mcd,corner.north_wall,true)) return true;
             const int doors = dz != 0 ? 1 : 2; // 2: sliding doors only
             const int zw = z;
             if (is_wall_blocked(from.x, from.y, z, dx, 0, doors) || is_wall_blocked(from.x, from.y, z, 0, dy, doors) ||

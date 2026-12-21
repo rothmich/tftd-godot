@@ -324,11 +324,11 @@ void TftdMapNode::load_terrain_models() {
     const bool liner = std::any_of(_mcd_names.begin(), _mcd_names.end(), [](const std::string &key) {
         return key.starts_with("LINERA_");
     });
-    const bool pipes = std::any_of(_mcd_names.begin(), _mcd_names.end(), [](const std::string &key) {
-        return key.starts_with("PIPES_");
-    });
+    Ref<Shader> scenery_shader;
+    if (!has_meta("cargo_original"))
+        scenery_shader = ResourceLoader::get_singleton()->load("res://shaders/mission_scenery.gdshader");
     Ref<Shader> pipe_shader;
-    if (pipes && !has_meta("cargo_original"))
+    if (!has_meta("cargo_original"))
         pipe_shader = ResourceLoader::get_singleton()->load("res://shaders/pipe_station.gdshader");
     Ref<Shader> deck_shader;
     if ((cargo || liner) && !has_meta("cargo_original")) {
@@ -361,7 +361,7 @@ void TftdMapNode::load_terrain_models() {
         // Nothing drawn (or the craft's own), unless it is a piece of the craft drawn from its Blender pieces that the
         // rules raise units on though it has no solid (the Triton's wing slat, TRITON 11, T -4): its model carries them.
         const bool craft = is_craft_part(static_cast<uint16_t>(i));
-        if (!craft && (base_tiles || colony || cargo || liner || pipes) && has_meta("cargo_original")) continue;
+        if (!craft && has_meta("cargo_original")) continue;
         // The airlock and pen are a shared physical surface, not solid blocks.
         const auto &name = _mcd_names[i];
         if (base_tiles && ((name.starts_with("XBASES03_") && name >= "XBASES03_33") ||
@@ -391,6 +391,20 @@ void TftdMapNode::load_terrain_models() {
         for (int s = 0; s < mesh->get_surface_count(); ++s) {
             Ref<BaseMaterial3D> m = mesh->surface_get_material(s);
             if (m.is_null()) continue;
+            const bool island = name.starts_with("ISLAND");
+            if (scenery_shader.is_valid() && (island || name.starts_with("PLANE_") || name.starts_with("MSUNK")
+                    || name.starts_with("ASUNK_") || name.starts_with("ATLANTIS_") || name.starts_with("MU_")
+                    || name.starts_with("PYRAMID_") || name.starts_with("DEBRIS_") || name.starts_with("CRYPT")
+                    || name.starts_with("GRUNGE"))) {
+                Ref<ShaderMaterial> finish;
+                finish.instantiate();
+                finish->set_shader(scenery_shader);
+                finish->set_shader_parameter("island", island);
+                finish->set_shader_parameter("foliage", island && (name.starts_with("ISLAND2_") || name.starts_with("ISLAND3_")));
+                finish->set_shader_parameter("powered", name.starts_with("GRUNGE") || name.starts_with("CRYPT") || name.starts_with("PYRAMID_"));
+                mesh->surface_set_material(s,finish);
+                continue;
+            }
             if (pipe_shader.is_valid() && name.starts_with("PIPES_")) {
                 Ref<ShaderMaterial> enamel;
                 enamel.instantiate();
@@ -551,7 +565,9 @@ void TftdMapNode::load_terrain_models() {
         }
         // (Only a part modelled thin: the Triton's wings look flat to their pictures, but their models are solid from
         // the seabed up to where units stand on them, at the game's heights.)
-        if ((top == 0 || ((base_part || colony_part) && _mcd_table[i].rec.tile_type == 0)) && mesh->get_aabb().size.y < 0.6f) _part_lift[i] = tftd::VOXEL_Z + 0.012f;
+        // Island slabs already span the wall cap to the walking surface.
+        // The sprite floor offset would float them above their walls.
+        if (!_mcd_names[i].starts_with("ISLAND") && (top == 0 || ((base_part || colony_part) && _mcd_table[i].rec.tile_type == 0)) && mesh->get_aabb().size.y < 0.6f) _part_lift[i] = tftd::VOXEL_Z + 0.012f;
         ++found;
     }
     if (found > 0) UtilityFunctions::print("Terrain parts modelled in Blender: ", found);

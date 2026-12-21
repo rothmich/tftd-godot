@@ -1286,7 +1286,15 @@ void TftdMapNode::open_doors_ahead(TftdUnitNode *unit) {
     Vector3i next;
     if (!unit->is_alive() || !unit->next_tile(next)) return;
     // As the game: the door opens as the step through it begins, and the step is taken; what it shows is seen on arriving.
-    open_doors_between(unit, unit->get_grid_pos(), next);
+    const Vector3i from = unit->get_grid_pos();
+    doors_before_move();
+    const auto closed = tftd::DoorKeeper::close_for_step(_map_data, _mcd_table, from, next, unit->get_size());
+    if (!closed.empty()) {
+        show_broken(closed, 0.0f);
+        doors_moved(false);
+        emit_signal("door_moved", unit_world_pos(closed.front()), false);
+    }
+    open_doors_between(unit, from, next);
 }
 
 bool TftdMapNode::open_doors_between(TftdUnitNode *unit, const Vector3i &from, const Vector3i &to) {

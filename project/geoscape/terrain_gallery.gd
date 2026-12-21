@@ -208,7 +208,7 @@ func select_family(idx: int) -> void:
 	family.select(idx)
 	var key := family.get_item_text(idx)
 	help.text = "  Drag to pan   •   Wheel to zoom" + ("   •   Click water to splash" if key=="XBASES" else "")
-	cargo_view.visible = key in ["CARGO","LINERT","LINERB","XBASES","A_BASE","LEVEL","PIPES"]
+	cargo_view.visible = BANKS.has(key)
 	block.clear()
 	var selected := 0
 	for file in DirAccess.get_files_at(Kit.root().path_join("MAPS")):
@@ -234,7 +234,7 @@ func select_block(idx: int) -> void:
 	cam.set_script(null)
 	add_child(world)
 	map.set_textures_enhanced(true)
-	if key in ["CARGO","LINERT","LINERB","XBASES","A_BASE","LEVEL","PIPES"] and cargo_view.selected==1:
+	if BANKS.has(key) and cargo_view.selected==1:
 		map.set_meta("cargo_original",true)
 	var surface := key in preload("res://scripts/map_lighting.gd").SURFACE_SETS
 	map.load_map_block(Kit.root(),PackedStringArray(BANKS[key]),block.get_item_text(idx),0 if surface else 1)
@@ -245,7 +245,7 @@ func select_block(idx: int) -> void:
 		var module := 16 if block.get_item_text(idx) == "XBASESPEN" else int(block.get_item_text(idx).right(2))
 		level = 2 if module >= 1 and module <= 15 else (1 if module in [16,17,18,19] else 0)
 	step(0)
-	preload("res://scripts/map_lighting.gd").apply(world,surface,0.0,true)
+	preload("res://scripts/map_lighting.gd").apply(world,surface,0.0,true,key=="ISLAND")
 	if key in ["CARGO","LINERT","LINERB","XBASES","A_BASE","LEVEL"]:
 		world.get_node("WorldEnvironment").environment.ssao_enabled = true
 	reset_view()
@@ -284,7 +284,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 # Keep the selected deck and camera framing identical when comparing a map.
 func _compare_cargo(_index: int) -> void:
-	if not map or family.get_item_text(family.selected) not in ["CARGO","LINERT","LINERB","XBASES","A_BASE","LEVEL"]: return
+	if not map: return
 	var transform_before := cam.transform
 	var size_before := cam.size
 	var deck_before := level

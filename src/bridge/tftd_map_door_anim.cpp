@@ -38,6 +38,7 @@ constexpr float PI_F = 3.14159265f;
 struct Vtx {
     Vector3 p, n;
     Vector2 uv;
+    Color color = Color(1,1,1,1);
     float t[4] = {1, 0, 0, 1};
 };
 
@@ -45,6 +46,7 @@ Vtx lerp_vtx(const Vtx &a, const Vtx &b, float k) {
     Vtx v;
     v.p = a.p.lerp(b.p, k);
     v.n = a.n.lerp(b.n, k);
+    v.color = a.color.lerp(b.color, k);
     v.uv = a.uv.lerp(b.uv, k);
     for (int i = 0; i < 4; ++i) v.t[i] = a.t[i] + (b.t[i] - a.t[i]) * k;
     return v;
@@ -109,6 +111,7 @@ std::vector<Surf> mesh_tris(const Ref<ArrayMesh> &mesh) {
         const PackedVector3Array pos = arr[Mesh::ARRAY_VERTEX];
         const PackedVector3Array nrm = arr[Mesh::ARRAY_NORMAL];
         const PackedFloat32Array tan = arr[Mesh::ARRAY_TANGENT];
+        const PackedColorArray colors = arr[Mesh::ARRAY_COLOR];
         const PackedVector2Array uv = arr[Mesh::ARRAY_TEX_UV];
         PackedInt32Array idx = arr[Mesh::ARRAY_INDEX];
         if (idx.is_empty()) {
@@ -124,6 +127,7 @@ std::vector<Surf> mesh_tris(const Ref<ArrayMesh> &mesh) {
                 Vtx v;
                 v.p = pos[j];
                 v.n = nrm.size() == pos.size() ? nrm[j] : Vector3(0, 1, 0);
+                if (colors.size() == pos.size()) v.color = colors[j];
                 if (sf.has_uv) v.uv = uv[j];
                 if (sf.has_tan) {
                     for (int q = 0; q < 4; ++q) v.t[q] = tan[j * 4 + q];
@@ -475,6 +479,7 @@ Ref<ArrayMesh> pose_mesh(const Rig &rig, float k) {
             static thread_local std::vector<Vector3> vpos, vnrm;
             static thread_local std::vector<Vector2> vuv;
             static thread_local std::vector<float> vtan;
+            PackedColorArray colors;
             vpos.clear();
             vnrm.clear();
             vuv.clear();
@@ -512,6 +517,7 @@ Ref<ArrayMesh> pose_mesh(const Rig &rig, float k) {
                 for (size_t j = 1; j + 1 < poly.size(); ++j) {
                     for (const Vtx *v : {&poly[0], &poly[j], &poly[j + 1]}) {
                         vpos.push_back(v->p);
+                        colors.push_back(v->color);
                         vnrm.push_back(v->n.normalized());
                         if (s.has_uv) vuv.push_back(v->uv);
                         if (s.has_tan) vtan.insert(vtan.end(), v->t, v->t + 4);
@@ -537,6 +543,7 @@ Ref<ArrayMesh> pose_mesh(const Rig &rig, float k) {
             Array arr;
             arr.resize(Mesh::ARRAY_MAX);
             arr[Mesh::ARRAY_VERTEX] = pos;
+            arr[Mesh::ARRAY_COLOR] = colors;
             arr[Mesh::ARRAY_NORMAL] = nrm;
             if (s.has_uv) arr[Mesh::ARRAY_TEX_UV] = uv;
             if (s.has_tan) arr[Mesh::ARRAY_TANGENT] = tan;
@@ -560,8 +567,10 @@ void TftdMapNode::bind_door_motion_methods() {
 bool TftdMapNode::waiting_for_door(const Vector3i &from, const Vector3i &to, int size) const {
     if (!_door_motion || from.z != to.z) return false;
     for (const auto &a : _door_motion->anims) {
-        if (!a.opening || a.tile.z != from.z) continue;
-        const bool west = a.slot == 1;
+        if (a.tile.z != from.z) continue;
+        const bool closing_hinge = !a.opening && tftd::DoorKeeper::swung(_mcd_table, a.open, a.slot == 2);
+        if (!a.opening && !closing_hinge) continue;
+        const bool west = closing_hinge ? a.slot == 2 : a.slot == 1;
         const int axis = west ? 0 : 1;
         const int cross = 1 - axis;
         if (from[axis] == to[axis]) continue;

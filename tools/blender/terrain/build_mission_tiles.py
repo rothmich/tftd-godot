@@ -8,7 +8,9 @@ from math import sin,cos,pi,tau
 from mathutils import Vector
 args=sys.argv[sys.argv.index('--')+1:]
 sys.path.insert(0,str(Path(__file__).parent))
-import pipe_tiles
+import pipe_tiles, mission_scenery
+custom_banks = ('PLANE', 'ASUNK', 'MSUNK1', 'MSUNK2', 'ISLAND1', 'ISLAND2', 'ISLAND3', 'ATLANTIS', 'MU', 'DEBRIS', 'PYRAMID', 'GRUNGE1', 'GRUNGE2', 'GRUNGE3', 'GRUNGE4', 'GRUNGE5', 'CRYPT1', 'CRYPT2', 'CRYPT3', 'CRYPT4')
+requested={a[7:] for a in args if a.startswith('--bank=')}
 root,out=map(Path,args[:2])
 out.mkdir(parents=True,exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -29,8 +31,10 @@ def theme(n):
  return 'rust'
 def color(h):
  return tuple((int(h[i:i+2],16)/255)**2.2 for i in (0,2,4))
-def face(points,idx,f=1):
- start=len(v);v.extend(points);faces.append(tuple(range(start,len(v))))
+def face(points,idx,f=1,stiffness=None):
+ start=len(v);v.extend(points);
+ if stiffness is not None:wind_weights.update(enumerate(stiffness,start))
+ faces.append(tuple(range(start,len(v))))
  c=pal[idx];q=f*R.uniform(.92,1.04)
  paints.append(tuple(min(1,a*q) for a in c)+(1.,))
 def block(x,y,z,w,d,h,c,bevel=.026,angle=0):
@@ -167,9 +171,10 @@ def export(key,idx):
  pos=[];norm=[];rgb=[]
  for poly,paint in zip(me.polygons,paints):
   for j in poly.vertices:
-   attr.data[j].color=paint
+   rgba=paint[:3]+(wind_weights[j],) if j in wind_weights else paint
+   attr.data[j].color=rgba
    co=me.vertices[j].co;N=poly.normal
-   pos.extend((co.x,co.z,-co.y));norm.extend((N.x,N.z,-N.y));rgb.extend(paint)
+   pos.extend((co.x,co.z,-co.y));norm.extend((N.x,N.z,-N.y));rgb.extend(rgba)
  me.materials.append(material)
  # Explicit glTF arrays keep the names stable and avoid re-evaluating the full library per tile.
  tris=[j for tri in me.loop_triangles for j in tri.vertices]
@@ -189,6 +194,7 @@ nodes=material.node_tree.nodes;vc=nodes.new('ShaderNodeVertexColor');vc.layer_na
 material.node_tree.links.new(vc.outputs[0],nodes['Principled BSDF'].inputs['Base Color'])
 row=0;total=0
 for name in sorted(set(sum(banks.values(),[]))-preserve):
+ if requested and name not in requested:continue
  if '--pipes-only' in args and name!='PIPES':continue
  col=bpy.data.collections.new(name);scene.collection.children.link(col)
  kind=theme(name);pal=list(map(color,palette[kind].split()))
@@ -198,8 +204,12 @@ for name in sorted(set(sum(banks.values(),[]))-preserve):
  opened={r[46] for r in records if (r[30] or r[35]) and r[46]}
  count=0
  for i,r in enumerate(records):
+  wind_weights={}
   v=[];faces=[];paints=[];R=random.Random(name+str(i));key='%s_%02d'%(name,i)
   if name=='PIPES':pipe_tiles.build(i,block,tube,face,R)
+  elif name in custom_banks:
+   pal=list(map(color,mission_scenery.palette_for(name,i)))
+   mission_scenery.build(name,i,r,block,tube,face,R,lofts)
   elif i in opened and not any(r[8:20]):
    panel(r[53]==1,2.4,False,True)
   elif r[53]==0:

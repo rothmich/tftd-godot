@@ -563,6 +563,9 @@ func tile_at(screen_pos: Vector2) -> Vector3i:
 	if hit.x < 0 or _aiming or Input.is_key_pressed(KEY_CTRL):
 		return hit
 	var floor_hit := _walk_surface(origin, dir, hit.z)
+	var landing := _stair_landing(floor_hit)
+	if landing.x>=0 and hit.z==_map.get_visible_level():
+		return landing
 	if floor_hit != hit and _behind_door(floor_hit, origin, dir, hit):
 		return floor_hit
 	if _map.is_standable(hit):
@@ -626,6 +629,36 @@ func _behind_door(cell: Vector3i, origin: Vector3, dir: Vector3, hit: Vector3i) 
 			return true
 	return false
 
+# When the deck above is hidden, a click just past two rising treads
+# selects the landing. Approach from the side still selects the lower room.
+func _stair_landing(cell: Vector3i) -> Vector3i:
+	var none := Vector3i(-1,-1,-1)
+	if cell.x < 0 or cell.y < 0 or cell.z < 0 or cell.z+1 >= _map.get_level_count():
+		return none
+	var mover := _map.get_selected_unit()
+	if not mover or mover.get_size() != 1:
+		return none
+	var offset := mover.get_grid_pos()-cell
+	if offset.z != 0 or offset == Vector3i.ZERO:
+		return none
+	var upper := cell + Vector3i(0,0,1)
+	var base := _map.tile_to_world(cell).y
+	for axis in [Vector3i.RIGHT,Vector3i.LEFT,Vector3i.UP,Vector3i.DOWN]:
+		var along: int = offset.x*axis.x+offset.y*axis.y
+		if along<1 or absi(offset.x*axis.y-offset.y*axis.x)>(1 if along>=3 else 0):
+			continue
+		var high: Vector3i = cell+axis
+		var low: Vector3i = high+axis
+		if low.x<0 or low.y<0 or low.x>=_map.get_map_cols() or low.y>=_map.get_map_rows():
+			continue
+		var top := roundi((_map.unit_world_pos(high).y-base)*24.0/LEVEL_HEIGHT)
+		var foot := roundi((_map.unit_world_pos(low).y-base)*24.0/LEVEL_HEIGHT)
+		if not ((top==16 and foot==8) or (top==18 and foot==12)):
+			continue
+		if _map.is_standable(upper) and not _map.is_standable(high+Vector3i(0,0,1)):
+			return upper
+	return none
+
 func _pick_on_level(origin: Vector3, dir: Vector3) -> Vector3i:
 	var none := Vector3i(-1, -1, -1)
 	if absf(dir.y) < 1e-5:
@@ -634,6 +667,9 @@ func _pick_on_level(origin: Vector3, dir: Vector3) -> Vector3i:
 	var level := _map.get_visible_level()
 	if not _aiming and not Input.is_key_pressed(KEY_CTRL):
 		var surface := _walk_surface(origin, dir, level)
+		var landing := _stair_landing(surface)
+		if landing.x >= 0:
+			return landing
 		if surface.x >= 0 and (before_wall.x < 0 or _behind_door(surface, origin, dir, before_wall)):
 			return surface
 	if before_wall.x >= 0:
