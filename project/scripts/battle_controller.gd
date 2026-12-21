@@ -735,8 +735,11 @@ func _update_hover(tile: Vector3i) -> void:
 	if _fire_mode == 3:
 		var u: TftdUnitNode = _map.get_selected_unit()
 		if u and tile.x >= 0:
-			var reach: int = _map.get_throw_range(u, _throw_item)
+			var reach: int = _map.get_throw_range(u, _throw_item, tile)
 			var far := Vector2(tile.x - u.get_grid_pos().x, tile.y - u.get_grid_pos().y).length()
+			if reach < 0:
+				_cost_label.text = "Too high to throw"
+				return
 			_cost_label.text = "Throw: %d of %d tiles" % [roundi(far), reach] if far <= reach + 0.5 else "Out of range (%d tiles)" % reach
 		return
 	if _fire_mode == 0:
@@ -895,6 +898,11 @@ func _start_battle(map_name: String) -> void:
 # the squad came home. Campaign roster order follows deployment order.
 func _back_to_geoscape() -> void:
 	var mission: Dictionary = Engine.get_meta("tftd_mission")
+	Engine.set_meta("tftd_mission_result",_mission_result(mission))
+	Engine.remove_meta("tftd_mission")
+	get_tree().change_scene_to_file("res://geoscape/geoscape.tscn")
+
+func _mission_result(mission: Dictionary) -> Dictionary:
 	var alive := [0, 0, 0]
 	for u in _map.get_units():
 		if u.is_alive():
@@ -909,11 +917,16 @@ func _back_to_geoscape() -> void:
 		if index < crew.size() and (not u.is_alive() or (outcome=="aborted" and not _map.is_craft_tile(u.get_grid_pos()))):
 			lost_ids.append(int(crew[index].id))
 		index += 1
-	var salvage := _recovered_items() if outcome == "won" else {}
-	Engine.set_meta("tftd_mission_result", {"craft_id": mission.get("craft_id", -1), "site_id": mission.get("site_id", -1),
-		"outcome": outcome, "survivors": survivors, "aliens_left": alive[1], "salvage":salvage,"lost_ids":lost_ids})
-	Engine.remove_meta("tftd_mission")
-	get_tree().change_scene_to_file("res://geoscape/geoscape.tscn")
+	var captives := []
+	if outcome=="won":
+		for alien in _map.get_units():
+			if not alien.has_meta("captured"):continue
+			var role:=str(alien.get_meta("alien_role","")).capitalize()
+			captives.append(role.replace("Gillman","Gill Man").replace("Lobsterman","Lobster Man").replace("Biodrone","Bio-drone"))
+	var loot := _recovered_items(mission.get("loadout",{})) if outcome=="won" else {}
+	return {"craft_id":mission.get("craft_id",-1),"site_id":mission.get("site_id",-1),
+		"outcome":outcome,"survivors":survivors,"aliens_left":alive[1],"salvage":loot.get("salvage",{}),
+		"returned":loot.get("returned",{}),"lost_ids":lost_ids,"captives":captives}
 
 func _on_restart_pressed() -> void:
 	_start_battle(_map.map_name)
@@ -932,6 +945,8 @@ func _on_enemy_spotted(_unit: TftdUnitNode, _count: int) -> void:
 	_cost_label.text = "Alien spotted!"
 
 func _on_shot_fired(shooter: TftdUnitNode, result: Dictionary) -> void:
+	if _cam and _cam.has_method("watch_attack") and is_instance_valid(shooter):
+		_cam.watch_attack(shooter, result)
 	_play_shot_sounds(shooter, result)
 	_effects.play(result)
 	_refresh_hud()
@@ -948,7 +963,7 @@ func _on_shot_fired(shooter: TftdUnitNode, result: Dictionary) -> void:
 		var killed := seen.filter(func(u: TftdUnitNode) -> bool: return not u.is_alive()).size()
 		_cost_label.text = "Explosion: %d caught, %d killed" % [seen.size(), killed]
 	elif hit and hit.visible:
-		_cost_label.text = "%s %s" % [hit.name, "hit" if hit.is_alive() else "killed"]
+		_cost_label.text = "%s %s" % [hit.name, "hit" if hit.is_alive() else ("stunned" if hit.has_meta("captured") else "killed")]
 	elif result.get("destroyed", false):
 		_cost_label.text = "Terrain destroyed"
 	else:
@@ -1484,7 +1499,7 @@ func _on_item_thrown(unit: TftdUnitNode, res: Dictionary) -> void:
 		_map.refresh_ground_items()
 		return
 	_towing += 1
-	var wet := int(_map.depth) > 0
+	var wet: bool = res.get("underwater", int(_map.depth) > 0)
 	var weight := 3
 	var types: Array = _map.get_item_types()
 	if res.type >= 0 and res.type < types.size():
@@ -1492,12 +1507,11 @@ func _on_item_thrown(unit: TftdUnitNode, res: Dictionary) -> void:
 	var item := MeshInstance3D.new()
 	item.mesh = mesh
 	add_child(item)
-	unit.present_hand(to, PRESENT_TIME + 0.45)
-	var sound := PulseSound.player()
-	add_child(sound)
-	if not wet:
-		sound.pitch_scale = 1.9
-		sound.volume_db = -14.0
+	unit.present_hand(to, PRESENT_TIME + (0.45 if wet else 0.17), not wet)
+	var sound: AudioStreamPlayer3D = null
+	if wet:
+		sound = PulseSound.player()
+		add_child(sound)
 	var hold := func(_t: float) -> void: # in the hand, coming up toward the target
 		if is_instance_valid(item) and is_instance_valid(unit):
 			var palm := unit.get_present_palm()
@@ -1508,10 +1522,11 @@ func _on_item_thrown(unit: TftdUnitNode, res: Dictionary) -> void:
 	var start := [Vector3.ZERO]
 	var fire := func() -> void:
 		start[0] = item.global_position
-		unit.kick_hand()
-		sound.global_position = start[0]
-		sound.play()
 		if wet:
+			if is_instance_valid(unit):
+				unit.kick_hand()
+			sound.global_position = start[0]
+			sound.play()
 			var way: Vector3 = (to - start[0]).normalized()
 			for i in 22: # the jet: a cone of bubbles driven out of the palm
 				var cone := (way + Vector3(randf_range(-0.35, 0.35), randf_range(-0.25, 0.3), randf_range(-0.35, 0.35))).normalized()
@@ -1523,7 +1538,12 @@ func _on_item_thrown(unit: TftdUnitNode, res: Dictionary) -> void:
 	var dist := maxf(flat.length(), 0.3)
 	# Under water the jet starts it fast and the water takes the speed off; in the air it arcs at an even pace.
 	var drag := 2.4 + weight * 0.12 if wet else 0.0
-	var time := clampf(0.30 + dist / (11.0 if wet else 7.0), 0.45, 2.2)
+	var time := clampf(0.30 + dist / 11.0, 0.45, 2.2)
+	if not wet:
+		# Release above shoulder height. Rise to the apex and fall under the same gravity.
+		var release_y: float = res.from.y + .28
+		var apex := maxf(release_y,to.y) + clampf(dist*.115,.17,4.5)
+		time = sqrt(2.*(apex-release_y)/9.81) + sqrt(2.*(apex-to.y)/9.81)
 	var spin := Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)).normalized()
 	var rate := randf_range(5.0, 9.0) / sqrt(float(maxi(weight, 1)))
 	var trail := [Vector3.ZERO, 0.0]
@@ -1536,7 +1556,7 @@ func _on_item_thrown(unit: TftdUnitNode, res: Dictionary) -> void:
 		if wet:
 			p.y = lerpf(a.y, to.y + 0.04, pow(s, 2.4)) # glides, then sinks as it slows
 		else:
-			p.y = lerpf(a.y, to.y + 0.04, s) + sin(s * PI) * clampf(dist * 0.22, 0.4, 2.4)
+			p.y = lerpf(a.y, to.y, t) + .5*9.81*time*time*t*(1.-t)
 		var spun := (1.0 - exp(-2.0 * t)) * rate * time if wet else t * rate * time * 1.6
 		item.global_position = p
 		item.basis = Basis(spin, spun) * Basis.looking_at(Vector3(flat.x, 0.0, flat.z).normalized() if flat.length() > 0.01 else Vector3.FORWARD, Vector3.UP)
@@ -1558,7 +1578,8 @@ func _on_item_thrown(unit: TftdUnitNode, res: Dictionary) -> void:
 			for i in 5:
 				_effects.bubble_moving(to + Vector3(randf_range(-0.15, 0.15), 0.05, randf_range(-0.15, 0.15)), Vector3(0.0, randf_range(0.2, 0.6), 0.0), 0.02)
 		item.queue_free()
-		sound.queue_free()
+		if sound:
+			sound.queue_free()
 		_towing -= 1
 		_map.refresh_ground_items()
 		_cost_label.text = "Thrown")
@@ -1935,23 +1956,35 @@ func _refresh_panel() -> void:
 
 # Inventory indices are local to the tactical item table. Count loose and
 # loaded clips once, including equipment picked up by surviving divers.
-func _recovered_items() -> Dictionary:
-	const NAMES := {34:"Sonic Cannon",35:"Cannon Power Clip",36:"Sonic-Blasta Rifle",37:"Blasta Power Clip",
-		38:"Sonic Pistol",39:"Pistol Power Clip",40:"Disruptor Pulse Launcher",41:"Disruptor Ammo",
-		42:"Thermal Shok Launcher",43:"Thermal Shok Bomb",44:"Sonic Pulser",45:"Zrbite",46:"M.C. Reader",
-		50:"Aquatoid Corpse",51:"Gill Man Corpse",52:"Lobster Man Corpse",53:"Tasoth Corpse",
-		54:"Calcinite Corpse",55:"Deep One Corpse",56:"Bio-Drone Corpse",57:"Tentaculat Corpse"}
-	var items := []
-	for z in _map.get_level_count():
-		for y in _map.get_map_rows():
-			for x in _map.get_map_cols():
-				items.append_array(_map.get_ground_items(Vector3i(x,y,z)))
-	for u in _map.get_units():
-		if u.get_faction()==0 and u.is_alive(): items.append_array(_map.get_unit_items(u))
-	var result := {}
-	for it in items:
+func _recovered_items(manifest: Dictionary) -> Dictionary:
+	const STOCK=preload("res://scripts/map_loader.gd").STOCK_IDS
+	const EXTRA={45:"Zrbite",50:"Aquatoid Corpse",51:"Gill Man Corpse",52:"Lobster Man Corpse",
+		53:"Tasoth Corpse",54:"Calcinite Corpse",55:"Deep One Corpse",56:"Bio-Drone Corpse",57:"Tentaculat Corpse"}
+	const PARTS={2:"Ion-Beam Accelerators",3:"Magnetic Navigation",4:"Alien Sub Construction",
+		5:"Alien Cryogenics",6:"Alien Cloning",7:"Alien Learning Arrays",8:"Alien Implanter",
+		9:"Examination Room",10:"Aqua Plastics",11:"Alien Reanimation Zone"}
+	const LARGE={"HALLUCIN":"Hallucinoid Corpse","XARQUID":"Xarquid Corpse","TRISCEN":"Triscene Corpse"}
+	var inventory:=_map.recovery_inventory()
+	var salvage:Dictionary={}
+	var returned:Dictionary={}
+	for it in inventory.items:
 		for idx in [it.type,it.clip_type]:
-			if NAMES.has(idx):
-				var key: String = NAMES[idx]
-				result[key] = int(result.get(key,0))+1
-	return result
+			if idx<0:continue
+			var name_key=EXTRA.get(idx) if EXTRA.has(idx) else STOCK.find_key(idx)
+			if name_key==null:continue
+			if manifest.has(name_key) and int(returned.get(name_key,0))<int(manifest[name_key]):
+				returned[name_key]=int(returned.get(name_key,0))+1
+			elif idx>=28:
+				salvage[name_key]=int(salvage.get(name_key,0))+1
+	# Large aliens have no single-tile corpse in the tactical item table.
+	for unit in _map.get_units():
+		if unit.is_alive() or unit.has_meta("captured") or unit.get_faction()!=1:continue
+		var body:String=LARGE.get(unit.get_type_key(),"")
+		if body!="":salvage[body]=int(salvage.get(body,0))+1
+	# Only intact components at the end of combat contribute to recovery.
+	for kind in inventory.parts:
+		var count:int=inventory.parts[kind]
+		if kind==10:count=int(count/10)
+		if count>0:salvage[PARTS[kind]]=count
+		if kind==2:salvage["Zrbite"]=int(salvage.get("Zrbite",0))+50*count
+	return {"salvage":salvage,"returned":returned}

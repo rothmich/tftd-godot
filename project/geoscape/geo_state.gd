@@ -1,5 +1,6 @@
 extends RefCounted
 ## JSON-safe campaign state. Strategy data is initialized for older saves on load.
+const Progress := preload("res://geoscape/alien_progression.gd")
 const Strategy := preload("res://geoscape/alien_strategy.gd")
 var strategy: Dictionary = {}
 
@@ -27,6 +28,7 @@ const SPONSORS := {"USA":600, "Alaska":230, "EU Syndicate":240, "Arabian Bloc":3
 	"Australasia":180, "Federal Korea":310, "Eurasia UC":160, "Icelandic Union":110}
 var history: Array = []
 var recovery: Dictionary = {}
+var containment_shortfall := 0
 var research_points := 0
 var funds := 0
 var next_id := 1
@@ -218,6 +220,7 @@ func _target_point(c: Dictionary) -> Vector2:
 
 func send_craft(craft_id: int, kind: String, target_id: int) -> bool:
 	var c := find(crafts, craft_id)
+	if kind=="site" and find(sites,target_id).get("kind","")=="defense":return false
 	if c.is_empty() or c.status == "there":
 		return false
 	c.target = {"kind": kind, "id": target_id}
@@ -266,10 +269,13 @@ func mission_for(craft: Dictionary) -> Dictionary:
 	var site := find(sites, int(craft.target.get("id", -1)))
 	var c := clock.now()
 	var utc: float = c.hour + c.minute / 60.0
-	return {"difficulty": difficulty, "craft_id": craft.id, "site_id": site.get("id", -1), "terrain": site.get("terrain", "CORAL"),
+	var month := Progress.month_at(clock.seconds)
+	var forces := Progress.roster(site,difficulty,month)
+	return {"alien_roster":forces,"deployment":Progress.deployment(site),"month":int(site.get("month",month)),
+		"difficulty": difficulty, "craft_id": craft.id, "site_id": site.get("id", -1), "terrain": site.get("terrain", "CORAL"),
 		"ship": craft.type, "seed": int(clock.seconds) % 999983 + 1,
 		"hour": GeoMath.local_hour(utc, site.get("lon", 0.0)),
-		"depth": 0 if site.get("kind", "") == "terror" else int(site.get("depth", 1)),
+		"depth": 0 if site.get("kind", "") in ["terror","ship","defense"] else int(site.get("depth", 1)),
 		"squad": soldiers.filter(func(s): return int(s.craft) == int(craft.id) and not s.dead).size(),
 		# who goes and what they take, as chosen on the base's Equip Craft screens (basescape/)
 		"crew": soldiers.filter(func(s): return int(s.craft) == int(craft.id) and not s.dead).map(
@@ -283,17 +289,39 @@ func mission_for(craft: Dictionary) -> Dictionary:
 		# Original saves have no seed. The site id keeps those rolls stable too.
 		"crash_seed": int(site.get("crash_seed", site.id)) if site.get("kind") == "crash" else 0}
 
+func defenders(base_id:int) -> Array:
+	var home := []
+	for soldier in soldiers:
+		if soldier.dead or int(soldier.base)!=base_id:continue
+		var craft:=find(crafts,int(soldier.craft))
+		if craft.is_empty() or craft.status=="home":home.append(soldier)
+	return home.slice(0,12)
+
+func defense_mission(site: Dictionary) -> Dictionary:
+	var crew:=defenders(site.base_id)
+	if crew.is_empty():return {}
+	return {"craft_id":-1,"site_id":site.id,"deployment":"BASE_DEFENSE","terrain":"XBASES","depth":0,
+		"crew":crew.duplicate(true),"squad":crew.size(),"difficulty":difficulty,"hour":12,"seed":site.id,
+		"alien_roster":Progress.roster(site,difficulty,Progress.month_at(clock.seconds))}
+
 ## What a battle came back with: the site is done, the craft goes home, the dead are marked.
 func apply_result(result: Dictionary) -> void:
+	recovery = {}
+	containment_shortfall = 0
 	var craft := find(crafts, int(result.get("craft_id", -1)))
 	var site_id := int(result.get("site_id", -1))
 	var site := find(sites,site_id)
-	if craft.is_empty() or site.is_empty(): return
+	if site.is_empty():return
+	var defense:bool=site.kind=="defense"
+	if defense:
+		craft={"id":-1,"base":site.base_id}
+	elif craft.is_empty():return
 	sites.erase(site)
 	Strategy.recall(self,"site",site_id)
 	craft.status = "back"
 	craft.target = {}
 	var aboard: Array = soldiers.filter(func(s): return int(s.craft) == int(craft.id) and not s.dead)
+	if defense:aboard=defenders(site.base_id)
 	var lost := maxi(0, aboard.size() - int(result.get("survivors", aboard.size())))
 	if result.has("lost_ids"):
 		lost = 0
@@ -309,11 +337,33 @@ func apply_result(result: Dictionary) -> void:
 	var outcome: String = result.get("outcome", "?")
 	Strategy.battle(self,site,outcome=="won",lost)
 	add_log("Mission at the %s: %s. %d aquanauts lost." % [site.kind, outcome, lost])
-	recovery = {}
 	if outcome == "won":
+		# The original issue stays aboard. Subtract spent or destroyed supplies.
+		if not defense and result.has("returned"):
+			var stock=preload("res://scripts/map_loader.gd").STOCK_IDS
+			var kit:Dictionary=craft.get("items",{})
+			for item in kit.keys():
+				if not stock.has(item):continue
+				kit[item]=mini(int(kit[item]),int(result.returned.get(item,0)))
+				if kit[item]<=0:kit.erase(item)
 		funds += 200000
 		var home := find(bases,int(craft.base))
 		if not home.is_empty():
+			var ops=load("res://basescape/base_ops.gd")
+			ops.ensure(self,home)
+			var free_cells:=int(ops.capacity(home,"aliens")-ops.used(self,home,"aliens"))
+			var tech=preload("res://basescape/tech_rules.gd")
+			for prisoner in result.get("captives",[]):
+				if tech.ITEMS_EXTRA.get(prisoner,{}).get("kind","")!="live":continue
+				if free_cells<=0:
+					containment_shortfall+=1
+					add_log("No free Alien Containment for %s." % prisoner)
+					continue
+				home.stores[prisoner]=int(home.stores.get(prisoner,0))+1
+				recovery[prisoner]=int(recovery.get(prisoner,0))+1
+				add_log("Captured %s for interrogation at %s." % [prisoner,home.name])
+				free_cells-=1
+			home.aliens=ops.aliens_held(home)
 			for item in result.get("salvage",{}):
 				var count := int(result.salvage[item])
 				if count <= 0: continue
@@ -384,7 +434,7 @@ func apply_interception(result: Dictionary) -> Array:
 				var wreck_seed := randi_range(1, 2147483647)
 				sites.append({"id": take_id(), "kind": "crash", "lat": u.lat, "lon": u.lon, "terrain": CRASH_TERRAINS[wreck_seed % CRASH_TERRAINS.size()],
 					"country":u.get("country",Strategy.nearest(u.lat,u.lon)), "expires":clock.seconds+72*3600,
-					"uso_type": u.type, "uso_hits": hits, "crash_seed": wreck_seed,
+					"race":u.get("race","AQUATOID"), "month":u.get("month",Progress.month_at(clock.seconds)), "uso_type": u.type, "uso_hits": hits, "crash_seed": wreck_seed,
 					"depth": crash_depth(int(u.get("depth", 2)))})
 				add_log("The %s is crippled and sinks." % u.type)
 				lines.append_array(["The USO is crippled", "and sinks to the sea bed.", "", "A crash site is marked."])

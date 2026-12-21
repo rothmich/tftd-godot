@@ -42,10 +42,13 @@ func _run_single_alien(alien: TftdUnitNode, battle: int) -> void:
 
 		if target:
 			_last_known = target.get_grid_pos()
+			if alien.has_meta("alien_kit") and _throw_pulser(alien,_last_known):
+				await _wait_seconds(2.65)
+				continue
 			if alien.get_tu() >= snap_tu and _map.has_clear_shot(alien, _last_known):
 				var fired := _map.unit_fire(alien, _last_known, false)
 				if fired.fired:
-					await _wait_seconds(0.35)
+					await _wait_seconds(maxf(0.35,float(fired.get("flight_time",0.0))+.18))
 					if fired.get("melee", false):
 						# A blow by hand takes longer than a shot: the next one waits until this one is over,
 						# and a moment more, so that each reads as a blow of its own.
@@ -153,4 +156,21 @@ func _wait_until_idle(battle: int) -> void:
 		waited += get_process_delta_time()
 
 func _wait_seconds(sec: float) -> void:
-	await get_tree().create_timer(sec).timeout
+	await get_tree().create_timer(sec,false).timeout
+
+# Some deployments assign a pulser instead of a firearm. Use the same priming,
+# throwing and turn-end fuse rules as X-COM, and keep clear of nearby allies.
+func _throw_pulser(alien:TftdUnitNode, target:Vector3i) -> bool:
+	var origin:=alien.get_grid_pos()
+	var distance:=Vector3(origin-target).length()
+	if distance<5 or origin.z!=target.z or alien.get_tu()<alien.get_max_tu()*.75:return false
+	var held:Dictionary={}
+	for item in _map.get_unit_items(alien):
+		if item.container==2:
+			held=item
+			break
+	if held.get("type",-1)!=44 or distance>_map.get_throw_range(alien,held.id,target):return false
+	for other in _map.get_units():
+		if other.is_alive() and other.get_faction()==1 and Vector3(other.get_grid_pos()-target).length()<5:return false
+	if held.fuse<0 and not _map.prime_item(alien,held.id,0).ok:return false
+	return _map.throw_item(alien,held.id,target).ok

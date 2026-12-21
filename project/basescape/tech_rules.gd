@@ -314,6 +314,7 @@ const MANUFACTURE := {
 ## ammunition; with "vessel" a sub itself, keyed by its type id, kept in a sub pen), "component" (alien parts and
 ## materials), "corpse", or "live" (a live alien, kept in Alien Containment, taking no room in the stores).
 const ITEMS_EXTRA := {
+	"Alien Reanimation Zone": {"size": 0.1, "sell": 100, "kind": "component"},
 	"Alien Cryogenics": {"size": 0.2, "sell": 5000, "kind": "component"},
 	"Alien Cloning": {"size": 0.2, "sell": 40000, "kind": "component"},
 	"Alien Learning Arrays": {"size": 0.2, "sell": 20000, "kind": "component"},
@@ -391,4 +392,3 @@ const ITEMS_EXTRA := {
 ## Topics known at the start of a new game: none (OpenXcom's new game discovers nothing; Gauss Tech, Particle
 ## Disturbance Sensor and Medi-Kit are the topics on offer from the first day).
 const START_RESEARCH := []
-

@@ -27,11 +27,14 @@ void TftdUnitNode::apply_alien_difficulty(int level) {
     const auto grow = [k = coefficient[level]](int stat, int growth) {
         return stat + stat * growth * k / 100;
     };
-    _tu = _max_tu = grow(_type->tu, 8);
-    _strength = grow(_type->strength, 4);
-    _reactions = grow(_type->reactions, 6);
-    _melee_skill = grow(_type->melee_skill, 8);
-    _firing_accuracy = grow(_type->firing_accuracy, 6) * percent[level] / 100;
+    const Array stats = get_meta("alien_stats", Array());
+    const auto stat = [&](int index, int fallback) { return stats.size() == 6 ? int(stats[index]) : fallback; };
+    if (stats.size() == 6) _health = _max_health = int(stats[1]);
+    _tu = _max_tu = grow(stat(0, _type->tu), 8);
+    _strength = grow(stat(2, _type->strength), 4);
+    _reactions = grow(stat(3, _type->reactions), 6);
+    _melee_skill = grow(stat(4, _type->melee_skill), 8);
+    _firing_accuracy = grow(stat(5, _type->firing_accuracy), 6) * percent[level] / 100;
     _armor = _type->front_armor * percent[level] / 100;
 }
 
@@ -76,7 +79,7 @@ void TftdUnitNode::_bind_methods() {
     ADD_SIGNAL(MethodInfo("wounded", PropertyInfo(Variant::INT, "part"), PropertyInfo(Variant::INT, "wounds")));
     ClassDB::bind_method(D_METHOD("get_wounds", "part"), &TftdUnitNode::get_wounds);
     ClassDB::bind_method(D_METHOD("flinch_from", "offset", "delay"), &TftdUnitNode::flinch_from);
-    ClassDB::bind_method(D_METHOD("present_hand", "world_target", "seconds"), &TftdUnitNode::present_hand);
+    ClassDB::bind_method(D_METHOD("present_hand", "world_target", "seconds", "overarm"), &TftdUnitNode::present_hand, DEFVAL(false));
     ClassDB::bind_method(D_METHOD("kick_hand"), &TftdUnitNode::kick_hand);
     ClassDB::bind_method(D_METHOD("get_present_palm"), &TftdUnitNode::get_present_palm);
     ClassDB::bind_method(D_METHOD("play_strike", "world_target"), &TftdUnitNode::play_strike);
@@ -335,7 +338,8 @@ void TftdUnitNode::flinch_from(const Vector3 &offset, float delay) {
     _flinch_delay = std::max(0.001f, delay);
 }
 
-void TftdUnitNode::present_hand(const Vector3 &world_target, float seconds) {
+void TftdUnitNode::present_hand(const Vector3 &world_target, float seconds, bool overarm) {
+    set_meta("overarm_throw", overarm);
     if (!_body_pivot || _type->gait != tftd::Gait::Walk || !_right_forearm) return;
     const Vector3 d = world_target - get_global_position() - Vector3(0.0f, _body_height * get_scale().y * 0.75f, 0.0f);
     _aim_yaw = std::atan2(-d.x, -d.z);
@@ -430,7 +434,14 @@ void TftdUnitNode::pose_arms(float swing, float blend) {
         const Vector3 el = left ? _elbow_l : _elbow_r;
         const Vector3 pm = left ? palm_l : _palm_r;
         const float arm = (el - sh).length() + (pm - el).length();
-        const Vector3 dir = Vector3(left ? 0.06f : -0.06f, std::sin(_present_pitch), -std::cos(_present_pitch)).normalized();
+        // Draw back over the shoulder, extend through release at 0.38 s, then follow through.
+        const bool overarm = bool(get_meta("overarm_throw", false));
+        float pitch = _present_pitch;
+        if (overarm) {
+            const float f = std::clamp((_present_in - .18f) / .32f, 0.f, 1.f);
+            pitch = 2.14f - 2.45f * f * f * (3.f - 2.f * f);
+        }
+        const Vector3 dir = Vector3(left ? 0.06f : -0.06f, std::sin(pitch), -std::cos(pitch)).normalized();
         reach(left ? 0 : 2, sh, el, pm, sh + dir * arm * (0.93f - 0.16f * k) + Vector3(0.0f, 0.04f * k, 0.0f), left ? -1.0f : 1.0f);
         blend = std::max(blend, std::min(1.0f, _present_in * 6.0f));
     }

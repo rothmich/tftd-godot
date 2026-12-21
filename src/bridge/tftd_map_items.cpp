@@ -203,6 +203,40 @@ void TftdMapNode::give_kit(TftdUnitNode *unit) {
         unit->set_uses_items(true);
         return;
     }
+    if (type->faction == 1 && unit->has_meta("alien_kit")) {
+        const Array kit = unit->get_meta("alien_kit");
+        if (!kit.is_empty()) {
+            unit->set_uses_items(true);
+            const Vector3i tile = unit->get_grid_pos();
+            int primary = -1;
+            for (int i = 0; i < kit.size(); ++i) {
+                const int id = kit[i];
+                if (id < 0 || id >= int(_item_types.size())) continue;
+                if (primary < 0) {
+                    primary = new_item(id, unit, tftd::RIGHT_HAND, 0, 0, tile);
+                } else if (_items[primary].clip < 0 && _item_types[_items[primary].type].takes(id)) {
+                    const int clip = new_item(id, unit, -1, 0, 0, tile);
+                    _items[primary].clip = clip;
+                    _items[clip].loaded_in = primary;
+                } else {
+                    const int spare = new_item(id, unit, -1, 0, 0, tile);
+                    bool packed = false;
+                    for (int bag : {tftd::BACKPACK, tftd::BELT, tftd::LEFT_HAND}) {
+                        for (const auto &cell : tftd::container_cells(bag)) {
+                            if (!item_fits(unit, spare, bag, cell.x, cell.y)) continue;
+                            set_item_place(spare, unit, bag, cell.x, cell.y, tile);
+                            packed = true;
+                            break;
+                        }
+                        if (packed) break;
+                    }
+                    if (!packed) set_item_place(spare, nullptr, tftd::GROUND, 0, 0, tile);
+                }
+            }
+            sync_unit_weapon(unit);
+            return;
+        }
+    }
     const std::string held = type->item;
     int weapon = -1, clip = -1;
     if (held == "gauss rifle") weapon = 17, clip = 48;
@@ -409,6 +443,7 @@ void TftdMapNode::_on_unit_died(TftdUnitNode *unit) {
         if (it.type < 0 || it.owner != unit || it.loaded_in >= 0) continue;
         set_item_place(i, nullptr, tftd::GROUND, 0, 0, at);
     }
+    if (unit->has_meta("captured")) return;
     static const std::pair<const char *, int> BODIES[] = {{"TDXCOM_0", 31}, {"TDXCOM_0F", 31}, {"TDXCOM_1", 32}, {"TDXCOM_1F", 32},
         {"TDXCOM_2", 33}, {"TDXCOM_2F", 33}, {"AQUA", 50}, {"GILLMAN", 51}, {"LOBSTER", 52}, {"TASOTH", 53}, {"TASOTHS", 53},
         {"CALCIN", 54}, {"DEEPONE", 55}, {"BIODRON", 56}, {"TENTAC", 57}, {"CIVIL_1", 78}, {"CIVIL_2", 79}};
@@ -466,6 +501,31 @@ Array TftdMapNode::get_unit_items(TftdUnitNode *unit) const {
         const tftd::Item &it = _items[i];
         if (it.type >= 0 && unit && it.owner == unit && it.loaded_in < 0) out.push_back(item_info(i));
     }
+    return out;
+}
+
+// Count remaining items once, including loaded ammunition through its weapon.
+// A single sweep avoids scanning the entire inventory for every map square.
+Dictionary TftdMapNode::recovery_inventory() const {
+    Dictionary out, parts;
+    Array items;
+    for (int i = 0; i < int(_items.size()); ++i) {
+        const auto &it = _items[i];
+        if (it.type < 0 || it.loaded_in >= 0) continue;
+        const auto *owner = static_cast<TftdUnitNode *>(it.owner);
+        if (owner && (owner->get_faction() != 0 || !owner->is_alive())) continue;
+        if (!it.owner && it.container != tftd::GROUND) continue;
+        items.push_back(item_info(i));
+    }
+    for (const auto &t : _map_data.tiles) {
+        for (const uint16_t id : {t.floor, t.west_wall, t.north_wall, t.object}) {
+            if (!id || id >= _mcd_table.size()) continue;
+            const int kind = _mcd_table[id].rec.special;
+            if (kind >= 2 && kind <= 11) parts[kind] = int(parts.get(kind, 0)) + 1;
+        }
+    }
+    out["items"] = items;
+    out["parts"] = parts;
     return out;
 }
 
@@ -638,11 +698,19 @@ Vector3i TftdMapNode::landing_tile(Vector3i t) const {
     return t;
 }
 
-int TftdMapNode::get_throw_range(TftdUnitNode *unit, int item) const {
+int TftdMapNode::get_throw_range(TftdUnitNode *unit, int item, const Vector3i &target) const {
     if (!unit || item < 0 || item >= static_cast<int>(_items.size()) || _items[item].type < 0) return 0;
     const tftd::UnitType *type = tftd::find_unit_type(unit->get_type_key().utf8().get_data());
     const int strength = type && type->strength > 0 ? type->strength : 35; // aquanauts have none in the table yet
-    return std::clamp((strength + 20) / std::max(1, _item_types[_items[item].type].weight), 1, 20);
+    const int reach = std::clamp((strength + 20) / std::max(1, _item_types[_items[item].type].weight), 1, 20);
+    if (_depth > 0 || target.x < 0) return reach;
+    // In air calibrate v^2/g to the strength/weight range on a level floor.
+    // The envelope at height h is x^2 <= (v^2/g)^2 - 2*h*v^2/g.
+    const float hand = .08f * unit->get_stand_height();
+    const float speed_length = std::hypot(reach * 2.f, hand) - hand;
+    const float rise = unit_world_pos(landing_tile(target)).y - unit_world_pos(unit->get_grid_pos()).y - hand;
+    const float square = speed_length * (speed_length - 2.f * rise);
+    return square < 0 ? -1 : int(std::round(std::sqrt(square) * .5f));
 }
 
 Dictionary TftdMapNode::prime_item(TftdUnitNode *unit, int item, int turns) {
@@ -676,7 +744,7 @@ Dictionary TftdMapNode::throw_item(TftdUnitNode *unit, int item, const Vector3i 
     if (it.type < 0 || it.owner != unit || !tftd::is_hand(it.container)) return res;
     const Vector3i from = unit->get_grid_pos();
     const float far = Vector2(target.x - from.x, target.y - from.y).length();
-    if (far > get_throw_range(unit, item) + 0.5f) {
+    if (far > get_throw_range(unit, item, target) + 0.5f) {
         res["message"] = "Out of range";
         return res;
     }
@@ -701,6 +769,7 @@ Dictionary TftdMapNode::throw_item(TftdUnitNode *unit, int item, const Vector3i 
     res["tile"] = lands;
     res["from"] = unit->get_global_position() + Vector3(0.0f, unit->get_stand_height() * 0.1f * 0.8f, 0.0f); // voxels: 24 to a level of 2.4
     res["to"] = unit_world_pos(lands) + Vector3(0.0f, 0.05f, 0.0f);
+    res["underwater"] = _depth > 0;
     emit_signal("item_thrown", unit, res); // it is drawn lying there once it has landed (refresh_ground_items)
     return res;
 }

@@ -194,6 +194,11 @@ func missions() -> void:
 		if not mission.is_empty(): text+="   •   Wave %d of %d" % [mission.wave,state.Strategy.WAVES[mission.kind].size()]
 		if end: text+="   •   %d h remaining" % maxi(0,ceili((end-state.clock.seconds)/3600.0))
 		line(text)
+		if obj.get("kind","")=="defense":
+			var available:int=state.defenders(obj.base_id).size()
+			if available:button(body,"Defend with %d aquanauts" % available,defend.bind(obj.id))
+			else:line("No defenders present. Recall a transport.")
+			continue
 		for cr in state.crafts:
 			if cr.status!="home": continue
 			if sub and cr.get("weapons",[]).is_empty(): continue
@@ -224,6 +229,10 @@ func engage(cr: Dictionary) -> void:
 func recall(id: int) -> void:
 	close()
 	host._recall(id)
+
+func defend(id:int) -> void:
+	close()
+	host._defend(id)
 
 func dispatch(id: int, target: int, sub: bool) -> void:
 	close()

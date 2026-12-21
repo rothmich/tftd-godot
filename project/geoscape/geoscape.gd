@@ -60,8 +60,13 @@ func _ready() -> void:
 		var result: Dictionary = Engine.get_meta("tftd_mission_result")
 		Engine.remove_meta("tftd_mission_result")
 		state.apply_result(result)
-		if not state.recovery.is_empty():
-			_news.append({"what":"salvage","names":state.recovery.keys()})
+		var recovered := []
+		if state.containment_shortfall>0:
+			recovered.append("No containment space for %d live aliens." % state.containment_shortfall)
+		for key in state.recovery:
+			recovered.append("%d × %s" % [state.recovery[key],key])
+		if not recovered.is_empty():
+			_news.append({"what":"salvage","names":recovered})
 	state.clock.paused = false
 	_music = GeoMusic.shared(get_tree()) # the one player, going on from the base screens and into them
 	_geo_music()
@@ -341,6 +346,15 @@ func _arrive(craft: Dictionary) -> void:
 	_window(["%s has reached" % craft.name, "the %s." % where, "", "Begin the mission?"],
 		[["Begin", _begin_battle], ["Not now", _not_now]])
 
+func _defend(id:int) -> void:
+	var site:Dictionary=state.find(state.sites,id)
+	if site.is_empty():return
+	var mission:Dictionary=state.defense_mission(site)
+	if mission.is_empty():return
+	Engine.set_meta("tftd_geo_state",state)
+	Engine.set_meta("tftd_mission",mission)
+	_go(BATTLE_SCENE)
+
 func _begin_battle() -> void:
 	if _arrived.is_empty():
 		return
@@ -360,6 +374,7 @@ func _intercept() -> void:
 			if int(GeoState.CRAFT_TYPES.get(cr.type, {}).get("soldiers", 0)) > 0 and not BaseOps.crew_of(state,cr).is_empty(): # a transport, to a battle site
 				for k in state.sites.size():
 					var site: Dictionary = state.sites[k]
+					if site.kind=="defense":continue
 					var sid := int(site.id)
 					var where := site_name(site).to_lower()
 					rows.append(["%s to %s %d" % [cr.name, where, sid],
@@ -744,11 +759,14 @@ func _next_news() -> void:
 	var ok := ["OK", func(): pass]
 	match n.what:
 		"salvage":
-			_window(["Recovered equipment"]+_list(n.names),[ok,["Research archive",_desk.bind("ufopaedia")]])
+			_window(["Recovered at base"]+_list(n.names),[ok,["Research archive",_desk.bind("ufopaedia")]])
 		"contact":
 			var choices := [ok]
-			if n.target>=0: choices.append(["Dispatch",_desk.bind("missions")])
-			_window([n.title]+_wrap(n.message.replace(" • "," - ")),choices)
+			var site:Dictionary=state.find(state.sites,int(n.target))
+			if site.get("kind","")=="defense" and not state.defenders(site.base_id).is_empty():
+				choices.append(["Defend",_defend.bind(site.id)])
+			elif n.target>=0: choices.append(["Dispatch",_desk.bind("missions")])
+			_window([n.title]+_wrap(n.message.replace(" â€¢ "," - ")),choices)
 		"budget":
 			_window(["Monthly report - "+n.row.period,"X-COM %d   Aliens %d   Rating %+d" % [n.row.xcom,n.row.alien,n.row.rating],
 				"Funding $%d" % n.row.income,"Upkeep $%d" % n.row.cost,"Balance $%d" % n.row.funds,
@@ -841,4 +859,4 @@ func _to_menu() -> void:
 	_go(MENU_SCENE)
 
 static func site_name(site: Dictionary) -> String:
-	return {"terror":"Surface attack","colony":"Alien colony"}.get(site.get("kind",""),"Crash site")
+	return {"terror":"Surface attack","colony":"Alien colony","artifact":"Artifact site","defense":"Base defense","ship":"Ship attack"}.get(site.get("kind",""),"Crash site")

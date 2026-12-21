@@ -66,6 +66,7 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("export_item_meshes", "dir"), &TftdMapNode::export_item_meshes);
     ClassDB::bind_method(D_METHOD("get_item_types"), &TftdMapNode::get_item_types);
     ClassDB::bind_method(D_METHOD("get_unit_items", "unit"), &TftdMapNode::get_unit_items);
+    ClassDB::bind_method(D_METHOD("recovery_inventory"), &TftdMapNode::recovery_inventory);
     ClassDB::bind_method(D_METHOD("get_ground_items", "tile"), &TftdMapNode::get_ground_items);
     ClassDB::bind_method(D_METHOD("inventory_move", "unit", "item", "container", "x", "y"), &TftdMapNode::inventory_move);
     ClassDB::bind_method(D_METHOD("spawn_item", "type", "tile"), &TftdMapNode::spawn_item);
@@ -74,7 +75,7 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_move_cost", "from", "to"), &TftdMapNode::get_move_cost);
     ClassDB::bind_method(D_METHOD("prime_item", "unit", "item", "turns"), &TftdMapNode::prime_item);
     ClassDB::bind_method(D_METHOD("throw_item", "unit", "item", "target"), &TftdMapNode::throw_item);
-    ClassDB::bind_method(D_METHOD("get_throw_range", "unit", "item"), &TftdMapNode::get_throw_range);
+    ClassDB::bind_method(D_METHOD("get_throw_range", "unit", "item", "target"), &TftdMapNode::get_throw_range, DEFVAL(Vector3i(-1, -1, -1)));
     ClassDB::bind_method(D_METHOD("refresh_ground_items"), &TftdMapNode::refresh_ground_items);
     ClassDB::bind_method(D_METHOD("get_item_type_mesh", "type"), &TftdMapNode::get_item_type_mesh);
     ADD_SIGNAL(MethodInfo("item_thrown", PropertyInfo(Variant::OBJECT, "unit"), PropertyInfo(Variant::DICTIONARY, "result")));
@@ -235,7 +236,7 @@ void TftdMapNode::load_battlefield(
     try {
         std::vector<std::string> sets;
         for (int i = 0; i < mcd_names.size(); ++i) sets.push_back(mcd_names[i].utf8().get_data());
-        _field = tftd::make_battlefield(tftd_root.utf8().get_data(), terrain.utf8().get_data(), sets, static_cast<uint32_t>(seed), blocks_x, blocks_y, _squad_craft.utf8().get_data(), uso_map(_alien_sub).utf8().get_data());
+        _field = tftd::make_battlefield(tftd_root.utf8().get_data(), terrain.utf8().get_data(), sets, static_cast<uint32_t>(seed), blocks_x, blocks_y, _squad_craft.utf8().get_data(), (_alien_sub == "NONE" ? String("NONE") : uso_map(_alien_sub)).utf8().get_data());
         show_map(tftd_root, _field.sets, std::move(_field.map), depth, terrain + String(" battlefield ") + String::num_int64(seed) + ": " + _field.plan.c_str());
     } catch (const std::exception &e) {
         UtilityFunctions::push_error("TFTD load failed: ", e.what());
@@ -452,8 +453,10 @@ bool TftdMapNode::find_room(const TftdUnitNode *unit, Vector3i &tile) const {
 
 void TftdMapNode::spawn_demo_units(const String &map_name) {
     if (map_name=="XBASESDEF" && _map_data.cols==30 && _map_data.rows==30) {
-        spawn_squads({{5,9,1},{4,7,1},{4,11,1},{13,8,1},{15,10,1},{9,16,1}},
-                     {{23,4,1},{25,14,1},{24,24,1},{14,25,1},{4,24,1},{22,22,1}},6);
+        const int defenders = std::clamp(int(get_meta("defenders", 6)), 1, 12);
+        spawn_squads({{5,9,1},{4,7,1},{4,11,1},{13,8,1},{15,10,1},{9,16,1},
+                      {4,13,1},{6,16,1},{12,16,1},{15,6,1},{15,12,1},{4,5,1}},
+                     {{23,4,1},{25,14,1},{24,24,1},{14,25,1},{4,24,1},{22,22,1}},defenders);
         reveal_map();
         return;
     }
@@ -512,14 +515,29 @@ void TftdMapNode::spawn_battlefield_units(int count) {
 void TftdMapNode::spawn_squads(const std::vector<Vector3i> &xcom, const std::vector<Vector3i> &aliens, int count) {
     if (_level_roots.empty()) return;
     ++_squads;
+    const Array roster = get_meta("alien_roster", Array());
     int spawned[2] = {0, 0};
     tftd::OccupiedSet ashore; // where the squad can walk; aliens that walk stay within it
     for (int side = 0; side < 2; ++side) {
         const bool is_xcom = side == 0;
-        for (const Vector3i &tile : is_xcom ? xcom : aliens) {
+        const bool scripted = !is_xcom && !roster.is_empty();
+        const auto &nodes = is_xcom ? xcom : aliens;
+        const int limit = scripted ? int(roster.size()) : count;
+        size_t inner = 0, outer = _field.aliens_inside;
+        for (size_t attempt = 0; attempt < nodes.size() + (scripted ? 3 * limit : 0) && !nodes.empty(); ++attempt) {
             int &number = spawned[side];
-            if (number >= count) break;
-            String key = is_xcom ? _xcom_armour : _alien_race;
+            if (number >= limit) break;
+            const Dictionary row = scripted ? Dictionary(roster[number]) : Dictionary();
+            String key = is_xcom ? _xcom_armour : String(row.get("model", _alien_race));
+            Vector3i tile = nodes[attempt % nodes.size()];
+            if (scripted && !_field.aliens.empty()) {
+                // Exhaust the preferred route nodes, then borrow from the other pool.
+                const bool outside = bool(row.get("outside", false));
+                if ((!outside || outer >= _field.aliens.size()) && inner < size_t(_field.aliens_inside))
+                    tile = _field.aliens[inner++];
+                else if (outer < _field.aliens.size())
+                    tile = _field.aliens[outer++];
+            }
             const bool aquanaut = key.begins_with("TDXCOM_");
             if (aquanaut && is_xcom) key = key.substr(0, 8) + (number % 2 ? "F" : "") + (_depth == 0 ? "L" : ""); // men and women by turns; above water without helmets
             TftdUnitNode *unit = create_unit(key, tile, is_xcom ? 4 : 7); // the squad faces south, as the game sets it down
@@ -538,6 +556,13 @@ void TftdMapNode::spawn_squads(const std::vector<Vector3i> &xcom, const std::vec
                 memdelete(unit);
                 continue;
             }
+            if (scripted) {
+                unit->set_meta("alien_role", row["role"]);
+                unit->set_meta("alien_stats", row["stats"]);
+                unit->set_meta("alien_kit", row["items"]);
+                unit->apply_alien_difficulty(int(get_meta("alien_difficulty", 0)));
+                unit->set_name(String(row["role"]).replace("_", " ").capitalize());
+            }
             unit->set_grid_pos(spot);
             unit->set_name(unit->get_name() + String("_") + String::num_int64(number++));
             place_unit(unit);
@@ -545,6 +570,8 @@ void TftdMapNode::spawn_squads(const std::vector<Vector3i> &xcom, const std::vec
         }
     }
     update_visibility();
+    if (!roster.is_empty() && spawned[1] != roster.size())
+        UtilityFunctions::push_warning("Deployable alien positions: ", spawned[1], " of ", roster.size());
     UtilityFunctions::print("Spawned ", spawned[0], " Aquanauts, ", spawned[1], " ", _alien_race);
 }
 

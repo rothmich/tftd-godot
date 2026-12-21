@@ -284,7 +284,7 @@ public:
     Vector3 get_weapon_grip() const; // where the hand holds it
     // A shot passed by: 'offset' from him to where it came closest, in the world; he winces when it gets there.
     void flinch_from(const Vector3 &offset, float delay);
-    void present_hand(const Vector3 &world_target, float seconds); // holds the free hand out toward it
+    void present_hand(const Vector3 &world_target, float seconds, bool overarm); // holds the free hand out toward it
     void kick_hand();                                                // the jet fires: the hand and body give back
     Vector3 get_present_palm() const;                                // where the palm is now, in the world
     // For trying things out: the squad pays no time units, takes no damage.

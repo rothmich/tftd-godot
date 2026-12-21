@@ -198,7 +198,7 @@ private:
     void place_unit(TftdUnitNode *unit); // adds it to the battle
     // Where the last shot struck a body, as the game keeps it: 0 head, 1 body, 2 legs; 0 front, 1 right, 2 rear, 3 left.
     int _hit_band = 1, _hit_side = 0;
-    void hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *attacker, bool by_hand, const Vector3 *blast = nullptr);
+    void hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *attacker, bool by_hand, const Vector3 *blast = nullptr, bool stun = false);
     // For a falling body on `from`: bit k = direction k, 0 = N .. 7 = NW. open: room to fall; otherwise: bodies lie there.
     int directions_around(const Vector3i &from, bool open) const;
     void prepare_death(TftdUnitNode *victim);
@@ -382,6 +382,7 @@ public:
     int export_item_meshes(const String &dir); // tftd_map_items.cpp
     Array get_item_types() const;
     Array get_unit_items(TftdUnitNode *unit) const;
+    Dictionary recovery_inventory() const;
     Array get_ground_items(const Vector3i &tile) const;
     int spawn_item(int type, const Vector3i &tile); // an item lying on a tile (tests, the craft's stores)
     Dictionary inventory_move(TftdUnitNode *unit, int item, int container, int x, int y);
@@ -390,7 +391,7 @@ public:
     int get_move_cost(int from, int to) const;
     Dictionary prime_item(TftdUnitNode *unit, int item, int turns);
     Dictionary throw_item(TftdUnitNode *unit, int item, const Vector3i &target);
-    int get_throw_range(TftdUnitNode *unit, int item) const;
+    int get_throw_range(TftdUnitNode *unit, int item, const Vector3i &target) const;
     Ref<ShaderMaterial> get_item_material(const String &name);
     const tftd::ItemModel *item_model(const std::string &name);
     bool is_standable(const Vector3i &tile) const;

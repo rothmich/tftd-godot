@@ -5,6 +5,7 @@ const Math := preload("res://geoscape/geo_math.gd")
 const Clock := preload("res://geoscape/geo_clock.gd")
 const Rules := preload("res://basescape/base_rules.gd")
 const Ops := preload("res://basescape/base_ops.gd")
+const Progress := preload("res://geoscape/alien_progression.gd")
 const HOUR := 3600
 const ROUTES := {
 	"USA":[10000,31,305,35,289], "Alaska":[8000,49,199,56,210],
@@ -23,7 +24,12 @@ const PACT := "Infiltration"
 const COLONY := "Colony construction"
 const SUPPLY := "Colony supply"
 # Each successive wave may be stopped independently. The final ship carries the objective.
-const WAVES := {PROBE:["Survey Ship"], RAID:["Escort","Cruiser"], BLOCKADE:["Hunter"],
+const SHIPPING := "Shipping attack"
+const ARTIFACT := "Artifact investigation"
+const RETALIATION := "Retaliation"
+const OBJECTIVES := {PROBE:"PROBE_MISSION",RAID:"RESOURCE_RAID",BLOCKADE:"INTERDICTION",PACT:"INFILTRATION",
+	COLONY:"BASE",TERROR:"SURFACE_ATTACK",SHIPPING:"SHIP_ATTACK",ARTIFACT:"ARTIFACT",RETALIATION:"RETALIATION"}
+const WAVES := {SHIPPING:["Heavy Cruiser"],ARTIFACT:["Cruiser"],RETALIATION:["Dreadnought"],PROBE:["Survey Ship"], RAID:["Escort","Cruiser"], BLOCKADE:["Hunter"],
 	TERROR:["Escort","Heavy Cruiser"], PACT:["Survey Ship","Cruiser","Battleship"],
 	COLONY:["Cruiser","Fleet Supply Cruiser"], SUPPLY:["Fleet Supply Cruiser"]}
 
@@ -44,6 +50,16 @@ static func ensure(s) -> void:
 			m.merge({"country":"USA","kind":PROBE,"wave":1,"active":u.id,"next":0},true)
 			u.merge({"detected":true,"country":"USA","deadline":int(s.clock.seconds/HOUR)+12,"final":true})
 		if not found: s.missions.erase(m)
+	# A legacy patrol or wreck gets a stable identity once, including across month changes.
+	for m in s.missions:
+		if not m.has("race"): m.race="AQUATOID"
+		m.race=str(m.race).to_upper().replace(" ","_")
+	for u in s.usos:
+		if not u.has("race"):u.race=s.find(s.missions,int(u.get("mission",-1))).get("race","AQUATOID")
+		if not u.has("month"):u.month=Progress.month_at(s.clock.seconds)
+	for site in s.sites:
+		if not site.has("month"):site.month=Progress.month_at(s.clock.seconds)
+		if not site.has("race"):site.race="GILLMAN" if site.kind=="terror" else "AQUATOID"
 
 static func random_for(s, salt: int) -> RandomNumberGenerator:
 	var rng := RandomNumberGenerator.new()
@@ -69,6 +85,9 @@ static func activity(s, k: String, points: int, enemy := false) -> void:
 
 static func plan(s, kind: String, k: String, hour: int, colony := -1) -> Dictionary:
 	var m := {"id":s.take_id(),"kind":kind,"country":k,"wave":0,"active":-1,"next":hour,"colony":colony}
+	m.month=Progress.month_at(hour*HOUR)
+	m.race=Progress.race_for(OBJECTIVES.get(kind,"PROBE_MISSION"),m.month,random_for(s,43700+int(m.id)))
+	if kind==SUPPLY:m.race=s.find(s.sites,colony).get("race","AQUATOID")
 	s.missions.append(m)
 	return m
 
@@ -77,9 +96,9 @@ static func schedule(s, hour: int) -> void:
 	if hour < a.next: return
 	var n := int(a.serial)
 	var rng := random_for(s,n+300)
-	var pool := [PROBE,RAID,BLOCKADE,TERROR,RAID]
+	var pool := [PROBE,RAID,BLOCKADE,RAID]
 	if hour >= 24*20: pool.append(COLONY)
-	if hour >= 24*31: pool.append(PACT)
+	if Progress.month_at(hour*HOUR)>=1: pool.append(PACT)
 	var kind: String = [RAID,TERROR,PROBE][n] if n < 3 else pool[rng.randi_range(0,pool.size()-1)]
 	var eligible := []
 	for k in ROUTES:
@@ -103,6 +122,13 @@ static func launch(s, m: Dictionary, hour: int) -> void:
 	var u := {"id":id,"type":ships[m.wave],"lat":float(a[1]),"lon":float(a[2]),"to_lat":float(a[3]),
 		"to_lon":float(a[4]),"speed":rng.randi_range(500,900),"mission":m.id,"depth":rng.randi_range(1,3),
 		"damage":0,"hits":[],"detected":false,"country":m.country,"deadline":hour+12,"final":m.wave==ships.size()-1}
+	u.race=m.race
+	u.month=Progress.month_at(hour*HOUR)
+	if m.kind==RETALIATION:
+		var b:Dictionary=s.find(s.bases,int(m.get("base_id",-1)))
+		if not b.is_empty():
+			u.to_lat=b.lat
+			u.to_lon=b.lon
 	s.usos.append(u)
 	m.active = id
 	m.wave += 1
@@ -149,14 +175,9 @@ static func complete(s, u: Dictionary, m: Dictionary, hour: int, events: Array) 
 				points=0
 				s.strategy.countries[k].pending=true
 				report(s,events,"Alien infiltration",k+" will leave the funding council at month end.")
-			TERROR,COLONY:
-				var terror: bool = m.kind==TERROR
-				var site := {"id":s.take_id(),"country":k,"lat":u.lat,"lon":u.lon,
-					"kind":"terror" if terror else "colony","terrain":("PORT" if m.id%2 else "ISLAND") if terror else "ATLAN",
-					"depth":0 if terror else 2,"expires":(hour+36)*HOUR if terror else 0,"supply":hour+120}
-				s.sites.append(site)
-				points=10 if terror else 50
-				report(s,events,"Surface attack" if terror else "Alien colony",k+(" needs help within 36 hours." if terror else " • Destroy the colony to stop resupply."),site.id)
+			TERROR,COLONY,SHIPPING,ARTIFACT,RETALIATION:
+				objective_site(s,m,u,hour,events)
+				points=50 if m.kind==COLONY else 10
 			SUPPLY: points=50
 	activity(s,k,points,true)
 	if u.detected and not points: s.add_log("%s • %s left sonar range." % [k,u.type])
@@ -169,6 +190,69 @@ static func complete(s, u: Dictionary, m: Dictionary, hour: int, events: Array) 
 static func just_arrived(s, id: int, hour: int) -> bool:
 	return s.crafts.any(func(c): return c.status=="there" and c.target.get("id",-1)==id and c.get("arrival_time",-1)==hour*HOUR)
 
+# Process the calendar once per campaign month even when the clock advances a day at a time.
+static func monthly(s, hour: int, events: Array) -> void:
+	var a: Dictionary=s.strategy
+	var month := Progress.month_at(hour*HOUR)
+	if month<=int(a.get("last_month",0)): return
+	a.last_month=month
+	var rng:=random_for(s,720000+month)
+	# OpenXcom missionScripts: an artifact preempts shipping, which preempts port terror.
+	var kind:=TERROR
+	if month>=6 and int(a.get("artifacts",0))<12 and rng.randi_range(1,100)<=50:
+		kind=ARTIFACT
+		a.artifacts=int(a.get("artifacts",0))+1
+	elif month>=3 and rng.randi_range(1,100)<=60:
+		kind=SHIPPING
+	var recent: Array=a.get("recent_"+kind,[])
+	var options:=ROUTES.keys().filter(func(k):return k not in recent)
+	var country:String=options[rng.randi_range(0,options.size()-1)]
+	recent.append(country)
+	if recent.size()>(12 if kind==ARTIFACT else 5):recent.pop_front()
+	a["recent_"+kind]=recent
+	plan(s,kind,country,hour+rng.randi_range(3,72))
+	plan(s,PROBE,ROUTES.keys()[rng.randi_range(0,ROUTES.size()-1)],hour+24)
+	if month>=6:
+		plan(s,BLOCKADE,ROUTES.keys()[rng.randi_range(0,ROUTES.size()-1)],hour+72)
+	if Progress.retaliation_due(s,month) and not s.bases.is_empty():
+		var base:Dictionary=s.bases[rng.randi_range(0,s.bases.size()-1)]
+		var retaliation:=plan(s,RETALIATION,nearest(base.lat,base.lon),hour+3)
+		retaliation.base_id=base.id
+
+static func objective_site(s, m:Dictionary, u:Dictionary, hour:int, events:Array) -> void:
+	var rng:=random_for(s,int(m.id)+7810)
+	var site:Dictionary={"id":s.take_id(),"country":m.country,"lat":u.lat,"lon":u.lon,
+		"race":m.race,"month":Progress.month_at(hour*HOUR),"crew_seed":int(s.strategy.seed)+int(m.id),
+		"kind":"terror","terrain":"PORT" if m.id%2 else "ISLAND","depth":0,"expires":(hour+36)*HOUR}
+	var title:="Surface attack"
+	var message:=str(m.country)+" needs help within 36 hours."
+	match m.kind:
+		COLONY:
+			site.merge({"kind":"colony","terrain":"ATLAN","depth":2,"expires":0,"supply":hour+120},true)
+			title="Alien colony"
+			message=str(m.country)+" • Destroy the colony to stop resupply."
+		SHIPPING,ARTIFACT:
+			var hours:=rng.randi_range(4,10)
+			site.expires=(hour+hours)*HOUR
+			if m.kind==ARTIFACT:
+				site.merge({"kind":"artifact","terrain":"ALART","depth":2},true)
+				title="Artifact site"
+			else:
+				site.kind="ship"
+				site.terrain="CARGO" if rng.randi_range(0,1)==0 else "LINERT"
+				title="Cargo ship attack" if site.terrain=="CARGO" else "Cruise liner attack"
+			message="%s • Respond within %d hours." % [m.country,hours]
+		RETALIATION:
+			var base:Dictionary=s.find(s.bases,int(m.get("base_id",-1)))
+			if base.is_empty():return
+			site.merge({"kind":"defense","terrain":"XBASES","base_id":base.id,"lat":base.lat,"lon":base.lon,"expires":(hour+6)*HOUR},true)
+			title="Base under attack"
+			message="%s • Defend the base within 6 hours." % base.name
+	s.sites.append(site)
+	report(s,events,title,message,site.id)
+
+
+
 static func hour_step(s, hour: int) -> Array:
 	ensure(s)
 	var events := []
@@ -180,10 +264,11 @@ static func hour_step(s, hour: int) -> Array:
 		if just_arrived(s,site.id,hour): continue
 		recall(s,"site",site.id)
 		s.sites.erase(site)
-		if site.kind=="terror":
+		if site.kind in ["terror","artifact","ship","defense"]:
 			activity(s,site.country,200,true)
-			report(s,events,"Surface attack unanswered",site.country+" • Alien activity +200")
+			report(s,events,{"ship":"Ship lost","artifact":"Artifact site lost","defense":"Base overrun"}.get(site.kind,"Surface attack unanswered"),site.country+" • Alien activity +200")
 		else: s.add_log("Wreck %d is no longer accessible." % site.id)
+	monthly(s,hour,events)
 	schedule(s,hour)
 	for m in s.missions.duplicate():
 		if m.active==-1 and hour>=m.next: launch(s,m,hour)
@@ -204,7 +289,7 @@ static func intercepted(s, u: Dictionary, points: int) -> void:
 
 static func battle(s, site: Dictionary, won: bool, lost: int) -> void:
 	var k: String = site.get("country",nearest(site.lat,site.lon))
-	var points := 250 if site.kind=="colony" else 180 if site.kind=="terror" else 75
+	var points := 250 if site.kind=="colony" else 180 if site.kind in ["terror","artifact","ship","defense"] else 75
 	if won:
 		activity(s,k,points)
 		s.score+=points
@@ -217,7 +302,7 @@ static func battle(s, site: Dictionary, won: bool, lost: int) -> void:
 					s.usos.erase(u)
 				s.missions.erase(m)
 	else:
-		activity(s,k,200 if site.kind=="terror" else 50,true)
+		activity(s,k,200 if site.kind in ["terror","artifact","ship","defense"] else 50,true)
 		if site.kind=="colony": s.sites.append(site)
 	if lost>0: activity(s,k,lost*10,true)
 	s.add_log("%s • %s • %d points, %d casualties" % [k,site.kind,points if won else 0,lost])

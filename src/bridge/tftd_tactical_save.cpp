@@ -22,6 +22,7 @@ Dictionary TftdMapNode::tactical_snapshot() const {
     Dictionary out;
     if (_active_faction || _units.empty() || any_unit_moving() || get_door_motion_count()) return out;
     Array soldiers, items, doors;
+    Dictionary alien_state;
     for (size_t i = 0; i < _units.size(); ++i) {
         auto *u = _units[i];
         if (u->_dying || u->_rise_delay > 0) return Dictionary();
@@ -31,6 +32,8 @@ Dictionary TftdMapNode::tactical_snapshot() const {
         PackedInt32Array seen;
         for (int j = 0; j < int(_units.size()); ++j)
             if (u->has_sighted(_units[j]->get_instance_id())) seen.push_back(j);
+        if (u->has_meta("alien_role"))
+            alien_state[int(i)] = fields(u->get_meta("alien_role"), u->get_meta("stun_points", 0), u->has_meta("captured"));
         soldiers.push_back(fields(u->get_type_key(), u->_grid_pos, u->_facing, u->_tu, u->_max_tu,
             u->_health, u->_max_health, u->_kneeling, u->_look, wounds, u->is_visible(), u->_uses_items,
             u->_vanished, sight.in_view, sight.last_round, u->_armor, u->_firing_accuracy, u->_reactions,
@@ -53,6 +56,7 @@ Dictionary TftdMapNode::tactical_snapshot() const {
     }
     out["tiles"] = tiles;
     out["shape"] = Vector3i(_map_data.cols, _map_data.rows, _map_data.levels);
+    out["alien_state"] = alien_state;
     out["units"] = soldiers; out["items"] = items; out["doors"] = doors;
     out["fog"] = bytes_of(_fog); out["seen"] = bytes_of(_seen);
     out["selected"] = unit_index(_selected_unit); out["turn"] = _turn_number;
@@ -108,6 +112,14 @@ bool TftdMapNode::restore_tactical(const Dictionary &s) {
         auto *u = create_unit(key, a[1], a[2]);
         if (!u) return false;
         u->set_name(String(a[22]));
+        const Dictionary alien_state = s.get("alien_state", Dictionary());
+        if (alien_state.has(i) && u->get_faction() == 1) {
+            const Array data = alien_state[i];
+            if (data.size() != 3) { memdelete(u); return false; }
+            u->set_meta("alien_role", data[0]);
+            u->set_meta("stun_points", int(data[1]));
+            if (bool(data[2])) u->set_meta("captured", true);
+        }
         if (key.begins_with("TDXCOM_")) u->set_look(int(a[8]));
         place_unit(u);
         u->_tu = a[3]; u->_max_tu = a[4]; u->_health = a[5]; u->_max_health = a[6];

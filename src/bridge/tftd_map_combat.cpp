@@ -431,6 +431,14 @@ void TftdMapNode::flinch_near(const Vector3 &from, const Vector3 &to, float flig
 // The shot itself, shared by orders and reaction fire. The caller has checked that it is allowed.
 Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed) {
     Dictionary res;
+    // Snapshot before damage updates sight or removes the intended target.
+    if (shooter->get_faction() == 1) {
+        const auto *defender = unit_at(target_tile);
+        if (defender && defender->get_faction() == 0) {
+            res["defended_tile"] = target_tile;
+            res["shooter_seen"] = shooter->is_visible();
+        }
+    }
     const int si = unit_index(shooter);
     const int cost = get_shot_tu(shooter, aimed);
     if (!shooter->is_melee()) use_round(shooter);
@@ -493,7 +501,7 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
             const int octant = static_cast<int>(std::lround(std::atan2(dx, -dy) / (3.14159265358979 / 4.0))) & 7; // 0 north, clockwise
             _hit_side = ((octant - victim->get_facing()) & 7) / 2;
         }
-        hurt(victim, damage, shooter, false);
+        hurt(victim, damage, shooter, false, nullptr, wt.damage_type == 5);
         res["unit"] = victim;
     } else if (hit.type == tftd::VoxelHitType::TERRAIN) { // the game's own roll for terrain, not the one for units
         const int type = tftd::terrain_damage_type(wt);
@@ -533,6 +541,14 @@ Dictionary TftdMapNode::unit_launch(TftdUnitNode *shooter, const Array &waypoint
 
 Dictionary TftdMapNode::execute_launch(TftdUnitNode *shooter, const std::vector<Vector3i> &way) {
     Dictionary res;
+    // Snapshot before damage updates sight or removes the intended target.
+    if (shooter->get_faction() == 1) {
+        const auto *defender = unit_at(way.back());
+        if (defender && defender->get_faction() == 0) {
+            res["defended_tile"] = way.back();
+            res["shooter_seen"] = shooter->is_visible();
+        }
+    }
     const int si = unit_index(shooter);
     const auto &weapon = shooter->get_weapon_type();
     shooter->spend_tu(get_shot_tu(shooter, true));
@@ -645,7 +661,7 @@ void TftdMapNode::blasts(std::vector<tftd::SecondaryBlast> queue, int radius, in
             if (power[i] <= 0) continue;
             const float away = static_cast<float>(Vector3(units[i]->get_grid_pos() - b.tile).length());
             units[i]->set_death_delay(delay + 0.03f * away);
-            hurt(units[i], roll(power[i] / 2, power[i] * 3 / 2), attacker, false, &middle);
+            hurt(units[i], roll(power[i] / 2, power[i] * 3 / 2), attacker, false, &middle, damage_type == 5);
             if (!victims.has(units[i])) victims.push_back(units[i]);
         }
     }
@@ -702,8 +718,19 @@ void TftdMapNode::prepare_death(TftdUnitNode *victim) {
 
 // Damage to a unit, and what may come of its death. by_hand: a blow of claws or tentacles.
 // blast: where it came from, if not from the attacker himself.
-void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *attacker, bool by_hand, const Vector3 *blast) {
+void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *attacker, bool by_hand, const Vector3 *blast, bool stun) {
     const int before = victim->get_health();
+    // A subdued alien stays out of combat. Keep the rank for containment rather
+    // than spawning a corpse and granting a second specimen at debriefing.
+    if (stun && victim->get_faction() == 1 && victim->has_meta("alien_role") && before > 0) {
+        const int total = int(victim->get_meta("stun_points", 0)) + std::max(0, damage);
+        victim->set_meta("stun_points", total);
+        if (total < before) return;
+        victim->set_meta("captured", true);
+        victim->lose_health(before);
+        if (victim->is_flying()) settle(victim, 0.f);
+        return;
+    }
     const TftdUnitNode *striker = by_hand ? attacker : nullptr;
     if (blast || attacker) {
         Vector3 travel = victim->get_position() - (blast ? *blast : attacker->get_position());
@@ -784,7 +811,7 @@ Dictionary TftdMapNode::execute_strike(TftdUnitNode *attacker, const Vector3i &t
     res["unit"] = Variant();
     if (hit) {
         victim->set_death_delay(impact);
-        hurt(victim, damage, attacker, true);
+        hurt(victim, damage, attacker, true, nullptr, attacker->get_strike_name() == "tazer" || attacker->get_weapon_type().damage_type == 5);
         res["unit"] = victim;
         if (victim->is_alive()) victim->flinch_from(from - at, impact); // he reels from it as it lands
     }

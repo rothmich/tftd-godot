@@ -263,6 +263,7 @@ private:
             }
         }
         place_somewhere(_craft.c_str(), cw, ch, Place::TRITON);
+        if (_sub == "NONE") return; // fixed installation, no random wreck
         const Place triton = _places.back();
         static const std::array<const char *, 4> subs = {"UFO01", "UFO02", "UFO03", "UFO04"}; // their sets: ALIEN_SUB_SETS
         const int n = pick(_rng, _bx >= 4 && _by >= 4 ? 4 : 2);

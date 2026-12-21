@@ -292,7 +292,60 @@ func _unhandled_input(event: InputEvent) -> void:
 
 var _shown_level := -1
 
+# Keep the player's view across bursts, including reaction fire on the player's turn.
+var _watching := false
+var _return_pivot := Vector3.ZERO
+var _return_level := 0
+var _attack_clock := 0.0
+var _attack_length := 0.0
+var _attack_start := Vector3.ZERO
+var _attack_target := Vector3.ZERO
+var _attack_decks := Vector2i.ZERO
+var _shared_frame := false
+
+func watch_attack(shooter: TftdUnitNode, result: Dictionary) -> void:
+	if not result.has("defended_tile") or shooter.get_faction()!=1:
+		return
+	if not _watching:
+		_return_pivot = _pivot
+		_return_level = _map.get_visible_level()
+	_watching = true
+	_velocity = Vector3.ZERO
+	_attack_clock = 0.
+	_attack_length = maxf(.06,float(result.get("flight_time",.15)))
+	var target: Vector3i = result.defended_tile
+	var source := shooter.get_grid_pos() if result.get("shooter_seen",false) else target
+	_attack_decks = Vector2i(source.z,target.z)
+	_attack_start = _map.unit_world_pos(source)
+	_attack_target = _map.unit_world_pos(target)
+	_map.set_visible_level(source.z)
+	# Frame both ends when they fit above the bottom panel. Otherwise travel with the shot.
+	focus((_attack_start+_attack_target)*.5)
+	var size_px := get_viewport().get_visible_rect().size
+	var safe := Rect2(size_px*.10,size_px*Vector2(.80,.61))
+	_shared_frame = source.z==target.z and safe.has_point(unproject_position(_attack_start)) and safe.has_point(unproject_position(_attack_target))
+	if not _shared_frame:
+		focus(_attack_start)
+
+func _advance_attack(delta: float) -> void:
+	_attack_clock += delta
+	if _attack_clock >= _attack_length+.55:
+		_watching = false
+		_map.set_visible_level(_return_level)
+		_pivot = _return_pivot
+		_update_camera_transform()
+	elif not _shared_frame:
+		var progress := clampf(_attack_clock/_attack_length,0.,1.)
+		var level := roundi(lerpf(_attack_decks.x,_attack_decks.y,progress))
+		if level!=_map.get_visible_level():
+			_map.set_visible_level(level)
+		focus(_attack_start.lerp(_attack_target,progress))
+
+
 func _process(delta: float) -> void:
+	if _watching:
+		_advance_attack(delta)
+		return
 	_animate_cursor()
 	if original_view and _map and _map.get_visible_level() != _shown_level: # a level chosen anywhere: follow it
 		_shown_level = _map.get_visible_level()

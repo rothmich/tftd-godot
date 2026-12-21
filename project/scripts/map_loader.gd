@@ -71,7 +71,9 @@ const STOCK_IDS := {"Dart Gun":0,"Dart Clip":1,"Jet Harpoon":2,"Harpoon Clip":3,
 	"Magna-Blast Grenade":19,"Dye Grenade":20,"Particle Disturbance Grenade":21,
 	"Magna-Pack Explosive":22,"Sonic-Blasta Rifle":36,"Thermal Tazer":26,"Chemical Flare":27,"Medi-Kit":24,"Particle Disturbance Sensor":23,
 	"Vibro Blade":28,"Thermic Lance":29,"Heavy Thermic Lance":30,"Sonic Cannon":34,"Sonic Pistol":38,
-	"Gauss Pistol Clip":47,"Gauss Rifle Clip":48,"Heavy Gauss Clip":49,"Sonic Pulser":44}
+	"Gauss Pistol Clip":47,"Gauss Rifle Clip":48,"Heavy Gauss Clip":49,"Sonic Pulser":44,
+	"Cannon Power Clip":35,"Blasta Power Clip":37,"Pistol Power Clip":39,"Disruptor Pulse Launcher":40,
+	"Disruptor Ammo":41,"Thermal Shok Launcher":42,"Thermal Shok Bomb":43,"M.C. Reader":46}
 var pending_restore: Dictionary = {}
 var restored := false
 func _stock() -> void:
@@ -86,7 +88,24 @@ func _stock() -> void:
 	elif starter_triton or (ship=="TRITON" and (terrain in ["LINERT","CARGO"] or not mission.is_empty())):
 		set_meta("craft_stock",STARTER_STOCK.duplicate())
 
+var _loading: CanvasLayer
+
+func _progress(index: int, caption: String) -> void:
+	if _loading:
+		_loading.stage(index,caption)
+
 func start() -> void:
+	if DisplayServer.get_name()!="headless" and is_inside_tree():
+		_loading=preload("res://scripts/mission_loading.gd").new()
+		add_child(_loading)
+		_progress(0,"Reading tactical save" if not pending_restore.is_empty() else "Preparing mission")
+	_build_mission()
+	if _loading:
+		_progress(3,"Preparing tactical display")
+		_loading.queue_free()
+		_loading=null
+
+func _build_mission() -> void:
 	if not pending_restore.is_empty():
 		_restore_map()
 		return
@@ -108,9 +127,28 @@ func start() -> void:
 		if arg.begins_with("--wear="):
 			var w := arg.trim_prefix("--wear=").to_upper()
 			wear = WEAR_PRESETS[w] if WEAR_PRESETS.has(w) else clampf(float(w), 0.0, 1.0)
+	if has_meta("alien_roster"):remove_meta("alien_roster")
+	if Engine.has_meta("tftd_mission"):
+		var plan:Dictionary=Engine.get_meta("tftd_mission")
+		if not plan.get("alien_roster",[]).is_empty():
+			set_meta("alien_roster",plan.alien_roster)
+			alien_race=plan.alien_roster[0].model
+		if plan.get("deployment","")=="BASE_DEFENSE":
+			battlefield=false
+			map_name="XBASESDEF"
+			terrain="XBASES"
+			depth=0
+			squad_size=plan.squad
+			quick_level=plan.difficulty
+			battle_hour=12
+			set_meta("defenders",squad_size)
+			set_meta("alien_difficulty",quick_level)
+			mcd_names=PackedStringArray(preload("res://geoscape/terrain_gallery.gd").BANKS.XBASES)
 	if not battlefield:
 		if map_name.left(-2) in preload("res://scripts/map_lighting.gd").SURFACE_SETS: depth = 0
+		_progress(1,"Building terrain")
 		load_map_block(tftd_root, mcd_names, map_name, depth)
+		_progress(2,"Deploying units")
 		spawn_demo_units(map_name)
 		return
 	for arg in OS.get_cmdline_user_args(): # godot --path project -- --seed=4 --craft=triton
@@ -150,6 +188,7 @@ func start() -> void:
 		depth = int(m.get("depth", depth))
 		squad_size = clampi(int(m.get("squad", squad_size)), 1, 12)
 		alien_sub = str(m.get("uso_type", "")) # a crash site: the sub that went down, and what hit it
+		if m.get("deployment","") in ["ARTIFACT_SITE_P1","ALIEN_BASE_ASSAULT"]:alien_sub="NONE"
 		crash_seed = int(m.get("crash_seed", 0))
 		uso_hits = m.get("uso_hits", []) as Array
 	if terrain in preload("res://scripts/map_lighting.gd").SURFACE_SETS: depth = 0
@@ -165,11 +204,13 @@ func start() -> void:
 	map_name = "%s battlefield %d" % [terrain, battle_seed]
 	craft_model = craft
 	squad_craft = ship
+	_progress(1,"Building terrain")
 	load_battlefield(tftd_root, mcd_names, terrain, battle_seed, blocks, blocks, depth)
 	set_battle_time(battle_hour, battle_minute)
 	# Seat the crew on intact route nodes. The same blast that opens a bulkhead
 	# can now hit the alien behind it. Never replace the dead with fresh units.
 	_stock()
+	_progress(2,"Deploying units")
 	spawn_battlefield_units(squad_size)
 	if not uso_hits.is_empty():
 		apply_uso_hits(uso_hits)
@@ -203,9 +244,12 @@ func _restore_map() -> void:
 	if battlefield:
 		craft_model=craft
 		squad_craft=ship
+		_progress(1,"Building terrain")
 		load_battlefield(tftd_root,mcd_names,terrain,battle_seed,blocks,blocks,depth)
 	else:
+		_progress(1,"Building terrain")
 		load_map_block(tftd_root,mcd_names,map_name,depth)
 	set_battle_time(battle_hour,battle_minute)
 	_stock()
+	_progress(2,"Restoring units and damage")
 	restored=restore_tactical(data)

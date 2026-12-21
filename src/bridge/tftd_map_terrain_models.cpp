@@ -331,6 +331,14 @@ void TftdMapNode::load_terrain_models() {
     const bool base_tiles = std::any_of(_mcd_names.begin(), _mcd_names.end(), [](const std::string &key) {
         return key.starts_with("XBASES01_");
     });
+    // The colony and the inner levels share the complete organic kit. ENTRY also
+    // borrows a single bank and must keep its own exterior treatment.
+    const bool colony = std::any_of(_mcd_names.begin(), _mcd_names.end(), [](const std::string &key) {
+        return key.starts_with("PSYNOM_");
+    });
+    Ref<Shader> colony_shader;
+    if (colony && !has_meta("cargo_original"))
+        colony_shader = ResourceLoader::get_singleton()->load("res://shaders/alien_base.gdshader");
     Ref<Shader> base_shader;
     if (base_tiles && !has_meta("cargo_original"))
         base_shader = ResourceLoader::get_singleton()->load("res://shaders/xcom_base.gdshader");
@@ -348,7 +356,7 @@ void TftdMapNode::load_terrain_models() {
         // Nothing drawn (or the craft's own), unless it is a piece of the craft drawn from its Blender pieces that the
         // rules raise units on though it has no solid (the Triton's wing slat, TRITON 11, T -4): its model carries them.
         const bool craft = is_craft_part(static_cast<uint16_t>(i));
-        if (!craft && (base_tiles || cargo || liner) && has_meta("cargo_original")) continue;
+        if (!craft && (base_tiles || colony || cargo || liner) && has_meta("cargo_original")) continue;
         // The airlock and pen are a shared physical surface, not solid blocks.
         const auto &name = _mcd_names[i];
         if (base_tiles && ((name.starts_with("XBASES03_") && name >= "XBASES03_33") ||
@@ -362,8 +370,9 @@ void TftdMapNode::load_terrain_models() {
         const bool shows_open = open_door[i] && (!craft || _craft_model == "blender");
         // Grilles, water and lift marks in this set can be decorative even without a collision volume.
         const bool base_part = base_tiles && _mcd_names[i].starts_with("XBASES");
-        if (_tile_shapes[i].voxels.empty() && !stood_on && !shows_open && !base_part) continue;
-        const String model_dir = base_tiles && !craft ? dir.path_join("xcom_base") :
+        if (_tile_shapes[i].voxels.empty() && !stood_on && !shows_open && !base_part && !colony) continue;
+        const String model_dir = colony && !craft ? dir.path_join("alien_base") :
+                base_tiles && !craft ? dir.path_join("xcom_base") :
                 (cargo || liner) && !craft ? dir.path_join(liner ? "liner" : "freighter") : dir;
         const Ref<ArrayMesh> mesh = tftd::load_glb_mesh(model_dir.path_join(String(_mcd_names[i].c_str()) + ".glb"), Transform3D());
         if (mesh.is_null()) continue;
@@ -375,6 +384,15 @@ void TftdMapNode::load_terrain_models() {
         for (int s = 0; s < mesh->get_surface_count(); ++s) {
             Ref<BaseMaterial3D> m = mesh->surface_get_material(s);
             if (m.is_null()) continue;
+            if (!craft && colony_shader.is_valid()) {
+                Ref<ShaderMaterial> skin;
+                skin.instantiate();
+                skin->set_shader(colony_shader);
+                skin->set_shader_parameter("record", int(i));
+                mesh->surface_set_material(s, skin);
+                mesh->set_meta("colony", true);
+                continue;
+            }
             if (!craft && base_shader.is_valid()) {
                 Ref<ShaderMaterial> finish;
                 finish.instantiate();
@@ -513,7 +531,7 @@ void TftdMapNode::load_terrain_models() {
         }
         // (Only a part modelled thin: the Triton's wings look flat to their pictures, but their models are solid from
         // the seabed up to where units stand on them, at the game's heights.)
-        if ((top == 0 || (base_part && _mcd_table[i].rec.tile_type == 0)) && mesh->get_aabb().size.y < 0.6f) _part_lift[i] = tftd::VOXEL_Z + 0.012f;
+        if ((top == 0 || ((base_part || colony) && _mcd_table[i].rec.tile_type == 0)) && mesh->get_aabb().size.y < 0.6f) _part_lift[i] = tftd::VOXEL_Z + 0.012f;
         ++found;
     }
     if (found > 0) UtilityFunctions::print("Terrain parts modelled in Blender: ", found);
@@ -608,6 +626,26 @@ void TftdMapNode::place_chunk_models(int cx, int cy, int level) {
                 mi->set_mesh(placed);
                 // Keep the light attached to the equipment so damage removes it too.
                 const auto &id = _mcd_names[part];
+                if (placed->has_meta("colony")) {
+                    // Lit organs are children of their tile, so damage, cutaways and
+                    // deck changes also remove their pools of coloured light.
+                    const bool lift = id=="ORGANIC1_91";
+                    const bool core = id=="PSYNOM_01";
+                    const bool amber = core || id=="ORGANIC2_09" || id=="ORGANIC1_15";
+                    const bool vat = id=="ORGANIC2_06";
+                    const bool blue = id=="ORGANIC1_13" || id=="ORGANIC1_46" || id=="ORGANIC2_00";
+                    const bool rose = id=="ORGANIC2_03" || id=="ORGANIC1_95";
+                    if (lift || amber || vat || blue || rose) {
+                        auto *light = memnew(OmniLight3D);
+                        light->set_name("Bioluminescence");
+                        light->set_position(Vector3(1, lift ? .81f : (core ? 2.22f : 1.94f), 1));
+                        light->set_color(amber ? Color(1,.42f,.065f) : vat ? Color(.22f,1,.44f) :
+                                rose ? Color(.95f,.12f,.48f) : Color(.046f,.83f,1));
+                        light->set_param(Light3D::PARAM_RANGE,core ? 6.6f : 3.95f);
+                        light->set_param(Light3D::PARAM_ENERGY,core ? 3.8f : lift ? .92f : 1.42f);
+                        mi->add_child(light);
+                    }
+                }
                 const bool monitor = id=="XBASES03_26" || id=="XBASES03_31";
                 if (monitor || id=="XBASES03_20" || id=="XBASES03_21") {
                     auto *spill = memnew(OmniLight3D);

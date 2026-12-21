@@ -319,12 +319,13 @@ Rig make_rig(const Ref<ArrayMesh> &closed_mesh, const Ref<ArrayMesh> &open_mesh,
         return rig;
     }
 
-    if (is_split_door(name)) {
+    const bool membrane = name == "ORGANIC1_89" || name == "ORGANIC1_92";
+    if (is_split_door(name) || membrane) {
         // The halves part on the seam: the lower one down into the sill, the upper one up into the ceiling. What
         // crosses the seam (the ribs, the core) is cut there.
         rig.kind = SPLIT;
         rig.seconds = 0.5f;
-        const float floor_y = any_open ? open_box.get_end().y : 0.0f;
+        const float floor_y = membrane ? 0.0f : (any_open ? open_box.get_end().y : 0.0f);
         Piece lower, upper;
         lower.shift = Vector3(0, -0.68f * H, 0);
         upper.shift = Vector3(0, 0.66f * H, 0);
@@ -338,7 +339,7 @@ Rig make_rig(const Ref<ArrayMesh> &closed_mesh, const Ref<ArrayMesh> &open_mesh,
             lo.has_tan = hi.has_tan = s.has_tan;
             for (size_t i = 0; i + 2 < s.tris.size(); i += 3) {
                 const Vector3 c = (s.tris[i].p + s.tris[i + 1].p + s.tris[i + 2].p) / 3.0f;
-                const float cut = seam_at(std::clamp(c[along] / W, 0.0f, 1.0f)) * H;
+                const float cut = membrane ? 1.16f : seam_at(std::clamp(c[along] / W, 0.0f, 1.0f)) * H;
                 float y0 = BIG, y1 = -BIG;
                 for (int k = 0; k < 3; ++k) {
                     y0 = std::min(y0, s.tris[i + k].p.y);
