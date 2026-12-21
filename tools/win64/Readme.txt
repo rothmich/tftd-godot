@@ -1,4 +1,4 @@
-TFTD Godot | Windows x64 | 0.1.0 beta 1
+TFTD Godot | Windows x64 | 0.1.0 beta 2
 
 Run game\TFTD-Godot.exe or the Start menu shortcut. Keep your original
 English X-COM Terror from the Deep installation available. If you move it,
@@ -11,7 +11,7 @@ To uninstall, remove the installation folder and its Start menu shortcut.
 Saved games remain in Godot's user data directory.
 
 Source, build instructions and issue tracker
-https://github.com/rothmich/tftd-godot/tree/v0.1.0-beta.1
+https://github.com/rothmich/tftd-godot/tree/v0.1.0-beta.2
 https://github.com/rothmich/tftd-godot/issues
 
 The project is GPL-3.0. See LICENSE and the Godot and godot-cpp notices.
