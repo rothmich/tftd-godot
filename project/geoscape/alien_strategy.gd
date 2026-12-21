@@ -228,7 +228,7 @@ static func objective_site(s, m:Dictionary, u:Dictionary, hour:int, events:Array
 	var message:=str(m.country)+" needs help within 36 hours."
 	match m.kind:
 		COLONY:
-			site.merge({"kind":"colony","terrain":"ATLAN","depth":2,"expires":0,"supply":hour+120},true)
+			site.merge({"kind":"colony","terrain":"ENTRY","depth":2,"expires":0,"supply":hour+120},true)
 			title="Alien colony"
 			message=str(m.country)+" • Destroy the colony to stop resupply."
 		SHIPPING,ARTIFACT:

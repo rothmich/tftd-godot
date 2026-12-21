@@ -43,7 +43,7 @@ public:
             if (m.cols == BLOCK && m.rows == BLOCK) _small.push_back(name);
             if (m.cols == 2 * BLOCK && m.rows == 2 * BLOCK) _large.push_back(name);
         }
-        if (_small.empty() && !terrain.empty() && terrain != "LINERT" && terrain != "CARGO") throw std::runtime_error("no map blocks named " + terrain);
+        if (_small.empty() && !terrain.empty() && terrain != "ENTRY" && terrain != "LINERT" && terrain != "CARGO") throw std::runtime_error("no map blocks named " + terrain);
     }
 
     // A vessel alone, set down as on a battlefield (its tiles numbered after BLANKS, its first tile at the origin), with
@@ -110,6 +110,17 @@ public:
     }
 
     Battlefield build() {
+        if (_terrain=="ENTRY") {
+            // Fixed colony surface. Overlay the craft without replacing its footprint with sand.
+            for(int i=0;i<9;i++) put({"ENTRY0"+std::to_string(i),2*(i%3),2*(i/3),2,2,Place::GROUND});
+            const auto craft=load_map(_root+"/MAPS/"+_craft+".MAP");
+            _out.craft_cols=craft.cols; _out.craft_rows=craft.rows;
+            const int x = pick(_rng,2) ? 1 : 4;
+            const int y = pick(_rng,2) ? 0 : 4;
+            _places.push_back({_craft,x,y,0,0,Place::TRITON});
+            stitch();
+            return std::move(_out);
+        }
         if (_terrain == "LINERT" || _terrain == "CARGO") return ship_deck();
         if (_terrain == "PORT" || _terrain == "ISLAND") {
             build_terror();
@@ -292,7 +303,7 @@ private:
         }
         map.tiles.assign(static_cast<size_t>(map.cols) * map.rows * map.levels, MapTile{0, 0, 0, 0});
 
-        const MapData bare = load_map(_root + "/MAPS/" + _small[0] + ".MAP");
+        const MapData bare = _terrain=="ENTRY" ? MapData{} : load_map(_root + "/MAPS/" + _small[0] + ".MAP");
         std::vector<Vector3i> outside;
         for (size_t i = 0; i < _places.size(); ++i) {
             const Place &p = _places[i];
@@ -421,6 +432,7 @@ Battlefield make_battlefield(
     const std::string &alien_sub
 ) {
     if (terrain == "PORT" || terrain == "ISLAND") blocks_x = blocks_y = 5; // as the game: five blocks by five
+    if (terrain == "ENTRY") blocks_x = blocks_y = 6;
     return Builder(tftd_root, terrain, terrain_sets, seed, std::clamp(blocks_x, 1, 10), std::clamp(blocks_y, 1, 10), craft, alien_sub).build();
 }
 

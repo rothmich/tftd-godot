@@ -21,7 +21,21 @@ void vertex(){
     local=VERTEX;
     face_axis=abs(NORMAL);
     float t=TIME*2.1+seed;
-    if(record==106){
+    // ENTRY reuses the specimen, stairs and vat. Its bubbles are spaced
+    // on 0.24 m centers, so every vertex of a bubble follows the same path.
+    if(record==208 || record==211){
+        float center=.12+.24*floor(local.y/.24);
+        float age=fract(center/2.16+seed+TIME*(record==211 ? .32 : .53));
+        float radius=sin(age*3.14159);
+        VERTEX.y=(local.y-center)*radius+.12+age*2.15;
+        VERTEX.xz+=vec2(sin(center*6.+age*4.),cos(center*7.+age*3.))*.079;
+    }else if(record==203 && local.y>1.14){
+        float stroke=.5+.5*cos(t*1.32);
+        VERTEX.y=1.14+(local.y-1.14)*(.36+.64*stroke);
+        VERTEX.xz=vec2(1.)+(local.xz-vec2(1.))*(1.22-.22*stroke);
+    }else if(record==209 && local.y>.076){
+        VERTEX.y=.08+(local.y-.08)*(.96+.70*sin(t*1.82+local.x*5.));
+    }else if(record==106){
         // Wrap the whole spark at once. Wrapping individual vertices stretches it into a line.
         float center=local.z;
         VERTEX.y+=.2*sin(t+center*7.);
@@ -124,5 +138,12 @@ void fragment(){
         }
     }
     NORMAL=normalize(NORMAL-clamp((a*dFdx(height)+b*dFdy(height))*sign(det)/max(abs(det),.000001),vec3(-.19),vec3(.19)));
+    if(record==209){
+        float radius=length(local.xz-vec2(1.));
+        float ripple=.5+.5*cos(13.*radius-4.*TIME);
+        glow=vec3(1.,.53,.042)*(.22+.54*ripple+1.3*(1.-smoothstep(.16,.84,radius)));
+        if(local.y>.076)glow+=vec3(2.,1.36,.4);
+    }
+    if(record==208 || record==211)glow+=vec3(.05,.74,1.)*(.67+pulse);
     EMISSION=glow;
 }

@@ -29,6 +29,7 @@ const TERRAIN_SETS := {
 	"SEABED": ["BLANKS", "SAND", "ROCKS", "WEEDS", "DEBRIS", "UFOBITS"],
 	"PIPES": ["BLANKS", "SAND", "PIPES", "UFOBITS"],
 	"PLANE": ["BLANKS", "SAND", "PLANE", "UFOBITS"],
+	"ENTRY": ["BLANKS", "SAND", "UEXT2", "UEXT3", "ORGANIC1", "ENTRY"],
 	"ATLAN": ["BLANKS", "SAND", "ATLANTIS", "UFOBITS"],
 	"MU": ["BLANKS", "SAND", "MU", "UFOBITS"],
 	"GAL": ["BLANKS", "SAND", "ROCKS", "ASUNK", "UFOBITS"],
@@ -85,7 +86,7 @@ func _stock() -> void:
 		for key in kit:
 			if STOCK_IDS.has(key): stock[STOCK_IDS[key]]=maxi(int(kit[key]),0)
 		set_meta("craft_stock",stock)
-	elif starter_triton or (ship=="TRITON" and (terrain in ["LINERT","CARGO"] or not mission.is_empty())):
+	elif starter_triton or (ship=="TRITON" and (terrain in ["LINERT","CARGO","ENTRY"] or not mission.is_empty())):
 		set_meta("craft_stock",STARTER_STOCK.duplicate())
 
 var _loading: CanvasLayer
@@ -201,6 +202,17 @@ func _build_mission() -> void:
 		var t := (battle_seed * 421 + 780) % 1440 # minutes after midnight
 		battle_hour = t / 60
 		battle_minute = t % 60
+	if terrain=="ENTRY":
+		blocks=6
+		alien_sub="NONE"
+		crash_seed=0
+		if not Engine.has_meta("tftd_mission"):
+			depth=2
+			var difficulty:=int(get_meta("alien_difficulty",2))
+			set_meta("alien_difficulty",difficulty)
+			var roster=preload("res://geoscape/alien_progression.gd").roster({"kind":"colony","depth":depth,"id":battle_seed},difficulty,6)
+			set_meta("alien_roster",roster)
+			alien_race=roster[0].model
 	map_name = "%s battlefield %d" % [terrain, battle_seed]
 	craft_model = craft
 	squad_craft = ship

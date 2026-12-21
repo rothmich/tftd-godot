@@ -6,11 +6,11 @@ CELL = 0.0078
 FAR = 2.1
 C = V3(0, 1.60, 0)                                   # the brain is a star seen from here: folds are a map of directions
 EYE_Y, BEAK_Y = 1.445, 1.175
-TAN, LIGHT, CREASE, LOW = "#765441", "#b38c69", "#1c0f0b", "#3c271b"
-ROOT, ROOT_DARK, ROOT_PALE = "#1f5242", "#071b19", "#6b9a66"
+TAN, LIGHT, CREASE, LOW = "#ab5962", "#f5ad8f", "#381935", "#59263e"
+ROOT, ROOT_DARK, ROOT_PALE = "#167477", "#071b19", "#8ee6b2"
 
-_hull = [ellipsoid((0.235, 1.83, -0.04), (0.345, 0.475, 0.485)), ellipsoid((-0.235, 1.81, -0.04), (0.350, 0.465, 0.490)),
-         ellipsoid((0, 1.45, 0.02), (0.525, 0.400, 0.440)), ellipsoid((0, 1.25, -0.19), (0.375, 0.240, 0.300))]
+_hull = [ellipsoid((0.27, 1.80, -0.04), (0.375, 0.485, 0.540)), ellipsoid((-0.27, 1.80, -0.04), (0.375, 0.485, 0.540)),
+         ellipsoid((0, 1.45, 0.02), (0.561, 0.395, 0.466)), ellipsoid((0, 1.25, -0.19), (0.375, 0.240, 0.300))]
 
 
 def hull(P):
@@ -38,13 +38,13 @@ def cleft_at(P):
 def fold_map():
     """Grows the folds: short-range growth against long-range hindrance on the surface leaves a labyrinth of ridges.
     Returns a map (polar angle, azimuth) -> -1 bottom of a furrow .. 1 back of a ridge."""
-    n = 8000
+    n = 6000
     k = np.arange(n) + 0.5
     y, a = 1 - 2 * k / n, 2.399963 * k
     D = np.stack([np.sqrt(1 - y * y) * np.cos(a), y, np.sqrt(1 - y * y) * np.sin(a)], 1)
     S = (C + D * reach(D)[:, None]).astype(np.float32)
     back_low = step(1.50, 1.36, S[:, 1]) * step(-0.08, -0.22, S[:, 2])           # a hindbrain with fine level folds
-    wave = np.interp(S[:, 1], [1.1, 1.45, 1.8], [0.112, 0.138, 0.162]) * (1 - 0.32 * back_low)
+    wave = np.interp(S[:, 1], [1.1, 1.45, 1.8], [0.131, 0.176, 0.214]) * (1 - 0.32 * back_low)
     s1 = (0.175 * wave).astype(np.float32)
     flat = (1 + 1.6 * back_low).astype(np.float32)
     d2 = (S[:, None, 0] - S[None, :, 0]) ** 2 + (S[:, None, 2] - S[None, :, 2]) ** 2 + ((S[:, None, 1] - S[None, :, 1]) * flat[:, None]) ** 2
@@ -97,13 +97,13 @@ def brain(P):
     q = P[near]
     lump = (fbm(q, 5.5, 2, 4) - 0.5) * 0.055 + (fbm(q, 13, 2, 14) - 0.5) * 0.050 - 0.016 * step(0.06, 0.0, np.abs(fbm(q + fbm(q, 8, 2, 3)[:, None] * 0.06, 9, 2, 24) - 0.5))
     x = cleft_at(q)
-    deep = np.interp(q[:, 1], [1.45, 1.7, 2.1], [0.0, 0.045, 0.075]) * np.exp(-(x / 0.035) ** 2)
-    size = np.interp(q[:, 1], [1.1, 1.5, 1.8], [0.062, 0.078, 0.092])
+    deep = np.interp(q[:, 1], [1.45, 1.7, 2.1], [0.0, 0.069, 0.097]) * np.exp(-(x / 0.048) ** 2)
+    size = np.interp(q[:, 1], [1.1, 1.5, 1.8], [0.075, 0.107, 0.128])
     out[near] = (d[near] - size * (ridge(q) - 0.55) - lump * ridge(q) + deep) * 0.75
     return out
 
 
-BRAIN = custom(brain, (-0.72, 0.92, -0.66), (0.72, 2.42, 0.62))
+BRAIN = custom(brain, (-0.75, 0.92, -0.69), (0.75, 2.42, 0.64))
 
 
 def on_brain(D):
@@ -167,17 +167,17 @@ def fluted(points, radii, n, amp, twist):
 def eye(cell):
     """The eye: a big green ball with a level slit, in a diamond of thick green lids."""
     z = C[2] + (reach(unit(V3(0, EYE_Y, 0.46) - C)[None])[0]) * unit(V3(0, EYE_Y, 0.46) - C)[2]
-    E = V3(0, EYE_Y, z - 0.070)
-    F = Field((-0.24, EYE_Y - 0.25, z - 0.16), (0.24, EYE_Y + 0.27, z + 0.10), cell * 0.62)
+    E = V3(0, EYE_Y, z - 0.055)
+    F = Field((-0.31, EYE_Y - 0.25, z - 0.16), (0.31, EYE_Y + 0.27, z + 0.17), cell * 0.62)
     lid = dict(mat=SKIN, tag="lid", soft=0.002)
     pts = {1: [(0.178, -0.006, -0.040), (0.092, 0.066, 0.018), (0.0, 0.136, 0.030), (-0.092, 0.066, 0.018), (-0.178, -0.006, -0.040)],
            -1: [(0.170, 0.0, -0.030), (0.088, -0.066, 0.016), (0.0, -0.128, 0.018), (-0.088, -0.066, 0.016), (-0.170, 0.0, -0.030)]}
     for s in (1, -1):
-        path = [V3(a, EYE_Y + b, z + c) for a, b, c in pts[s]]
+        path = [V3(a*1.26, EYE_Y + b*1.16, z + c + .018) for a, b, c in pts[s]]
         F.add(tube(path, [0.007, 0.010, 0.012, 0.010, 0.007]), 0.006, "#3d8a4e", **lid)
         for i, (up, back, r) in enumerate(((0.020, 0.010, 0.015), (0.044, 0.030, 0.017), (0.068, 0.056, 0.018))):   # folds of the lid
             F.add(tube([q + (0, up * s, -back) for q in path], [r * 0.6, r, r * 1.15, r, r * 0.6]), 0.007, "#23573a", **lid)
-    F.add(ellipsoid(E, (0.150, 0.135, 0.118)), 0.0, "#5fae4a", GLASS, tag="eye", soft=0.001)
+    F.add(ellipsoid(E, (0.195, 0.160, 0.143)), 0.0, "#5fae4a", GLASS, tag="eye", soft=0.001)
     # only what looks out of the brain
     F.keep(custom(lambda P: (z - 0.12) - P[:, 2], (-1, 0, -1), (1, 3, 1)))
     return F.mesh("torso"), E
@@ -204,7 +204,7 @@ def torso(cell):
         R = rng.uniform(0.20, 0.27)
         F.add(tube([q(R, 1.125 + 0.10 * (R - 0.2)), q(R * 0.72, 1.055), q(0.100, 0.99), q(0.080, 0.92)], [max(0.010, cell * 0.8), 0.026, 0.032, 0.026]), 0.018, ROOT, tag="root")
     lids, E = eye(cell)
-    F.cut(ellipsoid((0, EYE_Y, E[2] + 0.10), (0.150, 0.125, 0.085)), 0.03, "#1c1512", WET)
+    F.cut(ellipsoid((0, EYE_Y, E[2] + 0.10), (0.197, 0.150, 0.116)), 0.03, "#1c1512", WET)
     # the beak, black and shut, in a ring of puckered flesh
     D = unit(V3(0, BEAK_Y, 0.40) - C)
     b = C + D * reach(D[None])[0]
@@ -239,10 +239,10 @@ def roots(cell, side):
     thin = 0.8 * cell
     for i in range(5):
         a0 = s * (0.35 + i * 0.62)                     # round the stalk, front to back
-        r0, r1 = rng.uniform(0.085, 0.13), rng.uniform(0.20, 0.50)
-        low, back = rng.uniform(0.06, 0.30), rng.uniform(0.25, 0.75)
+        r0, r1 = rng.uniform(0.085, 0.13), rng.uniform(0.30, 0.54)
+        low, back = rng.uniform(0.06, 0.33), rng.uniform(0.21, 0.61)
         pts, rad = [], []
-        w = rng.uniform(0.038, 0.058)
+        w = rng.uniform(0.048, 0.069)
         wob = rng.uniform(0, 6.28, 4)
         for k in range(11):
             t = k / 10
@@ -263,6 +263,16 @@ def roots(cell, side):
             for q in b:
                 q[1] = max(q[1], 0.06)
             F.add(tube(b, [max(v, thin) for v in (rad[at] * 0.75, rad[at] * 0.6, 0.013, 0.010, 0.006)]), 0.018, ROOT, tag="root")
+    # Two recurved feeding arms frame the face and uncurl below the central bundle.
+    for i in range(2):
+        points = []
+        for t in np.linspace(0, 1, 19):
+            a = t * 3.85 + i * 0.42
+            points.append(V3(s * (0.16 + (0.46 - i * .14) * math.sin(a*.84)), 1.14 - (.43 + i*.21) * (1-math.cos(a))*.5 - t*.22,
+                             0.002 + .23 * math.sin(t*2.7) - i*.29))
+        F.add(tube(points, np.linspace(.073,.012,len(points)).tolist()), .013, ROOT, tag="root")
+        for j in range(4, 17, 2):
+            F.add(ellipsoid(points[j] + (0,0,.045-.002*j), (.032,.028,.019)), .004, "#96e5a3", WET, tag="sucker")
     return F.mesh(side + "_leg", drop=0.02)
 
 
@@ -273,7 +283,7 @@ def paint_root(p, c, where, k=None):
     g = mix(lin(ROOT_DARK), lin(ROOT), np.clip(0.55 + 0.9 * (fbm(P, 7, 3, 6) - 0.4) + 0.5 * k, 0, 1))
     g = mix(g, lin(ROOT_PALE), np.clip(step(0.05, 0.55, k) * 0.65, 0, 1))
     g = mix(g, lin("#39705a"), step(0.50, 0.70, fbm(P * (1, 0.2, 1), 45, 3, 18)) * 0.45)                  # fibres along the root
-    g = mix(g, lin("#8a7a3c"), step(0.35, 0.95, t * 0.75 + 0.55 * (fbm(P, 9, 3, 16) - 0.5)) * 0.45)     # yellowing tips
+    g = mix(g, lin("#6cdcc2"), step(0.35, 0.95, t * 0.75 + 0.55 * (fbm(P, 9, 3, 16) - 0.5)) * 0.45)     # yellowing tips
     g = mix(g, lin(ROOT_DARK), step(0.0, -0.55, k) * 0.60)
     return mix(c, g, where)
 
@@ -337,10 +347,10 @@ def paint(b, E):
     c = mix(c, c * (0.75 + 0.9 * np.clip(k, 0, 1))[:, None], b.tag("vein"))
     # the eye: streaks round a level slit
     e = step(0.4, 0.6, b.tag("eye"))
-    q = (P - E) / (0.150, 0.135, 0.118)
+    q = (P - E) / (0.195, 0.160, 0.143)
     ang, rad = np.arctan2(q[:, 1], q[:, 0]), np.hypot(q[:, 0], q[:, 1])
     streak = noise(np.stack([np.cos(ang) * 5, np.sin(ang) * 5, rad * 1.2], 1), 1.6, 3)
-    ic = mix(lin("#2f8a3c"), lin("#c9d860"), np.clip(step(0.75, 0.15, rad) * 0.75 + 0.6 * (streak - 0.45), 0, 1))
+    ic = mix(lin("#10ce99"), lin("#e8ff77"), np.clip(step(0.75, 0.15, rad) * 0.75 + 0.6 * (streak - 0.45), 0, 1))
     ic = mix(ic, lin("#0c3524"), step(0.58, 0.82, rad))
     slit = np.abs(q[:, 1]) - 0.155 * np.sqrt(np.clip(1 - (q[:, 0] / 0.74) ** 2, 0, 1))
     ic = mix(ic, lin("#020303"), step(0.045, 0.0, slit))
@@ -363,4 +373,4 @@ def build(cell):
     b, r, l = thinned([b, r, l], 30000 if far else 285000)
     return [join(b, lids), r, l], {
         "height": 2.35, "shoulder": [0, 1.0, 0], "elbow": [0, 1.0, 0], "palm": [0, 1.0, 0], "hip": [0.08, 1.02, 0],
-        "hold": [0, 1.0, 0], "uniforms": {"gloss": 0.5, "pore_size": 0.007, "pore_depth": 0.22, "skin_glow": 0.12}}
+        "hold": [0, 1.0, 0], "uniforms": {"gloss": 0.71, "pore_size": 0.007, "pore_depth": 0.22, "skin_glow": 0.12}}

@@ -33,7 +33,14 @@ private:
     MeshInstance3D *_right_leg = nullptr;
     MeshInstance3D *_left_forearm = nullptr;
     MeshInstance3D *_right_forearm = nullptr;
+    // _weapon is the active combat mesh. Other hand contents never change combat stats.
     MeshInstance3D *_weapon = nullptr;
+    MeshInstance3D *_gear[2] = {}; // left, right (excluding _weapon)
+    bool _weapon_left = false;
+    bool _throw_left = false;
+    bool occupied(int side) const { return _gear[side] || (_weapon && side == (_weapon_left ? 0 : 1)); }
+    float aim_twist() const;
+    void clear_gear();
     const tftd::UnitType *_type = &tftd::UNIT_TYPES[0];
     Skeleton3D *_skeleton = nullptr; // people: bones that follow the parts and bend one body mesh
     MeshInstance3D *_shell = nullptr; // glass dome or jelly bell
@@ -68,7 +75,7 @@ private:
     // The pulse glove: the free hand held out toward a throw's target, then the kick of the water jet from its palm.
     float _present_timer = 0.0f, _present_in = 0.0f, _kick_timer = 0.0f, _present_pitch = 0.0f;
     static constexpr float KICK_TIME = 0.35f;
-    bool present_left() const { return _weapon != nullptr; } // the hand that holds no weapon
+    bool present_left() const { return _throw_left; }
     // A rude gesture at an alien just seen (tftd_unit_gesture.cpp): the free hand raised toward it showing the middle
     // finger (a hand of its own, hung on the forearm, while the body's hand is hidden), jabbed twice and held; with a
     // two-handed weapon the weapon is pumped over the head instead; without a rude hand (civilians) the fist is shaken.
@@ -80,8 +87,8 @@ private:
     bool _rude_shown = false;
     bool gesturing() const { return _gesture_clock >= 0.0f; }
     bool gesture_allowed() const;
-    bool gesture_left() const { return _weapon != nullptr; } // the hand without the weapon's grip
-    bool gesture_finger() const { return !_two_handed && _rude_hand[0] != nullptr; }
+    bool gesture_left() const { return occupied(1); } // the hand without the weapon's grip
+    bool gesture_finger() const { return !(occupied(0) && occupied(1)) && !_two_handed && _rude_hand[0] != nullptr; }
     Vector3 gesture_toward() const; // level, in the body's space: the way to the alien
     Vector3 gesture_hand(const Vector3 &shoulder, float arm, bool left) const;
     void gesture_weapon(Vector3 &grip, Vector3 &dir, float arm) const; // two-handed: the weapon pumped
@@ -237,6 +244,11 @@ public:
     void set_head_bend(float radians); // a body lying still: the head bent at the neck (+ back, - forward)
 
     void set_held_item(const tftd::ItemModel &item);
+    enum class Carry { Free, Pistol, LongGun, Blade, Grenade, Scanner, Flare, Kit, Other };
+    void set_inventory_hands(const tftd::ItemModel *left, Carry l, const tftd::ItemModel *right, Carry r, int active);
+private:
+    Carry _carry[2] = {};
+public:
     // Brings the weapon to bear at once and holds it there for a moment; returns the muzzle.
     Vector3 aim_at(const Vector3 &world_target);
 

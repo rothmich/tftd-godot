@@ -120,7 +120,9 @@ void build_rig(UnitModel &model, bool two_legs, const Tail &tail, bool has_neck,
             for (int j = 1; j < 4; ++j) {
                 if (weights[k * 4 + j] > weights[k * 4 + top]) top = j;
             }
-            const int b = bones[k * 4 + top];
+            const int bone = bones[k * 4 + top];
+            // Render-only ankle joints still belong to the shin for physics.
+            const int b = bone == RIG_PARTS || bone == RIG_PARTS+1 ? RIG_SHIN_L + bone - RIG_PARTS : bone;
             if (b >= 0 && b < RIG_PARTS) pts[b].push_back(v[k]); // the bones are in the order of RigPart
         }
         rig.knees = rig.neck = true;

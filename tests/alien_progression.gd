@@ -40,7 +40,7 @@ func run():
 	for fixture in [["crash","CORAL","AQUATOID",0,0,"Survey Ship"],["terror","PORT","GILLMAN",0,0,""],
 			["crash","VOLC","LOBSTERMAN",9,4,"Battleship"],["ship","CARGO","MIXED_CREW",4,2,""],
 			["defense","XBASES","TASOTH",10,4,""],["artifact","ALART","MIXED_CREW",7,3,""],
-			["colony","ATLAN","LOBSTERMAN",9,4,""]]:
+			["colony","ENTRY","LOBSTERMAN",9,4,""]]:
 		var s=Geo.new_game(fixture[4])
 		var site=s.sites[0]
 		site.merge({"kind":fixture[0],"terrain":fixture[1],"race":fixture[2],"month":fixture[3],
@@ -56,6 +56,10 @@ func run():
 		scene.remove_child(map)
 		scene.free()
 		root.add_child(map)
+		if fixture[0]=="colony":
+			check(map.get_map_cols()==60 and map.get_map_rows()==60 and map.get_level_count()==4,"colony surface")
+			for part in range(2,164):
+				check(map.get_part_info(part).get("modelled",false),"upper colony model %d"%part)
 		var enemies=map.get_units().filter(func(u):return u.get_faction()==1)
 		print("DEPLOY ",mission.deployment," ",enemies.size(),"/",roster.size()," on ",map.terrain)
 		check(enemies.size()==roster.size(),fixture)

@@ -331,10 +331,9 @@ void TftdMapNode::load_terrain_models() {
     const bool base_tiles = std::any_of(_mcd_names.begin(), _mcd_names.end(), [](const std::string &key) {
         return key.starts_with("XBASES01_");
     });
-    // The colony and the inner levels share the complete organic kit. ENTRY also
-    // borrows a single bank and must keep its own exterior treatment.
+    // Upper colonies mix sub hull, sand and the interior's organic bank.
     const bool colony = std::any_of(_mcd_names.begin(), _mcd_names.end(), [](const std::string &key) {
-        return key.starts_with("PSYNOM_");
+        return key.starts_with("PSYNOM_") || key.starts_with("ENTRY_");
     });
     Ref<Shader> colony_shader;
     if (colony && !has_meta("cargo_original"))
@@ -366,12 +365,14 @@ void TftdMapNode::load_terrain_models() {
             _tile_shapes[i].modelled = true;
             continue;
         }
+        const bool colony_part = colony && !craft && (name.starts_with("ORGANIC") ||
+                name.starts_with("PSYNOM_") || name.starts_with("ENTRY_"));
         const bool stood_on = _craft_model == "blender" && craft && _mcd_table[i].rec.t_level < 0;
         const bool shows_open = open_door[i] && (!craft || _craft_model == "blender");
         // Grilles, water and lift marks in this set can be decorative even without a collision volume.
         const bool base_part = base_tiles && _mcd_names[i].starts_with("XBASES");
         if (_tile_shapes[i].voxels.empty() && !stood_on && !shows_open && !base_part && !colony) continue;
-        const String model_dir = colony && !craft ? dir.path_join("alien_base") :
+        const String model_dir = colony_part ? dir.path_join("alien_base") :
                 base_tiles && !craft ? dir.path_join("xcom_base") :
                 (cargo || liner) && !craft ? dir.path_join(liner ? "liner" : "freighter") : dir;
         const Ref<ArrayMesh> mesh = tftd::load_glb_mesh(model_dir.path_join(String(_mcd_names[i].c_str()) + ".glb"), Transform3D());
@@ -384,11 +385,16 @@ void TftdMapNode::load_terrain_models() {
         for (int s = 0; s < mesh->get_surface_count(); ++s) {
             Ref<BaseMaterial3D> m = mesh->surface_get_material(s);
             if (m.is_null()) continue;
-            if (!craft && colony_shader.is_valid()) {
+            if (colony_part && colony_shader.is_valid()) {
                 Ref<ShaderMaterial> skin;
                 skin.instantiate();
                 skin->set_shader(colony_shader);
-                skin->set_shader_parameter("record", int(i));
+                // Use bank-local indices since the shared bank starts at 56 on ENTRY, 2 below.
+                const int local = int(i) - int(_mcd_table[i].mcd_offset);
+                const int entry_records[] = {98,99,100,203,204,103,104,207,208,209,210,211};
+                const int record = name.starts_with("ENTRY_") && local>=0 && local<12 ? entry_records[local] :
+                        name.starts_with("ORGANIC1_") ? 2 + local : int(i);
+                skin->set_shader_parameter("record", record);
                 mesh->surface_set_material(s, skin);
                 mesh->set_meta("colony", true);
                 continue;
@@ -531,7 +537,7 @@ void TftdMapNode::load_terrain_models() {
         }
         // (Only a part modelled thin: the Triton's wings look flat to their pictures, but their models are solid from
         // the seabed up to where units stand on them, at the game's heights.)
-        if ((top == 0 || ((base_part || colony) && _mcd_table[i].rec.tile_type == 0)) && mesh->get_aabb().size.y < 0.6f) _part_lift[i] = tftd::VOXEL_Z + 0.012f;
+        if ((top == 0 || ((base_part || colony_part) && _mcd_table[i].rec.tile_type == 0)) && mesh->get_aabb().size.y < 0.6f) _part_lift[i] = tftd::VOXEL_Z + 0.012f;
         ++found;
     }
     if (found > 0) UtilityFunctions::print("Terrain parts modelled in Blender: ", found);

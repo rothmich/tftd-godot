@@ -217,6 +217,12 @@ void TftdUnitNode::setup_from_model(
             _skeleton->add_bone(NAMES[i]);
             _skeleton->set_bone_rest(i, Transform3D(Basis(), model.rig.joint[i]));
         }
+        if (model.skin->get_bind_count() == tftd::RIG_PARTS + 2) {
+            for (int side = 0; side < 2; ++side) {
+                const int bone = _skeleton->add_bone(side ? "RightBoot" : "LeftBoot");
+                _skeleton->set_bone_rest(bone, model.skin->get_bind_pose(bone).inverse());
+            }
+        }
         for (int lod = 0; lod < 2; ++lod) {
             const Ref<ArrayMesh> &mesh = lod == 0 ? model.skinned : model.skinned_far;
             if (mesh.is_null() || mesh->get_surface_count() == 0) continue;
@@ -244,6 +250,19 @@ void TftdUnitNode::update_skeleton() {
         const int owner = i == tftd::RIG_HEAD ? tftd::RIG_TORSO : i - 2;
         const Transform3D joint(Basis(_bend[i - tftd::RIG_SHIN_L]), _rig->joint[i] - _rig->joint[owner]);
         _skeleton->set_bone_pose(i, bones[owner]->get_transform() * joint);
+        if (i != tftd::RIG_HEAD && _skeleton->get_bone_count() == tftd::RIG_PARTS + 2) {
+            const int side = i - tftd::RIG_SHIN_L, foot = tftd::RIG_PARTS + side;
+            const Transform3D shin = bones[owner]->get_transform() * joint;
+            Transform3D boot(shin.basis, shin.xform(_skeleton->get_bone_rest(foot).origin - _rig->joint[i]));
+            if (_faction != 1 && is_alive() && _stride_blend > .001f && !striking()) {
+                const float p = std::fmod(_gait + .5f * side, 1.f);
+                const float swing = std::clamp((p - .55f) / .45f, 0.f, 1.f);
+                const float roll = -std::sin(swing * PI_F * 2.f) * .20f;
+                boot.basis = Basis(shin.basis.get_rotation_quaternion().slerp(
+                        Quaternion(Vector3(1,0,0), roll), _stride_blend * (1.f - _kneel)));
+            }
+            _skeleton->set_bone_pose(foot, boot);
+        }
         if (i == tftd::RIG_HEAD && _shell) _shell->set_transform(bones[owner]->get_transform() * joint * Transform3D(Basis(), -_rig->joint[i])); // the glass of a helmet
     }
 }
@@ -281,25 +300,60 @@ MeshInstance3D *TftdUnitNode::add_mesh(Node3D *parent, const char *name, const R
     return mi;
 }
 
+float TftdUnitNode::aim_twist() const {
+    return _two_handed ? (_weapon_left ? -AIM_TWIST : AIM_TWIST) : 0.f;
+}
+
 void TftdUnitNode::set_held_item(const tftd::ItemModel &item) {
-    if (_weapon) {
-        _weapon->queue_free();
-        _weapon = nullptr;
+    set_inventory_hands(nullptr, Carry::Free, &item, item.two_handed ? Carry::LongGun : Carry::Pistol, 1);
+}
+
+void TftdUnitNode::set_inventory_hands(const tftd::ItemModel *left, Carry l, const tftd::ItemModel *right, Carry r, int active) {
+    if (!_right_forearm || !_left_forearm || !is_alive()) return;
+    const tftd::ItemModel *models[] = {left, right};
+    if (_carry[0] == l && _carry[1] == r && active == (_weapon ? (_weapon_left ? 0 : 1) : -1)) {
+        bool same = true;
+        for (int i = 0; i < 2; ++i) {
+            auto *node = i == active ? _weapon : _gear[i];
+            if (models[i] ? (!node || node->get_mesh() != models[i]->near_mesh) : node != nullptr) same = false;
+        }
+        if (same) return;
     }
-    if (!_right_forearm || !item.near_mesh.is_valid()) return;
-    _weapon = add_mesh(_body_pivot, "Weapon", item.near_mesh, item.far_mesh, item.material);
-    _two_handed = item.two_handed;
-    _support = item.support;
-    _muzzle = item.muzzle;
+    clear_held_item();
+    for (int i = 0; i < 2; ++i) {
+        const auto *item = models[i];
+        if (!item || item->near_mesh.is_null()) continue;
+        _carry[i] = i ? r : l;
+        const char *name = i == active ? "Weapon" : (i ? "HeldRight" : "HeldLeft");
+        auto *node = add_mesh(_body_pivot, name, item->near_mesh, item->far_mesh, item->material);
+        node->set_meta("hand", i ? 2 : 3);
+        if (i == active) {
+            _weapon = node;
+            _weapon_left = i == 0;
+            _two_handed = _carry[i] == Carry::LongGun && !models[1-i];
+            _support = item->support;
+            _muzzle = item->muzzle;
+        } else _gear[i] = node;
+    }
     pose_arms(0.0f, 1.0f);
 }
 
+static void retire_item(MeshInstance3D *&node) {
+    if (!node) return;
+    node->hide();
+    node->queue_free();
+    node = nullptr;
+}
+
+void TftdUnitNode::clear_gear() {
+    for (auto &gear : _gear) retire_item(gear);
+    _carry[0] = _carry[1] = Carry::Free;
+}
+
 void TftdUnitNode::clear_held_item() {
-    if (_weapon) {
-        _weapon->queue_free();
-        _weapon = nullptr;
-    }
-    _two_handed = false;
+    clear_gear();
+    retire_item(_weapon);
+    _weapon_left = _two_handed = false;
 }
 
 Vector3 TftdUnitNode::aim_at(const Vector3 &world_target) {
@@ -324,7 +378,7 @@ Vector3 TftdUnitNode::aim_at(const Vector3 &world_target) {
     _aim_yaw = std::atan2(-d.x, -d.z);
     _aim_pitch = std::clamp(std::atan2(d.y, std::sqrt(d.x * d.x + d.z * d.z)), -0.8f, 0.8f);
     _aim_timer = AIM_TIME;
-    _current_yaw = wrap_angle(_aim_yaw - (_two_handed ? AIM_TWIST : 0.0f));
+    _current_yaw = wrap_angle(_aim_yaw - aim_twist());
     _body_pivot->set_rotation(Vector3(0.0f, _current_yaw, 0.0f));
     pose_arms(0.0f, 1.0f);
     return get_global_transform().xform(_body_pivot->get_transform().xform(_weapon->get_transform().xform(_muzzle)));
@@ -339,6 +393,8 @@ void TftdUnitNode::flinch_from(const Vector3 &offset, float delay) {
 }
 
 void TftdUnitNode::present_hand(const Vector3 &world_target, float seconds, bool overarm) {
+    _throw_left = bool(get_meta("throw_from_left", occupied(1)));
+    if (has_meta("throw_from_left")) remove_meta("throw_from_left");
     set_meta("overarm_throw", overarm);
     if (!_body_pivot || _type->gait != tftd::Gait::Walk || !_right_forearm) return;
     const Vector3 d = world_target - get_global_position() - Vector3(0.0f, _body_height * get_scale().y * 0.75f, 0.0f);
@@ -403,25 +459,76 @@ void TftdUnitNode::pose_arms(float swing, float blend) {
     };
     const Vector3 sh_l = _left_arm->get_position() - Vector3(0.0f, _bob, 0.0f);
     const Vector3 sh_r = _right_arm->get_position() - Vector3(0.0f, _bob, 0.0f);
-    Basis weapon_basis;
-    if (_weapon && !_dying && !_dead) {
-        const bool aiming = _aim_timer > 0.0f;
-        Vector3 dir(0.0f, 0.0f, -1.0f);
-        if (_two_handed) dir = aiming ? Vector3(-std::sin(AIM_TWIST), 0.0f, -std::cos(AIM_TWIST)) : Vector3(-0.80f, -0.10f, -0.59f);
-        if (aiming) dir = dir * std::cos(_aim_pitch) + Vector3(0.0f, std::sin(_aim_pitch), 0.0f);
-        Vector3 grip = _hold;
-        if (!_two_handed) grip += Vector3(0.17f, 0.0f, -0.10f);
-        if (aiming) grip += Vector3(0.03f, _body_height * 0.035f, 0.0f);
-        if (_two_handed && gesturing() && !aiming) gesture_weapon(grip, dir, (_elbow_r - sh_r).length() + (_palm_r - _elbow_r).length());
-        weapon_basis = Basis::looking_at(dir);
-        reach(2, sh_r, _elbow_r, _palm_r, grip, 1.0f);
-        if (_two_handed) reach(0, sh_l, _elbow_l, palm_l, grip + weapon_basis.xform(_support), -1.0f);
+    Basis weapon_basis, gear_basis[2];
+    const bool carrying = !_dying && !_dead;
+    const float phase = _gait * 2.f * PI_F;
+    const float weight = _stride_blend * (1.f - _kneel);
+    const bool aiming = _aim_timer > 0.f;
+    // The two palms have their own shoulder targets. Only a free opposite
+    // hand may take a rifle's support grip.
+    for (int side = 0; side < 2 && carrying; ++side) {
+        if (!occupied(side)) continue;
+        const bool left = side == 0;
+        const bool active = _weapon && left == _weapon_left;
+        const float sign = left ? -1.f : 1.f;
+        const Vector3 sh = left ? sh_l : sh_r, el = left ? _elbow_l : _elbow_r, pm = left ? palm_l : _palm_r;
+        const float length = (el - sh).length() + (pm - el).length();
+        const float cycle = sign * std::cos(phase) * weight;
+        Vector3 dir(0,0,-1), grip;
+        if (active && _two_handed) {
+            grip = _hold;
+            grip.x *= sign;
+            dir = aiming ? Vector3(-sign*std::sin(AIM_TWIST),0,-std::cos(AIM_TWIST)) : Vector3(-sign*.80f,-.10f,-.59f);
+            if (aiming) {
+                grip.y += _body_height*.035f;
+                grip.x += sign*.03f;
+                dir = dir*std::cos(_aim_pitch) + Vector3(0,std::sin(_aim_pitch),0);
+            } else if (gesturing() && !left) {
+                gesture_weapon(grip,dir,length);
+            } else {
+                grip += Vector3(.019f*std::sin(phase),.018f*std::cos(2.f*phase),-.025f*std::cos(phase))*weight;
+                dir.y += .019f*weight*std::sin(2.f*phase);
+            }
+        } else if (active && aiming) {
+            // Extend the firing arm from its own shoulder.
+            dir = Vector3(0,std::sin(_aim_pitch),-std::cos(_aim_pitch));
+            grip = sh + (dir*.91f + Vector3(-sign*.075f,-.055f,0))*length;
+        } else {
+            // Relative to the shoulder, in arm lengths. A carried tool swings
+            // with the stride, while a pistol is held close at low ready.
+            Vector3 rest(.10f,-.83f,-.29f);
+            float arc=.22f, pitch=-.16f;
+            switch (_carry[side]) {
+                case Carry::Pistol: rest=Vector3(-.045f,-.40f,-.68f); arc=.062f; pitch=-.36f; break;
+                case Carry::LongGun: rest=Vector3(.095f,-.44f,-.55f); arc=.05f; pitch=-.45f; break;
+                case Carry::Blade: rest=Vector3(.14f,-.61f,-.49f); arc=.11f; pitch=.34f; break;
+                case Carry::Grenade: rest=Vector3(.14f,-.69f,-.43f); arc=.16f; pitch=.06f; break;
+                case Carry::Scanner: rest=Vector3(-.04f,-.38f,-.63f); arc=.048f; pitch=.38f; break;
+                case Carry::Kit: rest=Vector3(.22f,-.86f,-.18f); arc=.13f; pitch=-.05f; break;
+                case Carry::Flare: rest=Vector3(.20f,-.56f,-.55f); arc=.12f; pitch=.27f; break;
+                default: break;
+            }
+            rest.x *= sign;
+            rest.z -= arc*cycle;
+            rest.y += .035f*std::cos(2.f*phase)*weight + .24f*arc*cycle + .24f*_kneel;
+            grip = sh + rest*length;
+            pitch += arc*.42f*cycle;
+            dir = Vector3(.05f*sign,std::sin(pitch),-std::cos(pitch));
+        }
+        Basis &basis = active ? weapon_basis : gear_basis[side];
+        basis = Basis::looking_at(dir);
+        reach(2*side,sh,el,pm,grip,sign);
+        if (active && _two_handed) {
+            Vector3 support = _support;
+            support.x *= sign;
+            reach(2-2*side,left?sh_r:sh_l,left?_elbow_r:_elbow_l,left?_palm_r:palm_l,grip+basis.xform(support),-sign);
+        }
     }
     {
         Vector3 hand_l, hand_r;
         bool use_l = true;
         float nod = 0.0f, lean = 0.0f;
-        if (!_weapon && !_dying && !_dead && busy_hands(hand_l, hand_r, use_l, nod, lean)) {
+        if (!occupied(0) && !occupied(1) && !_dying && !_dead && busy_hands(hand_l, hand_r, use_l, nod, lean)) {
             reach(2, sh_r, _elbow_r, _palm_r, hand_r, 1.0f);
             if (use_l) reach(0, sh_l, _elbow_l, palm_l, hand_l, -1.0f);
         }
@@ -450,24 +557,28 @@ void TftdUnitNode::pose_arms(float swing, float blend) {
         const StrikePose p = strike_pose();
         const float arm_r = (_elbow_r - sh_r).length() + (_palm_r - _elbow_r).length();
         const float arm_l = (_elbow_l - sh_l).length() + (palm_l - _elbow_l).length();
-        const Vector3 grip = sh_r + p.right * arm_r;
+        const Vector3 grip = _weapon_left ? sh_l + Vector3(-p.right.x,p.right.y,p.right.z)*arm_l : sh_r + p.right * arm_r;
         if (_weapon && !_dead) {
             const float v = std::abs(p.dir.y);
             weapon_basis = Basis::looking_at(p.dir, (Vector3(0, 1, 0) + Vector3(0, 0, 1) * v * v * v * v * 2.0f).normalized());
         }
-        reach(2, sh_r, _elbow_r, _palm_r, grip, 1.0f);
-        if (_strike == Strike::Ram && _weapon) reach(0, sh_l, _elbow_l, palm_l, grip + weapon_basis.xform(_muzzle * 0.42f), -1.0f);
-        else reach(0, sh_l, _elbow_l, palm_l, sh_l + p.left * arm_l, -1.0f);
+        if (_weapon_left) reach(0, sh_l, _elbow_l, palm_l, grip, -1.f);
+        else reach(2, sh_r, _elbow_r, _palm_r, grip, 1.f);
+        if (!occupied(_weapon_left ? 1 : 0)) {
+            const Vector3 support = grip + weapon_basis.xform(_muzzle * .42f);
+            if (_weapon_left) reach(2, sh_r, _elbow_r, _palm_r, _strike == Strike::Ram ? support : sh_r + Vector3(-p.left.x,p.left.y,p.left.z)*arm_r, 1.f);
+            else reach(0, sh_l, _elbow_l, palm_l, _strike == Strike::Ram ? support : sh_l + p.left*arm_l, -1.f);
+        }
         blend = std::max(blend, std::min(1.0f, _strike_clock / 0.06f));
     }
-    if (gesturing() && !_two_handed && !_dying && !_dead) { // the rude gesture: the free hand up (tftd_unit_gesture.cpp)
+    if (gesturing() && !(occupied(0) && occupied(1)) && !_two_handed && !_dying && !_dead) { // the rude gesture: the free hand up (tftd_unit_gesture.cpp)
         const bool left = gesture_left();
         const Vector3 sh = left ? sh_l : sh_r, el = left ? _elbow_l : _elbow_r, pm = left ? palm_l : _palm_r;
         reach(left ? 0 : 2, sh, el, pm, gesture_hand(sh, (el - sh).length() + (pm - el).length(), left), left ? -1.0f : 1.0f);
     }
     for (int i = 0; i < 4; ++i) _arm_rot[i] = _arm_rot[i].slerp(want[i], blend).normalized();
-    if (const float e = flinch_amount(); e > 0.0f && !_dying) { // the free arm comes up before the face
-        const int a = _weapon || _flinch_side < 0.0f ? 0 : 2;
+    if (const float e = flinch_amount(); e > 0.0f && !_dying && !(occupied(0) && occupied(1))) { // the free arm comes up before the face
+        const int a = occupied(1) || (!occupied(0) && _flinch_side < 0.f) ? 0 : 2;
         _arm_rot[a] = _arm_rot[a].slerp(Quaternion(x_axis, 1.25f), e).normalized();
         _arm_rot[a + 1] = _arm_rot[a + 1].slerp(Quaternion(x_axis, 2.3f), e).normalized();
     }
@@ -478,9 +589,15 @@ void TftdUnitNode::pose_arms(float swing, float blend) {
     const Vector3 el_l = sh_l + _arm_rot[0].xform(_elbow_l - sh_l), el_r = sh_r + _arm_rot[2].xform(_elbow_r - sh_r);
     _left_forearm->set_transform(Transform3D(Basis(_arm_rot[1]), el_l + bob));
     _right_forearm->set_transform(Transform3D(Basis(_arm_rot[3]), el_r + bob));
-    if (_weapon && !_dying && !_dead) {
-        const Quaternion q = _weapon->get_quaternion().slerp(weapon_basis.get_rotation_quaternion(), blend).normalized();
-        _weapon->set_transform(Transform3D(Basis(q), el_r + _arm_rot[3].xform(_palm_r - _elbow_r) + bob));
+    for (int side = 0; side < 2 && carrying; ++side) {
+        const bool active = _weapon && _weapon_left == (side == 0);
+        auto *node = active ? _weapon : _gear[side];
+        if (!node) continue;
+        const Basis &basis = active ? weapon_basis : gear_basis[side];
+        const Quaternion q = node->get_quaternion().slerp(basis.get_rotation_quaternion(),blend).normalized();
+        const Vector3 palm = side ? el_r + _arm_rot[3].xform(_palm_r - _elbow_r)
+                                  : el_l + _arm_rot[1].xform(palm_l - _elbow_l);
+        node->set_transform(Transform3D(Basis(q),palm+bob));
     }
     pose_rude_hand();
 }
@@ -566,7 +683,7 @@ void TftdUnitNode::animate(float dt) {
         _flinch_timer = std::max(0.0f, _flinch_timer - dt);
     }
     const bool turret = tftd::gait_has_turret(_type->gait); // only its turret turns to aim
-    float target_yaw = _aim_timer > 0.0f && !turret ? _aim_yaw - (_two_handed ? AIM_TWIST : 0.0f) : _yaw_free ? _free_yaw : -static_cast<float>(_facing) * (PI_F / 4.0f);
+    float target_yaw = _aim_timer > 0.0f && !turret ? _aim_yaw - aim_twist() : _yaw_free ? _free_yaw : -static_cast<float>(_facing) * (PI_F / 4.0f);
     if (_present_timer > 0.0f) target_yaw = _aim_yaw + (present_left() ? -0.35f : 0.35f); // the free shoulder leads
     if (gesturing()) target_yaw = gesture_yaw(target_yaw);
     const bool blow = striking() && !turret;
@@ -594,16 +711,29 @@ void TftdUnitNode::animate(float dt) {
         // in the swing; the hips sink a little as both feet touch. Worked out from where the feet are (two-bone).
         _stride_blend += ((_moving ? 1.0f : 0.0f) - _stride_blend) * std::min(1.0f, dt * (_moving ? 12.0f : 8.0f));
         const float hip = _rig->joint[tftd::RIG_THIGH_L].y, knee = _rig->joint[tftd::RIG_SHIN_L].y;
-        const float a = std::max(0.05f, hip - knee), b = std::max(0.05f, knee), reach = a + b;
+        const float ankle = _faction != 1 && _skeleton && _skeleton->get_bone_count()==tftd::RIG_PARTS+2 ? hip*.13f : 0.f;
+        const float a = std::max(0.05f, hip - knee), b = std::max(0.05f, knee - ankle), reach = a + b;
         const float step = stride_step();
         const float low = std::sqrt(std::max(0.0f, reach * reach - step * step * 0.25f)) * 0.995f, high = reach * 0.997f;
         const float s2 = std::sin(_gait * 2.0f * PI_F);
-        const float h = low + (high - low) * s2 * s2; // hip height: lowest at a footfall
+        const bool human = _faction != 1;
+        const float phase = (_gait - .025f) * 2.0f * PI_F;
+        const float pass = std::sin(phase);
+        // Both legs can reach their contacts through the short double support interval.
+        const float h = human ? reach * (.87f + .092f * pass * pass) : low + (high - low) * s2 * s2; // hip height: lowest at a footfall
         float thigh[2], bend[2];
         for (int leg = 0; leg < 2; ++leg) {
             const float p = std::fmod(_gait + (leg == 0 ? 0.0f : 0.5f), 1.0f);
             float fwd, lift = 0.0f;
-            if (p < 0.6f) {
+            if (human) {
+                // Cycle distance = two steps. During contact the foot moves back
+                // at exactly body speed. Ease its world position between contacts.
+                const float u = std::clamp((p - .55f) / .45f, 0.f, 1.f);
+                const float advance = u * u * (3.f - 2.f * u);
+                fwd = step * (.55f - 2.f * p + 2.f * advance);
+                const float arc = std::sin(PI_F * u);
+                lift = reach * .137f * arc * arc * (1.35f - .7f * u);
+            } else if (p < 0.6f) {
                 fwd = step * (0.5f - p / 0.6f); // planted: the body passes over it
             } else {
                 const float u = (p - 0.6f) / 0.4f;
@@ -633,7 +763,16 @@ void TftdUnitNode::animate(float dt) {
         _bend[1] = Quaternion(Vector3(1, 0, 0), bend[1] * w - 1.45f * k);
         apply_bends();
         const float drop = std::max(0.0f, hip - std::max(hip - knee, knee) - 0.03f);
-        _body_pivot->set_position(Vector3(0.0f, (h - hip) * w - drop * k, 0.0f) + strike_shift);
+        Vector3 pelvis(0.0f, (h + ankle - hip) * w - drop * k, 0.0f);
+        if (human) {
+            // Transfer weight toward the planted foot without displacing it.
+            const float shift = -.043f * reach * pass * w * (1.f - k);
+            pelvis += Basis(Vector3(0, 1, 0), _current_yaw).xform(Vector3(shift, 0, 0));
+            const float bank = -shift / h;
+            _left_leg->rotate_object_local(Vector3(0,0,1), bank);
+            _right_leg->rotate_object_local(Vector3(0,0,1), bank);
+        }
+        _body_pivot->set_position(pelvis + strike_shift);
     } else {
         float bob = 0.0f;
         swing = _left_leg->get_rotation().x;
@@ -657,6 +796,7 @@ void TftdUnitNode::animate(float dt) {
 // How far one step carries the body: as long as the legs allow, up to a little more than half a tile.
 float TftdUnitNode::stride_step() const {
     if (!_rig || !_rig->knees) return 1.0f;
+    if (_faction != 1) return std::min(1.10f, _rig->joint[tftd::RIG_THIGH_L].y * .745f);
     return std::min(1.15f, _rig->joint[tftd::RIG_THIGH_L].y * 0.85f);
 }
 
@@ -716,6 +856,7 @@ void TftdUnitNode::lose_health(int net) {
     if (_health == 0) {
         _moving = false;
         _dying = true;
+        clear_gear();
         if (_weapon) {
             // Dropped: it belongs to the tile now, not to the falling body.
             _weapon_fall_from = _body_pivot->get_transform() * _weapon->get_transform();

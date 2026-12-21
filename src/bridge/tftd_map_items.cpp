@@ -388,15 +388,32 @@ void TftdMapNode::sync_unit_weapon(TftdUnitNode *unit) {
     const int w = weapon_item(unit);
     if (w < 0) {
         unit->set_weapon_type(tftd::find_weapon_type("unarmed"));
-        unit->clear_held_item();
-        return;
+    } else {
+        const int clip = _items[w].clip;
+        unit->set_weapon_type(item_weapon(_items[w].type, clip >= 0 ? _items[clip].type : -1));
     }
-    const int clip = _items[w].clip;
-    unit->set_weapon_type(item_weapon(_items[w].type, clip >= 0 ? _items[clip].type : -1));
-    const tftd::ItemType &t = _item_types[_items[w].type];
-    if (ensure_bigobs() && !unit->is_dying() && unit->is_alive()) {
-        unit->set_held_item(tftd::get_cached_item_model(t.bigobs, _bigobs, t.two_handed));
+    if (!unit->is_alive() || !ensure_bigobs()) return;
+    using Carry = TftdUnitNode::Carry;
+    const tftd::ItemModel *models[2] = {};
+    Carry poses[2] = {};
+    int active = -1;
+    for (int side = 0; side < 2; ++side) {
+        const int id = item_at(unit, side ? tftd::RIGHT_HAND : tftd::LEFT_HAND, 0, 0);
+        if (id < 0) continue;
+        const auto &t = _item_types[_items[id].type];
+        if (id == w) active = side;
+        models[side] = &tftd::get_cached_item_model(t.bigobs, _bigobs, t.two_handed);
+        if (t.grenade) poses[side] = Carry::Grenade;
+        else if (t.melee) poses[side] = Carry::Blade;
+        else if (t.firearm || t.guided) poses[side] = t.two_handed ? Carry::LongGun : Carry::Pistol;
+        else switch (_items[id].type) {
+            case 23: case 46: poses[side] = Carry::Scanner; break;
+            case 24: poses[side] = Carry::Kit; break;
+            case 27: poses[side] = Carry::Flare; break;
+            default: poses[side] = Carry::Other; break;
+        }
     }
+    unit->set_inventory_hands(models[0], poses[0], models[1], poses[1], active);
 }
 
 // A shot takes a round from the clip; an empty clip is thrown away, as in the game.
@@ -762,6 +779,7 @@ Dictionary TftdMapNode::throw_item(TftdUnitNode *unit, int item, const Vector3i 
         lands.y += roll(-spread, spread);
     }
     lands = landing_tile(lands);
+    unit->set_meta("throw_from_left", it.container == tftd::LEFT_HAND);
     set_item_place(item, nullptr, tftd::GROUND, 0, 0, lands);
     sync_unit_weapon(unit);
     res["ok"] = true;

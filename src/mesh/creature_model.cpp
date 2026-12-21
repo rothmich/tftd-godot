@@ -1,6 +1,7 @@
 #include "mesh/creature_model.h"
 #include "mesh/human_body.h"
 
+#include <algorithm>
 #include <cstring>
 
 #include <godot_cpp/classes/file_access.hpp>
@@ -51,7 +52,7 @@ Vector3 vec(const Variant &v) { // sculpt space to Godot's axes
 
 constexpr int VERTEX_BYTES = 6 + 4 + 8 + 4 + 4;
 
-Ref<ArrayMesh> read_piece(const uint8_t *d, int nv, int nt, const Vector3 &lo, float size, const Vector3 &pivot, bool skinned) {
+Ref<ArrayMesh> read_piece(const uint8_t *d, int nv, int nt, const Vector3 &lo, float size, const Vector3 &pivot, bool skinned, float hip_height = 0.f) {
     PackedVector3Array verts, norms;
     PackedColorArray cols;
     PackedByteArray c0, c1;
@@ -83,9 +84,22 @@ Ref<ArrayMesh> read_piece(const uint8_t *d, int nv, int nt, const Vector3 &lo, f
         rest.set(i * 3, p.x);
         rest.set(i * 3 + 1, p.y);
         rest.set(i * 3 + 2, p.z);
+        // Split the lowest part of each shin into a foot, blending at the
+        // ankle. Keep the file's ten-bone layout and the old collision hull.
         for (int k = 0; k < 4; ++k) {
             bones.set(i * 4 + k, std::min<int>(bon[i * 4 + k], RIG_PARTS - 1));
             weights.set(i * 4 + k, wgt[i * 4 + k] / 255.0f);
+        }
+        if (hip_height > 0.f && p.y < hip_height * .20f) {
+            const int first = i * 4;
+            const int shin = bones[first];
+            if ((shin == RIG_SHIN_L || shin == RIG_SHIN_R) && weights[first] > .999f) {
+                const float t = std::clamp((.20f - p.y / hip_height) / .10f, 0.f, 1.f);
+                const float w = t * t * (3.f - 2.f * t);
+                bones.set(first + 1, RIG_PARTS + shin - RIG_SHIN_L);
+                weights.set(first, 1.f - w);
+                weights.set(first + 1, w);
+            }
         }
     }
     // Counter-clockwise in sculpt space; the mirror in z turns them into what Godot wants.
@@ -184,7 +198,7 @@ UnitModel load_creature(const char *name) {
                 {"right_arm", &model.right_arm}, {"left_leg", &model.left_leg}, {"right_leg", &model.right_leg},
                 {"left_forearm", &model.left_forearm}, {"right_forearm", &model.right_forearm}, {"shell", &model.shell}};
             if (slot == "skinned") {
-                (lod == 0 ? model.skinned : model.skinned_far) = read_piece(data.ptr() + at, nv, nt, lo, size, Vector3(), true);
+                (lod == 0 ? model.skinned : model.skinned_far) = read_piece(data.ptr() + at, nv, nt, lo, size, Vector3(), true, model.right_leg.pivot.y);
             }
             for (const auto &[key, part] : slots) {
                 if (slot == key) (lod == 0 ? part->mesh : part->far_mesh) = read_piece(data.ptr() + at, nv, nt, lo, size, part->pivot, false);
@@ -224,6 +238,11 @@ UnitModel load_creature(const char *name) {
         model.skin = human_body_skin({model.torso.pivot, model.left_arm.pivot, model.right_arm.pivot,
             model.left_forearm.pivot, model.right_forearm.pivot, model.left_leg.pivot, model.right_leg.pivot,
             model.skin_joint[0], model.skin_joint[1], model.skin_joint[2]});
+        for (int side = 0; side < 2; ++side) {
+            Vector3 ankle = model.skin_joint[side];
+            ankle.y = model.right_leg.pivot.y * .13f;
+            model.skin->add_bind(RIG_PARTS + side, Transform3D(Basis(), -ankle));
+        }
     }
     model.material.instantiate();
     model.material->set_shader(ResourceLoader::get_singleton()->load("res://shaders/creature.gdshader"));

@@ -407,8 +407,60 @@ def psionic(i):
  for z,r in [(.51,.883),(1.059,.9),(1.319,.601)]:halo(1,1,z,r,.043,gold,28)
  for j in range(2):
   line([(1+.524*cos(k*.19+pi*j),1+.524*sin(k*.19+pi*j),1.33+.028*k) for k in range(36)],.031,ice if j else sun)
+def entry(i):
+ # Same technology as the lower colony. These records have a distinct
+ # animation sequence and different local ids, including two particle-only cells.
+ if i in (0,1,2,6):
+  secondary(i)
+ elif i==3:
+  # Telescoping central spine surrounded by two contractile collars.
+  B(1,1,0,1.82,1.82,.14,brass,.09)
+  cushion(1,1,.105,1.79,1.79,.46,mauve)
+  for z,r,c in [(.37,.82,flesh),(.53,.72,pearl),(.60,.63,plum),(.76,.62,flesh),(.89,.57,mauve),(1.06,.48,gold)]:
+   disc(1,1,z,r,.135,c,24)
+   halo(1,1,z+.08,r,.047,c,24)
+  for j in range(16):
+   a=tau*j/16
+   line([(1+r*cos(a),1+r*sin(a),z) for z,r in [(.22,.83),(.49,.77),(.66,.588),(.9,.57),(1.12,.46)]],.036,pearl)
+  T((1,1,1.13),(1,1,2.04),.285,flesh,24,.201)
+  bulb(1,1,2.035,.204,.204,.222,pearl,20,10)
+  for j in range(6):halo(1,1,1.17+.136*j,.281-.012*j,.019,rose,20)
+ elif i==4:
+  plinth(.87,.44)
+  for j in range(6):
+   bulb(1+.094*j,1-.07*j,.38+.126*j,.51-.053*j,.46-.041*j,.17,flesh if j%2 else mauve)
+ elif i==5:
+  secondary(5)
+ elif i==7:
+  bulb(1,1,.11,.91,.72,.13,mauve)
+  for j in range(7):
+   bulb(.38+.20*j,1+.16*sin(j*4),.21,.10,.25,.12,acid if j%2 else sea)
+ elif i in (8,11):
+  # The shader moves a bubble as a rigid cluster using its height band.
+  for j in range(9 if i==11 else 18):
+   a=j*2.399;r=R.uniform(.075,.235) if i==11 else R.uniform(.30,.81)
+   x,y=1+r*cos(a),1+r*sin(a)
+   z=.12+.24*(j%9)
+   size=R.uniform(.028,.054) if i==11 else R.uniform(.041,.075)
+   bulb(x,y,z,size,size,size,sea if i==11 else cyan,9,5)
+   bulb(x+.24*size,y+.46*size,z+.73*size,.34*size,.34*size,.26*size,ice,7,4)
+ elif i==9:
+  B(1,1,-.14,2,2,.14,brass,0)
+  cushion(1,1,.002,1.90,1.90,.041,gold)
+  disc(1,1,.044,.83,.012,sun,32)
+  for r,c in [(.82,rim),(.67,gold),(.44,rim)]:halo(1,1,.059,r,.016,c,24)
+  for j in range(9):
+   a=j*2.4;r=.69*((j+.5)/9)**.5
+   bulb(1+r*cos(a),1+r*sin(a),.11,.034,.034,.052+.052*(j%3),sun,8,5)
+ elif i==10:
+  B(1,1,-.12,2,2,.12,sea,0)
+  for j in range(8):
+   B(1,.125+.25*j,.003,2,.022,.014,ice,0)
+   B(.125+.25*j,1,.004,.022,2,.013,ice,0)
+
+
 row=0
-for name,make in [('ORGANIC1',organic),('ORGANIC2',secondary),('ORGANIC3',third),('PSYNOM',psionic)]:
+for name,make in [('ORGANIC1',organic),('ORGANIC2',secondary),('ORGANIC3',third),('PSYNOM',psionic),('ENTRY',entry)]:
  col=bpy.data.collections.new(name);scene.collection.children.link(col)
  records=(root/'TERRAIN'/(name+'.MCD')).read_bytes()
  for raw_i in range(len(records)//62):
