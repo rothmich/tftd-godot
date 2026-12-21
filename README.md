@@ -287,7 +287,15 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 ## Credits
 
 Several game rules follow the source code and rulesets of [OpenXcom](https://github.com/OpenXcom/OpenXcom) (GPL-3.0).
-Keep that licence in mind before distributing this project.
+This project is released under the same licence: see [License](#license).
 
 The instruments in `orchestra.bin` come from [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE)
 by Versilian Studios (CC0 1.0).
+
+## License
+
+The code, scripts, shaders, meshes and other files in this repository are released under the
+[GNU General Public License v3.0](LICENSE). The third-party pieces named in Credits keep their own licences.
+
+This is an unofficial fan project, not affiliated with or endorsed by the owners of *X-COM: Terror from the Deep*.
+It includes none of the game's files: to play, you need your own installed copy of the game.
