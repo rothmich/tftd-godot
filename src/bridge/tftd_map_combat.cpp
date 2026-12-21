@@ -427,9 +427,12 @@ Dictionary TftdMapNode::auto_shot_info(TftdUnitNode *shooter) const {
 }
 
 Dictionary TftdMapNode::fire_auto_shot(const Vector3i &tile, bool force_fire) {
+    return unit_auto_shot(_selected_unit, tile, force_fire);
+}
+
+Dictionary TftdMapNode::unit_auto_shot(TftdUnitNode *u, const Vector3i &tile, bool force_fire) {
     Dictionary res;
     res["fired"] = false;
-    auto *u = _selected_unit;
     if (!u || unit_index(u) < 0 || u->get_faction() != _active_faction || any_unit_moving() ||
         u->covers(tile) || tile.x < 0 || tile.y < 0 || tile.z < 0 || tile.x >= _map_data.cols ||
         tile.y >= _map_data.rows || tile.z >= _map_data.levels) return res;
@@ -1339,7 +1342,7 @@ void TftdMapNode::_on_unit_step(const Vector3i &tile, TftdUnitNode *unit) {
             }
         }
     }
-    proximity_check(tile);
+    proximity_check(unit, tile);
     if (unit->is_alive() && !_fires.empty()) expose_to_fire(unit, false);
     if (!unit->is_alive()) return;
     const int spotted = update_visibility();

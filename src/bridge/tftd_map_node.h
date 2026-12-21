@@ -94,8 +94,8 @@ public:
 private:
     void show_ground_items(); // by the fog
     void grenade_goes_off(int item);
-    void grenades_at_turn_end(bool round_over);
-    void proximity_check(const Vector3i &tile);
+    void grenades_at_turn_end();
+    void proximity_check(TftdUnitNode *unit, const Vector3i &tile);
     Vector3i landing_tile(Vector3i tile) const;
     tftd::MapData _map_data;
     std::vector<tftd::ResolvedMcd> _mcd_table;
@@ -443,6 +443,7 @@ public:
     int get_shot_tu(TftdUnitNode *shooter, bool aimed) const;
     int get_hit_chance(TftdUnitNode *shooter, bool aimed) const;
     Dictionary auto_shot_info(TftdUnitNode *shooter) const;
+    Dictionary unit_auto_shot(TftdUnitNode *unit, const Vector3i &target_tile, bool force_fire);
     Dictionary fire_auto_shot(const Vector3i &target_tile, bool force_fire = false);
     Dictionary fire_shot(const Vector3i &target_tile, bool aimed, bool force_fire = false);
     Dictionary launch(const Array &waypoints); // tiles; the selected unit

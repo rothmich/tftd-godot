@@ -783,7 +783,8 @@ Dictionary TftdMapNode::prime_item(TftdUnitNode *unit, int item, int turns) {
     Dictionary res;
     res["ok"] = false;
     res["message"] = "";
-    if (!unit || !unit->is_alive() || item < 0 || item >= static_cast<int>(_items.size())) return res;
+    if (!unit || !unit->is_alive() || unit->get_faction() != _active_faction || any_unit_moving() ||
+        turns < 0 || turns > 23 || item < 0 || item >= static_cast<int>(_items.size())) return res;
     tftd::Item &it = _items[item];
     if (it.type < 0 || it.owner != unit || !tftd::is_hand(it.container) || it.fuse >= 0) return res;
     const tftd::ItemType &t = _item_types[it.type];
@@ -794,7 +795,7 @@ Dictionary TftdMapNode::prime_item(TftdUnitNode *unit, int item, int turns) {
         return res;
     }
     unit->spend_tu(cost);
-    it.fuse = t.grenade == 2 ? 0 : std::clamp(turns, 0, 23); // a proximity grenade is armed; it goes off when it is passed
+    it.fuse = t.grenade == 2 ? 0 : turns; // a proximity grenade is armed; it goes off when it is passed
     res["ok"] = true;
     return res;
 }
@@ -863,20 +864,19 @@ Dictionary TftdMapNode::throw_item(TftdUnitNode *unit, int item, const Vector3i 
     return res;
 }
 
-// A grenade goes off where it is: on the ground, or in the hand of whoever holds it.
+// Only an armed item on the floor can detonate.
 void TftdMapNode::grenade_goes_off(int item) {
     tftd::Item &it = _items[item];
-    if (it.type < 0) return;
+    if (it.type < 0 || it.owner || it.container != tftd::GROUND || it.fuse != 0) return;
     const tftd::ItemType &t = _item_types[it.type];
-    auto *holder = static_cast<TftdUnitNode *>(it.owner);
-    const Vector3i center = holder ? holder->get_grid_pos() : it.tile;
+    const Vector3i center = it.tile;
     tftd::WeaponType blast{};
     blast.key = "grenade";
     blast.power = t.power;
     blast.damage_type = t.damage == tftd::DamageType::None ? 2 : static_cast<int>(t.damage);
     blast.blast_radius = t.power / (blast.damage_type == 1 ? 30 : 20); // the game's radius (docs/original_terrain_damage.md)
     blast.shot = tftd::Shot::Torpedo;
-    it.type = -1; // gone before the blast, which may kill its holder
+    it.type = -1; // consume before resolving casualties
     it.owner = nullptr;
     Dictionary res;
     res["center"] = center;
@@ -893,30 +893,45 @@ void TftdMapNode::grenade_goes_off(int item) {
     if (thrower) thrower->set_meta("grenade_blast", true);
     explode(center, blast, thrower, 0.0f, res);
     if (thrower) thrower->remove_meta("grenade_blast");
-    if (holder) sync_unit_weapon(holder);
     update_visibility();
     refresh_ground_items();
     emit_signal("item_exploded", res);
 }
 
-// Timed grenades whose time has come go off at the end of a turn; after the aliens' turn the others count down.
-void TftdMapNode::grenades_at_turn_end(bool round_over) {
-    std::vector<int> now;
-    for (int i = 0; i < static_cast<int>(_items.size()); ++i) {
-        tftd::Item &it = _items[i];
-        if (it.type < 0 || it.fuse < 0 || _item_types[it.type].grenade == 2) continue;
-        if (it.fuse == 0) now.push_back(i);
-        else if (round_over) --it.fuse;
+// OpenXcom BattlescapeGame::endTurn: resolve hot floor items before ticking
+// positive fuses, once per side. A blast can drop another live grenade.
+void TftdMapNode::grenades_at_turn_end() {
+    for (;;) {
+        int next = -1;
+        for (int i = 0; i < static_cast<int>(_items.size()); ++i) {
+            const auto &it = _items[i];
+            if (it.type < 0 || it.owner || it.container != tftd::GROUND || it.fuse != 0) continue;
+            const int kind = _item_types[it.type].grenade;
+            if (kind && kind != 2) {
+                next = i;
+                break;
+            }
+        }
+        if (next < 0) break;
+        grenade_goes_off(next);
     }
-    for (const int i : now) grenade_goes_off(i);
+    for (auto &it : _items)
+        if (it.type >= 0 && it.fuse > 0 && _item_types[it.type].grenade) --it.fuse;
 }
 
-// An armed proximity grenade on the floor goes off when somebody comes onto it or next to it.
-void TftdMapNode::proximity_check(const Vector3i &tile) {
+// One trigger per step, including the far corners of a large unit.
+void TftdMapNode::proximity_check(TftdUnitNode *unit, const Vector3i &tile) {
+    const int size = unit->get_size();
     for (int i = 0; i < static_cast<int>(_items.size()); ++i) {
-        const tftd::Item &it = _items[i];
-        if (it.type < 0 || it.owner || it.fuse < 0 || _item_types[it.type].grenade != 2) continue;
-        if (it.tile.z == tile.z && std::abs(it.tile.x - tile.x) <= 1 && std::abs(it.tile.y - tile.y) <= 1) grenade_goes_off(i);
+        const auto &it = _items[i];
+        if (it.type < 0 || it.owner || it.container != tftd::GROUND || it.fuse != 0 ||
+            _item_types[it.type].grenade != 2) continue;
+        const Vector3i delta = it.tile - tile;
+        if (!delta.z && delta.x >= -1 && delta.x <= size && delta.y >= -1 && delta.y <= size) {
+            unit->cancel_path();
+            grenade_goes_off(i);
+            return;
+        }
     }
 }
 

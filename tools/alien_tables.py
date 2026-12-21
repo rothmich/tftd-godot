@@ -38,9 +38,12 @@ for k,v in sections('alienDeployments'):
 assert len(deploy)==22 and len(levels)==10 and len(races)==12 and len(weights)==10
 out+=table('FIXED',overrides)+'const KITS := '+json.dumps(kits)+'\n# Per rank: role, low, high, random quantity, extra quantity, outside percent, equipment indices.\n'+table('DEPLOY',deploy)
 stats={}
+traits={}
 for k,v in sections("units"):
  if k in {n for crew in races.values() for n in crew}:
+  traits[k]=[int(re.search(r"    "+key+r": (\d+)",v)[1]) for key in ("intelligence","aggression")]
   stats[k]=[int(re.search(r"      "+key+r": (\d+)",v)[1]) for key in ("tu","health","strength","reactions","melee","firing")]
 out+="# TU, health, strength, reactions, melee and firing before difficulty adjustment.\n"+table('STATS',stats)
+out+="# Turns of target memory and aggression by role.\n"+table("TRAITS",traits)
 assert set(stats)=={n for crew in races.values() for n in crew}
 Path('project/geoscape/alien_tables.gd').write_text(out,encoding='utf8',newline='\n')

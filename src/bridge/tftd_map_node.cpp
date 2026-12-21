@@ -153,6 +153,7 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_shot_tu", "shooter", "aimed"), &TftdMapNode::get_shot_tu);
     ClassDB::bind_method(D_METHOD("get_hit_chance", "shooter", "aimed"), &TftdMapNode::get_hit_chance);
     ClassDB::bind_method(D_METHOD("auto_shot_info", "shooter"), &TftdMapNode::auto_shot_info);
+    ClassDB::bind_method(D_METHOD("unit_auto_shot", "unit", "target_tile", "force_fire"), &TftdMapNode::unit_auto_shot, DEFVAL(false));
     ClassDB::bind_method(D_METHOD("fire_auto_shot", "target_tile", "force_fire"), &TftdMapNode::fire_auto_shot, DEFVAL(false));
     ClassDB::bind_method(D_METHOD("fire_shot", "target_tile", "aimed", "force_fire"), &TftdMapNode::fire_shot, DEFVAL(false));
     ClassDB::bind_method(D_METHOD("unit_fire", "shooter", "target_tile", "aimed", "force_fire"), &TftdMapNode::unit_fire, DEFVAL(false));
@@ -517,7 +518,15 @@ bool TftdMapNode::find_room(const TftdUnitNode *unit, Vector3i &tile) const {
     return false;
 }
 
+// Keep actual RMP destinations separate from fallback deployment tiles.
+static Array patrol_points(const std::vector<Vector3i> &nodes) {
+    Array points;
+    for (const auto &pos : nodes) points.push_back(pos);
+    return points;
+}
+
 void TftdMapNode::spawn_demo_units(const String &map_name) {
+    set_meta("patrol_points", Array());
     if (has_meta("interior_blocks")) {
         const Array blocks=get_meta("interior_blocks");
         _field.squad.clear(); _field.aliens.clear(); _field.aliens_inside=0;
@@ -530,6 +539,7 @@ void TftdMapNode::spawn_demo_units(const String &map_name) {
                 }
             } catch(const std::exception &) {}
         }
+        set_meta("patrol_points", patrol_points(_field.aliens));
         for(int z=0;z<_map_data.levels;++z) for(int y=0;y<_map_data.rows;++y) for(int x=0;x<_map_data.cols;++x) {
             Vector3i p(x,y,z);
             const auto id=_map_data.at(x,y,z).floor;
@@ -570,6 +580,7 @@ void TftdMapNode::spawn_demo_units(const String &map_name) {
                     stores.push_back(p);
             }
         }
+        set_meta("patrol_points", patrol_points(attackers));
         defenders.insert(defenders.end(),reserve.begin(),reserve.end());
         attackers.insert(attackers.end(),reserve.rbegin(),reserve.rend());
         if (defenders.empty()) return;
@@ -606,6 +617,7 @@ void TftdMapNode::spawn_demo_units(const String &map_name) {
             }
         }
 
+        set_meta("patrol_points", patrol_points(valid_tiles));
         // Single map blocks have only 1 to 6 nodes: top up with free standable tiles, spread out.
         for (int i = 0; valid_tiles.size() < 30 && i < _map_data.cols * _map_data.rows; ++i) {
             const int n = (i * 37 + 11) % (_map_data.cols * _map_data.rows);
@@ -628,6 +640,7 @@ void TftdMapNode::spawn_demo_units(const String &map_name) {
 }
 
 void TftdMapNode::spawn_battlefield_units(int count) {
+    if (!has_meta("interior_blocks")) set_meta("patrol_points", patrol_points(_field.aliens));
     // Half of the aliens are in and around their sub, the others anywhere else.
     std::vector<Vector3i> aliens;
     const size_t inside = std::min<size_t>(_field.aliens_inside, _field.aliens.size());
@@ -1487,7 +1500,7 @@ int TftdMapNode::molecular_attack(TftdUnitNode *actor,TftdUnitNode *target,bool 
 
 void TftdMapNode::end_turn() {
     if (any_unit_moving()) return;
-    grenades_at_turn_end(_active_faction == 1);
+    grenades_at_turn_end();
     close_doors();
     for(auto *u:_units) if(u->has_meta("original_side")){
         u->_faction=int(u->get_meta("original_side"));

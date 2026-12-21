@@ -233,6 +233,18 @@ func _item_pic(item: Dictionary, at: Vector2) -> TextureRect:
 	r.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	r.size = Vector2(32, 48) * _k
 	r.position = _to_screen(at)
+	if item.fuse >= 0:
+		var marker := Label.new()
+		marker.text = "!"
+		marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		marker.add_theme_font_size_override("font_size", int(10 * _k))
+		marker.add_theme_color_override("font_color", Color("ffb441"))
+		marker.add_theme_constant_override("outline_size", 4)
+		marker.position = Vector2(9, 12) * _k
+		r.add_child(marker)
+		var pulse := create_tween().bind_node(marker).set_loops()
+		pulse.tween_property(marker, "modulate:a", 0.35, 0.4)
+		pulse.tween_property(marker, "modulate:a", 1.0, 0.4)
 	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return r
 
@@ -246,7 +258,7 @@ func _ground_stacks() -> Array:
 		var found := false
 		for s in stacks:
 			var a: Dictionary = s[0]
-			if a.type == it.type and a.clip_type == it.clip_type and a.clip_rounds == it.clip_rounds and (not t.clip or a.rounds == it.rounds):
+			if it.fuse < 0 and a.fuse < 0 and a.type == it.type and a.clip_type == it.clip_type and a.clip_rounds == it.clip_rounds and (not t.clip or a.rounds == it.rounds):
 				s.append(it)
 				found = true
 				break

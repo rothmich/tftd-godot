@@ -71,7 +71,7 @@ static func capture(battle) -> Dictionary:
 	var data:Dictionary={"time":Time.get_datetime_string_from_system(false,true).left(16),
 		"setup":setup,"state":state,"mission":mission,"campaign":campaign,
 		"view":[camera._pivot,camera._yaw,camera._pitch,camera._distance,camera.original_view],
-		"reserve":battle._reserve,"kneel":battle._reserve_kneel,"memory":battle._ai._last_known,
+		"reserve":battle._reserve,"kneel":battle._reserve_kneel,"memory":battle._ai.snapshot(),
 		"done":[],"visited":[]}
 	for u in battle._done_units:
 		if units.has(u):data.done.append(units.find(u))
@@ -144,7 +144,7 @@ static func load_slot(tree:SceneTree,slot:int) -> bool:
 	cam._update_camera_transform()
 	next._reserve=data.reserve
 	next._reserve_kneel=data.kneel
-	next._ai._last_known=data.memory
+	next._ai.restore(data.memory)
 	var units:Array=map.get_units()
 	for i in data.done:
 		if i>=0 and i<units.size():next._done_units.append(units[i])

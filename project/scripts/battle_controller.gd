@@ -68,7 +68,8 @@ var _layers_btn: Button
 var _mental_action:=0
 var _menu_item := -1 # the item the hand menu is about
 var _throw_item := -1 # the item a click throws (mode 3)
-var _fuse_menu: PopupMenu
+const GrenadeTimer := preload("res://scripts/grenade_timer.gd")
+var _fuse_menu: GrenadeTimer
 var _launch_btn: Button
 # The aliens the selected aquanaut sees, as numbered red boxes at the right of the screen; a click looks at one.
 var _spotted_root: Control
@@ -1498,10 +1499,9 @@ func _build_original_panel(root: Control) -> void:
 				_set_fire_mode(3)
 				_throw_item = _menu_item
 			else: _set_fire_mode(id))
-		_fuse_menu = PopupMenu.new()
-		for n in 24:
-			_fuse_menu.add_item("Goes off at the end of this turn" if n == 0 else "In %d turn%s" % [n, "" if n == 1 else "s"], n)
-		_fuse_menu.id_pressed.connect(_prime_with)
+		_fuse_menu = GrenadeTimer.new()
+		_fuse_menu.chosen.connect(_prime_with)
+		_fuse_menu.cancelled.connect(_shots_menu.show)
 		root.add_child(_fuse_menu)
 		root.add_child(_shots_menu)
 		_abort_ask = ConfirmationDialog.new()
@@ -1577,8 +1577,7 @@ func _prime() -> void:
 			if types[it.type].grenade == 2:
 				_prime_with(0)
 			else:
-				_fuse_menu.position = Vector2i(get_viewport().get_mouse_position()) - Vector2i(140, 300)
-				_fuse_menu.popup()
+				_fuse_menu.present()
 			return
 
 func _prime_with(turns: int) -> void:
@@ -1586,7 +1585,7 @@ func _prime_with(turns: int) -> void:
 	if u == null:
 		return
 	var res: Dictionary = _map.prime_item(u, _menu_item, turns)
-	_cost_label.text = "Primed" if res.ok else str(res.message)
+	_cost_label.text = "Grenade is Activated!" if res.ok else str(res.message)
 	_refresh_hud()
 
 # A thrown item flies in an arc, turning over, and lies where it lands.
@@ -2134,7 +2133,9 @@ func _refresh_panel() -> void:
 		var t: Dictionary = types[it.type]
 		pic.texture = ItemPictures.picture(_map, t.bigobs)
 		pic.position = (Vector2(8 if i == 0 else 280, 4) + Vector2((2 - t.width) * 8, (3 - t.height) * 8)) * _panel_scale
-		if it.clip_type >= 0:
+		if it.fuse >= 0:
+			_panel_hand_rounds[i].text = "!"
+		elif it.clip_type >= 0:
 			_panel_hand_rounds[i].text = str(it.clip_rounds)
 		elif not (t.ammo as Array).is_empty():
 			_panel_hand_rounds[i].text = "0"
