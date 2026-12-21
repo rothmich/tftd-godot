@@ -317,6 +317,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
     _bubble_columns.clear();
     _selected_unit = nullptr;
     _fires.clear();
+    set_meta("drone_trail", Dictionary());
     _turn_number = 1;
     _active_faction = 0;
     _doors.clear();

@@ -64,6 +64,7 @@ Dictionary TftdMapNode::tactical_snapshot() const {
     }
     out["tiles"] = tiles;
     out["fires"] = fire_tiles();
+    out["drone_trail"] = Dictionary(get_meta("drone_trail", Dictionary())).duplicate();
     Dictionary burning;
     for (int i = 0; i < int(_units.size()); ++i) {
         const auto *u = _units[i];
@@ -123,6 +124,14 @@ bool TftdMapNode::restore_tactical(const Dictionary &s) {
     if (!changed.empty()) show_broken(changed, 0);
     _turn_number = std::max(1, int(s.get("turn", 1)));
     const Dictionary fires = s.get("fires", Dictionary()), burning = s.get("burning", Dictionary());
+    Dictionary trail;
+    const Dictionary saved_trail = s.get("drone_trail", Dictionary());
+    const Array marks = saved_trail.keys();
+    for (int j = 0; j < marks.size(); ++j) {
+        const Vector3i t = marks[j];
+        if (valid(t) && _map_data.at(t.x,t.y,t.z).floor == int(saved_trail[t])) trail[t] = saved_trail[t];
+    }
+    set_meta("drone_trail", trail);
     _fires.clear();
     const Array sites = fires.keys();
     for (int j = 0; j < sites.size(); ++j) {

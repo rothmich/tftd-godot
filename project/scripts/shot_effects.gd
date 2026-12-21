@@ -141,6 +141,30 @@ func _scar_mesh(burn: bool) -> QuadMesh:
 
 const FIRE_SHADER := preload("res://shaders/tactical_fire.gdshader")
 var _flames := {}
+var _drone_marks := {}
+
+
+func _update_drone_marks() -> void:
+	var trail: Dictionary = battlefield.get_meta("drone_trail", {})
+	for tile in _drone_marks.keys():
+		if not trail.has(tile) or battlefield.get_tile_parts_xyz(tile).x != trail[tile]:
+			_drone_marks[tile].queue_free()
+			_drone_marks.erase(tile)
+	for tile in trail:
+		var seen: bool = tile.z <= battlefield.get_visible_level() and battlefield.get_tile_fog(tile) != 0
+		if _drone_marks.has(tile):
+			_drone_marks[tile].visible = seen
+		elif seen and battlefield.get_tile_parts_xyz(tile).x == trail[tile]:
+			var mark := MeshInstance3D.new()
+			mark.name = "DroneScorch"
+			mark.mesh = _scar_mesh(true)
+			mark.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(mark)
+			mark.global_position = battlefield.unit_world_pos(tile) + Vector3.UP * 0.014
+			mark.rotation = Vector3(-PI/2, sin(tile.x * 17.4 + tile.y * 3.5) * PI, 0)
+			mark.scale = Vector3(2.15, 1.55, 1)
+			_drone_marks[tile] = mark
+
 var _fire_clock := 0.0
 var _fire_poll := 0.0
 var _flame_meshes := {}
@@ -174,6 +198,7 @@ func _update_fire(delta: float) -> void:
 	if _fire_poll > 0.0 or is_flying():
 		return
 	_fire_poll = 0.1
+	_update_drone_marks()
 	var fires := battlefield.fire_tiles()
 	var wet: bool = battlefield.get("depth") != 0
 	var visible := {}
@@ -227,7 +252,32 @@ func _ready() -> void: # what takes long is made before the first shot
 	_glow_material(Color.WHITE, Color.WHITE, 0)
 
 
+func _drone_burst(event: Dictionary) -> void:
+	if not is_instance_valid(battlefield) or not is_inside_tree():
+		return
+	var at: Vector3 = event.world
+	battlefield.play_sound(29, at)
+	if event.tile.z > battlefield.get_visible_level() or battlefield.get_tile_fog(event.tile) == 0:
+		return
+	var wet: bool = battlefield.get("depth") != 0
+	_explode(at, wet)
+	_flash(at, Color(0.48, 0.84, 1), 5.0, 3.5, 0.14)
+	var metal := _solid("drone_metal", Color(0.24, 0.34, 0.38), 0.81, 0.32)
+	var chips := []
+	for i in 24:
+		var angle := _fx_rng.randf_range(0, TAU)
+		var v := Vector3(cos(angle), 0, sin(angle)) * _fx_rng.randf_range(2.5, 9.0)
+		v.y = _fx_rng.randf_range(1.0, 6.2)
+		chips.append({"p": at, "v": v, "life": _fx_rng.randf_range(0.54, 1.05),
+			"size": _fx_rng.randf_range(0.055, 0.135), "spin": angle})
+	var plate := BoxMesh.new()
+	plate.size = Vector3(1.6, 0.34, 0.9)
+	_add_cloud(chips, plate, metal, 15.0, 2.4 if wet else 0.95, false)
+
+
 func play(result: Dictionary) -> void:
+	for event in result.get("drone_blasts", []):
+		get_tree().create_timer(event.delay, false).timeout.connect(_drone_burst.bind(event))
 	var kind: int = result.get("shot", Shot.NONE)
 	var from: Vector3 = result.get("start_world", Vector3.ZERO)
 	var to: Vector3 = result.get("end_world", Vector3.ZERO)
@@ -918,7 +968,9 @@ func _drift(b: Dictionary, delta: float) -> bool:
 		var left: float = 1.0 - (b.clock - s.get("born", 0.0)) / (s.life - s.get("born", 0.0))
 		var size: float = s.size * 2.0 * (minf(left * 5.0, 1.0) if b.bubbles else left)
 		var xf := Transform3D(Basis().scaled(Vector3.ONE * size), s.p)
-		if not b.bubbles and s.v.length() > 0.4: # sparks are drawn out along their way
+		if s.has("spin"):
+			xf.basis = xf.basis.rotated(Vector3.UP, s.spin).rotated(Vector3.RIGHT, b.clock * (11.0 + s.spin))
+		elif not b.bubbles and s.v.length() > 0.4: # sparks are drawn out along their way
 			var along: Vector3 = s.v.normalized()
 			var side := along.cross(Vector3.RIGHT if absf(along.y) > 0.9 else Vector3.UP).normalized()
 			xf.basis = Basis(side * size, side.cross(along) * size, along * size * (1.0 + s.v.length() * 0.7))

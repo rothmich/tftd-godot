@@ -1069,7 +1069,7 @@ func _on_shot_fired(shooter: TftdUnitNode, result: Dictionary) -> void:
 	_effects.play(result)
 	_refresh_hud()
 	if result.has("victims"): # it is under way for a while: tell nothing yet
-		_cost_label.text = "Torpedo away"
+		_cost_label.text = "Shot fired" if result.has("drone_blasts") else "Torpedo away"
 		_check_win_loss()
 		await get_tree().create_timer(result.flight_time, false).timeout
 		if not is_inside_tree():

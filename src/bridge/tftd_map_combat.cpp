@@ -22,6 +22,18 @@ static constexpr uint8_t FOG_UNSEEN = 0, FOG_EXPLORED = 128, FOG_VISIBLE = 255;
 
 using tftd::roll;
 
+namespace {
+// OpenXcom xcom2 STR_BIODRONE_CORPSE. DOS OBDATA record 56 is the
+// recoverable shell and carries no usable detonation power.
+constexpr int DRONE_POWER = 120, DRONE_RADIUS = 6;
+constexpr int DRONE_BLAST = -1; // outside the unsigned MCD he_type range
+
+bool drone_trigger(int type) {
+    using D = tftd::DamageType;
+    return type == int(D::AP) || type == int(D::Gauss) || type == int(D::Sonic);
+}
+}
+
 // From the middle of one unit to the middle of another.
 static int direction_to(const Vector3i &from, const Vector3i &to, int from_size = 1, int to_size = 1) {
     const int dx = to.x * 2 + to_size - from.x * 2 - from_size, dy = to.y * 2 + to_size - from.y * 2 - from_size;
@@ -573,7 +585,27 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
             const int octant = static_cast<int>(std::lround(std::atan2(dx, -dy) / (3.14159265358979 / 4.0))) & 7; // 0 north, clockwise
             _hit_side = ((octant - victim->get_facing()) & 7) / 2;
         }
+        const bool armed = victim->is_alive() && victim->get_type_key() == "BIODRON" &&
+            drone_trigger(tftd::terrain_damage_type(wt));
+        // hurt() can settle a dead hovering unit onto the deck below.
+        const Vector3i impact_tile = victim->get_grid_pos();
+        const int hp = victim->get_health();
         hurt(victim, damage, shooter, false, nullptr, wt.damage_type == 5);
+        // A damaging round can also put a partially stunned drone under.
+        if (armed && victim->get_health() < hp) {
+            if (victim->is_alive() && int(victim->get_meta("stun_points", 0)) >= victim->get_health()) {
+                victim->set_meta("captured", true);
+                victim->lose_health(victim->get_health());
+                settle(victim, 0.0f);
+                if (victim == _selected_unit) _selected_unit = nullptr;
+            }
+            if (!victim->is_alive()) {
+                Array victims;
+                victims.push_back(victim);
+                res["victims"] = victims;
+                blasts({{impact_tile, DRONE_POWER, DRONE_BLAST}}, DRONE_RADIUS, 2, shooter, flight, res);
+            }
+        }
         res["unit"] = victim;
     } else if (hit.type == tftd::VoxelHitType::TERRAIN) { // the game's own roll for terrain, not the one for units
         res["hit_part"] = hit.part;
@@ -724,7 +756,7 @@ void TftdMapNode::ignite(const Vector3i &tile, int power, bool phosphor) {
 }
 
 void TftdMapNode::expose_to_fire(TftdUnitNode *u, bool round_start) {
-    if (!u->is_alive()) return;
+    if (!u->is_alive() || u->get_type_key() == "BIODRON") return;
     int burning = int(u->get_meta("burn_rounds", 0));
     if (_fires.empty() && !burning) return;
     bool touching = false;
@@ -799,16 +831,28 @@ void TftdMapNode::advance_fires() {
 void TftdMapNode::blasts(std::vector<tftd::SecondaryBlast> queue, int radius, int damage_type, const TftdUnitNode *attacker, float delay, Dictionary &res) {
     Array victims = res.has("victims") ? Array(res["victims"]) : Array();
     std::vector<Vector3i> broken;
+    Array drone_events;
+    std::vector<float> arrival(queue.size(), delay);
     for (size_t q = 0; q < queue.size() && q < 50; ++q) {
         const tftd::SecondaryBlast b = queue[q];
-        if (q > 0) {
+        const float impact_time = arrival[q];
+        const bool drone = b.kind == DRONE_BLAST;
+        if (drone) {
+            radius = DRONE_RADIUS;
+            damage_type = 2;
+            Dictionary event;
+            event["tile"] = b.tile;
+            event["world"] = unit_world_pos(b.tile) + Vector3(0, 1.1f, 0);
+            event["delay"] = impact_time;
+            drone_events.push_back(event);
+        } else if (q > 0) {
             if (b.kind != 0) continue;
             radius = b.power / 10, damage_type = 2;
         }
         const auto blast = tftd::spread_blast(_map_data, _mcd_table, b.tile, b.power, radius);
         if (b.tile.z>=0 && b.tile.z<int(_level_roots.size())) {
             if (auto *pool=TftdPool::find(_level_roots[b.tile.z]))
-                pool->splash(b.tile.x+.5f,b.tile.y+.5f,std::clamp(b.power*.027f,1.2f,3.f),delay);
+                pool->splash(b.tile.x+.5f,b.tile.y+.5f,std::clamp(b.power*.027f,1.2f,3.f),impact_time);
         }
         const std::vector<TftdUnitNode *> units = _units; // what a body sets free is not hurt any more
         std::vector<int> power(units.size(), 0); // a large unit takes the worst of its tiles, once
@@ -828,12 +872,22 @@ void TftdMapNode::blasts(std::vector<tftd::SecondaryBlast> queue, int radius, in
                     if (tftd::blast_part(_map_data, _mcd_table, t, part, p, &queue)) broken.push_back(t);
                 });
         }
+        // Terrain secondaries inherit the parent impact time.
+        arrival.resize(queue.size(), impact_time);
         const Vector3 middle = tile_to_world(b.tile);
         for (size_t i = 0; i < units.size(); ++i) {
             if (power[i] <= 0) continue;
-            const float away = static_cast<float>(Vector3(units[i]->get_grid_pos() - b.tile).length());
-            units[i]->set_death_delay(delay + 0.03f * away);
+            const Vector3i impact_tile = units[i]->get_grid_pos();
+            const float away = static_cast<float>(Vector3(impact_tile - b.tile).length());
+            const float impact = impact_time + 0.03f * away;
+            units[i]->set_death_delay(impact);
             hurt(units[i], roll(power[i] / 2, power[i] * 3 / 2), attacker, false, &middle, damage_type == 5);
+            // Deliberate chain exception to the HE exclusion. Only a drone's
+            // own blast can set off another drone, once on a live-to-dead transition.
+            if (drone && !units[i]->is_alive() && units[i]->get_type_key() == "BIODRON") {
+                queue.push_back({impact_tile, DRONE_POWER, DRONE_BLAST});
+                arrival.push_back(impact + 0.10f);
+            }
             if (!victims.has(units[i])) victims.push_back(units[i]);
         }
     }
@@ -843,6 +897,7 @@ void TftdMapNode::blasts(std::vector<tftd::SecondaryBlast> queue, int radius, in
         show_broken(broken, delay);
         settle_units(delay);
     }
+    if (!drone_events.is_empty()) res["drone_blasts"] = drone_events;
     res["destroyed"] = bool(res.get("destroyed", false)) || !broken.empty();
     res["victims"] = victims;
 }
@@ -1231,6 +1286,36 @@ void TftdMapNode::_on_unit_step(const Vector3i &tile, TftdUnitNode *unit) {
     if (new_level && unit->get_faction() != 1 && unit->is_visible() && tile.z != _visible_level) set_visible_level(tile.z);
     if (!unit->is_flying() && unit->is_visible())
         if (auto *pool=TftdPool::find(_level_roots[tile.z])) pool->splash(tile.x+.5f,tile.y+.5f,.84f,0);
+    // UnitWalkBState burns the destination on completed steps. Do not
+    // project a trail through empty air onto a lower storey.
+    if (unit->is_alive() && unit->get_type_key() == "BIODRON" && !_depth) {
+        const auto floor = _map_data.at(tile.x, tile.y, tile.z).floor;
+        if (floor && floor < _mcd_table.size() && !_mcd_table[floor].rec.no_floor) {
+            // Tile::ignite(1) uses the lowest flammability and highest fuel
+            // across all four parts. A hot trail does not refresh an existing fire.
+            const auto &cell = _map_data.at(tile.x, tile.y, tile.z);
+            int resistance = 255, fuel = 0;
+            for (auto part : {floor, cell.west_wall, cell.north_wall, cell.object}) {
+                if (!part || part >= _mcd_table.size()) continue;
+                const auto &r = _mcd_table[part].rec;
+                resistance = std::min(resistance, int(r.flammable));
+                fuel = std::max(fuel, int(r.fuel));
+            }
+            if (fuel && !_fires.count(tile) && roll(0, 99) < 16 - resistance / 10)
+                _fires[tile] = std::min(12, fuel + 1);
+            // OpenXcom rolls 25Ã¢â‚¬â€œ75% of strength against armour. hit_part
+            // in this engine compares against double armour.
+            damage_terrain(tile, 0, 2 * roll(30, 90), 100, 0.f, unit);
+            const auto left = _map_data.at(tile.x, tile.y, tile.z).floor;
+            if (left && left < _mcd_table.size() && !_mcd_table[left].rec.no_floor) {
+                Dictionary trail = get_meta("drone_trail", Dictionary());
+                trail[tile] = int(left);
+                set_meta("drone_trail", trail);
+            } else {
+                _fires.erase(tile);
+            }
+        }
+    }
     proximity_check(tile);
     if (unit->is_alive() && !_fires.empty()) expose_to_fire(unit, false);
     if (!unit->is_alive()) return;
