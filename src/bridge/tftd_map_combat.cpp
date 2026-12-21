@@ -347,12 +347,20 @@ int TftdMapNode::adjusted_accuracy(TftdUnitNode *shooter, int accuracy) const {
 bool TftdMapNode::find_aim_point(
     const std::vector<tftd::UnitVoxelBox> &boxes, int shooter, const Vector3i &tile, Vector3i &aim
 ) const {
+    if (tile.x < 0 || tile.y < 0 || tile.z < 0 || tile.x >= _map_data.cols ||
+        tile.y >= _map_data.rows || tile.z >= _map_data.levels) return false;
     const Vector3i eye = tftd::unit_eye_voxel(boxes[shooter]);
     const TftdUnitNode *victim = unit_at(tile);
     if (!victim) {
         const auto &t = _map_data.at(tile.x, tile.y, tile.z);
         aim = Vector3i(tile.x * 16 + 8, tile.y * 16 + 8, tile.z * 24 + (t.object ? 8 : 1));
-        return true;
+        // Empty or last-known tile. Stop at the aim point so a wall beyond
+        // the destination cannot veto the shot.
+        const Vector3i d = aim - eye;
+        const int steps = std::abs(d.x) + std::abs(d.y) + std::abs(d.z) + 1;
+        const auto hit = tftd::trace_voxel_ray(_map_data, _mcd_table, _loftemps, boxes, eye,
+            Vector3(d), steps, shooter, boxes[shooter].tile, boxes[shooter].size);
+        return hit.type == tftd::VoxelHitType::NONE || hit.tile == tile;
     }
     const int vi = unit_index(victim);
     for (const int h : {12, 19, 4}) {
@@ -418,7 +426,7 @@ Dictionary TftdMapNode::auto_shot_info(TftdUnitNode *shooter) const {
     return info;
 }
 
-Dictionary TftdMapNode::fire_auto_shot(const Vector3i &tile) {
+Dictionary TftdMapNode::fire_auto_shot(const Vector3i &tile, bool force_fire) {
     Dictionary res;
     res["fired"] = false;
     auto *u = _selected_unit;
@@ -427,19 +435,25 @@ Dictionary TftdMapNode::fire_auto_shot(const Vector3i &tile) {
         tile.y >= _map_data.rows || tile.z >= _map_data.levels) return res;
     const Dictionary info = auto_shot_info(u);
     if (info.is_empty() || u->get_tu() < int(info["tu"])) return res;
+    // OpenXcom validates the first round before committing to a burst.
+    force_fire = force_fire && u->get_faction() == 0 && !u->is_melee();
+    if (!force_fire && !has_clear_shot(u, tile)) {
+        res["blocked"] = true;
+        return res;
+    }
     u->spend_tu(info["tu"]);
     int fired = 0;
     for (; fired < int(info["rounds"]) && u->is_alive() && can_shoot(u, false); ++fired)
-        res = execute_shot(u, tile, false, fired);
+        res = execute_shot(u, tile, false, fired, force_fire);
     res["rounds"] = fired;
     return res;
 }
 
-Dictionary TftdMapNode::fire_shot(const Vector3i &target_tile, bool aimed) {
-    return unit_fire(_selected_unit, target_tile, aimed);
+Dictionary TftdMapNode::fire_shot(const Vector3i &target_tile, bool aimed, bool force_fire) {
+    return unit_fire(_selected_unit, target_tile, aimed, force_fire);
 }
 
-Dictionary TftdMapNode::unit_fire(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed) {
+Dictionary TftdMapNode::unit_fire(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed, bool force_fire) {
     Dictionary res;
     res["fired"] = false;
     const int si = unit_index(shooter);
@@ -450,8 +464,12 @@ Dictionary TftdMapNode::unit_fire(TftdUnitNode *shooter, const Vector3i &target_
     }
     if (!can_shoot(shooter, aimed) || shooter->get_tu() < get_shot_tu(shooter, aimed)) return res;
     if (shooter->get_weapon_type().waypoints) return execute_launch(shooter, {target_tile});
-    if (shooter->is_melee() && !has_clear_shot(shooter, target_tile)) return res;
-    return execute_shot(shooter, target_tile, aimed);
+    force_fire = force_fire && shooter->get_faction() == 0 && !shooter->is_melee();
+    if (!force_fire && !has_clear_shot(shooter, target_tile)) {
+        res["blocked"] = true;
+        return res;
+    }
+    return execute_shot(shooter, target_tile, aimed, -1, force_fire);
 }
 
 // Misses the aim point by some voxels, as OpenXcom's Projectile::applyAccuracy does.
@@ -508,7 +526,7 @@ void TftdMapNode::flinch_near(const Vector3 &from, const Vector3 &to, float flig
 }
 
 // The shot itself, shared by orders and reaction fire. The caller has checked that it is allowed.
-Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed, int burst_index) {
+Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed, int burst_index, bool force_fire) {
     Dictionary res;
     // Snapshot before damage updates sight or removes the intended target.
     if (shooter->get_faction() == 1) {
@@ -534,7 +552,12 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
 
     const auto boxes = unit_boxes();
     Vector3i aim;
-    find_aim_point(boxes, si, target_tile, aim);
+    // Force fire aims at the tile centre, never at a hidden occupant.
+    // Scatter and collision still apply, including the first intervening unit.
+    if (force_fire)
+        aim = Vector3i(target_tile.x * 16 + 8, target_tile.y * 16 + 8, target_tile.z * 24 + 12);
+    else
+        find_aim_point(boxes, si, target_tile, aim);
     const Vector3i eye = tftd::unit_eye_voxel(boxes[si]);
 
     aim = scattered(eye, aim, chance);

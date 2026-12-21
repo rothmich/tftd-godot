@@ -34,8 +34,6 @@ func run():
 	var enemy=map.get_units().filter(func(u):return u.get_faction()==1)[0]
 	var controller=Battle.new()
 	controller._map=map
-	controller._result_label=Label.new()
-	controller.add_child(controller._result_label)
 	map.explode_at(enemy.get_grid_pos(),255,5)
 	var win=controller._mission_result(mission)
 	print("RESULT ",win)
@@ -44,7 +42,7 @@ func run():
 	check(win.salvage.get("Sonic Pistol")==1 and win.salvage.get("Pistol Power Clip")==2,"gun and loaded/spare clips")
 	check(not win.salvage.has("Sonic Cannon") and win.returned==c.items,"returned issue")
 	check(win.salvage.get("Aqua Plastics",0)>0,"components")
-	controller._result_label.text="MISSION ABORTED"
+	controller._aborted=true
 	var abort=controller._mission_result(mission)
 	check(abort.captives.is_empty() and abort.salvage.is_empty(),"abort")
 	var full=Geo.from_json(s.to_json())

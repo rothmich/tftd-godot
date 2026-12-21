@@ -153,9 +153,9 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_shot_tu", "shooter", "aimed"), &TftdMapNode::get_shot_tu);
     ClassDB::bind_method(D_METHOD("get_hit_chance", "shooter", "aimed"), &TftdMapNode::get_hit_chance);
     ClassDB::bind_method(D_METHOD("auto_shot_info", "shooter"), &TftdMapNode::auto_shot_info);
-    ClassDB::bind_method(D_METHOD("fire_auto_shot", "target_tile"), &TftdMapNode::fire_auto_shot);
-    ClassDB::bind_method(D_METHOD("fire_shot", "target_tile", "aimed"), &TftdMapNode::fire_shot);
-    ClassDB::bind_method(D_METHOD("unit_fire", "shooter", "target_tile", "aimed"), &TftdMapNode::unit_fire);
+    ClassDB::bind_method(D_METHOD("fire_auto_shot", "target_tile", "force_fire"), &TftdMapNode::fire_auto_shot, DEFVAL(false));
+    ClassDB::bind_method(D_METHOD("fire_shot", "target_tile", "aimed", "force_fire"), &TftdMapNode::fire_shot, DEFVAL(false));
+    ClassDB::bind_method(D_METHOD("unit_fire", "shooter", "target_tile", "aimed", "force_fire"), &TftdMapNode::unit_fire, DEFVAL(false));
     ClassDB::bind_method(D_METHOD("apply_terrain_damage", "tile", "part", "damage"), &TftdMapNode::apply_terrain_damage);
     ClassDB::bind_method(D_METHOD("terrain_hit_damage", "power", "damage_type", "tile", "part"), &TftdMapNode::terrain_hit_damage);
     ClassDB::bind_method(D_METHOD("explode_at", "center", "power", "damage_type"), &TftdMapNode::explode_at);

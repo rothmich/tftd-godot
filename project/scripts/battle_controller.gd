@@ -26,8 +26,11 @@ var _effects: ShotEffects
 var _battle_over := false
 var _music: AudioStreamPlayer
 var _music_on := true
-var _result_panel: PanelContainer
-var _result_label: Label
+const Debrief = preload("res://geoscape/debrief.gd")
+const ResultScreen = preload("res://scripts/mission_summary.gd")
+var _result_panel: ResultScreen
+var _final_result := {}
+var _aborted := false
 
 # HUD controls
 var _turn_label: Label
@@ -124,6 +127,7 @@ func _ready() -> void:
 		glow.name = "TerrainGlow"
 		add_child(glow)
 		glow.setup(_map)
+		_track_squad()
 		_map.unit_selected.connect(_on_unit_selected)
 		_map.turn_changed.connect(_on_turn_changed)
 		_map.unit_moved.connect(_on_unit_moved)
@@ -598,8 +602,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			if not _has_target(tile) and not event.ctrl_pressed:
 				_cost_label.text = "No target: hold Ctrl to fire at it anyway"
 				return
-			var shot: Dictionary = _map.fire_auto_shot(tile) if _fire_mode == 4 else _map.fire_shot(tile, _fire_mode == 2)
-			if not shot.fired and _map.get_selected_unit() != null:
+			var force_fire: bool = event.ctrl_pressed and not _map.get_selected_unit().is_melee()
+			var shot: Dictionary = _map.fire_auto_shot(tile, force_fire) if _fire_mode == 4 else _map.fire_shot(tile, _fire_mode == 2, force_fire)
+			if shot.get("blocked", false):
+				_cost_label.text = "Line of fire blocked" if _map.get_selected_unit().is_melee() else "Line of fire blocked (Ctrl: fire anyway)"
+			elif not shot.fired and _map.get_selected_unit() != null:
 				_cost_label.text = "Auto Shot unavailable" if _fire_mode == 4 and _map.auto_shot_info(_map.get_selected_unit()).is_empty() else "Not enough TUs to fire"
 			else: # the shot stays chosen, as in the game: another click fires again; a right-click puts it down
 				_refresh_hud()
@@ -790,14 +797,14 @@ func _update_hover(tile: Vector3i) -> void:
 		_cost_label.text = "This weapon has no such shot"
 	elif not _has_target(tile):
 		_cost_label.text = "No target (Ctrl: fire anyway)"
-	elif target and target.visible and target.get_faction() == 1:
+	elif target and target.visible:
 		if _map.has_clear_shot(shooter, tile):
 			if not burst.is_empty():
-				_cost_label.text = "Auto Shot × %d   %d%%  (%d TU)" % [burst.rounds, burst.chance, burst.tu]
+				_cost_label.text = "Auto Shot Ã— %d   %d%%  (%d TU)" % [burst.rounds, burst.chance, burst.tu]
 			else:
 				_cost_label.text = "Accuracy: %d%%  (%d TU)" % [_map.get_hit_chance(shooter, aimed), _map.get_shot_tu(shooter, aimed)]
 		else:
-			_cost_label.text = "Line of fire blocked"
+			_cost_label.text = "Line of fire blocked" if shooter.is_melee() else "Line of fire blocked (Ctrl: fire anyway)"
 
 # Is there somebody seen on the tile to shoot at? Anything else needs Ctrl, as in the game.
 func _has_target(tile: Vector3i) -> bool:
@@ -876,35 +883,52 @@ func _on_alien_turn_finished() -> void:
 		_map.end_turn()
 
 func _build_result_panel(canvas: CanvasLayer) -> void:
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	canvas.add_child(center)
-	_result_panel = PanelContainer.new()
-	_result_panel.visible = false
-	_result_panel.custom_minimum_size = Vector2(320, 120)
-	center.add_child(_result_panel)
+	_result_panel = ResultScreen.new()
+	canvas.add_child(_result_panel)
+	var actions := [["Restart", _on_restart_pressed], ["Next Map", _on_next_map_pressed]]
+	if Engine.has_meta("tftd_mission"):
+		actions = [["Continue", _back_to_geoscape]]
+	actions.append(["Main Menu", _leave_mission])
+	_result_panel.setup(actions)
 
-	var vbox := VBoxContainer.new()
-	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	_result_panel.add_child(vbox)
-	_result_label = Label.new()
-	_result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vbox.add_child(_result_label)
+# Battle Only has no campaign roster. Give the combat credit system a stable
+# local ID, including after a tactical reload, without creating a campaign.
+func _track_squad() -> void:
+	if Engine.has_meta("tftd_mission"): return
+	var index := 0
+	for u in _map.get_units():
+		if u.get_meta("original_side",u.get_faction())!=0 or u.get_type_key().begins_with("TANK01"): continue
+		index += 1
+		if not u.has_meta("soldier_id"): u.set_meta("soldier_id",-index)
+		if not u.has_meta("career"): u.set_meta("career",{})
 
-	var hbox := HBoxContainer.new()
-	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox.add_child(hbox)
-	var buttons := [["Restart", _on_restart_pressed], ["Next Map", _on_next_map_pressed]]
-	if Engine.has_meta("tftd_mission"): # sent from the Geoscape: the way back to it with what happened
-		buttons = [["Continue", _back_to_geoscape]]
-	buttons.append(["Main Menu", _leave_mission])
-	for entry in buttons:
-		var b := Button.new()
-		b.text = entry[0]
-		b.focus_mode = Control.FOCUS_NONE
-		b.pressed.connect(entry[1])
-		hbox.add_child(b)
+func _summary_mission() -> Dictionary:
+	if Engine.has_meta("tftd_mission"): return Engine.get_meta("tftd_mission")
+	var crew := []
+	for u in _map.get_units():
+		if not u.has_meta("soldier_id"): continue
+		var stats:Dictionary = u.get_meta("campaign_stats",{}).duplicate()
+		stats.merge({"tu":u.get_max_tu(),"health":u.get_max_health(),"reactions":u.get_reactions(),"firing":u.get_firing_accuracy()})
+		crew.append({"id":u.get_meta("soldier_id"),"name":str(u.name).replace("_"," "),"stats":stats})
+	var kit := {}
+	for item in _map.get_meta("craft_stock",{}):
+		var label = _map.STOCK_IDS.find_key(item)
+		if label!=null: kit[label]=_map.get_meta("craft_stock")[item]
+	return {"crew":crew,"loadout":kit,"seed":_map.battle_seed}
+
+func _show_debrief() -> void:
+	if not _final_result.is_empty(): return
+	var m := _summary_mission()
+	_final_result = _mission_result(m)
+	_final_result["shown"] = true
+	var interim:bool = _final_result.outcome=="won" and Stages.NEXT.has(_deployment())
+	var state = Engine.get_meta("tftd_geo_state") if Engine.has_meta("tftd_mission") and Engine.has_meta("tftd_geo_state") else null
+	var roster := Debrief.personnel(m,_final_result,state,interim)
+	var title:String = {"won":"Mission complete","lost":"Mission failed","aborted":"Mission aborted"}[_final_result.outcome]
+	if interim: title = "Advancing to next stage" if _transfer_exit else "Area secured"
+	elif _objective()>0 and _final_result.outcome=="won": title = "Objective destroyed"
+	var location:String = _deployment() if _deployment()!="" else _map.map_name
+	_result_panel.present(_final_result,roster,title,location.replace("_"," "),interim)
 
 func _leave_mission() -> void:
 	if not Engine.has_meta("tftd_geo_state"):
@@ -950,15 +974,12 @@ func _check_win_loss() -> void:
 	if alive[0]>0 and (_map.objective_count(objective)>0 if objective>0 else alive[1]>0):
 		return
 	_battle_over = true
-	_result_label.text = "MISSION COMPLETE\nAll aliens killed." if alive[0] > 0 else "MISSION FAILED\nThe squad is dead."
-	if alive[0]>0 and objective>0:_result_label.text="MISSION COMPLETE\nObjective destroyed."
-	elif alive[0]>0 and Stages.NEXT.has(_deployment()):_result_label.text="AREA SECURED\nContinue to the next stage."
 	_end_turn_btn.disabled = true
 	var map_name: String = _map.map_name
 	while is_inside_tree() and _battle_over and (_burst_pending > 0 or _map.any_unit_dying() or _effects.is_flying()): # let the last one fall first
 		await get_tree().process_frame
 	if is_inside_tree() and _battle_over and _map.map_name == map_name:
-		_result_panel.visible = true
+		_show_debrief()
 
 func _start_battle(map_name: String) -> void:
 	_ai.reset_memory()
@@ -966,6 +987,10 @@ func _start_battle(map_name: String) -> void:
 	_map.start()
 	_apply_daylight()
 	_battle_over = false
+	_track_squad()
+	_final_result = {}
+	_aborted = false
+	_transfer_exit = false
 	_result_panel.visible = false
 	_end_turn_btn.disabled = false
 	_last_hover_tile = Vector3i(-1, -1, -1)
@@ -976,7 +1001,7 @@ func _start_battle(map_name: String) -> void:
 # the squad came home. Campaign roster order follows deployment order.
 func _back_to_geoscape() -> void:
 	var mission: Dictionary = Engine.get_meta("tftd_mission")
-	var result=_mission_result(mission)
+	var result = _final_result if not _final_result.is_empty() else _mission_result(mission)
 	if result.outcome=="won" and Stages.NEXT.has(mission.get("deployment","")):
 		Engine.set_meta("tftd_mission",Stages.advance(mission,result,_map))
 		get_tree().change_scene_to_file("res://scenes/battle.tscn")
@@ -990,7 +1015,7 @@ func _mission_result(mission: Dictionary) -> Dictionary:
 	for u in _map.get_units():
 		if u.is_alive():
 			alive[int(u.get_meta("original_side",u.get_faction()))] += 1
-	var outcome := "aborted" if _result_label.text.begins_with("MISSION ABORTED") else "won" if alive[1] == 0 and alive[0] > 0 else "lost"
+	var outcome := "aborted" if _aborted else "won" if alive[1] == 0 and alive[0] > 0 else "lost"
 	if _transfer_exit or (_objective()>0 and _map.objective_count(_objective())==0 and alive[0]>0):outcome="won"
 	elif _objective()>0 and outcome=="won":outcome="lost"
 	var survivors: int = _abort_counts.x if outcome == "aborted" else alive[0]
@@ -1009,6 +1034,7 @@ func _mission_result(mission: Dictionary) -> Dictionary:
 		if index < crew.size():
 			var id := int(u.get_meta("soldier_id",crew[index].id))
 			var record: Dictionary = u.get_meta("career",{}).duplicate(true)
+			record.killed = not u.is_alive()
 			record.injury = maxi(0,u.get_max_health()-u.get_health())
 			service[str(id)] = record
 			if lost: lost_ids.append(id)
@@ -1017,8 +1043,8 @@ func _mission_result(mission: Dictionary) -> Dictionary:
 	if outcome=="won":
 		for alien in _map.get_units():
 			if not alien.has_meta("captured"):continue
-			var role:=str(alien.get_meta("alien_role","")).capitalize()
-			captives.append(role.replace("Gillman","Gill Man").replace("Lobsterman","Lobster Man").replace("Biodrone","Bio-drone"))
+			var role:String=alien.get_meta("alien_role",Debrief.ROLES.get(alien.get_type_key(),""))
+			captives.append(Debrief.captive_name(role))
 	var loot := _recovered_items(mission.get("loadout",{})) if outcome=="won" else {}
 	if _transfer_exit:
 		loot.salvage={}
@@ -1034,7 +1060,8 @@ func _mission_result(mission: Dictionary) -> Dictionary:
 			if extra>0:result.salvage[item]=int(result.salvage.get(item,0))+extra
 	result.crossing=_transfer_exit
 	result.deployment=mission.get("deployment","")
-	result.report=preload("res://geoscape/debrief.gd").tally(mission,result,_map.get_units())
+	var state = Engine.get_meta("tftd_geo_state") if Engine.has_meta("tftd_mission") and Engine.has_meta("tftd_geo_state") else null
+	result.report=Debrief.tally(mission,result,_map.get_units(),state)
 	Stages.merge(result,mission.get("prior",{}))
 	return result
 
@@ -1170,7 +1197,7 @@ func _refresh_hud() -> void:
 	_mode_btn_snap.button_pressed = _fire_mode == 1
 	_mode_btn_aimed.button_pressed = _fire_mode == 2
 	var side := "X-COM Turn" if _map.get_active_faction() == 0 else "Alien Turn..."
-	_turn_label.text = "Turn %d — %s — %s" % [_map.get_turn_number(), side, _local_time()]
+	_turn_label.text = "Turn %d â€” %s â€” %s" % [_map.get_turn_number(), side, _local_time()]
 
 	var u: TftdUnitNode = _map.get_selected_unit()
 	_unit_label.text = str(u.name) if u else "No aquanaut selected"
@@ -1874,10 +1901,9 @@ func _cancel_transfer()->void:
 func _abort() -> void:
 	_battle_over = true
 	_clear_preview()
-	_result_label.text = "MISSION ABORTED\n%d returned with the craft, %d left behind." % [_abort_counts.x, _abort_counts.y]
-	if _transfer_exit:_result_label.text="ADVANCING TO NEXT STAGE"
+	_aborted = not _transfer_exit
 	_end_turn_btn.disabled = true
-	_result_panel.visible = true
+	_show_debrief()
 
 func _refresh_spotted() -> void:
 	if _hud_root == null or _map == null:

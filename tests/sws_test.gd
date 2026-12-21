@@ -32,6 +32,18 @@ func run():
 		if model in ["TANK01","TANK01J"]:
 			assert(m.get_shot_tu(u,false)==(21 if model=="TANK01" else 31))
 			var target=m.get_units().filter(func(v):return v.get_faction()==1)[0]
+			if not m.has_clear_shot(u,target.get_grid_pos()):
+				var blocked=m.unit_fire(u,target.get_grid_pos(),false)
+				assert(not blocked.fired and blocked.get("blocked",false))
+				# Spawn points can be behind coral. Move the target into
+				# a clear lane to test the restored vehicle's actual gun.
+				for y in m.get_map_rows():
+					for x in m.get_map_cols():
+						var p=Vector3i(x,y,u.get_grid_pos().z)
+						if not m.is_standable(p) or m.unit_at(p):continue
+						m.debug_place_unit(target,p)
+						if m.has_clear_shot(u,p):break
+					if m.has_clear_shot(u,target.get_grid_pos()):break
 			var shot=m.unit_fire(u,target.get_grid_pos(),false)
 			assert(shot.get("fired",false))
 			print(model," shot ",shot.shot," ",shot.start_world)

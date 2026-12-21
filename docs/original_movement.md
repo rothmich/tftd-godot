@@ -16,6 +16,10 @@ Worked out from the player's own decompile (kept outside this project), for beha
    included, passes one level up. Arriving 16 voxels up or more under a tile with a floor, or on top of a part as tall
    as the level, puts the unit on the level above.
 
+## Stair costs
+
+[OpenXcom Pathfinding::getTUCost](https://github.com/OpenXcom/OpenXcom/blob/master/src/Battlescape/Pathfinding.cpp) adds one TU before the diagonal multiplier on a stair ascent. Ordinary stairs keep this rule. The Triton’s marked hull step uses the DOS destination cost when climbing diagonally onto the roof. The connection between parts 31 and 34 clears only the specified corner 29, in either direction, for a single-tile unit.
+
 ## Our departures
 
 - **Following a diagonal wall.** Rule 4 treats a blocking corner as solid. For a one-tile unit moving on the

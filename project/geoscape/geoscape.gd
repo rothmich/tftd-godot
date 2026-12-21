@@ -60,7 +60,7 @@ func _ready() -> void:
 		var result: Dictionary = Engine.get_meta("tftd_mission_result")
 		Engine.remove_meta("tftd_mission_result")
 		state.apply_result(result)
-		if result.has("report"):_news.append({"what":"debrief","data":result.report})
+		if result.has("report") and not result.get("shown",false):_news.append({"what":"debrief","data":result.report})
 		for start in range(0,state.service_news.size(),5):
 			_news.append({"what":"service","names":state.service_news.slice(start,start+5)})
 		var recovered := []

@@ -1,4 +1,10 @@
 extends SceneTree
+# Isolate mouse modifiers from camera projection in the input test.
+class FixedPick extends Camera3D:
+	var tile: Vector3i
+	func tile_at(_position): return tile
+	func is_scroll_click(_position): return false
+
 const Stages=preload("res://geoscape/stages.gd")
 const Stock=preload("res://scripts/map_loader.gd").STOCK_IDS
 func _initialize(): run.call_deferred()
@@ -42,21 +48,53 @@ func run():
 		var tile=Vector3i(u.get_grid_pos().x,0,3)
 		var before=u.get_tu()
 		shots.clear()
-		var result=map.fire_auto_shot(tile)
+		if i == 0:
+			# A squadmate between shooter and target must veto the entire burst.
+			var positions = [crew[0].get_grid_pos(), crew[1].get_grid_pos(), crew[2].get_grid_pos()]
+			for j in 3:
+				map.debug_place_unit(crew[j], Vector3i(2+j, 2, 3))
+			var blocked = map.fire_auto_shot(crew[2].get_grid_pos())
+			assert(not blocked.fired and blocked.get("blocked", false) and shots.is_empty())
+			assert(u.get_tu()==before and map.get_unit_items(u)[0].clip_rounds==row[4])
+			var camera = scene._cam
+			var pick = FixedPick.new()
+			scene._cam = pick
+			pick.tile = crew[2].get_grid_pos()
+			var click = InputEventMouseButton.new()
+			click.button_index = MOUSE_BUTTON_LEFT
+			click.pressed = true
+			scene._unhandled_input(click)
+			assert(scene._cost_label.text.begins_with("Line of fire blocked") and shots.is_empty())
+			for j in 3:
+				map.debug_place_unit(crew[j], positions[j])
+			pick.tile = tile
+			scene._unhandled_input(click)
+			assert(shots.is_empty() and u.get_tu() == before)
+			click.ctrl_pressed = true
+			scene._unhandled_input(click)
+			scene._cam = camera
+			pick.free()
+			assert(shots.size() == 3 and u.get_tu() == before-info.tu)
+			assert(map.get_unit_items(u)[0].clip_rounds == row[4]-3)
+			print("BLOCKED AND CTRL-CLICK PASS")
+			await create_timer(.35).timeout
+			shots.clear()
+			var second = map.fire_auto_shot(tile, true)
+			assert(second.fired and shots.size()==3)
+			assert(not map.fire_auto_shot(tile, true).fired and map.get_unit_items(u)[0].clip_rounds==3)
+			await create_timer(.35).timeout
+			continue
+		var result=map.fire_auto_shot(tile, true)
 		var count=mini(3,row[4])
 		assert(result.fired and result.rounds==count and shots.size()==count)
 		assert(u.get_tu()==before-info.tu and map.get_unit_items(u)[0].clip_rounds==row[4]-count)
 		await create_timer(.35).timeout
 		assert(scene._burst_pending==0)
-		if i==0:
-			map.fire_auto_shot(tile)
-			assert(not map.fire_auto_shot(tile).fired and map.get_unit_items(u)[0].clip_rounds==3)
-			await create_timer(.35).timeout
 		if i==4:assert(map.auto_shot_info(u).is_empty())
 	print("AUTO SHOT PASS")
 	scene._battle_over=true
-	scene._result_panel.visible=true
-	var buttons=scene._result_panel.get_child(0).get_child(1)
+	scene._abort()
+	var buttons=scene._result_panel.actions
 	assert(buttons.get_child(0).text=="Continue" and buttons.get_child(1).text=="Main Menu")
 	Engine.set_meta("tftd_geo_state",preload("res://geoscape/geo_state.gd").new_campaign())
 	buttons.get_child(1).pressed.emit()

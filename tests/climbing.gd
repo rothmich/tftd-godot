@@ -195,14 +195,21 @@ func _cover(map: TftdMapNode, u: TftdUnitNode) -> void:
 	map.select_unit_at(shooter.get_grid_pos())
 	_check(not map.has_clear_shot(shooter, target.get_grid_pos()), "kneeling behind the mast: no clear shot")
 	_check(not map.can_see(shooter, target), "kneeling behind the mast: out of sight")
+	var tu := shooter.get_tu()
+	var items := map.get_unit_items(shooter)
+	for aimed in [false, true]:
+		var blocked := map.fire_shot(target.get_grid_pos(), aimed)
+		_check(not blocked.fired and blocked.get("blocked", false), "normal fire refused behind mast")
+		_check(shooter.get_tu() == tu and map.get_unit_items(shooter) == items, "blocked shot costs no TU or ammunition")
+	# Ctrl-click still fires into cover without bypassing projectile collision.
 	var on_mast := 0
 	var on_unit := 0
 	var fired := 0
 	while fired < 10:
-		var r: Dictionary = map.unit_fire(shooter, target.get_grid_pos(), true)
+		var r: Dictionary = map.unit_fire(shooter, target.get_grid_pos(), true, true)
 		if not r.get("fired", false):
 			map.unit_reload(shooter)
-			r = map.unit_fire(shooter, target.get_grid_pos(), true)
+			r = map.unit_fire(shooter, target.get_grid_pos(), true, true)
 		if not r.get("fired", false):
 			if ours.is_empty(): break
 			map.debug_place_unit(shooter, O + Vector3i(9, 7, 0))

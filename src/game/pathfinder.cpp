@@ -248,7 +248,10 @@ int Pathfinder::tile_step(const Vector3i &from, int dx, int dy, Vector3i &land) 
                 const uint16_t corner = _map.at(side.x, side.y, side.z).object;
                 const McdRecord *obj = get_mcd(corner);
                 if (obj == nullptr || obj->big_wall == 0) continue;
-                if (climbs_past(src.object, dst.object, corner)) continue; // our departure, see EXTRA_CLIMBS
+                // The marked Triton wing connection works in both directions.
+                // Keep all four wall tests and the other corner intact.
+                if (_size == 1 && dz == 0 && (climbs_past(src.object, dst.object, corner) ||
+                        climbs_past(dst.object, src.object, corner))) continue;
                 // A thin wall parallel to a single diver's step leaves the near corner clear.
                 // TFTD LOFTEMPS 35 follows x=y and 36 follows x+y=15. Require the
                 // same shape throughout so solid bases and mixed obstacles still block.
@@ -275,7 +278,11 @@ int Pathfinder::tile_step(const Vector3i &from, int dx, int dy, Vector3i &land) 
     }
     if (up) {
         if (tile_t_level(Vector3i(from.x, from.y, entered.z)) - tile_t_level(entered) > 8) return -1;
-        ++cost;
+        // The marked Triton chamfer is a hull step, not an ordinary
+        // staircase. Use the DOS floor cost before the diagonal multiplier.
+        const bool hull_step = _size == 1 && diagonal && src.object < _mcd.size() &&
+            _mcd[src.object].climb_from != 0;
+        if (!hull_step) ++cost;
     } else if (!down_stair && floored(flr) && start_t - t_of(dest) > 8) return -1;
     cost += corner_tu;
     if (cost <= 0) cost = 4;

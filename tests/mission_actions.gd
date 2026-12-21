@@ -36,6 +36,19 @@ func run():
 		assert(b._towing==0)
 		m.turn_changed.disconnect(b._on_turn_changed)
 		m.end_turn()
+		# Soldiers start inside the Triton. Verify that its hull blocks fire,
+		# then set up a clear shot for the camera test.
+		var attacker=aliens[0]
+		if not m.has_clear_shot(attacker,start):
+			var before=attacker.get_tu()
+			var blocked=m.unit_fire(attacker,start,false,true)
+			assert(not blocked.fired and blocked.get("blocked",false) and attacker.get_tu()==before)
+			for offset in [Vector3i.RIGHT,Vector3i.LEFT,Vector3i.UP,Vector3i.DOWN]:
+				var pos=attacker.get_grid_pos()+offset
+				if not m.is_standable(pos) or m.unit_at(pos):continue
+				m.debug_place_unit(u,pos)
+				start=u.get_grid_pos()
+				if m.has_clear_shot(attacker,start):break
 		var home=cam._pivot
 		var fired=false
 		for a in aliens:

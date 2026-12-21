@@ -219,7 +219,7 @@ private:
     void _on_unit_fallen();
     int unit_index(const TftdUnitNode *unit) const;
     bool find_aim_point(const std::vector<tftd::UnitVoxelBox> &boxes, int shooter, const Vector3i &tile, Vector3i &aim) const;
-    Dictionary execute_shot(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed, int burst_index = -1);
+    Dictionary execute_shot(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed, int burst_index = -1, bool force_fire = false);
     int adjusted_accuracy(TftdUnitNode *shooter, int accuracy) const;
     Dictionary execute_launch(TftdUnitNode *shooter, const std::vector<Vector3i> &way);
     Dictionary execute_strike(TftdUnitNode *attacker, const Vector3i &target_tile);
@@ -443,11 +443,11 @@ public:
     int get_shot_tu(TftdUnitNode *shooter, bool aimed) const;
     int get_hit_chance(TftdUnitNode *shooter, bool aimed) const;
     Dictionary auto_shot_info(TftdUnitNode *shooter) const;
-    Dictionary fire_auto_shot(const Vector3i &target_tile);
-    Dictionary fire_shot(const Vector3i &target_tile, bool aimed);
+    Dictionary fire_auto_shot(const Vector3i &target_tile, bool force_fire = false);
+    Dictionary fire_shot(const Vector3i &target_tile, bool aimed, bool force_fire = false);
     Dictionary launch(const Array &waypoints); // tiles; the selected unit
     Dictionary unit_launch(TftdUnitNode *shooter, const Array &waypoints);
-    Dictionary unit_fire(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed);
+    Dictionary unit_fire(TftdUnitNode *shooter, const Vector3i &target_tile, bool aimed, bool force_fire = false);
     bool apply_terrain_damage(const Vector3i &tile, int part, int damage);
     int terrain_hit_damage(int power, int damage_type, const Vector3i &tile, int part) const; // a rolled direct hit; -1: none
     Dictionary explode_at(const Vector3i &center, int power, int damage_type); // a blast as a grenade's of that power
