@@ -34,7 +34,7 @@ const VOLUMETRIC := true # Godot's volumetric fog for the glow round the lamps a
 const LIGHT_GAIN := 2.0 # a room light's energy: its Blender watts / 60, times this
 const OCC := 0.2 # the staff's walking grid, metres a square
 const GRID_BOX := AABB(Vector3(0, 0, 0), Vector3(60, 7, 60)) # the base's 6 x 6 cells and the tallest room on them
-const TFTD_ROOT: String = preload("res://basescape/ui_kit.gd").TFTD_ROOT
+static var TFTD_ROOT: String = preload("res://scripts/game_data.gd").root()
 ## The craft the battle draws from their Blender pieces (tools/blender/terrain/models/<type>): in a pen as the battle
 ## shows them, shrunk.
 const CRAFT_MODELS := ["TRITON", "HAMMER", "LEVIATH"]

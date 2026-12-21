@@ -6,7 +6,7 @@ extends RefCounted
 ## letters from "!" on, each pixel a shade 1 to 5 added to the text's colour). Everything is drawn into one 320 x 200
 ## picture, as the game draws its screen, and shown enlarged with its pixels kept square and sharp.
 
-const ROOT := "C:/Program Files (x86)/Steam/steamapps/common/X-COM Terror from the Deep/TFD" # as main.tscn has it
+static var ROOT: String = preload("res://scripts/game_data.gd").root()
 const W := 320
 const H := 200
 

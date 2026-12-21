@@ -11,7 +11,7 @@ extends RefCounted
 ## A type with no battle map (or the game's files missing) has no node: the scene puts a stand-in in its place, and a
 ## hit on it is shown but not recorded, there being no map for a crash site to blow it on.
 
-const TFTD_ROOT := "C:/Program Files (x86)/Steam/steamapps/common/X-COM Terror from the Deep/TFD"
+static var TFTD_ROOT: String = preload("res://scripts/game_data.gd").root()
 
 var node: Node3D = null
 var live := false             # node is the live TftdUsoTarget
@@ -19,7 +19,8 @@ var size := Vector3(12, 3, 12) # the node's box at scale 1 (as turned)
 var footprint := Vector2.ZERO # the tiles its map fills, in metres (the battle's units)
 
 ## Builds the sub (node null if the type has no map or the game's files are missing).
-static func make(uso_type: String, depth: int, root := TFTD_ROOT) -> RefCounted:
+static func make(uso_type: String, depth: int, root: String = "") -> RefCounted:
+	if root.is_empty(): root = TFTD_ROOT
 	var t := new()
 	var n: Node3D = TftdMapNode.build_uso_target(root, uso_type, clampi(depth, 1, 3))
 	if n == null:

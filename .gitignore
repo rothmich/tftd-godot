@@ -31,3 +31,6 @@ thirdparty/godot-cpp/
 project/models/
 __pycache__/
 cache/
+
+# Local path to the player’s original installation
+/project/tftd-path.txt

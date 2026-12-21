@@ -43,6 +43,7 @@ const TERRAIN_SETS := {
 }
 
 func _ready() -> void:
+	tftd_root = preload("res://scripts/game_data.gd").root(tftd_root)
 	var currents := preload("res://scripts/seabed_motion.gd").new()
 	currents.name = "SeabedMotion"
 	add_child(currents)

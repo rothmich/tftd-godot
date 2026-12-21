@@ -20,7 +20,7 @@ extends RefCounted
 
 const CLICK := 120 # SAMPLE.CAT: the button click, 0.73 s
 const WINDOW := 98 # SAMPLE.CAT: a window opening, 0.94 s
-const TFTD_ROOT := "C:/Program Files (x86)/Steam/steamapps/common/X-COM Terror from the Deep/TFD" # as main.tscn has it
+static var TFTD_ROOT: String = preload("res://scripts/game_data.gd").root()
 
 static var root := TFTD_ROOT # the player's game folder (set it if a screen knows better)
 static var enhanced := true # the cleaned-up copy, as the battle's "Enhanced sound" does; false for the untouched one

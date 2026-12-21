@@ -10,7 +10,7 @@ extends RefCounted
 ## buttons, bars and letters are our own crisp drawing in the game's colours; the game's pictures (the screens'
 ## backgrounds, the base's pieces) are shown with their pixels kept square and sharp, not smoothed.
 
-const TFTD_ROOT := "C:/Program Files (x86)/Steam/steamapps/common/X-COM Terror from the Deep/TFD"
+static var TFTD_ROOT: String = preload("res://scripts/game_data.gd").root()
 const W := 320
 const H := 200
 const PAL_GEOSCAPE := 0
