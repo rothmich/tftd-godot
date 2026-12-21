@@ -18,6 +18,8 @@
 using namespace godot;
 
 void TftdMapNode::_bind_methods() {
+    ClassDB::bind_method(D_METHOD("tactical_snapshot"), &TftdMapNode::tactical_snapshot);
+    ClassDB::bind_method(D_METHOD("restore_tactical", "state"), &TftdMapNode::restore_tactical);
     bind_gesture_methods();
     bind_door_motion_methods();
     ClassDB::bind_method(
@@ -465,6 +467,7 @@ void TftdMapNode::spawn_battlefield_units(int count) {
         if (inside + i < _field.aliens.size()) aliens.push_back(_field.aliens[inside + i]);
     }
     spawn_squads(_field.squad, aliens, count);
+    if (has_meta("craft_stock") && !_field.squad.empty()) issue_manifest(get_meta("craft_stock"));
 }
 
 void TftdMapNode::spawn_squads(const std::vector<Vector3i> &xcom, const std::vector<Vector3i> &aliens, int count) {

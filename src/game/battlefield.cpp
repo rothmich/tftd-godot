@@ -43,7 +43,7 @@ public:
             if (m.cols == BLOCK && m.rows == BLOCK) _small.push_back(name);
             if (m.cols == 2 * BLOCK && m.rows == 2 * BLOCK) _large.push_back(name);
         }
-        if (_small.empty() && !terrain.empty()) throw std::runtime_error("no map blocks named " + terrain);
+        if (_small.empty() && !terrain.empty() && terrain != "LINERT" && terrain != "CARGO") throw std::runtime_error("no map blocks named " + terrain);
     }
 
     // A vessel alone, set down as on a battlefield (its tiles numbered after BLANKS, its first tile at the origin), with
@@ -68,7 +68,49 @@ public:
         return std::move(_out);
     }
 
+    // OpenXcom SHIP_P1. The 10x20 transport spans two blocks at (1,0).
+    // The H is on z=0. The empty levels over the pad are clearance, not floors.
+    Battlefield ship_deck() {
+        const bool liner = _terrain == "LINERT";
+        auto &map = _out.map;
+        map.cols = 30; map.rows = 70; map.levels = 4;
+        map.tiles.resize(30 * 70 * 4);
+        std::vector<Vector3i> posts, other;
+        auto section = [&](const std::string &name, int row, int height) {
+            const auto block = load_map(_root + "/MAPS/" + name + ".MAP");
+            if (block.cols != 30 || block.rows != height || block.levels != 4) throw std::runtime_error("Unexpected ship block dimensions");
+            copy(block, 0, row);
+            add_nodes({name, 0, row / BLOCK, 3, height / BLOCK, Place::GROUND}, block, posts, other);
+            _out.plan += name + " ";
+        };
+        if (liner) { section("LINERT01", 0, 50); section("LINERT00", 50, 20); }
+        else section("CARGO00", 0, 70);
+        const auto craft = load_map(_root + "/MAPS/" + _craft + ".MAP");
+        if (craft.cols > 10 || craft.rows > 20 || craft.levels > 4) throw std::runtime_error("Transport exceeds the landing pad");
+        const uint16_t first = add_sets({_craft});
+        // Ignore out-of-bank scenery references before appending craft records.
+        for (auto &tile : map.tiles) {
+            for (auto part : {&tile.floor, &tile.west_wall, &tile.north_wall, &tile.object})
+                if (*part >= first) *part = 0;
+        }
+        _out.triton = Vector3i(10, 0, 0);
+        _out.triton_first = first;
+        _out.triton_last = first + load_mcd(_root + "/TERRAIN/" + _craft + ".MCD").size() - 1;
+        _out.craft_cols = craft.cols; _out.craft_rows = craft.rows;
+        set_down(craft, 10, 0, first);
+        find_deck(craft, 10, 0);
+        _out.plan += _craft + "@10,0";
+        shuffle(posts, _rng); shuffle(other, _rng);
+        posts.insert(posts.end(), other.begin(), other.end());
+        for (const auto &t : posts) {
+            if (t.z < 2 && t.y < 16 && t.x >= 7 && t.x < 23) continue;
+            if (std::find(_out.aliens.begin(), _out.aliens.end(), t) == _out.aliens.end()) _out.aliens.push_back(t);
+        }
+        return std::move(_out);
+    }
+
     Battlefield build() {
+        if (_terrain == "LINERT" || _terrain == "CARGO") return ship_deck();
         if (_terrain == "PORT" || _terrain == "ISLAND") {
             build_terror();
             stitch();

@@ -21,6 +21,7 @@
 namespace godot {
 
 class TftdUnitNode : public Node3D {
+    friend class TftdMapNode;
     GDCLASS(TftdUnitNode, Node3D)
 
 private:
@@ -325,6 +326,10 @@ public:
 
     void set_facing(int dir);
     int get_facing() const { return _facing; }
+    Vector3i footfall_tile() const {
+        return _moving && _step_progress >= 0.5f && _path_idx + 1 < _path_tiles.size()
+            ? _path_tiles[_path_idx + 1] : _grid_pos;
+    }
     Vector3i get_grid_pos() const { return _grid_pos; }
     const tftd::UnitType &get_type() const { return *_type; }
     String get_type_key() const { return _type->key; }

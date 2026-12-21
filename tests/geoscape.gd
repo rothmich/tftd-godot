@@ -283,6 +283,7 @@ func _panel() -> void:
 	_check(g._dist < dist, "zoom in brings it nearer")
 	_press(p, "zoom_out")
 	_check(g._dist > dist * 0.9, "zoom out takes it away")
+	_press(p, "speed0") # Keep the clock slow while testing modal controls.
 	# Intercept: its window, in Kit's letters, the clock stopped; Cancel closes it
 	_press(p, "intercept")
 	_check(d.visible and _words(d).has("Launch Interception"), "Intercept opens its window (%s)" % [_words(d)])
@@ -491,6 +492,7 @@ func _news() -> void:
 	var Research = load("res://basescape/base_research.gd")
 	var Work = load("res://basescape/pages_work.gd")
 	var s = GeoState.new_game()
+	s.strategy.next = 100000 # Isolate the base news queue from sonar alerts.
 	var base: Dictionary = s.bases[0]
 	Ops.ensure(s, base)
 	var r: Dictionary = Research.start(s, base, "Gauss Technology")

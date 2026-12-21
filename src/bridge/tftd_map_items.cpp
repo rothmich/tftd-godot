@@ -199,6 +199,10 @@ void TftdMapNode::give_kit(TftdUnitNode *unit) {
     if (!unit || !load_items()) return;
     const tftd::UnitType *type = tftd::find_unit_type(unit->get_type_key().utf8().get_data());
     if (!type || !*type->item) return;
+    if (type->faction == 0 && has_meta("craft_stock") && !_field.squad.empty()) {
+        unit->set_uses_items(true);
+        return;
+    }
     const std::string held = type->item;
     int weapon = -1, clip = -1;
     if (held == "gauss rifle") weapon = 17, clip = 48;
@@ -751,4 +755,46 @@ Ref<ArrayMesh> TftdMapNode::get_item_type_mesh(int type) {
     if (type < 0 || type >= static_cast<int>(_item_types.size()) || !ensure_bigobs()) return Ref<ArrayMesh>();
     const tftd::ItemType &t = _item_types[type];
     return tftd::get_cached_item_model(t.bigobs, _bigobs, t.two_handed).near_mesh;
+}
+
+// A single finite manifest. Give each soldier a weapon before distributing
+// spares. Unissued gear stays on the transport's first deployment square.
+void TftdMapNode::issue_manifest(const Dictionary &stock) {
+    if (!load_items() || _field.squad.empty()) return;
+    std::vector<int> left(_item_types.size(), 0);
+    for (int i = 0; i < int(left.size()); ++i)
+        left[i] = std::clamp(int(stock.get(i, 0)), 0, 999);
+    const Vector3i pile = _field.squad.front();
+    std::vector<std::pair<TftdUnitNode *, int>> issued;
+    for (auto *u : _units) {
+        if (u->get_faction() != 0) continue;
+        int ammo = -1;
+        std::vector<int> order = {2, 4, 8, 0, 12, 17, 16, 18, 36, 34, 38};
+        if (issued.size() == 2) order.insert(order.begin(), 4);
+        if (issued.size() == 5) order.insert(order.begin(), 8);
+        for (int w : order) {
+            if (w >= int(left.size()) || !left[w]) continue;
+            for (int a : _item_types[w].ammo)
+                if (a >= 0 && a < int(left.size()) && left[a]) { ammo = a; break; }
+            if (ammo < 0 && _item_types[w].needs_ammo()) continue;
+            const int gun = new_item(w, u, tftd::RIGHT_HAND, 0, 0, u->get_grid_pos());
+            --left[w];
+            if (ammo >= 0) {
+                const int clip = new_item(ammo, u, -1, 0, 0, u->get_grid_pos());
+                _items[gun].clip = clip;
+                _items[clip].loaded_in = gun;
+                --left[ammo];
+            }
+            break;
+        }
+        issued.emplace_back(u, ammo);
+        sync_unit_weapon(u);
+    }
+    for (auto [u, a] : issued) {
+        if (a >= 0 && left[a] > 0) { --left[a]; new_item(a, u, tftd::BELT, 0, 0, u->get_grid_pos()); }
+        if (left.size() > 19 && left[19]) { --left[19]; new_item(19, u, tftd::BELT, 2, 0, u->get_grid_pos()); }
+    }
+    for (int i = 0; i < int(left.size()); ++i)
+        for (int j = 0; j < left[i]; ++j) new_item(i, nullptr, tftd::GROUND, 0, 0, pile);
+    refresh_ground_items();
 }

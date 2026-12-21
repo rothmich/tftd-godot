@@ -18,6 +18,7 @@ var _mode_btn_aimed: Button
 var _right_press := Vector2.ZERO
 var _waypoints: Array[Vector3i] = [] # of a steered shot that is being planned
 
+const BattleOptions := preload("res://scripts/battle_options.gd")
 const AlienAI := preload("res://scripts/alien_ai.gd")
 var _ai: Node
 var _effects: ShotEffects
@@ -93,14 +94,13 @@ var _shots_menu: HandActions
 const CampaignPrefs := preload("res://geoscape/preferences.gd")
 
 func _ready() -> void:
+	preload("res://scripts/tactical_records.gd").watch_shutdown(get_tree())
 	CampaignPrefs.apply()
 	_show_way = bool(CampaignPrefs.value("preview",false))
 	preload("res://geoscape/geo_music.gd").silence(get_tree()) # the battle has its own music
 	_map = get_node_or_null(map_node_path) as TftdMapNode
 	_cam = get_node_or_null(camera_path) as Camera3D
-	if _cam:
-		_cam.pan_speed = float(CampaignPrefs.value("pan",16))
-		_cam.edge_scroll = bool(CampaignPrefs.value("edges",true))
+	BattleOptions.apply_to(_map,_cam)
 	_build_preview_assets()
 	_build_hud()
 	_effects = ShotEffects.new()
@@ -130,6 +130,12 @@ func _ready() -> void:
 		for u in _map.get_units():
 			if u.can_be_wounded():
 				u.wounded.connect(_on_unit_wounded.bind(u))
+		if not _map.restored and _map.battlefield and _map.terrain in ["LINERT","CARGO"]:
+			for member in _map.get_units():
+				if member.get_faction()==0 and member.is_alive():
+					_map.select_unit_at(member.get_grid_pos())
+					_cam.focus(member.global_position)
+					break
 		_ai = AlienAI.new()
 		_ai.setup(_map)
 		_ai.alien_turn_finished.connect(_on_alien_turn_finished)
@@ -333,7 +339,8 @@ func _build_hud() -> void:
 	row.add_child(_end_turn_btn)
 
 	# Top right: the options, out of the way.
-	var options := MenuButton.new()
+	var options := Button.new()
+	options.pressed.connect(_show_options)
 	options.text = "Options"
 	options.flat = false
 	options.focus_mode = Control.FOCUS_NONE
@@ -342,8 +349,10 @@ func _build_hud() -> void:
 	options.offset_right = -12
 	options.offset_top = 10
 	root.add_child(options)
-	_options = options
-	var menu := options.get_popup()
+	_options = MenuButton.new()
+	_options.hide()
+	root.add_child(_options)
+	var menu := _options.get_popup()
 	menu.hide_on_checkable_item_selection = false
 	menu.add_check_item("Sound")
 	menu.add_check_item("Music")
@@ -504,6 +513,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 	match event.keycode:
+		KEY_ESCAPE:
+			if is_instance_valid(_minimap): _toggle_map()
+			elif is_instance_valid(_sheet): _toggle_sheet()
+			else: _show_options()
 		KEY_TAB: _select_next(-1 if event.shift_pressed else 1)
 		KEY_1: _set_fire_mode(0)
 		KEY_2:
@@ -554,6 +567,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if toward.x >= 0 and _map.order_turn(toward):
 				_refresh_hud()
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		if _cam.is_scroll_click(event.position): return
 		var tile := _pick_under_mouse(event.position)
 		if tile.x < 0:
 			return
@@ -869,6 +883,7 @@ func _start_battle(map_name: String) -> void:
 	_ai.reset_memory()
 	_map.map_name = map_name
 	_map.start()
+	_apply_daylight()
 	_battle_over = false
 	_result_panel.visible = false
 	_end_turn_btn.disabled = false
@@ -923,7 +938,7 @@ func _on_shot_fired(shooter: TftdUnitNode, result: Dictionary) -> void:
 	if result.has("victims"): # it is under way for a while: tell nothing yet
 		_cost_label.text = "Torpedo away"
 		_check_win_loss()
-		await get_tree().create_timer(result.flight_time).timeout
+		await get_tree().create_timer(result.flight_time, false).timeout
 		if not is_inside_tree():
 			return
 	var hit: TftdUnitNode = result.unit if is_instance_valid(result.unit) else null
@@ -960,14 +975,14 @@ func _play_shot_sounds(shooter: TftdUnitNode, result: Dictionary) -> void:
 		_strike_noises(result, end_world)
 		var swing := maxf(0.0, flight - 0.14)
 		if swing > 0.0:
-			await get_tree().create_timer(swing).timeout
+			await get_tree().create_timer(swing, false).timeout
 			if not is_inside_tree():
 				return
 		flight -= swing
 	if fire_sfx >= 0:
 		_map.play_sound(fire_sfx, start_world)
 
-	await get_tree().create_timer(flight).timeout
+	await get_tree().create_timer(flight, false).timeout
 	if not is_inside_tree():
 		return
 
@@ -998,7 +1013,7 @@ func _strike_noises(result: Dictionary, at: Vector3) -> void:
 		sound.volume_db = 4.0
 	else:
 		var start := flight - 0.02 if strike == "tazer" else flight
-		await get_tree().create_timer(start).timeout
+		await get_tree().create_timer(start, false).timeout
 		if not is_inside_tree():
 			return
 		if strike == "tazer":
@@ -1099,13 +1114,15 @@ func _read_panel() -> ImageTexture:
 
 # Time units (row 41) and health (row 49) from x 170, a point to a pixel up to 101: rows 0 and 2 and an end cap
 # to the most, the middle row to what is left. Energy and morale (rows 45, 53) are not kept by this engine.
-func _draw_panel_bars() -> void:
+# `ci` is the node being drawn: a panel being rebuilt can still draw once before it is freed, and must draw
+# on itself, not on the new panel's bars.
+func _draw_panel_bars(ci: Control) -> void:
 	var u: TftdUnitNode = _map.get_selected_unit() if _map else null
 	if u == null or _palette.size() < 256:
 		return
 	var k := _panel_scale
 	if not _panel_old_art: # the same bars, smooth, over the panel's own art
-		HudArt.draw_bars(_panel_bars, k, [[41, u.get_tu(), u.get_max_tu(), _palette[0x97], _palette[0x94]],
+		HudArt.draw_bars(ci, k, [[41, u.get_tu(), u.get_max_tu(), _palette[0x97], _palette[0x94]],
 			[49, u.get_health(), u.get_max_health(), _palette[0x0B], _palette[9]]])
 		return
 	for bar in [[41, u.get_tu(), u.get_max_tu(), 0x97, 0x94], [49, u.get_health(), u.get_max_health(), 0x0B, 9]]:
@@ -1113,10 +1130,10 @@ func _draw_panel_bars() -> void:
 		var now := clampi(bar[1], 0, most)
 		var y: float = bar[0]
 		var edge: Color = _palette[bar[3]]
-		_panel_bars.draw_rect(Rect2(Vector2(170, y) * k, Vector2(most, 1) * k), edge)
-		_panel_bars.draw_rect(Rect2(Vector2(170, y + 2) * k, Vector2(most, 1) * k), edge)
-		_panel_bars.draw_rect(Rect2(Vector2(170 + most, y) * k, Vector2(1, 3) * k), edge)
-		_panel_bars.draw_rect(Rect2(Vector2(170, y + 1) * k, Vector2(now, 1) * k), _palette[bar[4]])
+		ci.draw_rect(Rect2(Vector2(170, y) * k, Vector2(most, 1) * k), edge)
+		ci.draw_rect(Rect2(Vector2(170, y + 2) * k, Vector2(most, 1) * k), edge)
+		ci.draw_rect(Rect2(Vector2(170 + most, y) * k, Vector2(1, 3) * k), edge)
+		ci.draw_rect(Rect2(Vector2(170, y + 1) * k, Vector2(now, 1) * k), _palette[bar[4]])
 
 func _scale2x(src: PackedByteArray, w: int, h: int) -> PackedByteArray:
 	var out := PackedByteArray()
@@ -1291,7 +1308,7 @@ func _build_original_panel(root: Control) -> void:
 	_panel_bars = Control.new()
 	_panel_bars.size = _panel.size
 	_panel_bars.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_panel_bars.draw.connect(_draw_panel_bars)
+	_panel_bars.draw.connect(_draw_panel_bars.bind(_panel_bars))
 	_panel.add_child(_panel_bars)
 	# What the click would cost or do, over the panel.
 	_panel_info = Label.new()
@@ -1331,9 +1348,9 @@ func _mine() -> bool: # may the player give an order now?
 	return _map != null and not _battle_over and _map.get_active_faction() == 0 and not _map.any_unit_moving()
 
 func _show_options() -> void:
-	var menu := _options.get_popup()
-	menu.position = Vector2i(get_viewport().get_mouse_position()) - Vector2i(0, 170)
-	menu.popup()
+	if get_tree().paused or _battle_over or not _map or _map.get_active_faction()!=0 or is_instance_valid(_inventory): return
+	if _shots_menu: _shots_menu.hide()
+	add_child(BattleOptions.new())
 
 func _show_shots() -> void:
 	_show_hand_menu(2)
@@ -1411,29 +1428,7 @@ func _local_time() -> String:
 
 func _apply_daylight() -> void:
 	_darkness = clampf(_map.get_sun_shade() / 16.0, 0.0, 1.0)
-	var day := 1.0 - _darkness
-	var env_node := get_node_or_null("WorldEnvironment") as WorldEnvironment
-	if env_node and env_node.environment:
-		var env := env_node.environment
-		env.ambient_light_energy = lerpf(0.10, 1.1, day)
-		env.background_color = Color(0.015, 0.055, 0.09).lerp(Color(0.004, 0.012, 0.022), _darkness)
-		env.volumetric_fog_albedo = Color(0.06, 0.22, 0.3) * lerpf(0.25, 1.0, day)
-	var sun := get_node_or_null("DirectionalLight3D") as DirectionalLight3D
-	if sun:
-		sun.light_energy = 0.9 * day
-		sun.visible = day > 0.01
-	# The game's pictures are lit from the front, where the view is: a soft daylight from there, so the faces turned
-	# to the player show their colours (the sun above comes from behind). It goes with the sun.
-	var fill := get_node_or_null("FrontLight") as DirectionalLight3D
-	if fill == null:
-		fill = DirectionalLight3D.new()
-		fill.name = "FrontLight"
-		fill.light_color = Color(1.0, 0.94, 0.84)
-		fill.shadow_enabled = false
-		add_child(fill)
-		fill.look_at_from_position(Vector3(1.0, 1.1, 1.0), Vector3.ZERO, Vector3.UP) # from the south-east, above
-	fill.light_energy = 0.75 * day
-	fill.visible = day > 0.01
+	preload("res://scripts/map_lighting.gd").apply(self, int(_map.depth) == 0, _darkness)
 	_update_lamps()
 
 func _make_lamp(colour: Color) -> OmniLight3D:

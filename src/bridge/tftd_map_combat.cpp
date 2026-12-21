@@ -456,8 +456,8 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
     const Vector3 muzzle = shooter->aim_at(struck);
     res["start_world"] = muzzle;
     res["end_world"] = struck;
-    const float flight = shooter->get_weapon_type().arcing ? std::clamp(muzzle.distance_to(struck) / 16.0f, 0.35f, 0.9f)
-        : std::clamp(muzzle.distance_to(struck) / 42.0f, 0.06f, 0.5f);
+    const float flight = (shooter->get_weapon_type().arcing ? std::clamp(muzzle.distance_to(struck) / 16.0f, 0.35f, 0.9f)
+        : std::clamp(muzzle.distance_to(struck) / 42.0f, 0.06f, 0.5f)) / float(get_meta("projectile_rate", 1.0));
     res["flight_time"] = flight; // the damage is done at once, but he falls when the shot arrives
     res["shot"] = static_cast<int>(shooter->get_weapon_type().shot);
     res["underwater"] = _depth > 0;
@@ -566,7 +566,7 @@ Dictionary TftdMapNode::execute_launch(TftdUnitNode *shooter, const std::vector<
     path.set(0, shooter->aim_at(path[1]));
     float length = 0.0f;
     for (int i = 1; i < path.size(); ++i) length += static_cast<float>(path[i - 1].distance_to(path[i]));
-    const float flight = std::clamp(length / 15.0f, 0.3f, 4.0f);
+    const float flight = std::clamp(length / 15.0f, 0.3f, 4.0f) / float(get_meta("projectile_rate", 1.0));
 
     res["fired"] = true;
     res["melee"] = false;
@@ -867,6 +867,15 @@ void TftdMapNode::rebuild_chunks(const PackedInt32Array &chunks) {
 // `delay` it is seen.
 void TftdMapNode::settle_units(float delay) {
     for (TftdUnitNode *u : _units) settle(u, delay);
+    bool dropped = false;
+    for (auto &item : _items) {
+        if (item.type < 0 || item.owner || item.loaded_in >= 0 || item.tile.z <= 0) continue;
+        const Vector3i below = landing_tile(item.tile);
+        if (below == item.tile) continue;
+        item.tile = below;
+        dropped = true;
+    }
+    if (dropped && !_no_redraw) refresh_ground_items();
     if (delay > 0.0f && is_inside_tree()) get_tree()->create_timer(delay)->connect("timeout", callable_mp(this, &TftdMapNode::show_settled));
 }
 

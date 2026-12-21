@@ -53,7 +53,7 @@ func play(result: Dictionary) -> void:
 		return
 	if kind == Shot.CLAW:
 		if struck:
-			get_tree().create_timer(result.get("flight_time", 0.1)).timeout.connect(_strike.bind(kind, to, to - from, false))
+			get_tree().create_timer(result.get("flight_time", 0.1), false).timeout.connect(_strike.bind(kind, to, to - from, false))
 		return
 	if not LOOKS.has(kind) or from.distance_to(to) < 0.05:
 		return

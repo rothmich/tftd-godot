@@ -231,6 +231,21 @@ void TftdMapNode::load_terrain_models() {
     _part_models.assign(_mcd_table.size(), Ref<ArrayMesh>());
     _part_lift.assign(_mcd_table.size(), 0.0f);
     const String dir = ProjectSettings::get_singleton()->globalize_path("res://../cache/terrain/models");
+    // Freighter models are isolated so its fittings never replace other maps' shared SEA/XBITS.
+    // Keep using game data when the set is absent or comparing the same map in the viewer.
+    const bool cargo = std::any_of(_mcd_names.begin(), _mcd_names.end(), [](const std::string &key) {
+        return key.starts_with("CARGO1_");
+    });
+    const bool liner = std::any_of(_mcd_names.begin(), _mcd_names.end(), [](const std::string &key) {
+        return key.starts_with("LINERA_");
+    });
+    Ref<Shader> deck_shader;
+    if ((cargo || liner) && !has_meta("cargo_original")) {
+        deck_shader = ResourceLoader::get_singleton()->load("res://shaders/freighter.gdshader");
+    }
+    const bool original_scenery = std::any_of(_mcd_names.begin(), _mcd_names.end(), [](const std::string &key) {
+        return key.starts_with("XBASES01_");
+    });
     int found = 0;
     // A door's open record: the game draws what is left of the door there (a sliding door's jamb, the end of its leaf,
     // the sill it ran on), though nothing of it is solid.
@@ -244,10 +259,12 @@ void TftdMapNode::load_terrain_models() {
         // Nothing drawn (or the craft's own), unless it is a piece of the craft drawn from its Blender pieces that the
         // rules raise units on though it has no solid (the Triton's wing slat, TRITON 11, T -4): its model carries them.
         const bool craft = is_craft_part(static_cast<uint16_t>(i));
+        if (!craft && (original_scenery || ((cargo || liner) && has_meta("cargo_original")))) continue;
         const bool stood_on = _craft_model == "blender" && craft && _mcd_table[i].rec.t_level < 0;
         const bool shows_open = open_door[i] && (!craft || _craft_model == "blender");
         if (_tile_shapes[i].voxels.empty() && !stood_on && !shows_open) continue;
-        const Ref<ArrayMesh> mesh = tftd::load_glb_mesh(dir.path_join(String(_mcd_names[i].c_str()) + ".glb"), Transform3D());
+        const String model_dir = (cargo || liner) && !craft ? dir.path_join(liner ? "liner" : "freighter") : dir;
+        const Ref<ArrayMesh> mesh = tftd::load_glb_mesh(model_dir.path_join(String(_mcd_names[i].c_str()) + ".glb"), Transform3D());
         if (mesh.is_null()) continue;
         // Under water there is nothing bright for metal to mirror, so a metal surface goes black where the game's
         // painted tiles are bright and flat: the terrain takes its colour from the light instead, as the rest of the map.
@@ -257,6 +274,38 @@ void TftdMapNode::load_terrain_models() {
         for (int s = 0; s < mesh->get_surface_count(); ++s) {
             Ref<BaseMaterial3D> m = mesh->surface_get_material(s);
             if (m.is_null()) continue;
+            if (!craft && deck_shader.is_valid() && (mesh->surface_get_format(s) & Mesh::ARRAY_FORMAT_COLOR)) {
+                Ref<ShaderMaterial> paint;
+                paint.instantiate();
+                paint->set_shader(deck_shader);
+                const auto &key = _mcd_names[i];
+                paint->set_shader_parameter("deck", key == "CARGO1_55" || key == "CARGO1_46" || key == "CARGO1_78" ||
+                    key == "CARGO1_85" || key == "CARGO1_92" || key == "CARGO3_05" ||
+                    key == "LINERA_49" || key == "LINERA_50" || key == "LINERA_52" || key == "LINERA_53" ||
+                    key == "LINERA_62" || key == "LINERA_67" || key == "LINERA_87" || key == "LINERB_01" ||
+                    key == "LINERD_00" || key == "LINERD_02" || key == "LINERD_08");
+                if (liner) {
+                    const bool teak = key == "LINERA_49" || key == "LINERA_50" || key == "LINERA_68" ||
+                        key == "LINERA_89" || key == "LINERA_90" || key == "LINERA_91" || key == "LINERA_98";
+                    paint->set_shader_parameter("liner_finish", teak ? 1 : key == "LINERA_62" ? 2 :
+                        (key == "LINERD_00" || key == "LINERD_01" || key == "LINERA_63") ? 3 : 0);
+                }
+                const bool diesel = key == "CARGO2_09" || key == "CARGO2_11" || key == "LINERB_11" || key == "LINERB_12";
+                paint->set_shader_parameter("diesel", diesel);
+                if (diesel) {
+                    // The last paired modules carry the turbocharger and reduction gear.
+                    const String path = model_dir.path_join(String(key.c_str()) + "_drive.glb");
+                    Ref<ArrayMesh> drive = tftd::load_glb_mesh(path, Transform3D());
+                    if (drive.is_valid() && drive->get_surface_count()) {
+                        drive->surface_set_material(0, paint);
+                        mesh->set_meta("drive_end", drive);
+                    }
+                }
+                paint->set_shader_parameter("fabric", key == "CARGO1_58" || key == "CARGO1_60" || key == "CARGO1_96" || key == "LINERA_56" || key == "LINERA_58" || key == "LINERA_76" || key == "LINERD_03" || key == "LINERD_20" || key == "LINERD_21");
+                paint->set_shader_parameter("timber", key == "CARGO1_61" || key == "CARGO1_63" || key == "CARGO1_66" || key == "CARGO1_68" || key == "LINERA_59" || key == "LINERA_61" || key == "LINERC_03" || key == "LINERC_00" || key == "LINERC_01");
+                mesh->surface_set_material(s, paint);
+                continue;
+            }
             // The coral generator supplies a coloured sand bed. Map ripples in
             // world space so identical adjacent tiles don't repeat their relief.
             if (sand_shader.is_valid() && _mcd_names[i].rfind("SAND_", 0) == 0 &&
@@ -379,11 +428,16 @@ void TftdMapNode::place_chunk_models(int cx, int cy, int level) {
                 ++slot;
                 if (part == 0 || part >= _part_models.size() || _part_models[part].is_null()) continue;
                 auto *mi = memnew(MeshInstance3D);
-                mi->set_mesh(_part_models[part]);
+                Ref<ArrayMesh> placed = _part_models[part];
+                if (slot == 3 && placed->has_meta("drive_end") &&
+                        (ty + 1 >= _map_data.rows || _map_data.at(tx, ty + 1, level).object != part)) {
+                    placed = placed->get_meta("drive_end");
+                }
+                mi->set_mesh(placed);
                 mi->set_position(Vector3(tx * tftd::TILE_XY, level * tftd::TILE_Z + _part_lift[part], ty * tftd::TILE_XY));
                 // A wall that stands a level high under a modelled roof reaches up to it (the roof lies on the floor
                 // layer of the level above), so no gap shows between them.
-                const float top = _part_models[part]->get_aabb().get_end().y;
+                const float top = placed->get_aabb().get_end().y;
                 if (_part_lift[part] == 0.0f && top > 0.8f * tftd::TILE_Z && top < tftd::TILE_Z && level + 1 < _map_data.levels) {
                     float lift = 0.0f; // the roof above, or beside above: the hull stands at the roof's edge
                     for (int dy = -1; dy <= 1; ++dy) {

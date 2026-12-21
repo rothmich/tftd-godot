@@ -36,6 +36,10 @@ func open(parent, which: String) -> void:
 	panel.anchor_top = .08
 	panel.anchor_right = .88
 	panel.anchor_bottom = .92
+	panel.offset_left = 0
+	panel.offset_top = 0
+	panel.offset_right = 0
+	panel.offset_bottom = 0
 	var style := Hand._frame(Color("081f32"),Color("4a97a5"),Color("020c18"))
 	style.set_content_margin_all(18)
 	panel.add_theme_stylebox_override("panel",style)
@@ -106,6 +110,7 @@ func show_page(which: String) -> void:
 		"settings": settings()
 		"graphs": graphs()
 		"funding": funding()
+		"missions": missions()
 		"ufopaedia": archive()
 		"operations": operations()
 		"records": records()
@@ -149,9 +154,84 @@ func funding() -> void:
 		line("%s    $%d" % [b.name,c.total],true)
 		line("Facilities $%d    Craft $%d    Crew $%d    Labs $%d    Engineers $%d" % [c.facilities,c.crafts,c.soldiers,c.scientists,c.engineers])
 	line("Monthly contributions   $%d" % f.income,true)
-	for n in state.SPONSORS: line("%s    $%d" % [n,state.SPONSORS[n]*1000])
+	var last: Dictionary = state.history.back() if not state.history.is_empty() else {}
+	var nav:=row()
+	button(nav,"Mission control",show_page.bind("missions"))
+	button(nav,"Activity graphs",show_page.bind("graphs"))
+	line("Current month    X-COM %d     Aliens %d     Rating %+d" % [f.xcom,f.alien,f.rating],true)
+	line("Local activity carries the most weight. Worldwide results and research also affect each sponsor. Changes apply to the next payment.")
+	if last.has("change"):
+		line("%s report    Rating %+d     Funding change $%+d" % [last.period,last.rating,last.change],true)
+	for n in state.SPONSORS:
+		var c: Dictionary=state.strategy.countries[n]
+		var old: Dictionary=last.get("countries",{}).get(n,{})
+		var verdict: String="Pact signed" if c.pact else "Pact pending" if c.pending else "Unchanged"
+		if not c.pact and not c.pending and old.get("delta",0)!=0: verdict="$%+d" % old.delta
+		line("%s    $%d     %s" % [n,c.funds,verdict],true)
+		var detail: String="This month    X-COM %d     Aliens %d" % [c.xcom,c.alien]
+		if not old.is_empty(): detail+="       %s    X-COM %d     Aliens %d" % [last.period,old.xcom,old.alien]
+		line(detail)
+
+func missions() -> void:
+	heading.text="Mission control"
+	var nav:=row()
+	button(nav,"Funding",show_page.bind("funding"))
+	button(nav,"Base operations",show_page.bind("operations"))
+	line("Sonar contacts and reported sites   •   M opens this screen from the globe.")
+	var count:=0
+	for obj in state.usos+state.sites:
+		if not obj.get("detected",true): continue
+		count+=1
+		var sub: bool=obj.has("mission")
+		var k: String=obj.get("country",state.Strategy.nearest(obj.lat,obj.lon))
+		var title: String="USO %d   %s" % [obj.id,obj.type] if sub else "%s %d" % [host.site_name(obj),obj.id]
+		var end:=int(obj.get("deadline",0))*3600 if sub else int(obj.get("expires",0))
+		var bar:=row()
+		line(title+"   •   "+k,true,bar)
+		button(bar,"Locate",locate.bind(obj))
+		var mission: Dictionary=state.find(state.missions,obj.get("mission",-1))
+		var text: String=mission.get("kind",obj.get("terrain",""))
+		if not mission.is_empty(): text+="   •   Wave %d of %d" % [mission.wave,state.Strategy.WAVES[mission.kind].size()]
+		if end: text+="   •   %d h remaining" % maxi(0,ceili((end-state.clock.seconds)/3600.0))
+		line(text)
+		for cr in state.crafts:
+			if cr.status!="home": continue
+			if sub and cr.get("weapons",[]).is_empty(): continue
+			if not sub and (state.CRAFT_TYPES[cr.type].soldiers<1 or Ops.crew_of(state,cr).is_empty()): continue
+			var dist:=preload("res://geoscape/geo_math.gd").distance_nm(cr.lat,cr.lon,obj.lat,obj.lon)
+			var eta:=dist/float(state.CRAFT_TYPES[cr.type].speed)
+			button(body,"Send %s   •   %.1f h to current position" % [cr.name,eta],dispatch.bind(cr.id,obj.id,sub))
+		body.add_child(HSeparator.new())
+	if count==0: line("No contacts. Completed sonar facilities scan once an hour.")
+	for cr in state.crafts:
+		if cr.status=="home": continue
+		var r:=row()
+		line("%s    %s" % [cr.name,cr.status.capitalize()],false,r)
+		if cr.status=="there": button(r,"Engage",engage.bind(cr))
+		if cr.status!="back": button(r,"Recall",recall.bind(cr.id))
+	line("Recent reports",true)
+	for i in range(state.log_lines.size()-1,maxi(-1,state.log_lines.size()-11),-1): line(state.log_lines[i])
+
+func locate(obj: Dictionary) -> void:
+	close()
+	host._look_at(obj.lat,obj.lon)
+	state.clock.paused=true
+
+func engage(cr: Dictionary) -> void:
+	close()
+	host._arrive(cr)
+
+func recall(id: int) -> void:
+	close()
+	host._recall(id)
+
+func dispatch(id: int, target: int, sub: bool) -> void:
+	close()
+	if sub: host._chase(id,target)
+	else: host._send(id,target)
 
 func operations() -> void:
+	button(body,"Mission control",show_page.bind("missions"))
 	heading.text="Base operations"
 	for b in state.bases:
 		Ops.ensure(state,b)
@@ -223,8 +303,9 @@ func graphs() -> void:
 	if samples.is_empty() or samples.back().period!=f.period: samples.append(f)
 	else: samples[-1]=f
 	var bar:=row()
-	for k in ["funds","cost","research","score","scientists","active_subs"]:
-		var b:=button(bar,k.capitalize(),func(): series=k; graphs_refresh())
+	for k in ["funds","income","cost","research","score","scientists","active_subs","xcom","alien","rating"]:
+		if k=="scientists": bar=row()
+		var b:=button(bar,"X-COM" if k=="xcom" else k.capitalize(),func(): series=k; graphs_refresh())
 		b.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		b.disabled=k==series
 	var plot:=Plot.new()
@@ -244,7 +325,7 @@ class Plot extends Control:
 	var samples: Array
 	func _draw() -> void:
 		var font:=ThemeDB.fallback_font
-		var vals:=samples.map(func(d): return float(d[series]))
+		var vals:=samples.map(func(d): return float(d.get(series,0)))
 		var high:=maxf(1.,vals.max())
 		var low:=minf(0.,vals.min())
 		var w:=size.x-112.
@@ -258,11 +339,22 @@ class Plot extends Control:
 			var at:=Vector2(90.+w*i/maxi(1,vals.size()-1),14.+h*(high-vals[i])/(high-low))
 			if i>0: draw_line(last,at,Color("6fdfd6"),2.5,true)
 			draw_circle(at,4,Color("ffd378"))
-			if i==0 or i==vals.size()-1: draw_string(font,Vector2(at.x-23,size.y-4),samples[i].period,HORIZONTAL_ALIGNMENT_LEFT,-1,12)
+			if i==0 or i==vals.size()-1: draw_string(font,Vector2(minf(at.x-23,size.x-72),size.y-4),samples[i].period,HORIZONTAL_ALIGNMENT_LEFT,-1,12)
 			last=at
 
 func records() -> void:
-	heading.text="Campaign saves"
+	heading.text="Saved games"
+	var battle_records=preload("res://scripts/tactical_records.gd")
+	var first:=true
+	for n in range(1,7):
+		var snapshot:Dictionary=battle_records.read(n)
+		if snapshot.is_empty():continue
+		if first:line("Battlescape",true)
+		first=false
+		var slot:=row()
+		line("%d    %s" % [n,battle_records.describe(snapshot)],false,slot)
+		button(slot,"Resume",resume_battle.bind(n))
+	line("Campaign",true)
 	var manager=load("res://geoscape/geo_state.gd")
 	for i in range(1,7):
 		var key:="slot%d" % i
@@ -285,3 +377,7 @@ func records() -> void:
 				if Engine.has_meta(tag): Engine.remove_meta(tag)
 			get_tree().change_scene_to_file("res://geoscape/geoscape.tscn"))
 		load_button.disabled=not saved
+
+func resume_battle(slot:int) -> void:
+	if not preload("res://scripts/tactical_records.gd").load_slot(get_tree(),slot):
+		heading.text="Could not restore battle"

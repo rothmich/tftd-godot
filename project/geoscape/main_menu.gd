@@ -10,6 +10,7 @@ const GEOSCAPE_SCENE := "res://geoscape/geoscape.tscn"
 const BATTLE := "res://scenes/battle.tscn"
 
 func _ready() -> void:
+	preload("res://scripts/tactical_records.gd").watch_shutdown(get_tree())
 	if not OS.get_cmdline_user_args().is_empty():
 		_battle_only.call_deferred()
 		return

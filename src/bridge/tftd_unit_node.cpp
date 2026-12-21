@@ -786,9 +786,15 @@ void TftdUnitNode::_process(double delta) {
     // Others walk at an even pace, diagonals included, and the legs keep step with the ground they cover.
     const Vector3 leg = _path_world[_path_idx + 1] - _path_world[_path_idx];
     const float across = std::max(0.5f, Vector2(leg.x, leg.z).length() / 2.0f); // in tiles
-    const float tiles_per_sec = (_faction == 1 && !is_visible()) ? 45.0f : WALK_TILES_PER_SEC / across;
+    // The map owns these rates so reinforcements and units changing decks inherit them.
+    const Node *battle = get_parent() ? get_parent()->get_parent() : nullptr;
+    const float rate = battle && (_faction == 0 || _faction == 1)
+        ? float(battle->get_meta(_faction == 0 ? "xcom_rate" : "alien_rate", 1.0)) : 1.0f;
+    const float tiles_per_sec = (_faction == 1 && !is_visible()) ? 45.0f : WALK_TILES_PER_SEC * rate / across;
     const float before = _step_progress;
     _step_progress = std::min(1.0f, _step_progress + static_cast<float>(delta) * tiles_per_sec);
+    // Footfalls fire before step_completed commits the logical tile.
+    set_position(_path_world[_path_idx].lerp(_path_world[_path_idx + 1], _step_progress));
     const float gait_before = _gait;
     _gait += (_step_progress - before) * across * 2.0f / (2.0f * stride_step());
     for (int foot = 0; foot < 2; ++foot) { // a foot comes down at 0 (left) and at 0.5 (right) of the cycle
@@ -810,7 +816,5 @@ void TftdUnitNode::_process(double delta) {
             emit_signal("movement_finished", _grid_pos);
             return;
         }
-    } else {
-        set_position(_path_world[_path_idx].lerp(_path_world[_path_idx + 1], _step_progress));
     }
 }

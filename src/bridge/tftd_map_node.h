@@ -271,6 +271,10 @@ private:
 
 protected:
     static void _bind_methods();
+public:
+    Dictionary tactical_snapshot() const;
+    bool restore_tactical(const Dictionary &state);
+    void issue_manifest(const Dictionary &stock);
 
 public:
     int play_sound(int sound, const Vector3 &world_pos); // returns the entry of SAMPLE.CAT, or -1

@@ -446,6 +446,8 @@ static func advance(state, seconds: int) -> Array:
 	var hour_before := int(state.clock.seconds - seconds) / 3600
 	var hour_now := int(state.clock.seconds) / 3600
 	for h in range(hour_before + 1, hour_now + 1):
+		if state.has_method("advance_strategy"):
+			news.append_array(state.advance_strategy(h))
 		for e in Production.hour(state):
 			e.kind = "production"
 			news.append(e)
@@ -457,7 +459,7 @@ static func advance(state, seconds: int) -> Array:
 			if int(GeoClock.calendar(h * 3600).day) == 1: # the month over: its M.C. training
 				train(state)
 				if state.has_method("settle_month"):
-					var row: Dictionary = state.settle_month()
+					var row: Dictionary = state.settle_month(h*3600)
 					if not row.is_empty(): news.append({"kind":"budget","row":row})
 	for base in state.bases:
 		ensure(state, base)

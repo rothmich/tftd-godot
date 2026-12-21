@@ -171,6 +171,7 @@ var map: TftdMapNode
 var cam: Camera3D
 var level := 0
 var bar := HBoxContainer.new()
+var cargo_view := OptionButton.new()
 
 func _ready() -> void:
 	var ui := CanvasLayer.new()
@@ -181,6 +182,10 @@ func _ready() -> void:
 	for key in BANKS: family.add_item(key)
 	bar.add_child(family)
 	bar.add_child(block)
+	cargo_view.add_item("Blender")
+	cargo_view.add_item("Original")
+	cargo_view.item_selected.connect(_compare_cargo)
+	bar.add_child(cargo_view)
 	family.item_selected.connect(select_family)
 	block.item_selected.connect(select_block)
 	button("−", step.bind(-1))
@@ -202,6 +207,7 @@ func button(title: String, action: Callable) -> void:
 func select_family(idx: int) -> void:
 	family.select(idx)
 	var key := family.get_item_text(idx)
+	cargo_view.visible = key in ["CARGO","LINERT","LINERB"]
 	block.clear()
 	var selected := 0
 	for file in DirAccess.get_files_at(Kit.root().path_join("MAPS")):
@@ -225,19 +231,17 @@ func select_block(idx: int) -> void:
 	cam.set_script(null)
 	add_child(world)
 	map.set_textures_enhanced(true)
-	map.load_map_block(Kit.root(),PackedStringArray(BANKS[key]),block.get_item_text(idx),0 if key in ["PORT","ISLAND","CARGO","LINERT","LINERB"] else 1)
+	if key in ["CARGO","LINERT","LINERB"] and cargo_view.selected==1:
+		map.set_meta("cargo_original",true)
+	var surface := key in preload("res://scripts/map_lighting.gd").SURFACE_SETS
+	map.load_map_block(Kit.root(),PackedStringArray(BANKS[key]),block.get_item_text(idx),0 if surface else 1)
 	map.set_battle_time(12,0)
 	map.reveal_map()
 	level = 0 if key in ["XBASES","GRUNGE","CARGO","LINERB","ALSHIP","A_BASE","CRYPT","LEVEL"] else map.get_level_count()-1
 	step(0)
-	var env: Environment = world.get_node("WorldEnvironment").environment
-	env.volumetric_fog_density = .002
-	env.ambient_light_color = Color(.65,.78,.9)
-	env.ambient_light_energy = .9
-	var fill := DirectionalLight3D.new()
-	world.add_child(fill)
-	fill.light_energy = 1.2
-	fill.look_at_from_position(Vector3(1,1.1,1),Vector3.ZERO)
+	preload("res://scripts/map_lighting.gd").apply(world,surface,0.0,true)
+	if key in ["CARGO","LINERT","LINERB"]:
+		world.get_node("WorldEnvironment").environment.ssao_enabled = true
 	reset_view()
 
 func step(delta: int) -> void:
@@ -264,3 +268,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP: cam.size = maxf(4,cam.size*.87)
 		if event.button_index == MOUSE_BUTTON_WHEEL_DOWN: cam.size = minf(180,cam.size/.87)
+
+# Keep the selected deck and camera framing identical when comparing a map.
+func _compare_cargo(_index: int) -> void:
+	if not map or family.get_item_text(family.selected) not in ["CARGO","LINERT","LINERB"]: return
+	var transform_before := cam.transform
+	var size_before := cam.size
+	var deck_before := level
+	select_block(block.selected)
+	step(deck_before-level)
+	cam.transform = transform_before
+	cam.size = size_before

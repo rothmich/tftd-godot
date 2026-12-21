@@ -147,6 +147,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ESCAPE: _on_panel("options")
 			KEY_B: _desk("operations")
 			KEY_G: _desk("graphs")
+			KEY_M: _desk("missions")
 			_: return
 		get_viewport().set_input_as_handled()
 		return
@@ -281,9 +282,9 @@ func _update_marks() -> void:
 		if cr.status != "home":
 			_mark("craft", cr.id, cr.name, cr.lat, cr.lon, seen)
 	for u in state.usos:
-		_mark("uso", u.id, "USO", u.lat, u.lon, seen)
+		if u.get("detected",true): _mark("uso", u.id, "USO %d" % u.id, u.lat, u.lon, seen)
 	for s in state.sites:
-		_mark("site", s.id, "Crash site" if s.kind == "crash" else "Terror site", s.lat, s.lon, seen)
+		_mark("site", s.id, site_name(s)+" %d" % s.id, s.lat, s.lon, seen)
 	for key in _marks.keys():
 		if not seen.has(key):
 			_marks[key].queue_free()
@@ -335,7 +336,7 @@ func _arrive(craft: Dictionary) -> void:
 		_engage(craft)
 		return
 	var site: Dictionary = state.find(state.sites, int(craft.target.get("id", -1)))
-	var where := "crash site" if site.get("kind", "") == "crash" else "terror site"
+	var where := site_name(site).to_lower()
 	state.add_log("%s has reached the %s." % [craft.name, where])
 	_window(["%s has reached" % craft.name, "the %s." % where, "", "Begin the mission?"],
 		[["Begin", _begin_battle], ["Not now", _not_now]])
@@ -356,21 +357,26 @@ func _intercept() -> void:
 	for cr in state.crafts:
 		var id := int(cr.id)
 		if cr.status == "home":
-			if int(GeoState.CRAFT_TYPES.get(cr.type, {}).get("soldiers", 0)) > 0: # a transport, to a battle site
+			if int(GeoState.CRAFT_TYPES.get(cr.type, {}).get("soldiers", 0)) > 0 and not BaseOps.crew_of(state,cr).is_empty(): # a transport, to a battle site
 				for k in state.sites.size():
 					var site: Dictionary = state.sites[k]
 					var sid := int(site.id)
-					var where := "crash site" if site.get("kind", "") == "crash" else "terror site"
-					rows.append(["%s to the %s%s" % [cr.name, where, "" if state.sites.size() == 1 else " %d" % (k + 1)],
+					var where := site_name(site).to_lower()
+					rows.append(["%s to %s %d" % [cr.name, where, sid],
 						func(): _send(id, sid)])
 			for u in state.usos:
+				if not u.get("detected",true) or cr.get("weapons",[]).is_empty(): continue
 				var uid := int(u.id)
-				rows.append(["%s after the USO" % cr.name, func(): _chase(id, uid)])
+				rows.append(["%s to USO %d" % [cr.name,uid], func(): _chase(id, uid)])
 		elif cr.status != "home":
 			rows.append(["Recall %s" % cr.name, func(): _recall(id)])
-	if rows.is_empty():
-		_window(["No craft can go:", "nowhere to send one."], [["OK", func(): pass]])
+	if rows.size()>6 or state.crafts.any(func(cr): return cr.status=="there"):
+		_desk("missions")
 		return
+	if rows.is_empty():
+		_desk("missions")
+		return
+	rows.append(["Mission control",_desk.bind("missions")])
 	rows.append(["Cancel", func(): pass])
 	_window(["Launch Interception"], rows)
 
@@ -715,7 +721,7 @@ const NEWS_TEXT_W := 232.0 # a line's width in the window, inside its frame
 func news(items: Array) -> void:
 	for e in items:
 		match String(e.get("kind", "")):
-			"budget","facility": _news.append(e.merged({"what":e.kind}))
+			"contact","budget","facility": _news.append(e.merged({"what":e.kind}))
 			"research":
 				_news.append({"what": "queued" if e.get("queued",false) else "done", "topic": e.topic, "base":e.base})
 				if not (e.get("can_research", []) as Array).is_empty():
@@ -739,8 +745,14 @@ func _next_news() -> void:
 	match n.what:
 		"salvage":
 			_window(["Recovered equipment"]+_list(n.names),[ok,["Research archive",_desk.bind("ufopaedia")]])
+		"contact":
+			var choices := [ok]
+			if n.target>=0: choices.append(["Dispatch",_desk.bind("missions")])
+			_window([n.title]+_wrap(n.message.replace(" • "," - ")),choices)
 		"budget":
-			_window(["Monthly statement",n.row.period,"Funding $%d" % n.row.income,"Upkeep $%d" % n.row.cost,"Balance $%d" % n.row.funds],[ok])
+			_window(["Monthly report - "+n.row.period,"X-COM %d   Aliens %d   Rating %+d" % [n.row.xcom,n.row.alien,n.row.rating],
+				"Funding $%d" % n.row.income,"Upkeep $%d" % n.row.cost,"Balance $%d" % n.row.funds,
+				"Next funding $%d (%+d)" % [n.row.next_income,n.row.change]],[ok,["Council report",_desk.bind("funding")]])
 		"facility":
 			_window(["Construction complete",n.facility],[ok,["View base",_allocate.bind(base_id,"")]])
 		"queued","done":
@@ -827,3 +839,6 @@ func _go(path: String) -> void:
 
 func _to_menu() -> void:
 	_go(MENU_SCENE)
+
+static func site_name(site: Dictionary) -> String:
+	return {"terror":"Surface attack","colony":"Alien colony"}.get(site.get("kind",""),"Crash site")

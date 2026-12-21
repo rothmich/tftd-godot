@@ -8,6 +8,7 @@ extends Camera3D
 @export var max_distance: float = 60.0
 # The view scrolls when the mouse is at the edge of the screen, as in the game.
 @export var edge_scroll := true
+var trigger_scroll := false
 @export var edge_margin := 0.03 # of the window's height, at least 12 pixels
 @export var confine_mouse := true # keeps the pointer in the window, so the edge is always there to push against
 var _mouse_seen := false # only a mouse that has moved in the window scrolls (not one a script left in a corner)
@@ -44,10 +45,12 @@ func _ready() -> void:
 	get_window().focus_exited.connect(func(): Input.mouse_mode = Input.MOUSE_MODE_VISIBLE)
 	_confine()
 
-# Only in the game itself, never in a test run from a script, and only once the player's own mouse has moved in the window.
+# Playable scenario scripts can opt in. Leave unattended renderers and tests alone.
 func _confine() -> void:
-	if confine_mouse and _mouse_seen and DisplayServer.get_name() != "headless" and get_tree().get_script() == null and not "--script" in OS.get_cmdline_args() \
-			and DisplayServer.window_is_focused():
+	var scripted := get_tree().get_script() != null or "--script" in OS.get_cmdline_args()
+	if scripted and not has_meta("playable_mission"):
+		return
+	if confine_mouse and _mouse_seen and DisplayServer.get_name() != "headless" and DisplayServer.window_is_focused():
 		Input.mouse_mode = Input.MOUSE_MODE_CONFINED
 
 func _exit_tree() -> void:
@@ -332,7 +335,12 @@ func _process(delta: float) -> void:
 			Input.parse_input_event(ev)
 
 # How far into the screen's edges the mouse is, -1..1 on each axis; zero when it is not at an edge.
+func is_scroll_click(at: Vector2) -> bool:
+	var area:=get_viewport().get_visible_rect().size
+	return trigger_scroll and edge_scroll and _edge_direction(at,area,maxf(12.0,area.y*edge_margin))!=Vector2.ZERO
+
 func _edge_push() -> Vector2:
+	if trigger_scroll and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT): return Vector2.ZERO
 	if not edge_scroll or not _mouse_seen or not DisplayServer.window_is_focused():
 		return Vector2.ZERO
 	if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and not original_view: # orbiting
@@ -341,6 +349,9 @@ func _edge_push() -> Vector2:
 	var size := vp.get_visible_rect().size
 	var at := vp.get_mouse_position()
 	var m := maxf(12.0, size.y * edge_margin)
+	return _edge_direction(at, size, m)
+
+func _edge_direction(at: Vector2, size: Vector2, m: float) -> Vector2:
 	if at.x < -m or at.y < -m or at.x > size.x + m or at.y > size.y + m: # well outside the window
 		return Vector2.ZERO
 	var push := Vector2.ZERO
@@ -351,6 +362,10 @@ func _edge_push() -> Vector2:
 	return push
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index==MOUSE_BUTTON_LEFT and event.pressed and is_scroll_click(event.position):
+		_mouse_seen=true
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventMouseMotion and event.relative != Vector2.ZERO and not _mouse_seen:
 		_mouse_seen = true
 		_confine()

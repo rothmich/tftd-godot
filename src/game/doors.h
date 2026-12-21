@@ -7,11 +7,13 @@
 #include <cstdint>
 #include <vector>
 
+namespace godot { class TftdMapNode; }
 namespace tftd {
 
 // Opens doors that units walk through, and closes the sliding ones again. An open door is another MCD record in its
 // place (alt_mcd), so sight, shots and meshes follow by themselves.
 class DoorKeeper {
+    friend class godot::TftdMapNode;
 public:
     static bool is_closed_door(const std::vector<ResolvedMcd> &mcd, uint16_t index);
 

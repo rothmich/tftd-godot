@@ -1,0 +1,158 @@
+// Data only. Scene objects, resources, signal connections and native pointers
+// are rebuilt from the installed assets. Item links and owners use stable indices.
+#include "bridge/tftd_map_node.h"
+#include <algorithm>
+using namespace godot;
+
+namespace {
+template<class... T> Array fields(const T &...values) {
+    Array a;
+    (a.push_back(values), ...);
+    return a;
+}
+PackedByteArray bytes_of(const std::vector<uint8_t> &v) {
+    PackedByteArray b;
+    b.resize(v.size());
+    if (!v.empty()) std::copy(v.begin(), v.end(), b.ptrw());
+    return b;
+}
+}
+
+Dictionary TftdMapNode::tactical_snapshot() const {
+    Dictionary out;
+    if (_active_faction || _units.empty() || any_unit_moving() || get_door_motion_count()) return out;
+    Array soldiers, items, doors;
+    for (size_t i = 0; i < _units.size(); ++i) {
+        auto *u = _units[i];
+        if (u->_dying || u->_rise_delay > 0) return Dictionary();
+        PackedByteArray wounds;
+        for (auto w : u->_wounds) wounds.push_back(w);
+        const auto sight = i < _alien_sight.size() ? _alien_sight[i] : AlienSight{};
+        PackedInt32Array seen;
+        for (int j = 0; j < int(_units.size()); ++j)
+            if (u->has_sighted(_units[j]->get_instance_id())) seen.push_back(j);
+        soldiers.push_back(fields(u->get_type_key(), u->_grid_pos, u->_facing, u->_tu, u->_max_tu,
+            u->_health, u->_max_health, u->_kneeling, u->_look, wounds, u->is_visible(), u->_uses_items,
+            u->_vanished, sight.in_view, sight.last_round, u->_armor, u->_firing_accuracy, u->_reactions,
+            u->_strength, u->_melee_skill, u->_faction, seen, String(u->get_name()), u->_blow, u->_blow_damage));
+    }
+    for (const auto &it : _items) {
+        items.push_back(fields(it.type, unit_index(static_cast<TftdUnitNode *>(it.owner)), it.container,
+            it.x, it.y, it.tile, it.clip, it.loaded_in, it.rounds, it.fuse));
+    }
+    for (const auto &door : _doors._open_doors) {
+        Array leaves;
+        for (const auto &leaf : door.leaves)
+            leaves.push_back(fields(Vector3i(leaf.x, leaf.y, leaf.z), leaf.north, leaf.closed_index, leaf.open_index));
+        doors.push_back(leaves);
+    }
+    PackedInt32Array tiles;
+    for (const auto &t : _map_data.tiles) {
+        tiles.push_back(t.floor); tiles.push_back(t.west_wall);
+        tiles.push_back(t.north_wall); tiles.push_back(t.object);
+    }
+    out["tiles"] = tiles;
+    out["shape"] = Vector3i(_map_data.cols, _map_data.rows, _map_data.levels);
+    out["units"] = soldiers; out["items"] = items; out["doors"] = doors;
+    out["fog"] = bytes_of(_fog); out["seen"] = bytes_of(_seen);
+    out["selected"] = unit_index(_selected_unit); out["turn"] = _turn_number;
+    out["level"] = _visible_level; out["squads"] = _squads;
+    return out;
+}
+
+bool TftdMapNode::restore_tactical(const Dictionary &s) {
+    // Called only on a freshly constructed map, before spawning or replaying damage.
+    if (!_units.empty() || _map_data.tiles.empty() || !load_items()) return false;
+    const Vector3i size(_map_data.cols, _map_data.rows, _map_data.levels);
+    auto valid = [&](Vector3i t) { return t.x >= 0 && t.y >= 0 && t.z >= 0 && t.x < size.x && t.y < size.y && t.z < size.z; };
+    const Array units = s.get("units", Array()), items = s.get("items", Array()), doors = s.get("doors", Array());
+    const PackedByteArray fog = s.get("fog", PackedByteArray()), seen = s.get("seen", PackedByteArray());
+    const PackedInt32Array tiles = s.get("tiles", PackedInt32Array());
+    const int count = int(_map_data.tiles.size());
+    if (Vector3i(s.get("shape", Vector3i())) != size || !units.size() || units.size() > 512 ||
+        items.size() > 65536 || fog.size() != count || seen.size() != count || tiles.size() != 4 * count) return false;
+    const int selected = s.get("selected", -1);
+    if (selected < -1 || selected >= units.size()) return false;
+    std::vector<Vector3i> changed;
+    for (int i = 0; i < count; ++i) {
+        auto &t = _map_data.tiles[i];
+        int j = 4*i;
+        for (auto *slot : {&t.floor,&t.west_wall,&t.north_wall,&t.object}) {
+            const int value = tiles[j++];
+            if (value == *slot) continue;
+            if (value < 0 || value >= int(_mcd_table.size())) return false;
+            *slot = uint16_t(value);
+            changed.emplace_back(i % size.x, i / size.x % size.y, i / (size.x*size.y));
+        }
+    }
+    for (int i = 0; i < doors.size(); ++i) {
+        const Array leaves = doors[i];
+        auto &door = _doors._open_doors.emplace_back();
+        for (int j = 0; j < leaves.size(); ++j) {
+            const Array row = leaves[j];
+            if (row.size()!=4 || !valid(row[0]) || int(row[2])<0 || int(row[3])<0 ||
+                int(row[2]) >= int(_mcd_table.size()) || int(row[3]) >= int(_mcd_table.size())) return false;
+            const Vector3i p = row[0];
+            door.leaves.push_back({p.x,p.y,p.z,bool(row[1]),uint16_t(int(row[2])),uint16_t(int(row[3]))});
+        }
+    }
+    if (!changed.empty()) show_broken(changed, 0);
+    _turn_number = std::max(1, int(s.get("turn", 1)));
+    _squads = s.get("squads", 0);
+    _alien_sight.resize(units.size());
+    for (int i = 0; i < units.size(); ++i) {
+        const Array a = units[i];
+        if (a.size()!=25 || !valid(a[1]) || int(a[2])<0 || int(a[2])>7 || PackedByteArray(a[9]).size()!=6) return false;
+        String key = a[0];
+        if (!_depth && key.begins_with("TDXCOM_")) key += "L";
+        auto *u = create_unit(key, a[1], a[2]);
+        if (!u) return false;
+        u->set_name(String(a[22]));
+        if (key.begins_with("TDXCOM_")) u->set_look(int(a[8]));
+        place_unit(u);
+        u->_tu = a[3]; u->_max_tu = a[4]; u->_health = a[5]; u->_max_health = a[6];
+        u->_kneeling = a[7]; u->_kneel = u->_kneeling ? 1.0f : 0.0f;
+        const PackedByteArray wounds = a[9];
+        for (int j=0; j<6; ++j) u->_wounds[j]=wounds[j];
+        u->set_visible(bool(a[10])); u->_uses_items = a[11];
+        _alien_sight[i] = {bool(a[13]), int(a[14])};
+        u->_armor=a[15]; u->_firing_accuracy=a[16]; u->_reactions=a[17]; u->_strength=a[18]; u->_melee_skill=a[19]; u->_faction=a[20];
+        u->_blow=a[23]; u->_blow_damage=a[24];
+        if (u->_health <= 0) {
+            u->clear_held_item();
+            u->begin_death(); u->animate_death(100.0f); u->_dying=false; u->_dead=true;
+            if (bool(a[12])) u->vanish();
+        }
+    }
+    _items.clear();
+    for (int i=0; i<items.size(); ++i) {
+        const Array a=items[i];
+        if (a.size()!=10) return false;
+        int type=a[0], owner=a[1], clip=a[6], gun=a[7];
+        if (type < -1 || type >= int(_item_types.size()) || owner < -1 || owner >= units.size() ||
+            clip < -1 || gun < -1 || clip >= items.size() || gun >= items.size() ||
+            (type>=0 && owner<0 && !valid(a[5]))) return false;
+        new_item(type, owner<0 ? nullptr : _units[owner], a[2], a[3], a[4], a[5]);
+        auto &it=_items.back();
+        it.clip=clip; it.loaded_in=gun; it.rounds=a[8]; it.fuse=a[9];
+    }
+    for (int i=0; i<items.size(); ++i) {
+        const auto &it=_items[i];
+        if (it.type<0) continue;
+        if (it.clip>=0 && (_items[it.clip].type<0 || _items[it.clip].loaded_in!=i)) return false;
+        if (it.loaded_in>=0 && (_items[it.loaded_in].type<0 || _items[it.loaded_in].clip!=i)) return false;
+    }
+    for (int i=0; i<units.size(); ++i) {
+        auto *u=_units[i];
+        const Array a=units[i];
+        const PackedInt32Array known=a[21];
+        for (int j=0; j<known.size(); ++j)
+            if (known[j]>=0 && known[j]<units.size()) u->_sighted.push_back(_units[known[j]]->get_instance_id());
+        if (u->is_alive()) sync_unit_weapon(u);
+    }
+    _selected_unit=selected<0 ? nullptr : _units[selected];
+    _seen.assign(seen.ptr(),seen.ptr()+count); _fog.assign(fog.ptr(),fog.ptr()+count);
+    update_light(); upload_fog(); show_terrain_models(); refresh_ground_items();
+    set_visible_level(int(s.get("level",0)));
+    return true;
+}

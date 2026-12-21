@@ -24,6 +24,8 @@ var crash_blasts: Array = []
 
 ## The tile sets of each kind of battlefield, in the order its map blocks count them
 const TERRAIN_SETS := {
+	"LINERT": ["BLANKS","DECKC","LINERA","LINERB","LINERC","LINERD"],
+	"CARGO": ["BLANKS","SEA","CARGO1","CARGO2","XBITS","CARGO3"],
 	"SEABED": ["BLANKS", "SAND", "ROCKS", "WEEDS", "DEBRIS", "UFOBITS"],
 	"PIPES": ["BLANKS", "SAND", "PIPES", "UFOBITS"],
 	"PLANE": ["BLANKS", "SAND", "PLANE", "UFOBITS"],
@@ -60,7 +62,39 @@ func _ready() -> void:
 const WEAR_PRESETS := {"0": 0.0, "A": 0.35, "B": 0.65, "C": 1.0}
 
 var quick_level := -1
+# OBDATA identifiers. Starting stores from xcom2/startingBase.rul.
+const STARTER_STOCK := {0:3, 1:5, 2:6, 3:12, 4:1, 5:2, 6:2, 19:8}
+const STOCK_IDS := {"Dart Gun":0,"Dart Clip":1,"Jet Harpoon":2,"Harpoon Clip":3,"Gas Cannon":4,
+	"GC-AP Bolts":5,"GC-HE Bolts":6,"GC-P Bolts":7,"Hydro-Jet Cannon":8,"HJC-AP Shells":9,
+	"HJC-HE Shells":10,"HJC-P Shells":11,"Torpedo Launcher":12,"Small Torpedo":13,
+	"Large Torpedo":14,"Phosphor Torpedo":15,"Gauss Pistol":16,"Gauss Rifle":17,"Heavy Gauss":18,
+	"Magna-Blast Grenade":19,"Dye Grenade":20,"Particle Disturbance Grenade":21,
+	"Magna-Pack Explosive":22,"Sonic-Blasta Rifle":36,"Thermal Tazer":26,"Chemical Flare":27,"Medi-Kit":24,"Particle Disturbance Sensor":23,
+	"Vibro Blade":28,"Thermic Lance":29,"Heavy Thermic Lance":30,"Sonic Cannon":34,"Sonic Pistol":38,
+	"Gauss Pistol Clip":47,"Gauss Rifle Clip":48,"Heavy Gauss Clip":49,"Sonic Pulser":44}
+var pending_restore: Dictionary = {}
+var restored := false
+func _stock() -> void:
+	if has_meta("craft_stock"): remove_meta("craft_stock")
+	var mission:Dictionary=Engine.get_meta("tftd_mission",{})
+	var kit:Dictionary=mission.get("loadout",{})
+	if not kit.is_empty():
+		var stock:Dictionary={}
+		for key in kit:
+			if STOCK_IDS.has(key): stock[STOCK_IDS[key]]=maxi(int(kit[key]),0)
+		set_meta("craft_stock",stock)
+	elif starter_triton or (ship=="TRITON" and (terrain in ["LINERT","CARGO"] or not mission.is_empty())):
+		set_meta("craft_stock",STARTER_STOCK.duplicate())
+
 func start() -> void:
+	if not pending_restore.is_empty():
+		_restore_map()
+		return
+	if starter_triton and not battlefield and map_name in ["LINERT01","CARGO00"]:
+		terrain="LINERT" if map_name=="LINERT01" else "CARGO"
+		battlefield=true
+		squad_size=4
+		mcd_names=PackedStringArray(TERRAIN_SETS[terrain])
 	if Engine.has_meta("tftd_battle_level"):
 		quick_level = int(Engine.get_meta("tftd_battle_level"))
 		Engine.remove_meta("tftd_battle_level")
@@ -75,6 +109,7 @@ func start() -> void:
 			var w := arg.trim_prefix("--wear=").to_upper()
 			wear = WEAR_PRESETS[w] if WEAR_PRESETS.has(w) else clampf(float(w), 0.0, 1.0)
 	if not battlefield:
+		if map_name.left(-2) in preload("res://scripts/map_lighting.gd").SURFACE_SETS: depth = 0
 		load_map_block(tftd_root, mcd_names, map_name, depth)
 		spawn_demo_units(map_name)
 		return
@@ -117,6 +152,7 @@ func start() -> void:
 		alien_sub = str(m.get("uso_type", "")) # a crash site: the sub that went down, and what hit it
 		crash_seed = int(m.get("crash_seed", 0))
 		uso_hits = m.get("uso_hits", []) as Array
+	if terrain in preload("res://scripts/map_lighting.gd").SURFACE_SETS: depth = 0
 	if not alien_sub.is_empty() and not TftdMapNode.uso_map(alien_sub).is_empty() and terrain != "PORT" and terrain != "ISLAND":
 		var foot := TftdMapNode.craft_footprint(tftd_root, alien_sub) # room for the large ones and the craft beside them
 		blocks = clampi(maxi(blocks, ceili(maxf(foot.x, foot.y) / 20.0) + 2), 2, 6)
@@ -133,6 +169,7 @@ func start() -> void:
 	set_battle_time(battle_hour, battle_minute)
 	# Seat the crew on intact route nodes. The same blast that opens a bulkhead
 	# can now hit the alien behind it. Never replace the dead with fresh units.
+	_stock()
 	spawn_battlefield_units(squad_size)
 	if not uso_hits.is_empty():
 		apply_uso_hits(uso_hits)
@@ -158,3 +195,17 @@ func _crash_power_sources(crash_seed: int) -> void:
 					crash_blasts.append({"tile": tile - origin, "power": power})
 	if not crash_blasts.is_empty():
 		apply_uso_hits(crash_blasts)
+
+func _restore_map() -> void:
+	var data:=pending_restore
+	pending_restore={}
+	if quick_level>=0: set_meta("alien_difficulty",quick_level)
+	if battlefield:
+		craft_model=craft
+		squad_craft=ship
+		load_battlefield(tftd_root,mcd_names,terrain,battle_seed,blocks,blocks,depth)
+	else:
+		load_map_block(tftd_root,mcd_names,map_name,depth)
+	set_battle_time(battle_hour,battle_minute)
+	_stock()
+	restored=restore_tactical(data)
