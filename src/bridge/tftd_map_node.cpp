@@ -508,8 +508,28 @@ void TftdMapNode::spawn_battlefield_units(int count) {
         if (i < inside) aliens.push_back(_field.aliens[i]);
         if (inside + i < _field.aliens.size()) aliens.push_back(_field.aliens[inside + i]);
     }
+    // The starter Triton has two rows of paired embarkation spots at the ramp.
+    // Reserve all four for the SWS before assigning the crew and floor stores.
+    TftdUnitNode *platform = nullptr;
+    const String sws = get_meta("demo_platform", "");
+    if ((sws == "TANK01" || sws == "TANK01J") && _squad_craft == "TRITON" && _field.squad.size() >= 12) {
+        const Vector3i anchor = _field.squad[3];
+        Vector3i candidate = anchor;
+        platform = create_unit(sws, anchor, 2);
+        if (platform && find_room(platform, candidate) && candidate == anchor) {
+            _field.squad.erase(_field.squad.begin(), _field.squad.begin()+4);
+        } else {
+            if (platform) memdelete(platform);
+            platform = nullptr;
+            UtilityFunctions::push_warning("No clear two-by-two Triton bay for the platform");
+        }
+    }
     spawn_squads(_field.squad, aliens, count);
     if (has_meta("craft_stock") && !_field.squad.empty()) issue_manifest(get_meta("craft_stock"));
+    if (platform) {
+        place_unit(platform);
+        update_visibility();
+    }
 }
 
 void TftdMapNode::spawn_squads(const std::vector<Vector3i> &xcom, const std::vector<Vector3i> &aliens, int count) {

@@ -125,6 +125,8 @@ bool TftdMapNode::restore_tactical(const Dictionary &s) {
         if (key.begins_with("TDXCOM_")) u->set_look(int(a[8]));
         place_unit(u);
         u->_tu = a[3]; u->_max_tu = a[4]; u->_health = a[5]; u->_max_health = a[6];
+        if (tftd::gait_has_turret(u->get_type().gait) && u->_health > 0)
+            u->set_part_parameter("burnt", .8f * (1.f - float(u->_health) / std::max(1, u->_max_health)));
         u->_kneeling = a[7]; u->_kneel = u->_kneeling ? 1.0f : 0.0f;
         const PackedByteArray wounds = a[9];
         for (int j=0; j<6; ++j) u->_wounds[j]=wounds[j];

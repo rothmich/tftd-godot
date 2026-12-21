@@ -1,6 +1,36 @@
 extends CanvasLayer
 ## Map generation is synchronous. Present each completed stage before the next
 ## blocking operation, including when replacing a paused tactical save.
+const MODELS := [
+	["TDXCOM_0", "Aquanaut", "X-COM   /   Diving suit"],
+	["TDXCOM_2F", "Aquanaut", "X-COM   /   Ion armour"],
+	["TANK01", "Coelacanth", "X-COM   /   Gas cannon"],
+	["GILLMAN", "Gill Man", "Alien forces   /   Infantry"],
+	["LOBSTER", "Lobster Man", "Alien forces   /   Infantry"],
+	["AQUA", "Aquatoid", "Alien forces   /   Infantry"],
+	["TASOTHS", "Tasoth", "Alien forces   /   Infantry"],
+	["HALLUCIN", "Hallucinoid", "Alien forces   /   Terror unit"],
+	["TENTAC", "Tentaculat", "Alien forces   /   Terror unit"],
+	["XARQUID", "Xarquid", "Alien forces   /   Terror unit"]
+]
+static var bag: Array = []
+static var last := -1
+static var rng := RandomNumberGenerator.new()
+
+static func next_model() -> Array:
+	if bag.is_empty():
+		bag = range(MODELS.size())
+		for i in range(bag.size()-1,0,-1):
+			var j := rng.randi_range(0,i)
+			var tmp: int = bag[j]
+			bag[j] = bag[i]
+			bag[i] = tmp
+		if bag.back() == last:
+			bag.reverse()
+	last = bag.pop_back()
+	return MODELS[last]
+
+var player: TftdLoading
 var label := ""
 var step := 0
 var display: RID
@@ -8,15 +38,30 @@ var display: RID
 func _ready() -> void:
 	layer = 120
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	if OS.get_name() == "Windows":
+		var model := next_model()
+		var path := "res://loading/%s.res" % model[0]
+		if ResourceLoader.exists(path):
+			var sequence := load(path)
+			player = TftdLoading.new()
+			var window := DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE,get_window().get_window_id())
+			if sequence and player.start(window,sequence.get_meta("frames",[]),model[1],model[2]):
+				return
+			player = null
 	display = RenderingServer.canvas_item_create()
 	RenderingServer.canvas_item_set_parent(display,get_canvas())
 
 func _exit_tree() -> void:
+	if player:
+		player.stop()
 	if display.is_valid():
 		RenderingServer.free_rid(display)
 		display = RID()
 
 func stage(index: int, caption: String) -> void:
+	if player:
+		player.stage(index,caption)
+		return
 	step = index
 	label = caption
 	RenderingServer.canvas_item_clear(display)

@@ -21,6 +21,8 @@ var _distance: float = 24.0
 var _hovered_tile: Vector3i = Vector3i(-1, -1, -1)
 const WireBox := preload("res://scripts/wire_box.gd")
 var _cursor: Node3D
+var _footprint: Array[Node3D] = []
+var _box_count := 1
 var _velocity := Vector3.ZERO # of the view's pan, eased in and out
 
 # Two ways to look: the game's own fixed view, or the free one that turns and zooms.
@@ -86,10 +88,18 @@ func _create_tile_cursor() -> void:
 	_cursor = WireBox.new(RED, 0.04) # a wire box on the tile under the mouse, as in the game
 	_cursor.set_box(Vector3(2.0, 2.4, 2.0))
 	_cursor.visible = false
+	_footprint.append(_cursor)
+	for i in 3:
+		var cell := WireBox.new(RED,0.04)
+		cell.set_box(Vector3(2.0,2.4,2.0))
+		cell.visible = false
+		_cursor.add_child(cell)
+		_footprint.append(cell)
 	get_parent().call_deferred("add_child", _cursor)
 
 func set_cursor_colour(colour: Color) -> void:
-	_cursor.set_colour(colour)
+	for cell in _footprint:
+		cell.set_colour(colour)
 
 # The game's own cursor (UFOGRAPH/CURSOR.PCK, read as the battle starts, never stored): a red box that flashes
 # yellow over somebody; while aiming, a red crosshair over nobody, a turning yellow one over somebody.
@@ -108,6 +118,8 @@ var _cursor_kind := "aim" # what a click does: "aim" (crosshair), "throw" (the a
 func set_cursor_mode(aiming: bool, kind := "aim") -> void:
 	_aiming = aiming
 	_cursor_kind = kind
+	if _map and _cursor and _cursor.is_inside_tree():
+		_refresh_footprint()
 
 # The pointers shown over the tile cursor while a click shoots, launches or throws: the game's designs (a ring with
 # four darts, a missile, an arcing arrow) drawn afresh here at six times its resolution, so they are as sharp as the
@@ -246,7 +258,7 @@ func _animate_cursor() -> void:
 	_over_hostile = _over_unit and who.get_faction() == 1
 	var t := Time.get_ticks_msec()
 	var flash := _over_unit and (t / 150) % 2 == 1
-	_cursor.set_colour(YELLOW if (_aiming and _over_unit) or (not _aiming and flash) else RED)
+	set_cursor_colour(YELLOW if (_aiming and _over_unit) or (not _aiming and flash) else RED)
 	if _aim_sprite:
 		_aim_sprite.visible = (_aiming or _over_hostile) and _cursor.visible
 		if _aim_sprite.visible and _aim_frames.size() == 11:
@@ -501,11 +513,32 @@ func _update_tile_hover(screen_pos: Vector2) -> void:
 	if not _map or not _cursor or not _cursor.is_inside_tree():
 		return
 	_hovered_tile = tile_at(screen_pos)
-	if _hovered_tile.x >= 0:
-		_cursor.global_position = _map.unit_world_pos(_hovered_tile) + Vector3(0.0, 0.03, 0.0) # where one would stand on it
-		_cursor.visible = true
-	else:
-		_cursor.visible = false
+	_refresh_footprint()
+
+func _refresh_footprint() -> void:
+	_cursor.visible = _hovered_tile.x >= 0
+	_box_count = 1
+	var anchor := _hovered_tile
+	if _cursor.visible and not _aiming:
+		# Friendly selection previews the unit being picked. Empty ground
+		# previews the mover at the same NW anchor as the pathfinder.
+		var occupant := _map.unit_at(anchor)
+		var mover := _map.get_selected_unit()
+		if occupant and occupant.get_faction()==0 and occupant.is_alive():
+			mover = occupant
+			anchor = mover.get_grid_pos()
+		if mover and mover.get_size()==2:
+			_box_count = 4
+	for i in _footprint.size():
+		var cell := _footprint[i]
+		cell.visible = _cursor.visible and i < _box_count
+		if not cell.visible:
+			continue
+		var at := anchor + Vector3i(i%2,i/2,0)
+		if at.x >= _map.get_map_cols() or at.y >= _map.get_map_rows():
+			cell.position = Vector3((i%2)*2,0,(i/2)*2)
+		else:
+			cell.global_position = _map.unit_world_pos(at)+Vector3(0,.03,0)
 	_show_levels_below()
 
 # The tile under a point of the screen: the one the cursor shows, and the one a click there means.
@@ -624,13 +657,13 @@ func _pick_on_level(origin: Vector3, dir: Vector3) -> Vector3i:
 # As in the game: the cursor drawn dotted on every level under its cell, so the stack says how high up it is.
 func _show_levels_below() -> void:
 	var levels := _hovered_tile.z if _hovered_tile.x >= 0 and _cursor.visible else 0
-	while _below.size() < levels:
+	while _below.size() < levels * _box_count:
 		var box := DottedBox.new(PURPLE)
 		get_parent().add_child(box)
 		_below.append(box)
-	var at := _cursor.global_position
 	for i in _below.size():
 		var box: Node3D = _below[i]
-		box.visible = i < levels
+		box.visible = i < levels * _box_count
 		if box.visible: # level i, on its floor
-			box.global_position = Vector3(at.x, i * 2.4 + 0.03, at.z)
+			var at := _footprint[i % _box_count].global_position
+			box.global_position = Vector3(at.x, (i / _box_count) * 2.4 + 0.03, at.z)

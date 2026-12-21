@@ -535,8 +535,15 @@ void fragment() {
 
 	albedo *= 1.0 - 0.6 * clamp(fray, 0.0, 1.0);
 	if (burnt > 0.0) {
-		float soot = burnt * smoothstep(0.15, 0.55, fbm3(v_body_pos, 3.0, fp) + 0.25);
-		albedo = mix(albedo, vec3(0.012, 0.011, 0.010), soot);
+		// Anchor expanding scorch patches in rest space so they follow the turret.
+		vec3 hull_p = v_body_pos;
+		float chips = value_noise3(hull_p * 51.0);
+		float scars = value_noise3(hull_p*3.6)*.72 + value_noise3(hull_p*11.0)*.20 + chips*.08;
+		float edge = scars + burnt*.62;
+		float soot = smoothstep(.72,.92,edge)*smoothstep(.0,.21,burnt);
+		float scrape = smoothstep(.64,.75,edge)*(1.-soot)*smoothstep(.44,.69,chips)*smoothstep(.0,.18,burnt);
+		albedo = mix(albedo,vec3(.32,.215,.131),scrape);
+		albedo = mix(albedo,vec3(.012,.011,.010)*( .62+chips ),soot*.97);
 		rough = mix(rough, 0.95, soot);
 		clearcoat *= 1.0 - soot;
 		metal *= 1.0 - soot;

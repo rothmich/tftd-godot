@@ -60,6 +60,7 @@ public:
     ) const;
 
 private:
+    bool fits_step(const godot::Vector3i &pos, bool open_west, bool open_north) const;
     const MapData &_map;
     const std::vector<ResolvedMcd> &_mcd;
     int _size;

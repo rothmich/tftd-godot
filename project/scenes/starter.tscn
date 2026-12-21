@@ -13,3 +13,4 @@ squad_size = 8
 battle_seed = 7
 battle_hour = 12
 depth = 1
+metadata/demo_platform = "TANK01"

@@ -38,6 +38,7 @@ inline constexpr WeaponType WEAPON_TYPES[] = {
     {"built-in sonic",     110, 86,  30, 100, 60, false, false, 36, 31, Shot::Sonic}, // Triscene, Bio-Drone
     {"xarquid",            130, 75,  30, 100, 60, false, false, 37, 31, Shot::Sonic},
     {"gas cannon",         60,  60,  30, 90,  80, false, false, 24, 21, Shot::Harpoon}, // solid harpoon bolts
+    {"aqua jet",           85,  55,  45, 115, 75, false, false, 23, 29, Shot::Torpedo, 4, 0, 2},
     {"displacer sonic",    110, 86,  30, 100, 60, false, false, 36, 31, Shot::Sonic},
     {"displacer torpedo",  140, 0,   0,  60,  66, false, false, 26, 29, Shot::Torpedo, 7, 9, 2}, // pulse wave torpedo: HE, radius power / 20
     {"unarmed",            0,   0,   100, 0, 100, false, false},

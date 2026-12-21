@@ -214,8 +214,15 @@ void fragment() {
 			vec3(.60,.38,.28)*skin_tint, hair_tint, fp, albedo, rough, coat);
 	}
 	if (burnt > 0.0) {
-		float soot = burnt * smoothstep(0.15, 0.55, noise3(v_pos * 3.0) * 0.6 + noise3(v_pos * 7.0) * 0.4 + 0.2);
-		albedo = mix(albedo, vec3(0.012, 0.011, 0.010), soot);
+		// Anchor expanding scorch patches in rest space so they follow the turret.
+		vec3 hull_p = v_pos;
+		float chips = noise3(hull_p * 51.0);
+		float scars = noise3(hull_p*3.6)*.72 + noise3(hull_p*11.0)*.20 + chips*.08;
+		float edge = scars + burnt*.62;
+		float soot = smoothstep(.72,.92,edge)*smoothstep(.0,.21,burnt);
+		float scrape = smoothstep(.64,.75,edge)*(1.-soot)*smoothstep(.44,.69,chips)*smoothstep(.0,.18,burnt);
+		albedo = mix(albedo,vec3(.32,.215,.131),scrape);
+		albedo = mix(albedo,vec3(.012,.011,.010)*( .62+chips ),soot*.97);
 		rough = mix(rough, 0.95, soot);
 		coat *= 1.0 - soot;
 		metal *= 1.0 - soot;

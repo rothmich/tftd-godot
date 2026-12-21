@@ -802,7 +802,8 @@ func _update_path_preview(dest: Vector3i) -> void:
 		var dot := MeshInstance3D.new()
 		dot.mesh = _preview_dot_mesh
 		dot.material_override = _preview_mat_ok if affordable else _preview_mat_bad
-		dot.position = _map.unit_world_pos(tiles[i]) + Vector3(0.0, 0.25, 0.0)
+		var offset := float(unit.get_size() - 1)
+		dot.position = _map.unit_world_pos(tiles[i]) + Vector3(offset, 0.25, offset)
 		_preview_root.add_child(dot)
 
 func _on_end_turn_pressed() -> void:

@@ -1,3 +1,4 @@
+#include "bridge/tftd_loading.h"
 #include "bridge/tftd_pool.h"
 #include "register_types.h"
 #include "bridge/tftd_geo_world.h"
@@ -19,6 +20,7 @@ void initialize_tftd_module(ModuleInitializationLevel p_level) {
     if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
         return;
     }
+    ClassDB::register_class<TftdLoading>();
     ClassDB::register_class<TftdPool>();
     ClassDB::register_class<TftdMapNode>();
     ClassDB::register_class<TftdUnitNode>();

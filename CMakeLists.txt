@@ -22,6 +22,10 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     godot::cpp
 )
 
+if(WIN32)
+    target_link_libraries(${PROJECT_NAME} PRIVATE gdi32)
+endif()
+
 set_target_properties(${PROJECT_NAME} PROPERTIES
     PREFIX "lib"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/project/bin"

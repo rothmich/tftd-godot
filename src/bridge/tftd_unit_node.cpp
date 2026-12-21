@@ -990,6 +990,8 @@ void TftdUnitNode::take_damage(int raw_damage) {
 void TftdUnitNode::lose_health(int net) {
     if (_dead || _dying || (debug_invincible && _faction == 0)) return;
     _health = std::max(0, _health - net);
+    if (tftd::gait_has_turret(_type->gait) && _health > 0)
+        set_part_parameter("burnt", .8f * (1.f - float(_health) / std::max(1, _max_health)));
     if (_health == 0) {
         if (_rise_delay>0.f) {
             animate_change(CHANGE_TIME);

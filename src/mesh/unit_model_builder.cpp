@@ -1321,7 +1321,7 @@ static const std::unordered_map<std::string, UnitKind> SCULPTED = {
     {"AQUA", UnitKind::Aquatoid}, {"GILLMAN", UnitKind::Gillman}, {"LOBSTER", UnitKind::Lobsterman},
     {"TASOTHS", UnitKind::Tasoth}, {"CALCIN", UnitKind::Calcinite}, {"DEEPONE", UnitKind::DeepOne},
     {"TENTAC", UnitKind::Tentaculat}, {"BIODRON", UnitKind::BioDrone}, {"HALLUCIN", UnitKind::Hallucinoid},
-    {"TRISCEN", UnitKind::Triscene}, {"XARQUID", UnitKind::Xarquid}, {"TANK01", UnitKind::Coelacanth},
+    {"TRISCEN", UnitKind::Triscene}, {"XARQUID", UnitKind::Xarquid}, {"TANK01", UnitKind::Coelacanth}, {"TANK01J", UnitKind::Coelacanth},
     {"TANK01S", UnitKind::Coelacanth}, {"TANK01P", UnitKind::Coelacanth}, // their own sculpture is a file
     {"CIVIL_1", UnitKind::Civilian}, {"CIVIL_2", UnitKind::Sailor}, {"CIVIL_2F", UnitKind::Passenger}, {"CIVIL_1T", UnitKind::Tourist}, {"ZOMBIE", UnitKind::Zombie},
     {"SCIENTIST", UnitKind::Scientist}, {"SCIENTISTF", UnitKind::ScientistF},

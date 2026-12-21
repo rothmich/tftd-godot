@@ -14,7 +14,9 @@ for sub in ['scripts','shaders','geoscape','basescape','interception','scenes']:
         if a.suffix in ['.gd','.gdshader','.gdshaderinc','.tscn','.tres']:
             copy(a,pr/a.relative_to(p))
 for a in (p/'meshes/creatures').glob('*.bin'):
-    if a.name.startswith(('tdxcom_0_', 'tdxcom_0f_', 'aqua_')):copy(a,pr/a.relative_to(p))
+    if a.name.startswith(('tdxcom_0_', 'tdxcom_0f_', 'aqua_','tank01_')):copy(a,pr/a.relative_to(p))
+for a in (p/'loading').glob('*.res'):
+    copy(a,pr/a.relative_to(p))
 for a in ['bin/tftd.gdextension','sounds/orchestra.bin']:
     copy(p/a,pr/a)
 for a in ['windows_release_x86_64.exe']:
@@ -27,7 +29,9 @@ for sub in ['terrain/models','items/models','items/icons']:
 (pr/'.godot').mkdir(exist_ok=True)
 (pr/'.godot/extension_list.cfg').write_text('res://bin/tftd.gdextension\n')
 settings=(p/'project.godot').read_text().replace('geoscape/main_menu.tscn','scenes/starter.tscn').replace('TFTD Godot 3D','Triton - Survey Ship Recovery')
-(pr/'project.godot').write_text(settings+'\n[display]\n\nwindow/size/viewport_width=1280\nwindow/size/viewport_height=720\nwindow/size/resizable=true\n')
+if '[display]' not in settings: settings+='\n[display]\n'
+settings=settings.replace('[display]','[display]\nwindow/size/viewport_width=1280\nwindow/size/viewport_height=720\nwindow/size/resizable=true')
+(pr/'project.godot').write_text(settings)
 
 copy(p/'bin/libtftd_godot.dll',pr/'bin/libtftd_godot.dll')
 copy(p/'.godot/global_script_class_cache.cfg',pr/'.godot/global_script_class_cache.cfg')

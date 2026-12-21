@@ -2,8 +2,10 @@ TRITON   /   SURVEY SHIP RECOVERY
 Windows x64 playtest
 
 Recover a downed Survey Ship on a coral seabed. Eliminate the surviving
-Aquatoids. The Triton carries eight aquanauts with six Jet-Harpoon Guns,
-a Gas Cannon and a Hydro-Jet Cannon. Each has two reloads and one grenade.
+Aquatoids. The Triton carries eight aquanauts and a gas-cannon Coelacanth.
+The platform occupies four deck tiles at the ramp. Select it and move
+it onto the seabed to clear the exit for the squad. The crew carries
+six Jet-Harpoon Guns, a Gas Cannon and a Hydro-Jet Cannon.
 
 Tab cycles soldiers. C centres the camera. WASD pans, Q/E changes deck,
 V switches view and the wheel zooms. Use 1 to move, 2 for a snap shot,

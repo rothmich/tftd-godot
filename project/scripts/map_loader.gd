@@ -103,7 +103,11 @@ func start() -> void:
 	_build_mission()
 	if _loading:
 		_progress(3,"Preparing tactical display")
-		_loading.queue_free()
+		# Keep the native turntable alive while the first tactical frame compiles.
+		if _loading.player:
+			RenderingServer.frame_post_draw.connect(_loading.queue_free, CONNECT_ONE_SHOT)
+		else:
+			_loading.queue_free()
 		_loading=null
 
 func _build_mission() -> void:

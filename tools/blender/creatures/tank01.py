@@ -4,8 +4,8 @@
 # and turns about the shoulder.
 from creature_lib import *
 
-CELL = 0.0105
-YELLOW, STEEL, DARK, RUBBERY, HOSE = "#e39a12", "#8d9ca2", "#23292c", "#50626a", "#b97a6c"
+CELL = 0.0098
+YELLOW, STEEL, DARK, RUBBERY, HOSE = "#eba72b", "#8d9ca2", "#23292c", "#303c43", "#bd5824"
 AXLE, RAD = V3(0, 0.50, -0.14), 0.49   # the rollers
 BODY_Y, BODY_R = 0.66, 0.43           # the barrel of the hull
 
@@ -81,6 +81,25 @@ def hull(cell):
     F.add(ellipsoid((0.765, 0.27, 0.455), (0.022, 0.100, 0.100)), 0.0, "#0a1830", GLASS, both=True)
     # the axles
     F.add(cylinder((0.30, AXLE[1], AXLE[2]), (0.60, AXLE[1], AXLE[2]), 0.13, 0.01), 0.0, DARK, METAL, both=True)
+    # Protective pressure collar, brass locks and fluted wheel guards.
+    for i in range(12):
+        a=math.tau*(i+.5)/12
+        x,y=.396*math.cos(a),BODY_Y+.396*math.sin(a)
+        F.add(cylinder((x,y,.51),(x,y,.56),.023,.005),0,DARK,METAL)
+        F.add(sphere((x,y,.561),.013),0,STEEL,METAL)
+    for side in (-1,1):
+        x=.594*side
+        F.add(box((x,1.008,-.145),(.176,.056,.30),.052),0,YELLOW,HARD)
+        F.add(box((x,1.055,-.126),(.123,.023,.17),.016),0,DARK,METAL)
+        for j in range(6):
+            F.add(box((x,1.082,-.266+j*.056),(.105,.012,.012),.005),0,STEEL,METAL)
+        for z in [-.366,.093]:
+            F.add(box((x,1.065,z),(.148,.012,.021),.005),0,"#ebe5c9",HARD)
+        F.add(tube([(side*.33,.82,-.54),(side*.42,1.03,-.45),(x,1.032,-.41)],[.033]*3),.004,DARK,RUBBER)
+        F.add(cylinder((x,.226,.863),(x,.226,.90),.046,.006),0,STEEL,METAL)
+    # Tow sockets and replaceable front skid plates.
+    for i in range(-3,4):
+        F.add(box((i*.115,.205,.866),(.052,.049,.019),.009),0,DARK,METAL)
     return F.mesh("torso")
 
 
@@ -131,34 +150,58 @@ def roller(cell, side):
 TURRET = V3(0, BODY_Y + BODY_R - 0.02, 0.06)
 
 
-def gun(cell):
-    y = TURRET[1]
-    F = Field((-0.28, y - 0.10, -0.38), (0.28, y + 0.33, 0.68), cell * 0.8)
-    F.add(cylinder((0, y - 0.05, 0.06), (0, y + 0.035, 0.06), 0.21, 0.01), 0.0, STEEL, METAL)
-    body = box((0, y + 0.145, -0.02), (0.155, 0.115, 0.21), 0.035)
-    F.add(body, 0.004, YELLOW, HARD)
-    F.add(box((0, y + 0.10, -0.05), (0.185, 0.070, 0.15), 0.03), 0.010, YELLOW, HARD)
-    F.add(box((0, y + 0.262, -0.05), (0.075, 0.016, 0.11), 0.008), 0.004, DARK, METAL)
-    for z in (-0.15, -0.09, -0.03):
-        F.cut(box((0.185, y + 0.12, z), (0.02, 0.035, 0.013), 0.004), 0.002, "#0a0a0a", METAL, both=True)
-    # the short gun: a square housing with a wide square mouth
-    F.add(box((0, y + 0.150, 0.28), (0.120, 0.095, 0.16), 0.028), 0.0, "#6d7a80", METAL)
-    F.add(box((0, y + 0.150, 0.47), (0.145, 0.115, 0.075), 0.034), 0.0, STEEL, METAL)
-    F.cut(box((0, y + 0.150, 0.55), (0.108, 0.078, 0.13), 0.026), 0.006, "#050607", METAL)
-    F.add(cylinder((0, y + 0.150, 0.34), (0, y + 0.150, 0.505), 0.052, 0.008), 0.0, "#39444a", METAL)
-    F.cut(cylinder((0, y + 0.150, 0.42), (0, y + 0.150, 0.60), 0.032), 0.003, "#030303", METAL)
-    for sx in (-1, 1):
-        for z in (0.20, 0.29):
-            F.add(sphere((sx * 0.120, y + 0.195, z), 0.011), 0.002, "#b5bfc1", METAL)
-    return F.mesh("right_arm")
 
+def gun(cell, jet):
+    y=TURRET[1]
+    f=Field((-.57,y-.16,-.56),(.57,y+.54,1.28),cell)
+    def block(x,h,z,a,b,c,col,mat=HARD,r=.02):
+        f.add(box((x,y+h,z),(a,b,c),r),0,col,mat)
+    def barrel(x,h,start,end,r,col,mat=METAL):
+        f.add(cylinder((x,y+h,start),(x,y+h,end),r,.007),0,col,mat)
+    for h,r,col in [(-.06,.315,DARK),(.006,.29,STEEL),(.046,.26,DARK)]:
+        f.add(cylinder((0,y+h,-.035),(0,y+h+.073,-.035),r,.014),0,col,METAL)
+    block(0,.174,-.051,.29,.137,.328,YELLOW,r=.066)
+    block(0,.207,-.342,.22,.083,.052,DARK,METAL)
+    for x in [-.146,0,.146]:block(x,.214,-.4,.046,.027,.011,"#ff5734",LAMP,r=.009)
+    if jet:
+        for side in [-1,1]:
+            x=side*.231
+            block(x,.23,.03,.208,.18,.398,STEEL,METAL,.056)
+            block(x,.23,.02,.215,.188,.277,YELLOW,r=.049)
+            for z in [-.205,.221]:
+                block(x,.23,z,.224,.195,.022,DARK,METAL,.012)
+            block(x,.23,.425,.193,.164,.021,DARK,METAL)
+            for dx in [-.086,.086]:
+                for dh in [-.077,.077]:
+                    barrel(x+dx,.23+dh,.418,.48,.079,STEEL)
+                    barrel(x+dx,.23+dh,.47,.49,.061,"#101a23")
+                    f.add(ellipsoid((x+dx,y+.23+dh,.488),(.044,.044,.064)),0,"#c35029",HARD)
+    else:
+        # Recoil sleeve and stepped, bored muzzle.
+        for z,z2,r,col in [(.16,.475,.14,DARK),(.3,.58,.111,STEEL),(.54,1.07,.075,"#394d55"),(.99,1.182,.102,DARK),(1.154,1.21,.108,STEEL)]:
+            barrel(0,.207,z,z2,r,col)
+        for z in [.31,.368,.426,.484,.542,.85,.925]:
+            barrel(0,.207,z,z+.028,.133 if z<.6 else .087,YELLOW if z>.6 else DARK)
+        f.cut(cylinder((0,y+.207,1.0),(0,y+.207,1.26),.063),0,"#070e15",METAL)
+        for side in [-1,1]:
+            x=side*.237
+            block(x,.22,.037,.092,.12,.248,STEEL,METAL,.033)
+            block(x,.21,.016,.102,.105,.192,YELLOW,r=.028)
+            for z in [-.092,-.029,.034,.097]:
+                block(side*.341,.218,z,.008,.057,.014,DARK,METAL,.005)
+    block(0,.392,-.062,.12,.071,.152,DARK,METAL,.031)
+    barrel(0,.393,.061,.124,.067,STEEL)
+    barrel(0,.393,.12,.137,.05,"#41ebee",LAMP)
+    return f.mesh("right_arm")
+
+
+def build_variant(cell,jet):
+    h,r,l,g=hull(cell),roller(cell,"right"),roller(cell,"left"),gun(cell,jet)
+    for p,others in [(h,(r,l,g)),(r,(h,)),(l,(h,)),(g,(h,))]:finish(p,others,.17)
+    t=list(map(float,TURRET))
+    return [h,r,l,g], {"height":1.54,"shoulder":t,"elbow":[0,t[1]+.21,.30],"palm":[0,t[1]+.21,.50],
+        "hip":[0,.50,-.14],"hold":[0,t[1]+.21,.56 if jet else 1.22],"has_neck":False,
+        "uniforms":{"shell_gloss":.64,"shell_bumps":.24,"lamp_color":[.79,.95,1.],"lamp_power":.82,"rim_strength":.06}}
 
 def build(cell):
-    h, r, l, g = hull(cell), roller(cell, "right"), roller(cell, "left"), gun(cell)
-    for p, others in ((h, (r, l, g)), (r, (h,)), (l, (h,)), (g, (h,))):
-        finish(p, others)
-    t = [float(v) for v in TURRET]
-    return [h, r, l, g], {
-        "height": 1.40, "shoulder": t, "elbow": [0, t[1] + 0.15, 0.30], "palm": [0, t[1] + 0.15, 0.54],
-        "hip": [0, 0.50, -0.14], "hold": [0, t[1] + 0.15, 0.56], "has_neck": False,
-        "uniforms": {"shell_gloss": 0.6, "shell_bumps": 0.35, "lamp_color": [0.95, 1.0, 0.92], "lamp_power": 0.9, "rim_strength": 0.06}}
+    return build_variant(cell,False)

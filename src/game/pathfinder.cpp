@@ -120,6 +120,12 @@ bool Pathfinder::is_tile_passable(int x, int y, int z) const {
 }
 
 bool Pathfinder::is_standable(const Vector3i &pos) const {
+    return fits_step(pos, false, false);
+}
+
+// A straight step opens the leaves across the leading edge before a 2x2
+// unit straddles them. Spawn checks and diagonal moves still require clearance.
+bool Pathfinder::fits_step(const Vector3i &pos, bool open_west, bool open_north) const {
     int low = 0, high = -1000;
     for (int y = 0; y < _size; ++y) {
         for (int x = 0; x < _size; ++x) {
@@ -129,8 +135,8 @@ bool Pathfinder::is_standable(const Vector3i &pos) const {
             low = std::min(low, tile_t_level(t));
             high = std::max(high, tile_t_level(t));
             // Nothing may stand between the tiles of a large unit.
-            if (x > 0 && is_wall_blocked(t.x, t.y, t.z, -1, 0, true)) return false;
-            if (y > 0 && is_wall_blocked(t.x, t.y, t.z, 0, -1, true)) return false;
+            if (x > 0 && is_wall_blocked(t.x, t.y, t.z, -1, 0, !open_west)) return false;
+            if (y > 0 && is_wall_blocked(t.x, t.y, t.z, 0, -1, !open_north)) return false;
             if (_size > 1) {
                 const McdRecord *obj = get_mcd(_map.at(t.x, t.y, t.z).object);
                 if (obj && obj->big_wall != 0) return false;
@@ -316,7 +322,8 @@ int Pathfinder::unit_step(const Vector3i &from, int dir, const OccupiedSet &occu
             }
         }
     }
-    if (!is_standable(to)) return -1;
+    const bool straight = n == 4 && from.z == to.z && std::abs(to.x-from.x)+std::abs(to.y-from.y) == 1;
+    if (!fits_step(to, straight && from.x != to.x, straight && from.y != to.y)) return -1;
     for (int i = 0; i < n; ++i) {
         for (int z = from.z - 1; z > to.z; --z) {
             const Vector3i fall(to.x + i % _size, to.y + i / _size, z);

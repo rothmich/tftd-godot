@@ -731,7 +731,9 @@ void TftdUnitNode::die_as_wreck(float t) {
     const Basis askew = Basis(up(), _turret_yaw + d.side * (0.5f + 0.9f * d.rnd[2]) * land) *
         Basis(Vector3(1, 0, 0), (-11.0f * land - 26.0f * std::sin(u * PI_F)) * DEG) * Basis(Vector3(0, 0, 1), d.side * 7.0f * land * DEG);
     _right_arm->set_transform(Transform3D(askew, ring + Vector3(d.side * 0.20f * land, height - 0.02f * land, 0.16f * land)));
-    set_part_parameter("burnt", 0.82f * ramp(0.05f, 1.1f, t));
+    // Keep the existing scorch marks while the wreck settles.
+    const float prior = _torso ? float(_torso->get_instance_shader_parameter("burnt")) : 0.f;
+    set_part_parameter("burnt", std::max(prior, .82f * ramp(.05f,1.1f,t)));
 }
 
 // Tumbles out of the hands in an arc, strikes the floor, hops once and lies flat.
