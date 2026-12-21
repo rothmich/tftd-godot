@@ -14,7 +14,7 @@ class Setup : Form {
     Button install = new Button();
     ProgressBar progress = new ProgressBar();
     CheckBox shortcut = new CheckBox();
-    const string GameName = "TFTD Godot Beta 3";
+    const string GameName = "TFTD Godot Beta 4";
     static string DefaultData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Steam\steamapps\common\X-COM Terror from the Deep\TFD");
     static bool Valid(string root) {
         foreach (var f in new[]{"GEODATA/PALETTES.DAT","GEOGRAPH/BACK01.SCR","MAPS/UFO01.MAP","MAPS/TRITON.MAP","TERRAIN/UINT2.MCD","GEODATA/OBDATA.DAT","GEODATA/ENGLISH2.DAT","UNITS/BIGOBS.PCK","ROUTES/UFO01.RMP"})
@@ -55,9 +55,9 @@ class Setup : Form {
         FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
         Font=new Font("Segoe UI",10); ClientSize=new Size(632,378);
         Controls.Add(new Label {Text="TFTD GODOT    /    WINDOWS BETA",Font=new Font("Segoe UI",15,FontStyle.Bold),ForeColor=Color.Teal,Left=22,Top=17,Width=590,Height=34});
-        Controls.Add(new Label {Text="Windows x64 playtest     |     0.1.0 beta 3     |     Requires your own copy of TFTD",Left=24,Top=55,Width=595,Height=24});
+        Controls.Add(new Label {Text="Windows x64 playtest     |     0.1.0 beta 4     |     Requires your own copy of TFTD",Left=24,Top=55,Width=595,Height=24});
         Row("Original game data folder (TFD)",data,DefaultData,94);
-        Row("Install the beta to an empty folder",dest,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"TFTD-Godot-Beta3"),164);
+        Row("Install the beta to an empty folder",dest,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"TFTD-Godot-Beta4"),164);
         shortcut.SetBounds(24,232,540,26); shortcut.Text="Create a Start menu shortcut";shortcut.Checked=true;
         Controls.Add(shortcut);
         progress.SetBounds(24,275,580,12); Controls.Add(progress);
