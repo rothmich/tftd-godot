@@ -11,6 +11,7 @@ var _map: TftdMapNode
 var _battle := 0
 # Tactical saves preserve the map unit array order.
 var _memory := {}
+var _civilian_memory := {}
 var _modes := {}
 var _posts := []
 var _claimed := {}
@@ -23,18 +24,20 @@ func setup(map_node: TftdMapNode) -> void:
 
 func reset_memory() -> void:
 	_memory.clear()
+	_civilian_memory.clear()
 	_modes.clear()
 	_danger.clear()
 	_posts = _map.get_meta("patrol_points", [])
 	_battle += 1
 
 func snapshot() -> Dictionary:
-	return {"contacts":_memory.duplicate(true), "modes":_modes.duplicate(), "posts":_posts.duplicate()}
+	return {"contacts":_memory.duplicate(true), "civilians":_civilian_memory.duplicate(true), "modes":_modes.duplicate(), "posts":_posts.duplicate()}
 
 func restore(state: Variant) -> void:
 	reset_memory()
 	if state is Dictionary:
 		_memory = state.get("contacts", {})
+		_civilian_memory = state.get("civilians", {})
 		_modes = state.get("modes", {})
 		_posts = state.get("posts", _posts)
 	# Older saves have one unowned coordinate, with no time of sighting.
@@ -52,6 +55,50 @@ func run_alien_turn() -> void:
 	if battle != _battle: return
 	await _wait_until_idle(battle)
 	if battle == _battle: alien_turn_finished.emit()
+
+# Neutrals share patrol destinations, never the aliens' target memory.
+# OpenXcom's TFTD civilian roles have intelligence 1 and no combat actions.
+func run_civilian_turn() -> void:
+	var battle := _battle
+	var units := _map.get_units()
+	_claimed.clear()
+	_danger.clear()
+	await _wait_until_idle(battle)
+	for i in units.size():
+		if battle != _battle or _map.get_active_faction()!=2: return
+		var person: TftdUnitNode = units[i]
+		if not person.is_alive() or person.get_faction()!=2: continue
+		for attempt in 2:
+			if person.get_tu()<=0 or not person.is_alive(): break
+			var here := person.get_grid_pos()
+			var threats := []
+			for hostile in units:
+				if not hostile.is_alive() or hostile.get_faction()!=1: continue
+				if _map.can_see(person,hostile) or _map.can_see(hostile,person):
+					threats.append(hostile)
+			var turn := _map.get_turn_number()
+			if threats:
+				threats.sort_custom(func(a,b): return _distance(here,a.get_grid_pos()) < _distance(here,b.get_grid_pos()))
+				_civilian_memory[i] = [turn,threats[0].get_grid_pos()]
+			elif _civilian_memory.has(i) and turn-_civilian_memory[i][0]>1:
+				_civilian_memory.erase(i)
+			_fires = _map.fire_tiles()
+			var danger := _civilian_memory.has(i) or _fires.has(here)
+			if attempt and not danger: break
+			var dest := NOWHERE
+			if danger:
+				var away: Vector3i = _civilian_memory.get(i,[turn,here])[1]
+				dest = _position(person,away,person.get_tu(),Brain.ESCAPE,threats)
+			else:
+				# A short patrol leaves time to flee if a hostile comes into view.
+				dest = _patrol(person,NOWHERE,mini(16,person.get_tu()))
+			if dest==NOWHERE or not _map.unit_move(person,dest): break
+			await _wait_until_idle(battle)
+			if battle!=_battle or _map.get_active_faction()!=2: return
+			if danger: break
+	# Never end the phase mid-step, even if an unusually long animation timed out.
+	while battle==_battle and _map.any_unit_moving():
+		await get_tree().process_frame
 
 static func _distance(a: Vector3i, b: Vector3i) -> int:
 	return roundi(Vector3(a - b).length())
@@ -175,15 +222,20 @@ func _position(alien: TftdUnitNode, goal: Vector3i, budget: int, mode: int, visi
 	var high := 70 if mode==Brain.COMBAT else -10000
 	for pos in tiles.slice(0,MAX_CANDIDATES):
 		if pos==here or _danger.has(pos): continue
+		if alien.get_faction()==2 and _fires.has(pos): continue
 		if mode==Brain.AMBUSH and (pos.z!=here.z or _distance(pos,here)>10): continue
 		if mode==Brain.COMBAT and not _map.has_shot_from(alien,pos,goal): continue
 		var spotters := 0
 		for enemy in visible:
-			if enemy.get_faction()==0 and _map.has_shot_from(enemy,enemy.get_grid_pos(),pos): spotters+=1
+			if (enemy.get_faction()==0 or alien.get_faction()==2) and _map.has_shot_from(enemy,enemy.get_grid_pos(),pos): spotters+=1
 		if mode==Brain.AMBUSH and (spotters or _map.has_shot_from(alien,pos,goal)): continue
 		var score := 100 - 10*spotters
 		if mode==Brain.ESCAPE:
 			score += 10*(_distance(pos,goal)-_distance(here,goal))
+			if alien.get_faction()==2:
+				score += 3*_count_adjacent_cover(pos) - 15*spotters
+				for threat in visible:
+					if _distance(pos,threat.get_grid_pos())<=2: score -= 60
 		else:
 			var cost := _map.path_cost_for(alien,pos)
 			if cost<0 or cost>budget: continue
@@ -194,7 +246,7 @@ func _position(alien: TftdUnitNode, goal: Vector3i, budget: int, mode: int, visi
 		if score>high:
 			best = pos
 			high = score
-			if score>120: break
+			if score>120 and alien.get_faction()!=2: break
 	return best
 
 func _patrol(alien: TftdUnitNode, goal: Vector3i, budget: int) -> Vector3i:

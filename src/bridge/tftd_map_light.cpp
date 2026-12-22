@@ -49,6 +49,7 @@ void TftdMapNode::set_battle_time(int hour, int minute) {
 }
 
 int TftdMapNode::get_sun_shade() const {
+    if (has_meta("skirmish_shade")) return std::clamp(int(get_meta("skirmish_shade")), 0, 15);
     return sun_shade_for_index(sun_index_for_minutes(_battle_minutes));
 }
 

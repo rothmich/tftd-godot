@@ -667,7 +667,12 @@ func _mental_attack(tile:Vector3i,panic:bool)->void:
 	_refresh_hud()
 	_cost_label.text=["M.C. resisted","Panic attack succeeded" if panic else "Alien controlled for this turn"][hit] if hit>=0 else "Needs M.C. training, held Disruptor, sight and 25 TU"
 
+const WATER_ONLY := "This equipment will not function above water!"
+
 func _set_fire_mode(mode: int) -> void:
+	if mode in [1,2,4] and _map.weapon_blocked_on_land(_map.get_selected_unit()):
+		mode = 0
+		_cost_label.text = WATER_ONLY
 	_mental_action=0
 	_fire_mode = mode
 	if _cam and _cam.has_method("set_cursor_mode"): # the game's crosshair while a click shoots, its arc to throw
@@ -871,13 +876,17 @@ func _on_turn_changed(_turn: int, active_faction: int) -> void:
 	if active_faction==0:
 		for member in _squad():
 			if member.get_meta("panic_turn",-1)==_turn:_cost_label.text="%s panicked and lost this turn"%member.name
-	_end_turn_btn.disabled = active_faction == 1 or _battle_over
+	_end_turn_btn.disabled = active_faction != 0 or _battle_over
 	_waypoints.clear()
 	var map_name: String = _map.map_name
 	while is_inside_tree() and (_effects.is_flying() or _towing > 0): # nobody acts before the last shot has struck
 		await get_tree().process_frame
 	if active_faction == 1 and is_inside_tree() and not _battle_over and _map.get_active_faction() == 1 and _map.map_name == map_name:
 		_ai.run_alien_turn()
+	elif active_faction==2 and is_inside_tree() and not _battle_over and _map.get_active_faction()==2 and _map.map_name==map_name:
+		await _ai.run_civilian_turn()
+		if is_inside_tree() and not _battle_over and _map.get_active_faction()==2 and _map.map_name==map_name:
+			_map.end_turn()
 
 func _on_alien_turn_finished() -> void:
 	if not _battle_over and _map.get_active_faction() == 1:
@@ -889,6 +898,8 @@ func _build_result_panel(canvas: CanvasLayer) -> void:
 	var actions := [["Restart", _on_restart_pressed], ["Next Map", _on_next_map_pressed]]
 	if Engine.has_meta("tftd_mission"):
 		actions = [["Continue", _back_to_geoscape]]
+		if Engine.get_meta("tftd_mission").get("skirmish",false) and not Stages.NEXT.has(_deployment()):
+			actions = [["Replay", _replay_skirmish]]
 	actions.append(["Main Menu", _leave_mission])
 	_result_panel.setup(actions)
 
@@ -1000,12 +1011,18 @@ func _start_battle(map_name: String) -> void:
 
 # The battle's outcome for the Geoscape (geoscape/geo_state.gd apply_result): won, lost or aborted, and how many of
 # the squad came home. Campaign roster order follows deployment order.
+func _replay_skirmish() -> void:
+	get_tree().change_scene_to_file("res://scenes/battle.tscn")
+
 func _back_to_geoscape() -> void:
 	var mission: Dictionary = Engine.get_meta("tftd_mission")
 	var result = _final_result if not _final_result.is_empty() else _mission_result(mission)
 	if result.outcome=="won" and Stages.NEXT.has(mission.get("deployment","")):
 		Engine.set_meta("tftd_mission",Stages.advance(mission,result,_map))
 		get_tree().change_scene_to_file("res://scenes/battle.tscn")
+		return
+	if mission.get("skirmish",false):
+		_return_to_menu()
 		return
 	Engine.set_meta("tftd_mission_result",result)
 	Engine.remove_meta("tftd_mission")
@@ -1197,7 +1214,7 @@ func _refresh_hud() -> void:
 	_mode_btn_move.button_pressed = _fire_mode == 0
 	_mode_btn_snap.button_pressed = _fire_mode == 1
 	_mode_btn_aimed.button_pressed = _fire_mode == 2
-	var side := "X-COM Turn" if _map.get_active_faction() == 0 else "Alien Turn..."
+	var side: String = ["X-COM Turn", "Alien Turn...", "Civilian Turn..."][_map.get_active_faction()]
 	_turn_label.text = "Turn %d â€” %s â€” %s" % [_map.get_turn_number(), side, _local_time()]
 
 	var u: TftdUnitNode = _map.get_selected_unit()
@@ -1210,6 +1227,7 @@ func _refresh_hud() -> void:
 	_level_label.text = "%d / %d" % [_map.get_visible_level() + 1, _map.get_level_count()]
 	_refresh_roster()
 	_refresh_panel()
+	_mode_btn_aimed.disabled = u != null and not _map.can_shoot(u, true)
 	_mode_btn_snap.disabled = u != null and not _map.can_shoot(u, false)
 	_mode_btn_snap.text = "Snap (%d TU)" % _map.get_shot_tu(u, false) if u and not _mode_btn_snap.disabled else "Snap"
 	var aimed_text := "Launch" if u and _map.get_max_waypoints(u) > 0 else "Aimed"
@@ -1556,6 +1574,10 @@ func _show_hand_menu(hand: int) -> void:
 		_shots_menu.action(11, "Throw", u.get_max_tu() * 25 / 100)
 		if t.grenade > 0 and held.fuse < 0:
 			_shots_menu.action(10, "Prime Grenade", u.get_max_tu() * 50 / 100)
+	if shots and _map.weapon_blocked_on_land(u):
+		_cost_label.text = WATER_ONLY
+		_refresh_hud()
+		if mounted: return
 	var burst: Dictionary = _map.auto_shot_info(u)
 	if shots and not burst.is_empty():
 		_shots_menu.action(4, "Auto Shot", burst.tu, burst.chance)

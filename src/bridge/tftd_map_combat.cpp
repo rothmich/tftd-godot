@@ -305,8 +305,21 @@ Vector3i TftdMapNode::get_tile_parts_xyz(const Vector3i &t) const {
 }
 
 // Some weapons know only the aimed shot.
+// OpenXcom standard/xcom2/items.rul underwaterOnly. Hand items are
+// OBDATA indices, whereas platform weapons are built into the unit.
+bool TftdMapNode::weapon_blocked_on_land(TftdUnitNode *unit) const {
+    if (_depth != 0 || !unit) return false;
+    const String key = unit->get_type_key();
+    if (key == "TANK01J" || key == "TANK01P") return true;
+    if (!unit->uses_items()) return false;
+    const int id = weapon_item(unit);
+    if (id < 0) return false;
+    const int type = _items[id].type;
+    return type == 8 || type == 12 || type == 40; // Hydro-Jet, Torpedo Launcher, Disruptor Pulse Launcher
+}
+
 bool TftdMapNode::can_shoot(TftdUnitNode *shooter, bool aimed) const {
-    if (!shooter || !shooter->is_alive()) return false;
+    if (!shooter || !shooter->is_alive() || weapon_blocked_on_land(shooter)) return false;
     if (shooter->uses_items()) { // a weapon in hand, with rounds in it if it takes any
         const int w = weapon_item(shooter);
         if (w < 0) return false;
@@ -317,7 +330,7 @@ bool TftdMapNode::can_shoot(TftdUnitNode *shooter, bool aimed) const {
 }
 
 int TftdMapNode::get_max_waypoints(TftdUnitNode *shooter) const {
-    return shooter ? shooter->get_weapon_type().waypoints : 0;
+    return shooter && !weapon_blocked_on_land(shooter) ? shooter->get_weapon_type().waypoints : 0;
 }
 
 int TftdMapNode::get_shot_tu(TftdUnitNode *shooter, bool aimed) const {
@@ -1282,7 +1295,7 @@ bool TftdMapNode::unit_turn(TftdUnitNode *unit, const Vector3i &toward) {
 
 bool TftdMapNode::sees_any_enemy(TftdUnitNode *unit) const {
     for (TftdUnitNode *u : _units) {
-        if (u->get_faction() != unit->get_faction() && u->get_faction() != 2 && can_see(unit, u)) return true;
+        if (u->get_faction() == (unit->get_faction() == 1 ? 0 : 1) && can_see(unit, u)) return true;
     }
     return false;
 }
@@ -1309,7 +1322,7 @@ void TftdMapNode::_on_unit_step(const Vector3i &tile, TftdUnitNode *unit) {
     if (new_level) unit->reparent(_level_roots[tile.z]);
     // As in the game, the view goes up or down a level with a unit one sees stepping onto another (onto a rock's top,
     // the craft's wing): nothing of the levels above the view is drawn, and the unit's own would be hidden under it.
-    if (new_level && unit->get_faction() != 1 && unit->is_visible() && tile.z != _visible_level) set_visible_level(tile.z);
+    if (new_level && unit->get_faction() == 0 && unit->is_visible() && tile.z != _visible_level) set_visible_level(tile.z);
     if (!unit->is_flying() && unit->is_visible())
         if (auto *pool=TftdPool::find(_level_roots[tile.z])) pool->splash(tile.x+.5f,tile.y+.5f,.84f,0);
     // UnitWalkBState burns the destination on completed steps. Do not

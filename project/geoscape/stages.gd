@@ -51,6 +51,9 @@ static func advance(m:Dictionary,result:Dictionary,map)->Dictionary:
 	var plan=m.duplicate(true)
 	plan.deployment=NEXT[m.deployment]
 	plan.terrain=BANK[plan.deployment]
+	if plan.get("skirmish",false):
+		plan.shade = 0 if plan.terrain in ["CARGO","LINERB","A_BASE"] else 15
+		plan.hour = 12 if plan.shade==0 else 0
 	plan.seed=int(m.get("seed",1))+337
 	plan.crew_seed=plan.seed
 	plan.depth=0 if plan.terrain in ["CARGO","LINERB"] else 3

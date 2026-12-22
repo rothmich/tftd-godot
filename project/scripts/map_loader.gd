@@ -120,6 +120,14 @@ func start() -> void:
 func _build_mission() -> void:
 	if has_meta("base_modules"): remove_meta("base_modules")
 	var deployment: Dictionary = Engine.get_meta("tftd_mission",{})
+	if deployment.get("skirmish",false):
+		set_meta("skirmish_shade",int(deployment.shade))
+		quick_level = deployment.difficulty
+		battle_hour = deployment.hour
+		battle_minute = 0
+		ship = deployment.ship
+	elif has_meta("skirmish_shade"):
+		remove_meta("skirmish_shade")
 	const Stages=preload("res://geoscape/stages.gd")
 	for key in ["interior_blocks","interior_size","remaining_rounds","vehicle_hp","stage_inventory"]:
 		if has_meta(key):remove_meta(key)
@@ -205,6 +213,7 @@ func _build_mission() -> void:
 		_progress(1,"Building terrain")
 		load_map_block(tftd_root, mcd_names, map_name, depth)
 		_progress(2,"Deploying units")
+		if deployment.get("skirmish",false): set_battle_time(battle_hour,0)
 		spawn_demo_units(map_name)
 		return
 	for arg in OS.get_cmdline_user_args(): # godot --path project -- --seed=4 --craft=triton

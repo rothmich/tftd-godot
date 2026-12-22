@@ -146,6 +146,7 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_glow_sources"), &TftdMapNode::get_glow_sources);
     ClassDB::bind_method(D_METHOD("get_part_glow_materials", "part"), &TftdMapNode::get_part_glow_materials);
     ClassDB::bind_method(D_METHOD("has_clear_shot", "shooter", "tile"), &TftdMapNode::has_clear_shot);
+    ClassDB::bind_method(D_METHOD("weapon_blocked_on_land", "unit"), &TftdMapNode::weapon_blocked_on_land);
     ClassDB::bind_method(D_METHOD("can_shoot", "shooter", "aimed"), &TftdMapNode::can_shoot);
     ClassDB::bind_method(D_METHOD("get_max_waypoints", "shooter"), &TftdMapNode::get_max_waypoints);
     ClassDB::bind_method(D_METHOD("launch", "waypoints"), &TftdMapNode::launch);
@@ -1500,14 +1501,23 @@ int TftdMapNode::molecular_attack(TftdUnitNode *actor,TftdUnitNode *target,bool 
 
 void TftdMapNode::end_turn() {
     if (any_unit_moving()) return;
-    grenades_at_turn_end();
+    if (_active_faction != 2) grenades_at_turn_end(); // neutral movement never ticks fuses
     close_doors();
     for(auto *u:_units) if(u->has_meta("original_side")){
         u->_faction=int(u->get_meta("original_side"));
         u->remove_meta("original_side");
         if(u==_selected_unit) _selected_unit=nullptr;
     }
-    _active_faction = (_active_faction == 0) ? 1 : 0;
+    // SavedBattleGame::endTurn skips the neutral phase without living civilians.
+    if (_active_faction == 0) {
+        _active_faction = 1;
+    } else if (_active_faction == 1 && std::any_of(_units.begin(), _units.end(), [](auto *u) {
+        return u && u->is_alive() && u->get_faction() == 2;
+    })) {
+        _active_faction = 2;
+    } else {
+        _active_faction = 0;
+    }
     if (_active_faction == 0) {
         ++_turn_number;
         advance_fires();

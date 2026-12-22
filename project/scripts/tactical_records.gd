@@ -133,7 +133,10 @@ static func load_slot(tree:SceneTree,slot:int) -> bool:
 		if Engine.has_meta(key):Engine.remove_meta(key)
 	if not data.mission.is_empty():
 		Engine.set_meta("tftd_mission",data.mission)
-		if not data.campaign.is_empty():Engine.set_meta("tftd_geo_state",Geo.from_dict(data.campaign))
+		if data.mission.get("skirmish",false):
+			release_campaign()
+		elif not data.campaign.is_empty():
+			Engine.set_meta("tftd_geo_state",Geo.from_dict(data.campaign))
 	var cam=next._cam
 	cam._pivot=data.view[0]
 	cam._yaw=data.view[1]

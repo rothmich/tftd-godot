@@ -12,7 +12,7 @@ func _initialize(): run.call_deferred()
 func run():
 	var m={"deployment":"CARGO_SHIP_P2","terrain":"CARGO","difficulty":1,"month":1,"seed":312,"squad":6,"depth":0,
 		"crew":[],"loadout":{},"stage_inventory":{}}
-	var cases=[[2,3,40,40,9],[8,9,40,40,8],[16,47,30,30,8],[17,48,40,50,8],[2,3,40,40,2],[4,5,0,0,6]]
+	var cases=[[2,3,40,40,9],[8,9,0,0,8],[16,47,30,30,8],[17,48,40,50,8],[2,3,40,40,2],[4,5,0,0,6]]
 	for i in cases.size():
 		var row=cases[i]
 		m.crew.append({"id":i+1,"stats":{"tu":60,"firing":80}})
@@ -38,6 +38,10 @@ func run():
 		scene._show_hand_menu(2)
 		var menu=scene._shots_menu.stack.get_children().filter(func(b):return b.get_child(0).text=="Auto Shot")
 		print("Weapon ",row[0]," ",info," auto entries ",menu.size())
+		if row[0]==8:
+			assert(map.weapon_blocked_on_land(u) and scene._cost_label.text==scene.WATER_ONLY)
+			assert(not map.fire_auto_shot(u.get_grid_pos()+Vector3i.RIGHT,true).fired)
+			assert(map.get_unit_items(u)[0].clip_rounds==8 and u.get_tu()==60)
 		if row[2]==0:
 			assert(menu.is_empty() and info.is_empty())
 			scene._shots_menu.hide()

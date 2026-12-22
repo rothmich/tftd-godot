@@ -1,0 +1,61 @@
+extends SceneTree
+const Skirmish=preload("res://geoscape/skirmish.gd")
+func _initialize(): run.call_deferred()
+func run():
+	var menu=load("res://geoscape/main_menu.tscn").instantiate()
+	root.add_child(menu)
+	current_scene=menu
+	for i in 5: await process_frame
+	assert(menu.stack.back().hot.any(func(row): return row.id=="SKIRMISH"))
+	var gen=Skirmish.new(menu,false)
+	menu.push(gen)
+	for i in 3: await process_frame
+	assert(gen.options.size()==9)
+	assert(gen.Ops.load_vehicle(gen.state,gen.base,gen.craft,"Coelacanth/Gas Cannon",1)==1)
+	assert(gen.Ops.crew_space(gen.craft)==10)
+	gen.choose("Transport","HAMMER")
+	assert(gen.craft.vehicles.is_empty() and gen.Ops.crew_space(gen.craft)==12)
+	gen.choose("Mission","BASE_DEFENSE")
+	assert(gen.Ops.load_vehicle(gen.state,gen.base,gen.craft,"Coelacanth/Gas Cannon",1)==0)
+	gen.choose("Transport","TRITON")
+	assert(gen.Ops.load_craft(gen.base,gen.craft,"Sonic-Blasta Rifle",8)==8)
+	assert(gen.Ops.load_craft(gen.base,gen.craft,"Blasta Power Clip",80)==33)
+	assert(gen.Ops.equipment_count(gen.craft)==80)
+	var cases=gen.choices("Mission")
+	assert(cases.size()==22)
+	for key in cases:
+		gen.choose("Mission",key)
+		for field in gen.options:
+			for value in gen.choices(field): assert(not gen.label(field,value).is_empty())
+		var m=gen.plan(42)
+		assert(m.deployment==key and not m.alien_roster.is_empty() and m.squad==8)
+		assert(m.depth==0 if gen.surface() else m.depth>0)
+		assert(m.skirmish)
+	gen.choose("Mission","BATTLESHIP")
+	gen.choose("Transport","LEVIATH")
+	gen.choose("Alien tech",9)
+	gen.choose("Alien race","TASOTH")
+	gen.choose("Sub condition","Intact")
+	gen.choose("Depth",3)
+	gen.choose("Darkness",7)
+	gen.choose("Difficulty",4)
+	assert(gen.plan(42).crash_seed==0)
+	var m=gen.plan(42)
+	assert(m.ship=="LEVIATH" and m.alien_roster[0].role.begins_with("TASOTH") and m.month==9)
+	var cfg=JSON.parse_string(JSON.stringify(gen.setup_data()))
+	var next=Skirmish.new(menu,false)
+	next.restore(cfg)
+	assert(next.setup_data()==gen.setup_data())
+	print("PASS 22 deployment plans, mission restrictions and saved setup")
+	menu.start_skirmish(m)
+	for i in 10: await process_frame
+	var map=current_scene._map
+	assert(map.ship=="LEVIATH" and map.depth==3 and map.get_sun_shade()==7)
+	assert(map.get_units().size()>8 and not Engine.has_meta("tftd_geo_state"))
+	print("PASS isolated skirmish ",map.map_name," units ",map.get_units().size())
+	current_scene._aborted=true
+	current_scene._back_to_geoscape()
+	for i in 5: await process_frame
+	assert(current_scene.scene_file_path=="res://geoscape/main_menu.tscn" and not Engine.has_meta("tftd_mission"))
+	print("PASS return to main")
+	quit()

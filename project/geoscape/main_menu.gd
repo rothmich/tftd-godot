@@ -29,15 +29,26 @@ class MenuPage extends "res://basescape/page.gd":
 		backpal = 4
 
 	func paint(px) -> void:
-		Kit.window(px, 32, 20, 256, 160, 1, "BACK01.SCR")
-		Kit.text(px, 32, 45, 256, 17, "X-COM", 1, true, 1)
-		Kit.text(px, 32, 62, 256, 17, "Terror from the Deep", 1, true, 1)
+		Kit.window(px, 32, 10, 256, 180, 1, "BACK01.SCR")
+		Kit.text(px, 32, 25, 256, 17, "X-COM", 1, true, 1)
+		Kit.text(px, 32, 42, 256, 17, "Terror from the Deep", 1, true, 1)
+		btn(px, 64, 64, 192, 20, "SKIRMISH", host._skirmish)
 		btn(px, 64, 90, 92, 20, "NEW GAME", host._new_game)
 		btn(px, 164, 90, 92, 20, "BATTLE ONLY", host._choose_battle)
 		btn(px, 64, 118, 92, 20, "LOAD GAME", host._load_game)
 		btn(px, 164, 118, 92, 20, "TERRAIN", host._terrain)
 		btn(px, 64, 146, 92, 20, "SETTINGS", host._desk.bind("settings"))
 		btn(px, 164, 146, 92, 20, "QUIT", func(): host.get_tree().quit())
+
+func _skirmish() -> void:
+	push(preload("res://geoscape/skirmish.gd").new(self))
+
+func start_skirmish(plan: Dictionary) -> void:
+	_clear_mission()
+	for key in ["tftd_geo_state","tftd_battle_level","tftd_geo_news","tftd_open"]:
+		if Engine.has_meta(key): Engine.remove_meta(key)
+	Engine.set_meta("tftd_mission",plan)
+	get_tree().change_scene_to_file(BATTLE)
 
 func _choose_battle() -> void:
 	push(LevelPage.new(self,true))

@@ -1240,9 +1240,9 @@ void TftdUnitNode::_process(double delta) {
     const float across = std::max(0.5f, Vector2(leg.x, leg.z).length() / 2.0f); // in tiles
     // The map owns these rates so reinforcements and units changing decks inherit them.
     const Node *battle = get_parent() ? get_parent()->get_parent() : nullptr;
-    const float rate = battle && (_faction == 0 || _faction == 1)
+    const float rate = battle
         ? float(battle->get_meta(_faction == 0 ? "xcom_rate" : "alien_rate", 1.0)) : 1.0f;
-    const float tiles_per_sec = (_faction == 1 && !is_visible()) ? 45.0f : WALK_TILES_PER_SEC * rate / across;
+    const float tiles_per_sec = (_faction != 0 && !is_visible()) ? 45.0f : WALK_TILES_PER_SEC * rate / across;
     const float before = _step_progress;
     _step_progress = std::min(1.0f, _step_progress + static_cast<float>(delta) * tiles_per_sec);
     // Footfalls fire before step_completed commits the logical tile.

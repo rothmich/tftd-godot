@@ -123,7 +123,7 @@ private:
     void expose_to_fire(TftdUnitNode *unit, bool round_start);
     void ignite(const Vector3i &tile, int power, bool phosphor);
     Dictionary fire_tiles() const;
-    int _active_faction = 0; // 0 = X-COM, 1 = Alien
+    int _active_faction = 0; // 0 = X-COM, 1 = Alien, 2 = Civilian
 
     std::vector<tftd::LoftSlice> _loftemps;
     std::vector<tftd::TileShape> _tile_shapes; // what is drawn, by MCD index
@@ -438,6 +438,7 @@ public:
     TftdUnitNode *unit_at(const Vector3i &tile) const;
     bool can_see(TftdUnitNode *viewer, TftdUnitNode *target) const;
     bool has_clear_shot(TftdUnitNode *shooter, const Vector3i &tile) const;
+    bool weapon_blocked_on_land(TftdUnitNode *unit) const;
     bool can_shoot(TftdUnitNode *shooter, bool aimed) const;
     int get_max_waypoints(TftdUnitNode *shooter) const; // 0: its shots are not steered
     int get_shot_tu(TftdUnitNode *shooter, bool aimed) const;

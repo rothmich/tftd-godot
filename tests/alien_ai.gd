@@ -53,13 +53,20 @@ func run():
 	print("PASS AI modes, ranges, grenade safety and memory save")
 	seed(1407)
 	Engine.time_scale=4.0
+	var turns=[]
+	map.turn_changed.connect(func(_turn,side): turns.append(side))
+	var civilians=map.get_units().filter(func(person):return person.get_faction()==2)
+	var starts=civilians.map(func(person):return person.get_grid_pos())
+	assert(civilians.size()>0)
 	map.end_turn()
-	for i in 3600:
+	for i in 5400:
 		await process_frame
 		if map.get_active_faction()==0:
 			print("AI modes ",ai._modes)
 			assert(ai._modes.size()>=aliens.size()-1)
-			print("PASS alien turn")
+			assert(turns==[1,2,0] and map.get_turn_number()==2)
+			assert(civilians.map(func(person):return person.get_grid_pos())!=starts)
+			print("PASS alien and civilian turn ",turns)
 			quit()
 			return
 	push_error("Alien turn timed out")
