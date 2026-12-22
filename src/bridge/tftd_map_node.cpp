@@ -745,6 +745,10 @@ void TftdMapNode::spawn_squads(const std::vector<Vector3i> &xcom, const std::vec
             if (aquanaut && is_xcom) key = key.substr(0, 8) + (number % 2 ? "F" : "") + (_depth == 0 ? "L" : ""); // men and women by turns; above water without helmets
             TftdUnitNode *unit = create_unit(key, tile, is_xcom ? 4 : 7); // the squad faces south, as the game sets it down
             if (!unit) break;
+            if (aquanaut && String(person.get("armour", "")) == "Magnetic Ion Armour") {
+                unit->set_meta("magnetic_ion", true);
+                unit->reset_armor(100);
+            }
             if (aquanaut) unit->set_look(number / 2 + _squads * 2); // the next battle brings the other four faces
             Vector3i spot = tile;
             // A large unit may not fit, and some route nodes lie where nobody can stand.
@@ -1532,6 +1536,11 @@ void TftdMapNode::end_turn() {
                 if (!u->is_alive() && u == _selected_unit) _selected_unit = nullptr;
             }
             u->reset_tu();
+            const int stun = int(u->get_meta("stun_points", 0));
+            if (stun > 0 && u->is_alive()) {
+                u->set_meta("stun_points", stun - 1);
+                if (stun - 1 >= u->get_health()) u->spend_tu(u->get_tu());
+            }
             const Dictionary stats=u->get_meta("campaign_stats",Dictionary());
             const int stamina=stats.get("stamina",60);
             u->set_meta("energy",std::min(stamina,int(u->get_meta("energy",stamina))+u->get_max_tu()/3));

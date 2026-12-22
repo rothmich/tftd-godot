@@ -95,7 +95,7 @@ void TftdUnitNode::begin_death() {
 
     const Vector3 front(-std::sin(_current_yaw), 0.0f, -std::cos(_current_yaw));
     const Vector3 travel = _blow.length() > 0.01f ? _blow.normalized() : (-front).rotated(up(), (d.rnd[0] - 0.5f) * 1.2f);
-    d.hard = std::max(0, _blow_damage - _armor) > _max_health * 1.1f;
+    d.hard = _blow_damage > _max_health * 1.1f;
     // 0: hit from behind, PI: from the front.
     const float angle = std::abs(wrap(std::atan2(travel.x, travel.z) - std::atan2(front.x, front.z)));
 

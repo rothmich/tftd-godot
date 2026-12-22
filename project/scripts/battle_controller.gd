@@ -513,19 +513,22 @@ func _change_level(step: int) -> void:
 		_map.look_up_or_down(_map.get_selected_unit(), 1 if now > was else -1)
 	_refresh_hud()
 
+# Pause belongs to the battle, independent of whose orders are allowed.
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		if not _map or (_result_panel and _result_panel.visible): return
+		get_viewport().set_input_as_handled()
+		_show_options()
+
 func _unhandled_key_input(event: InputEvent) -> void:
 	if _burst_pending > 0 or not _map or not event.pressed or event.echo or _battle_over or _map.get_active_faction() != 0:
 		return
 	if _inventory and is_instance_valid(_inventory):
-		if event.keycode == KEY_ESCAPE or event.keycode == KEY_I:
+		if event.keycode == KEY_I:
 			_toggle_inventory()
 			get_viewport().set_input_as_handled()
 		return
 	match event.keycode:
-		KEY_ESCAPE:
-			if is_instance_valid(_minimap): _toggle_map()
-			elif is_instance_valid(_sheet): _toggle_sheet()
-			else: _show_options()
 		KEY_TAB: _select_next(-1 if event.shift_pressed else 1)
 		KEY_1: _set_fire_mode(0)
 		KEY_2:
@@ -879,7 +882,7 @@ func _on_turn_changed(_turn: int, active_faction: int) -> void:
 	_end_turn_btn.disabled = active_faction != 0 or _battle_over
 	_waypoints.clear()
 	var map_name: String = _map.map_name
-	while is_inside_tree() and (_effects.is_flying() or _towing > 0): # nobody acts before the last shot has struck
+	while is_inside_tree() and (get_tree().paused or _effects.is_flying() or _towing > 0): # nobody acts before the last shot has struck
 		await get_tree().process_frame
 	if active_faction == 1 and is_inside_tree() and not _battle_over and _map.get_active_faction() == 1 and _map.map_name == map_name:
 		_ai.run_alien_turn()
@@ -988,7 +991,7 @@ func _check_win_loss() -> void:
 	_battle_over = true
 	_end_turn_btn.disabled = true
 	var map_name: String = _map.map_name
-	while is_inside_tree() and _battle_over and (_burst_pending > 0 or _map.any_unit_dying() or _effects.is_flying()): # let the last one fall first
+	while is_inside_tree() and _battle_over and (get_tree().paused or _burst_pending > 0 or _map.any_unit_dying() or _effects.is_flying()): # let the last one fall first
 		await get_tree().process_frame
 	if is_inside_tree() and _battle_over and _map.map_name == map_name:
 		_show_debrief()
@@ -1520,6 +1523,7 @@ func _build_original_panel(root: Control) -> void:
 		_fuse_menu = GrenadeTimer.new()
 		_fuse_menu.chosen.connect(_prime_with)
 		_fuse_menu.cancelled.connect(_shots_menu.show)
+		_fuse_menu.options_requested.connect(_show_options)
 		root.add_child(_fuse_menu)
 		root.add_child(_shots_menu)
 		_abort_ask = ConfirmationDialog.new()
@@ -1535,7 +1539,8 @@ func _mine() -> bool: # may the player give an order now?
 	return _burst_pending == 0 and _map != null and not _battle_over and _map.get_active_faction() == 0 and not _map.any_unit_moving()
 
 func _show_options() -> void:
-	if get_tree().paused or _battle_over or not _map or _map.get_active_faction()!=0 or is_instance_valid(_inventory): return
+	if not _map or (_result_panel and _result_panel.visible): return
+	if get_tree().paused and not (_fuse_menu and _fuse_menu.visible): return
 	if _shots_menu: _shots_menu.hide()
 	add_child(BattleOptions.new())
 
@@ -2016,7 +2021,8 @@ func _toggle_sheet() -> void:
 	grid.add_theme_constant_override("h_separation", 24)
 	box.add_child(grid)
 	var rows := [["Time units", "%d / %d" % [u.get_tu(), u.get_max_tu()]], ["Health", "%d / %d" % [u.get_health(), u.get_max_health()]],
-		["Armour", str(u.get_armor())], ["Firing accuracy", str(u.get_firing_accuracy())], ["Reactions", str(u.get_reactions())],
+		["Stun", str(u.get_meta("stun_points",0))], ["Armour · front / rear", "%d / %d" % [u.get_plate(0), u.get_plate(2)]],
+		["Right / left / under", "%d / %d / %d" % [u.get_plate(1), u.get_plate(3), u.get_plate(4)]], ["Firing accuracy", str(u.get_firing_accuracy())], ["Reactions", str(u.get_reactions())],
 		["Fatal wounds", _wounds_text(u)], ["Stance", "Kneeling" if u.is_kneeling() else "Standing"], ["In the right hand", str(u.get_weapon_key()).replace("_", " ").capitalize()]]
 	if _map.can_shoot(u, false):
 		var burst: Dictionary = _map.auto_shot_info(u)

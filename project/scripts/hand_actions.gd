@@ -66,8 +66,8 @@ func _gui_input(event: InputEvent) -> void:
 func _input(event: InputEvent) -> void:
 	if not visible: return
 	if event is InputEventKey and event.pressed:
+		if event.keycode == KEY_ESCAPE: return # handled by the battle controller
 		get_viewport().set_input_as_handled()
-		if event.keycode == KEY_ESCAPE: hide()
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 		get_viewport().set_input_as_handled()
 		hide()

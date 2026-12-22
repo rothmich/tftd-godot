@@ -9,12 +9,12 @@ enum class Shot { None, Gauss, Sonic, Harpoon, Acid, Claw, Torpedo };
 
 struct WeaponType {
     const char *key;
-    int power;          // damage is 0..200% of this, minus armour
+    int power;          // unit damage rolls 50..150% before resistance and armour
     int snap_accuracy;  // percent of the unit's skill
     int snap_tu_pct;    // percent of the unit's full TUs
     int aimed_accuracy;
     int aimed_tu_pct;
-    bool melee;         // hits a neighbour; strength takes the place of power
+    bool melee;         // hits a neighbour; innate attacks use strength when power is zero
     bool arcing;
     int fire_sound = -1; // of the battle set, see sample_entry()
     int hit_sound = -1;

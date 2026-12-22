@@ -17,6 +17,7 @@ var more := VBoxContainer.new()
 var hint: Label
 var card := PanelContainer.new()
 var opened := false
+var resume_fuse := false
 const Records = preload("res://scripts/tactical_records.gd")
 var slots:=VBoxContainer.new()
 var status:Label
@@ -45,6 +46,8 @@ static func apply_to(map,cam) -> void:
 
 func _ready() -> void:
 	battle=get_parent()
+	resume_fuse=battle._fuse_menu != null and battle._fuse_menu.visible
+	if resume_fuse: battle._fuse_menu.hide()
 	name="BattleOptions"
 	layer=110
 	process_mode=Node.PROCESS_MODE_ALWAYS
@@ -87,6 +90,9 @@ func _ready() -> void:
 	actions.add_child(extra)
 	for pair in [["Save game","Save"],["Load game","Load"],["Exit game","Exit"]]:
 		var action:=button(pair[0])
+		if pair[1]=="Save" and (not battle._mine() or battle._effects.is_flying() or battle._towing>0 or battle._map.any_unit_dying()):
+			action.disabled=true
+			action.tooltip_text="Save on your turn once all actions have finished."
 		action.pressed.connect(open_page.bind(pair[1]))
 		actions.add_child(action)
 	var grid:=GridContainer.new()
@@ -239,7 +245,8 @@ func _input(event:InputEvent) -> void:
 func close() -> void:
 	if not opened: return
 	opened=false
-	get_tree().paused=false
+	if resume_fuse: battle._fuse_menu.present()
+	else: get_tree().paused=false
 	queue_free()
 
 func _exit_tree() -> void:

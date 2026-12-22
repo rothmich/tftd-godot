@@ -46,6 +46,21 @@ func run():
 	esc()
 	await process_frame
 	check(not paused,"Escape resumes")
+	battle._burst_pending=1
+	esc()
+	await process_frame
+	check(paused and battle.has_node("BattleOptions"),"pause between shots")
+	esc()
+	await process_frame
+	battle._burst_pending=0
+	battle._fuse_menu.present()
+	esc()
+	await process_frame
+	check(paused and battle.has_node("BattleOptions"),"options over fuse selection")
+	esc()
+	for j in 2: await process_frame
+	check(paused and battle._fuse_menu.visible,"resume fuse selection")
+	battle._fuse_menu._finish(-1)
 	battle._show_options()
 	await process_frame
 	check(paused,"HUD options opens")

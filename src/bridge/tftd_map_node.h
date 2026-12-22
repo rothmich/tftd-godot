@@ -61,7 +61,8 @@ private:
     std::vector<uint8_t> _terrain_light;
     std::vector<uint8_t> _unit_light;
     void stamp_light(std::vector<uint8_t> &layer, int cx, int cy) const;
-    bool hidden_by_dark(const TftdUnitNode *viewer, const TftdUnitNode *target) const;
+    bool hidden_by_dark(const TftdUnitNode *viewer, const Vector3i &tile) const;
+    bool squad_sees(const std::vector<tftd::UnitVoxelBox> &boxes, const tftd::UnitVoxelBox &target) const;
     // Glow (tftd_map_glow.cpp): alien gear, screens and lamps that shine, by MCD index; for the eye only.
     struct PartGlow { Color colour; float strength = 0.0f; int kind = 0; bool light = false; };
     std::vector<PartGlow> _part_glow;
@@ -204,7 +205,7 @@ private:
     void place_unit(TftdUnitNode *unit); // adds it to the battle
     // Where the last shot struck a body, as the game keeps it: 0 head, 1 body, 2 legs; 0 front, 1 right, 2 rear, 3 left.
     int _hit_band = 1, _hit_side = 0;
-    void hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *attacker, bool by_hand, const Vector3 *blast = nullptr, bool stun = false);
+    void hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *attacker, bool by_hand, const Vector3 *blast, int damage_type);
     // For a falling body on `from`: bit k = direction k, 0 = N .. 7 = NW. open: room to fall; otherwise: bodies lie there.
     int directions_around(const Vector3i &from, bool open) const;
     void prepare_death(TftdUnitNode *victim);
@@ -260,6 +261,7 @@ private:
     Ref<Mesh> _door_puff_mesh;
     void door_puff(const Vector3 &origin, const AABB &box, bool opening);
 public:
+    bool squad_sees_step(const TftdUnitNode *unit) const;
     bool waiting_for_door(const Vector3i &from, const Vector3i &to, int size) const;
     int get_door_motion_count() const;
     void set_door_motion_hold(float fraction); // tests, pictures: every moving door held there (0..1); -1 runs

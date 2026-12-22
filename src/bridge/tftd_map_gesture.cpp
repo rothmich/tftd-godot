@@ -40,7 +40,7 @@ void TftdMapNode::note_new_sightings() {
             const uint64_t id = alien->get_instance_id();
             if (v->has_sighted(id)) continue;
             if (boxes.empty()) boxes = unit_boxes();
-            if (hidden_by_dark(v, alien) ||
+            if (hidden_by_dark(v, boxes[i].tile) ||
                 !tftd::unit_sees_unit(_map_data, _mcd_table, _loftemps, boxes[j], v->get_facing(), boxes[i])) continue;
             if (!v->first_sight_of(id)) continue;
             const uint32_t h = mix(static_cast<uint32_t>(_battle_seed) * 0x9e3779b9U ^ mix(static_cast<uint32_t>(_turn_number) * 131U +

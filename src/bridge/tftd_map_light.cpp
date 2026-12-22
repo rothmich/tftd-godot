@@ -122,9 +122,9 @@ int TftdMapNode::get_tile_shade(const Vector3i &tile) const {
 
 // The game's rule: past 18 half-tiles (the long way twice and the short way once, about 9 tiles) a target on a
 // tile darker than shade 9 is not seen. Only X-COM is held back by it.
-bool TftdMapNode::hidden_by_dark(const TftdUnitNode *viewer, const TftdUnitNode *target) const {
+bool TftdMapNode::hidden_by_dark(const TftdUnitNode *viewer, const Vector3i &b) const {
     if (viewer->get_faction() != 0 || _terrain_light.empty()) return false;
-    const Vector3i a = viewer->get_grid_pos(), b = target->get_grid_pos();
+    const Vector3i a = viewer->get_grid_pos();
     const int dx = std::abs(a.x - b.x), dy = std::abs(a.y - b.y);
     const int half_tiles = std::max(dx, dy) * 2 + std::min(dx, dy);
     return half_tiles > 18 && get_tile_shade(b) > 9;

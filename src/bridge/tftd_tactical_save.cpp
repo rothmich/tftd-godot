@@ -34,8 +34,11 @@ Dictionary TftdMapNode::tactical_snapshot() const {
         for (int j = 0; j < int(_units.size()); ++j)
             if (u->has_sighted(_units[j]->get_instance_id())) seen.push_back(j);
         Dictionary meta;
-        for(const char *key:{"energy","morale","original_side","killed_by","panic_turn","campaign_stats"})
+        for(const char *key:{"energy","morale","original_side","killed_by","panic_turn","campaign_stats","magnetic_ion","stun_points"})
             if(u->has_meta(key)) meta[key]=u->get_meta(key);
+        PackedInt32Array plates;
+        for (int value : u->_plates) plates.push_back(value);
+        meta["plates"] = plates;
         status[int(i)]=meta;
         if (u->has_meta("soldier_id")) service[int(i)] = fields(Dictionary(u->get_meta("career", Dictionary())).duplicate(true), u->get_meta("campaign_stats", Dictionary()));
         if (u->has_meta("soldier_id")) identities[int(i)] = u->get_meta("soldier_id");
@@ -44,7 +47,7 @@ Dictionary TftdMapNode::tactical_snapshot() const {
             alien_state[int(i)] = fields(u->get_meta("alien_role"), u->get_meta("stun_points", 0), u->has_meta("captured"));
         soldiers.push_back(fields(u->get_type_key(), u->_grid_pos, u->_facing, u->_tu, u->_max_tu,
             u->_health, u->_max_health, u->_kneeling, u->_look, wounds, u->is_visible(), u->_uses_items,
-            u->_vanished, sight.in_view, sight.last_round, u->_armor, u->_firing_accuracy, u->_reactions,
+            u->_vanished, sight.in_view, sight.last_round, u->get_armor(), u->_firing_accuracy, u->_reactions,
             u->_strength, u->_melee_skill, u->_faction, seen, String(u->get_name()), u->_blow, u->_blow_damage));
     }
     for (const auto &it : _items) {
@@ -167,8 +170,25 @@ bool TftdMapNode::restore_tactical(const Dictionary &s) {
         if (key.begins_with("TDXCOM_")) u->set_look(int(a[8]));
         const Dictionary status=s.get("status",Dictionary());
         const Dictionary meta=status.get(i,Dictionary());
-        for(const char *key:{"energy","morale","original_side","killed_by","panic_turn","campaign_stats"})
+        for(const char *key:{"energy","morale","original_side","killed_by","panic_turn","campaign_stats","magnetic_ion","stun_points"})
             if(meta.has(key)) u->set_meta(key,meta[key]);
+        // Older saves only have a pristine front value. Reconstruct the
+        // remaining sides using the spawn difficulty, without resetting stats.
+        const int front = int(a[15]);
+        int percent = 100;
+        if (u->get_type().faction == 1) {
+            for (int scale : {40, 70, 100, 110, 120})
+                if (u->get_type().front_armor * scale / 100 == front) { percent = scale; break; }
+        }
+        u->reset_armor(percent);
+        if (meta.has("plates")) {
+            const PackedInt32Array plates = meta["plates"];
+            if (plates.size() != 5) { memdelete(u); return false; }
+            for (int side = 0; side < 5; ++side)
+                u->_plates[side] = std::clamp(plates[side], 0, 255);
+        } else {
+            u->_plates[tftd::Front] = std::clamp(front, 0, 255);
+        }
         place_unit(u);
         if (burning.has(i)) {
             const Array state = burning[i];
@@ -185,7 +205,14 @@ bool TftdMapNode::restore_tactical(const Dictionary &s) {
         for (int j=0; j<6; ++j) u->_wounds[j]=wounds[j];
         u->set_visible(bool(a[10])); u->_uses_items = a[11];
         _alien_sight[i] = {bool(a[13]), int(a[14])};
-        u->_armor=a[15]; u->_firing_accuracy=a[16]; u->_reactions=a[17]; u->_strength=a[18]; u->_melee_skill=a[19]; u->_faction=a[20];
+        u->_firing_accuracy=a[16]; u->_reactions=a[17]; u->_strength=a[18]; u->_melee_skill=a[19]; u->_faction=a[20];
+        if (u->_faction == 2 && u->_health > 0) {
+            // Older saves stored civilian visibility but no sighting round.
+            auto &contact = _alien_sight[i];
+            if (contact.last_round == 0 && u->is_visible())
+                contact = {true, int(s.get("turn", 1))};
+            u->set_meta("in_sight", contact.in_view);
+        }
         u->_blow=a[23]; u->_blow_damage=a[24];
         if (u->_health <= 0) {
             const Dictionary bodies = s.get("bodies", Dictionary());

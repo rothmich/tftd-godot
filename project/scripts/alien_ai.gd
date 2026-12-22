@@ -97,7 +97,7 @@ func run_civilian_turn() -> void:
 			if battle!=_battle or _map.get_active_faction()!=2: return
 			if danger: break
 	# Never end the phase mid-step, even if an unusually long animation timed out.
-	while battle==_battle and _map.any_unit_moving():
+	while battle==_battle and (get_tree().paused or _map.any_unit_moving()):
 		await get_tree().process_frame
 
 static func _distance(a: Vector3i, b: Vector3i) -> int:
@@ -185,7 +185,7 @@ func _run_single_alien(alien: TftdUnitNode, index: int, battle: int) -> void:
 				var shot := _map.unit_auto_shot(alien,goal) if method=="auto" else _map.unit_fire(alien,goal,method=="aimed")
 				if shot.fired:
 					await _wait_seconds(maxf(0.55,float(shot.get("flight_time",0.0))+.36)+0.24*(int(shot.get("rounds",1))-1))
-					while battle==_battle and is_instance_valid(alien) and alien.is_striking():
+					while battle==_battle and is_instance_valid(alien) and (get_tree().paused or alien.is_striking()):
 						await get_tree().process_frame
 					continue
 			if melee:
@@ -304,9 +304,10 @@ func _count_adjacent_cover(tile: Vector3i) -> int:
 
 func _wait_until_idle(battle: int) -> void:
 	var waited := 0.0
-	while battle == _battle and (_map.any_unit_moving() or _map.any_unit_dying()) and waited < MAX_WAIT_SEC:
+	# process_frame still fires under the Escape menu. Freeze the timeout too.
+	while battle == _battle and (get_tree().paused or (waited < MAX_WAIT_SEC and (_map.any_unit_moving() or _map.any_unit_dying()))):
 		await get_tree().process_frame
-		waited += get_process_delta_time()
+		if not get_tree().paused: waited += get_process_delta_time()
 
 func _wait_seconds(sec: float) -> void:
 	await get_tree().create_timer(sec,false).timeout

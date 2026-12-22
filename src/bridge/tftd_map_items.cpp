@@ -462,6 +462,13 @@ static int corpse_type(TftdUnitNode *unit) {
 
 // The dead drop what they carry where they fall, and their body lies there too.
 void TftdMapNode::_on_unit_died(TftdUnitNode *unit) {
+    // Revoke vision immediately, before the death animation finishes.
+    if (unit && unit->get_faction() == 0) {
+        for (size_t i = 0; i < _alien_sight.size() && i < _units.size(); ++i) {
+            if (_units[i]->get_faction() == 1 && _alien_sight[i].in_view) _alien_sight[i].last_round = 0;
+        }
+        update_visibility();
+    }
     if (!unit || _item_types.empty()) return;
     const Vector3i at = unit->get_grid_pos();
     for (int i = 0; i < static_cast<int>(_items.size()); ++i) {

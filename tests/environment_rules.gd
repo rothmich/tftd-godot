@@ -41,9 +41,42 @@ func run():
 	assert(ai.snapshot().civilians.has(0))
 	assert((civilian.get_grid_pos()-hostile.get_grid_pos()).length()>(start-hostile.get_grid_pos()).length())
 	print("PASS civilian escaped ",start," -> ",civilian.get_grid_pos())
+	check_civilian_sight()
 	quit()
 
-func arena(depth,neutral):
+func check_civilian_sight():
+	# Fully explored terrain must not reveal an unseen person.
+	var m=arena(0,true,true)
+	var observer=m.get_units()[0]
+	var person=m.get_units()[1]
+	assert(m.update_visibility()==0 and not person.visible)
+	assert(m.unit_turn(observer,person.get_grid_pos()))
+	assert(person.visible and m.can_see(observer,person))
+	assert(m.unit_turn(observer,Vector3i(1,4,0)))
+	assert(not m.can_see(observer,person) and person.visible)
+	var saved=m.tactical_snapshot()
+	var restored=TftdMapNode.new()
+	root.add_child(restored)
+	restored.load_map_block(preload("res://basescape/ui_kit.gd").root(), PackedStringArray(preload("res://geoscape/terrain_gallery.gd").BANKS.ISLAND), "ISLAND09", 0)
+	assert(restored.restore_tactical(saved))
+	m=restored
+	observer=m.get_units()[0]
+	person=m.get_units()[1]
+	assert(m.update_visibility()==0 and person.visible and not person.get_meta("in_sight"))
+	for side in [1,2]:
+		m.end_turn()
+		assert(m.get_active_faction()==side and person.visible)
+	m.debug_place_unit(person,Vector3i(7,4,0))
+	assert(person.visible and not m.can_see(observer,person))
+	m.end_turn()
+	assert(m.get_active_faction()==0 and not person.visible)
+	assert(m.unit_turn(observer,person.get_grid_pos()))
+	assert(person.visible and person.get_meta("in_sight"))
+	for side in [1,2,0]: m.end_turn()
+	assert(person.visible and m.can_see(observer,person))
+	print("PASS civilian sight, saved contact, expiration and reacquisition")
+
+func arena(depth,neutral,sight=false):
 	var m:=TftdMapNode.new()
 	root.add_child(m)
 	m.load_map_block(preload("res://basescape/ui_kit.gd").root(), PackedStringArray(preload("res://geoscape/terrain_gallery.gd").BANKS.ISLAND), "ISLAND09", depth)
@@ -80,5 +113,13 @@ func arena(depth,neutral):
 			var id=state.items.size()
 			state.items.append([gear[0],i,2,0,0,pos,id+1,-1,0,-1])
 			state.items.append([gear[1],i,-1,0,0,pos,-1,id,8,-1])
+	if sight:
+		state.units[0][0]="TDXCOM_0"
+		state.units[0][2]=6
+		state.units[0][20]=0
+		state.units[1][0]="CIVIL_1"
+		state.units[1][10]=false
+		state.units[1][13]=false
+		state.units[1][20]=2
 	assert(m.restore_tactical(state))
 	return m

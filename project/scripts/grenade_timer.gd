@@ -2,6 +2,7 @@ extends CenterContainer
 ## OpenXcom PrimeGrenadeState: 24 side-turn settings, right click returns to actions.
 signal chosen(turns: int)
 signal cancelled
+signal options_requested
 
 const Actions := preload("res://scripts/hand_actions.gd")
 var grid := GridContainer.new()
@@ -56,7 +57,7 @@ func _input(event: InputEvent) -> void:
 	if not visible or not event.is_pressed(): return
 	if event is InputEventKey:
 		get_viewport().set_input_as_handled()
-		if event.keycode == KEY_ESCAPE: _finish(-1)
+		if event.keycode == KEY_ESCAPE and not event.echo: options_requested.emit()
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
 		get_viewport().set_input_as_handled()
 		_finish(-1)

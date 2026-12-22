@@ -1,10 +1,19 @@
 extends SceneTree
+func esc():
+	var e:=InputEventKey.new()
+	e.keycode=KEY_ESCAPE
+	e.pressed=true
+	root.push_input(e)
+	e.pressed=false
+	root.push_input(e)
+
 
 const Stages=preload("res://geoscape/stages.gd")
 const Stock=preload("res://scripts/map_loader.gd").STOCK_IDS
 func _initialize(): run.call_deferred()
 
 func run():
+	await arena(true)
 	await arena()
 	var m={"deployment":"CARGO_SHIP_P2","terrain":"CARGO","difficulty":1,"month":1,"seed":312,"squad":6,"depth":0,
 		"crew":[],"loadout":{},"stage_inventory":{}}
@@ -59,9 +68,23 @@ func run():
 	var starts=civilians.map(func(person):return person.get_grid_pos())
 	assert(civilians.size()>0)
 	map.end_turn()
+	var tested := []
 	for i in 5400:
 		await process_frame
+		var side = map.get_active_faction()
+		if side in [1,2] and not side in tested and map.any_unit_moving():
+			var positions=map.get_units().map(func(u):return u.position)
+			esc()
+			assert(paused and scene.has_node("BattleOptions"))
+			for frame in 340: await process_frame
+			assert(map.get_active_faction()==side and positions==map.get_units().map(func(u):return u.position))
+			esc()
+			await process_frame
+			assert(not paused)
+			tested.append(side)
+			print("PASS pause and resume moving side ",side)
 		if map.get_active_faction()==0:
+			assert(tested==[1,2])
 			print("AI modes ",ai._modes)
 			assert(ai._modes.size()>=aliens.size()-1)
 			assert(turns==[1,2,0] and map.get_turn_number()==2)
@@ -72,7 +95,7 @@ func run():
 	push_error("Alien turn timed out")
 	quit(1)
 
-func arena():
+func arena(test_walk=false):
 	var m:=TftdMapNode.new()
 	root.add_child(m)
 	m.load_map_block(preload("res://basescape/ui_kit.gd").root(), PackedStringArray(preload("res://geoscape/terrain_gallery.gd").BANKS.ISLAND), "ISLAND09", 0)
@@ -101,6 +124,25 @@ func arena():
 		state.units.append(["DEEPONE" if i else "TDXCOM_0",pos,6 if i else 2,80,80,140,140,false,0,PackedByteArray([0,0,0,0,0,0]),true,false,false,true,0,250,100,0,120,100,i,PackedInt32Array(),"Actor%d"%i,Vector3.ZERO,0])
 	state.selected = 0
 	assert(m.restore_tactical(state))
+	if test_walk:
+		# East-facing observer at (2,3). The cone ends at (4,5).
+		var mover=m.get_units()[1]
+		m.end_turn()
+		for y in [4,5,6,5]:
+			var dest=Vector3i(4,y,0)
+			var start=mover.position
+			var was_seen=mover.visible
+			assert(m.unit_move(mover,dest))
+			for frame in 5:
+				await process_frame
+				if mover.position!=start: break
+			assert(mover.position!=start and mover.is_moving())
+			assert(mover.visible==(was_seen and y<=5))
+			while mover.is_moving(): await process_frame
+			assert(mover.get_grid_pos()==dest and mover.visible==(y<=5))
+		print("PASS alien step across sight boundary and back")
+		m.queue_free()
+		return
 	var ai=preload("res://scripts/alien_ai.gd").new()
 	root.add_child(ai)
 	ai.setup(m)

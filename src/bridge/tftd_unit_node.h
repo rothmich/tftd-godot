@@ -3,6 +3,7 @@
 #include "loaders/tftd_formats.h"
 
 #include "game/unit_types.h"
+#include "game/unit_armor.h"
 #include "game/weapon_types.h"
 #include "mesh/item_model_builder.h"
 #include "mesh/unit_model_builder.h"
@@ -124,7 +125,9 @@ private:
     int _look = 0; // which of the four faces (and of the game's MAN_ pictures)
     int _melee_skill = 0;
     int _strength = 0;
-    int _armor = 12;
+    const tftd::ArmorProfile *_protection = &tftd::armor_profiles[0];
+    tftd::Plates _plates = _protection->plates();
+    void reset_armor(int percent);
     int _firing_accuracy = 65;
     int _reactions = 45;
     bool _kneeling = false;
@@ -313,7 +316,8 @@ public:
     bool is_kneeling() const { return _kneeling; }
     void set_kneeling(bool on) { _kneeling = on && can_kneel(); }
     bool is_alive() const { return !_dead && !_dying && _health > 0; }
-    int get_armor() const { return _armor; }
+    int get_armor() const { return _plates[tftd::Front]; }
+    int get_plate(int side) const { return side >= 0 && side < 5 ? _plates[side] : 0; }
     void apply_alien_difficulty(int level);
     int get_firing_accuracy() const { return _firing_accuracy; }
     void set_reactions(int r) { _reactions = r; }

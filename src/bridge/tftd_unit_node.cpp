@@ -23,6 +23,17 @@ static float wrap_angle(float a) {
     return a;
 }
 
+void TftdUnitNode::reset_armor(int percent) {
+    std::string_view key = _type->key;
+    if (key == "LOBSTER") {
+        const String role = get_meta("alien_role", "");
+        if (role == "LOBSTERMAN_COMMANDER") key = "LOBSTER_COMMANDER";
+        else if (role == "LOBSTERMAN_NAVIGATOR" || role == "LOBSTERMAN_TECHNICIAN") key = "LOBSTER_SPECIALIST";
+    } else if (key.starts_with("TDXCOM_2") && has_meta("magnetic_ion")) key = "MAGNETIC";
+    _protection = &tftd::armor_profile(key);
+    _plates = _protection->plates(percent);
+}
+
 // TFTD standard difficulty.rul. Growth is integer-truncated before scaling aim.
 void TftdUnitNode::apply_alien_difficulty(int level) {
     if (_faction != 1 || !_type || level < 0 || level > 4) return;
@@ -39,7 +50,7 @@ void TftdUnitNode::apply_alien_difficulty(int level) {
     _reactions = grow(stat(3, _type->reactions), 6);
     _melee_skill = grow(stat(4, _type->melee_skill), 8);
     _firing_accuracy = grow(stat(5, _type->firing_accuracy), 6) * percent[level] / 100;
-    _armor = _type->front_armor * percent[level] / 100;
+    reset_armor(percent[level]);
 }
 
 void TftdUnitNode::_bind_methods() {
@@ -75,6 +86,7 @@ void TftdUnitNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_death_sound"), &TftdUnitNode::get_death_sound);
     ClassDB::bind_method(D_METHOD("get_reactions"), &TftdUnitNode::get_reactions);
     ClassDB::bind_method(D_METHOD("is_alive"), &TftdUnitNode::is_alive);
+    ClassDB::bind_method(D_METHOD("get_plate", "side"), &TftdUnitNode::get_plate);
     ClassDB::bind_method(D_METHOD("get_armor"), &TftdUnitNode::get_armor);
     ClassDB::bind_method(D_METHOD("get_firing_accuracy"), &TftdUnitNode::get_firing_accuracy);
     ClassDB::bind_method(D_METHOD("is_kneeling"), &TftdUnitNode::is_kneeling);
@@ -141,7 +153,7 @@ void TftdUnitNode::setup_from_model(
     _health = _max_health = type.health;
     _reactions = type.reactions;
     _firing_accuracy = type.firing_accuracy;
-    _armor = type.front_armor;
+    reset_armor(100);
     _stand_height = type.stand_height;
     _loft_id = type.loft_id;
     _melee_skill = type.melee_skill;
@@ -1102,7 +1114,8 @@ Vector3 TftdUnitNode::get_wound_place(int part) const {
 }
 
 void TftdUnitNode::take_damage(int raw_damage) {
-    lose_health(std::max(0, raw_damage - _armor));
+    // Untyped scripted damage (e.g. transformation), already scaled.
+    lose_health(std::max(0, raw_damage - get_armor()));
 }
 
 void TftdUnitNode::lose_health(int net) {
@@ -1192,6 +1205,10 @@ void TftdUnitNode::_process(double delta) {
         Node *level = get_parent();
         auto *map = level ? Object::cast_to<TftdMapNode>(level->get_parent()) : nullptr;
         if (map && map->waiting_for_door(_path_tiles[_path_idx], _path_tiles[_path_idx + 1], get_size())) return;
+        if (map && _faction == 1 && is_visible() && !map->squad_sees_step(this)) {
+            set_visible(false);
+            set_meta("in_sight", false);
+        }
     }
     const float old_yaw = _current_yaw;
     _life_time += static_cast<float>(delta);

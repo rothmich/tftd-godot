@@ -28,6 +28,10 @@ namespace {
 constexpr int DRONE_POWER = 120, DRONE_RADIUS = 6;
 constexpr int DRONE_BLAST = -1; // outside the unsigned MCD he_type range
 
+bool can_observe(const TftdUnitNode *u) {
+    return u->is_alive() && int(u->get_meta("stun_points", 0)) < u->get_health();
+}
+
 bool drone_trigger(int type) {
     using D = tftd::DamageType;
     return type == int(D::AP) || type == int(D::Gauss) || type == int(D::Sonic);
@@ -77,8 +81,8 @@ TftdUnitNode *TftdMapNode::unit_at(const Vector3i &tile) const {
 
 bool TftdMapNode::can_see(TftdUnitNode *viewer, TftdUnitNode *target) const {
     const int vi = unit_index(viewer), ti = unit_index(target);
-    if (vi < 0 || ti < 0 || !viewer->is_alive() || !target->is_alive()) return false;
-    if (hidden_by_dark(viewer, target)) return false;
+    if (vi < 0 || ti < 0 || !can_observe(viewer) || !target->is_alive()) return false;
+    if (hidden_by_dark(viewer, target->get_grid_pos())) return false;
     const auto boxes = unit_boxes();
     return tftd::unit_sees_unit(_map_data, _mcd_table, _loftemps, boxes[vi], viewer->get_facing(), boxes[ti]);
 }
@@ -142,6 +146,26 @@ int TftdMapNode::get_tile_seen(const Vector3i &t) const {
     return i < _seen.size() ? _seen[i] : 0;
 }
 
+bool TftdMapNode::squad_sees(const std::vector<tftd::UnitVoxelBox> &boxes, const tftd::UnitVoxelBox &target) const {
+    for (size_t j = 0; j < _units.size(); ++j) {
+        const TftdUnitNode *v = _units[j];
+        if (v->get_faction() != 0 || !can_observe(v) || hidden_by_dark(v, target.tile)) continue;
+        if (tftd::unit_sees_unit(_map_data, _mcd_table, _loftemps, boxes[j], v->get_facing(), target)) return true;
+    }
+    return false;
+}
+
+// The logical tile changes at arrival. Never interpolate a model from or into fog.
+bool TftdMapNode::squad_sees_step(const TftdUnitNode *unit) const {
+    const int i = unit_index(unit);
+    if (i < 0 || unit->_path_idx + 1 >= unit->_path_tiles.size()) return false;
+    const auto boxes = unit_boxes();
+    auto next = boxes[i];
+    next.tile = unit->_path_tiles[unit->_path_idx + 1];
+    next.base_z_offset = ground_height(next.tile, unit->get_size());
+    return squad_sees(boxes, boxes[i]) && squad_sees(boxes, next);
+}
+
 int TftdMapNode::update_visibility() {
     if (_map_data.tiles.empty() || !_fog_image.is_valid()) return 0;
     update_light(); // units have moved, flares lie somewhere else, terrain has gone
@@ -159,7 +183,7 @@ int TftdMapNode::update_visibility() {
     std::vector<uint8_t> now(_seen.size(), 0);
     for (size_t i = 0; i < _units.size(); ++i) {
         const TftdUnitNode *u = _units[i];
-        if ((!u->is_alive() && !u->is_dying()) || u->get_faction() != 0) continue; // he sees until he is down
+        if (u->get_faction() != 0 || !can_observe(u)) continue;
         tftd::look_round(_map_data, _mcd_table, u->get_grid_pos(), u->get_facing(), 20, now);
     }
     for (const size_t cell : _craft_fog) now[cell] = tftd::SEEN_ALL; // the player's own craft is always in full view
@@ -173,32 +197,24 @@ int TftdMapNode::update_visibility() {
     int newly_spotted = 0;
     for (size_t i = 0; i < _units.size(); ++i) {
         TftdUnitNode *u = _units[i];
-        if (u->get_faction()==2) {
-            bool seen=false;
-            for(auto *v:_units) if(v->is_alive() && v->get_faction()==0 && can_see(v,u)){seen=true;break;}
-            u->set_visible(seen);
-            continue;
-        }
-        if (u->get_faction() != 1) continue;
+        const bool civilian = u->get_faction() == 2;
+        if (!civilian && u->get_faction() != 1) continue;
         if (!u->is_alive()) { // corpses stay on show once they or their tile have been seen
             // Not before it lies there: one hidden alien must not show up while the torpedo is still on its way.
             if (!u->has_meta("corpse_item") && !u->is_visible() && !u->is_dying()) u->set_visible(_fog[fog_idx(u->get_grid_pos())] != FOG_UNSEEN);
             continue;
         }
-        bool seen = false;
-        for (size_t j = 0; j < _units.size() && !seen; ++j) {
-            const TftdUnitNode *v = _units[j];
-            seen = (v->is_alive() || v->is_dying()) && v->get_faction() == 0 && !hidden_by_dark(v, u) &&
-                tftd::unit_sees_unit(_map_data, _mcd_table, _loftemps, boxes[j], v->get_facing(), boxes[i]);
-        }
-        // Movement interrupts depend on reacquiring actual sight, even while
-        // the contact stays on the map through the end of the alien turn.
+        const bool seen = !civilian && u->is_moving() && u->_step_progress > 0.f
+            ? squad_sees_step(u) : squad_sees(boxes, boxes[i]);
+        // Only genuine hostile sightings interrupt a move.
         AlienSight &contact = _alien_sight[i];
-        if (seen && !contact.in_view) ++newly_spotted;
+        if (!civilian && seen && !contact.in_view) ++newly_spotted;
         contact.in_view = seen;
         u->set_meta("in_sight", seen);
         if (seen) contact.last_round = _turn_number;
-        // end_turn advances the round before checking the whole squad again.
+        // Civilian memory lasts the round. An alien contact can only be
+        // remembered while stationary during the player's own turn.
+        else if (!civilian && (_active_faction != 0 || u->is_moving())) contact.last_round = 0;
         u->set_visible(contact.last_round == _turn_number);
     }
 
@@ -579,7 +595,8 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
     aim = scattered(eye, aim, chance);
     const auto hit = tftd::trace_voxel_ray(
         _map_data, _mcd_table, _loftemps, boxes, eye, Vector3(aim - eye), 1000, si, boxes[si].tile, boxes[si].size);
-    const int damage = roll(0, shooter->get_weapon_type().power * 2);
+    const int power = shooter->get_weapon_type().power;
+    const int damage = roll(power / 2, power * 3 / 2);
 
     res["fired"] = true;
     res["melee"] = false;
@@ -620,30 +637,22 @@ Dictionary TftdMapNode::execute_shot(TftdUnitNode *shooter, const Vector3i &targ
             const int top = box.tile.z * 24 + box.base_z_offset + box.height;
             const int down = (top - hit.voxel.z) * 10 / std::max(1, box.height);
             _hit_band = down < 2 ? 0 : down < 6 ? 1 : 2;
-            const float dx = static_cast<float>(hit.voxel.x % 16) - 7.5f, dy = static_cast<float>(hit.voxel.y % 16) - 7.5f;
-            const int octant = static_cast<int>(std::lround(std::atan2(dx, -dy) / (3.14159265358979 / 4.0))) & 7; // 0 north, clockwise
-            _hit_side = ((octant - victim->get_facing()) & 7) / 2;
+            // Use the whole footprint, including the far half of a 2x2 unit.
+            const int dx = hit.voxel.x - box.tile.x * 16 - victim->get_size() * 8;
+            const int dy = hit.voxel.y - box.tile.y * 16 - victim->get_size() * 8;
+            _hit_side = tftd::impact_plate(dx, dy, victim->get_facing(), roll(0, 2));
         }
         const bool armed = victim->is_alive() && victim->get_type_key() == "BIODRON" &&
             drone_trigger(tftd::terrain_damage_type(wt));
         // hurt() can settle a dead hovering unit onto the deck below.
         const Vector3i impact_tile = victim->get_grid_pos();
-        const int hp = victim->get_health();
-        hurt(victim, damage, shooter, false, nullptr, wt.damage_type == 5);
-        // A damaging round can also put a partially stunned drone under.
-        if (armed && victim->get_health() < hp) {
-            if (victim->is_alive() && int(victim->get_meta("stun_points", 0)) >= victim->get_health()) {
-                victim->set_meta("captured", true);
-                victim->lose_health(victim->get_health());
-                settle(victim, 0.0f);
-                if (victim == _selected_unit) _selected_unit = nullptr;
-            }
-            if (!victim->is_alive()) {
-                Array victims;
-                victims.push_back(victim);
-                res["victims"] = victims;
-                blasts({{impact_tile, DRONE_POWER, DRONE_BLAST}}, DRONE_RADIUS, 2, shooter, flight, res);
-            }
+        const int type = wt.shot == tftd::Shot::Acid ? 7 : tftd::terrain_damage_type(wt);
+        hurt(victim, damage, shooter, false, nullptr, type);
+        if (armed && !victim->is_alive()) {
+            Array victims;
+            victims.push_back(victim);
+            res["victims"] = victims;
+            blasts({{impact_tile, DRONE_POWER, DRONE_BLAST}}, DRONE_RADIUS, 2, shooter, flight, res);
         }
         res["unit"] = victim;
     } else if (hit.type == tftd::VoxelHitType::TERRAIN) { // the game's own roll for terrain, not the one for units
@@ -797,7 +806,7 @@ void TftdMapNode::ignite(const Vector3i &tile, int power, bool phosphor) {
 void TftdMapNode::expose_to_fire(TftdUnitNode *u, bool round_start) {
     if (!u->is_alive() || u->get_type_key() == "BIODRON") return;
     int burning = int(u->get_meta("burn_rounds", 0));
-    if (_fires.empty() && !burning) return;
+    if ((_fires.empty() && !burning) || !u->_protection->modifier[1]) return;
     bool touching = false;
     const int n = u->get_size();
     for (int k = 0; k < n * n && !touching; ++k)
@@ -810,7 +819,8 @@ void TftdMapNode::expose_to_fire(TftdUnitNode *u, bool round_start) {
         burning = std::max(burning, _depth ? 1 : 2);
     else if (round_start && burning) --burning;
     u->set_meta("burn_rounds", burning);
-    const int damage = std::max(0, (touching ? roll(5, 10) : roll(2, 5)) - u->get_armor() / 12);
+    // Environmental fire bypasses plates but respects suit/species resistance.
+    const int damage = u->_protection->modified(roll(5, 10), 1);
     if (!damage) return;
     prepare_death(u);
     u->set_death_delay(0.f);
@@ -920,7 +930,12 @@ void TftdMapNode::blasts(std::vector<tftd::SecondaryBlast> queue, int radius, in
             const float away = static_cast<float>(Vector3(impact_tile - b.tile).length());
             const float impact = impact_time + 0.03f * away;
             units[i]->set_death_delay(impact);
-            hurt(units[i], roll(power[i] / 2, power[i] * 3 / 2), attacker, false, &middle, damage_type == 5);
+            const Vector3i delta = b.tile - impact_tile;
+            _hit_side = away < 2.f || units[i]->covers(b.tile) ? tftd::Under :
+                tftd::impact_plate(delta.x, delta.y, units[i]->get_facing(), roll(0, 2));
+            _hit_band = 1;
+            const int damage = damage_type == 1 ? roll(5, 10) : roll(power[i] / 2, power[i] * 3 / 2);
+            hurt(units[i], damage, attacker, false, &middle, damage_type);
             // Deliberate chain exception to the HE exclusion. Only a drone's
             // own blast can set off another drone, once on a live-to-dead transition.
             if (drone && !units[i]->is_alive() && units[i]->get_type_key() == "BIODRON") {
@@ -992,30 +1007,43 @@ static void credit_action(const TftdUnitNode *actor, const char *key) {
     const_cast<TftdUnitNode *>(actor)->set_meta("career", record);
 }
 
-void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *attacker, bool by_hand, const Vector3 *blast, bool stun) {
+void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *attacker, bool by_hand, const Vector3 *blast, int damage_type) {
+    if (!victim->is_alive() || (victim->debug_invincible && victim->get_faction() == 0)) return;
     const int before = victim->get_health();
     const bool hostile_hit = before > 0 && attacker && victim->get_faction() == 1 && attacker->get_faction() == 0;
     if (hostile_hit && (!blast || !attacker->has_meta("grenade_blast")))
         credit_action(attacker, by_hand ? "melee" : "firing");
-    // A subdued alien stays out of combat. Keep the rank for containment rather
-    // than spawning a corpse and granting a second specimen at debriefing.
-    if (stun && victim->get_faction() == 1 && victim->has_meta("alien_role") && before > 0) {
-        const int total = int(victim->get_meta("stun_points", 0)) + std::max(0, damage);
-        victim->set_meta("stun_points", total);
-        if (total < before) return;
-        victim->set_meta("captured", true);
-        victim->lose_health(before);
-        if (victim->is_flying()) settle(victim, 0.f);
+    // Apply the damage-class modifier before subtracting the struck plate.
+    damage = damage_type == 1 ? victim->_protection->modified(damage, 1) :
+        tftd::penetrate(*victim->_protection, victim->_plates, _hit_side, damage_type, damage);
+    if (damage <= 0) return;
+    const bool stun = damage_type == 5 || damage_type == 8;
+    const TftdUnitNode *striker = by_hand ? attacker : nullptr;
+    if (stun) {
+        victim->set_meta("stun_points", int(victim->get_meta("stun_points", 0)) + damage);
+    } else {
+        if (blast || attacker) {
+            Vector3 travel = victim->get_position() - (blast ? *blast : attacker->get_position());
+            travel.y = 0.0f;
+            victim->set_death_blow(travel, damage);
+        }
+        prepare_death(victim);
+        victim->lose_health(damage);
+    }
+    // Stun is compared with remaining HP, including after a later penetrating hit.
+    if (victim->is_alive() && !can_observe(victim)) {
+        if (victim->get_type().faction == 1) {
+            victim->set_meta("captured", true);
+            victim->lose_health(victim->get_health());
+            if (victim->is_flying()) settle(victim, 0.f);
+            if (victim == _selected_unit) _selected_unit = nullptr;
+        } else {
+            victim->spend_tu(victim->get_tu());
+            victim->cancel_path();
+        }
         return;
     }
-    const TftdUnitNode *striker = by_hand ? attacker : nullptr;
-    if (blast || attacker) {
-        Vector3 travel = victim->get_position() - (blast ? *blast : attacker->get_position());
-        travel.y = 0.0f;
-        victim->set_death_blow(travel, damage);
-    }
-    prepare_death(victim);
-    victim->take_damage(damage);
+    if (stun) return;
     if (before>0 && !victim->is_alive() && attacker)
         victim->set_meta("killed_by",attacker->get_faction());
     if (before>0 && !victim->is_alive()) {
@@ -1031,13 +1059,8 @@ void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *att
     const int through = before - victim->get_health();
     if(through>0 && victim->get_size()==1)
         victim->set_meta("morale",std::max(0,int(victim->get_meta("morale",100))-through));
-    if (victim->is_alive() && through > 0 && victim->can_be_wounded() && tftd::roll(0, 10) < through) {
-        int side = _hit_side;
-        if (blast || by_hand) { // from where the blast or the blow came, against the way he faces
-            const Vector3 d = (blast ? *blast : attacker->get_position()) - victim->get_position();
-            const int octant = static_cast<int>(std::lround(std::atan2(d.x, -d.z) / (3.14159265358979 / 4.0))) & 7;
-            side = ((octant - victim->get_facing()) & 7) / 2;
-        }
+    if (victim->is_alive() && through > 0 && damage_type != 1 && victim->can_be_wounded() && tftd::roll(0, 10) < through) {
+        const int side = _hit_side;
         int part = TftdUnitNode::WOUND_HEAD;
         if (_hit_band == 1) {
             part = side == 1 ? TftdUnitNode::WOUND_RIGHT_ARM : side == 3 ? TftdUnitNode::WOUND_LEFT_ARM : TftdUnitNode::WOUND_TORSO;
@@ -1079,7 +1102,10 @@ Dictionary TftdMapNode::execute_strike(TftdUnitNode *attacker, const Vector3i &t
         res["shooter_seen"] = attacker->is_visible();
     }
     const bool hit = victim && roll(0, 99) < get_hit_chance(attacker, false);
-    const int damage = hit ? roll(0, attacker->get_strength() * 2) : 0;
+    // DOS melee items carry fixed power. Innate attacks use strength.
+    const auto &weapon = attacker->get_weapon_type();
+    const int power = weapon.melee && weapon.power > 0 ? weapon.power : attacker->get_strength();
+    const int damage = hit ? roll(power / 2, power * 3 / 2) : 0;
 
     const Vector3 chest(0.0f, 1.2f, 0.0f);
     const Vector3 from = world_pos_of(attacker, attacker->get_grid_pos()) + chest;
@@ -1110,7 +1136,10 @@ Dictionary TftdMapNode::execute_strike(TftdUnitNode *attacker, const Vector3i &t
     res["unit"] = Variant();
     if (hit) {
         victim->set_death_delay(impact);
-        hurt(victim, damage, attacker, true, nullptr, attacker->get_strike_name() == "tazer" || attacker->get_weapon_type().damage_type == 5);
+        const Vector3i delta = attacker->get_grid_pos() - victim->get_grid_pos();
+        _hit_side = tftd::impact_plate(delta.x, delta.y, victim->get_facing(), roll(0, 2));
+        _hit_band = 1;
+        hurt(victim, damage, attacker, true, nullptr, weapon.damage_type == 5 ? 5 : 6);
         res["unit"] = victim;
         if (victim->is_alive()) victim->flinch_from((from - at).normalized() * .36f, impact); // he reels from it as it lands
     }
