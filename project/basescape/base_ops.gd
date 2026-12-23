@@ -426,18 +426,54 @@ static func equipment_count(craft: Dictionary) -> int:
 static func load_vehicle(state, base: Dictionary, craft: Dictionary, what: String, count: int) -> int:
 	if craft.get("status","home")!="home" or not Rules.PLATFORMS.has(what):return 0
 	var aboard: Array = craft.get("vehicles",[])
+	var spec: Array = Rules.PLATFORM_AMMO[Rules.PLATFORMS[what]]
+	var ammo: String = spec[0]
+	var capacity: int = spec[1]
+	var available := int(base.stores.get(ammo,0))
 	if count>0:
 		count=mini(count,mini(int(base.stores.get(what,0)),int(state_craft_type(craft).get("vehicles",0))-aboard.size()))
 		count=mini(count,(crew_space(craft)-crew_of(state,craft).size())/4)
 		if count<=0:return 0
+		if ammo != "": count = mini(count, available / capacity)
+		if count <= 0: return 0
 		for i in count: aboard.append(what)
 	else:
 		count=-mini(-count,aboard.count(what))
 		for i in -count: aboard.erase(what)
+	if ammo != "":
+		base.stores[ammo] = available - count * capacity
+		if base.stores[ammo] == 0: base.stores.erase(ammo)
 	craft.vehicles=aboard
 	base.stores[what]=int(base.stores.get(what,0))-count
 	if base.stores[what]==0:base.stores.erase(what)
 	return count
+
+# Aboard vehicles always have a full magazine. Pool surviving ammunition
+# before re-equipping so two partial magazines can supply one vehicle.
+static func rearm_vehicles(base: Dictionary, craft: Dictionary, survivors: Array) -> Array:
+	var pending := {}
+	var shortages := []
+	for entry in survivors:
+		var hull = Rules.PLATFORMS.find_key(entry.model)
+		if hull == null or pending.get(hull,0) >= craft.get("vehicles",[]).count(hull): continue
+		var spec: Array = Rules.PLATFORM_AMMO[entry.model]
+		var ammo: String = spec[0]
+		if ammo.is_empty(): continue
+		pending[hull] = int(pending.get(hull,0)) + 1
+		base.stores[ammo] = int(base.stores.get(ammo,0)) + clampi(int(entry.rounds),0,spec[1])
+	for hull in pending:
+		var spec: Array = Rules.PLATFORM_AMMO[Rules.PLATFORMS[hull]]
+		var ammo: String = spec[0]
+		var capacity: int = spec[1]
+		var loaded := mini(pending[hull], int(base.stores[ammo]) / capacity)
+		var grounded := int(pending[hull]) - loaded
+		base.stores[ammo] -= loaded * capacity
+		if grounded > 0:
+			for i in grounded: craft.vehicles.erase(hull)
+			base.stores[hull] = int(base.stores.get(hull,0)) + grounded
+			shortages.append("%d x %s left at base. Need %d more %s." % [grounded,hull,grounded * capacity - base.stores[ammo],ammo])
+		if base.stores[ammo] == 0: base.stores.erase(ammo)
+	return shortages
 
 # Repair old saves once. Put excess back in stores, preserving item order.
 static func normalize_manifest(base: Dictionary, craft: Dictionary) -> void:

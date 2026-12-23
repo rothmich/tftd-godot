@@ -488,6 +488,10 @@ func apply_result(result: Dictionary) -> void:
 	if not defense and result.has("lost_vehicles"):
 		for model in result.lost_vehicles:
 			craft.get("vehicles",[]).erase(Rules.PLATFORMS.find_key(model))
+		var depot := find(bases,int(craft.base))
+		if not depot.is_empty():
+			for shortage in Ops.rearm_vehicles(depot,craft,result.get("vehicle_returns",[])):
+				add_log("%s — %s" % [craft.name,shortage])
 	if outcome == "won":
 		# The original issue stays aboard. Subtract spent or destroyed supplies.
 		if not defense and result.has("returned"):

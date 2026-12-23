@@ -69,6 +69,8 @@ func set_craft(key: String) -> void:
 	for platform in Rules.PLATFORMS:
 		if options.Mission=="BASE_DEFENSE": base.stores.erase(platform)
 		else: base.stores[platform] = 4 - craft.vehicles.count(platform)
+		var spec: Array = Rules.PLATFORM_AMMO[Rules.PLATFORMS[platform]]
+		if spec[0] != "": base.stores[spec[0]] = int(base.stores.get(platform,0)) * int(spec[1])
 	for person in Ops.crew_of(state,craft).slice(Ops.crew_space(craft)):
 		person.craft = -1
 
@@ -197,7 +199,7 @@ func paint(px) -> void:
 	btn(px,14,160,92,14,"Select Squad",func(): go(Crew.CraftCrew.new(host,craft)))
 	btn(px,110,160,100,14,"Equip Craft",func(): go(Crew.CraftEquipment.new(host,craft)))
 	btn(px,214,160,92,14,"Randomize",randomize_options)
-	btn(px,14,177,144,14,"OK",launch)
+	btn(px,14,177,144,14,"Deploy" if Ops.crew_of(state,craft).is_empty() else "Equip Aquanauts",launch)
 	btn(px,162,177,144,14,"Cancel",back)
 
 class Picker extends "res://basescape/page.gd":

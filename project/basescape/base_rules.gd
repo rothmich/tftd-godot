@@ -121,6 +121,13 @@ const TRANSPORTS := {
 	"MANTA":{"fuel_item":"Zrbite","name":"Manta","speed":4600,"fuel":30,"soldiers":0,"vehicles":0,"refuel":5}}
 const PLATFORMS := {"Coelacanth/Gas Cannon":"TANK01","Coelacanth/Aqua Jet":"TANK01J",
 	"Displacer/Sonic":"TANK01S","Displacer/P.W.T.":"TANK01P"}
+# Individual SWS rounds per hull. Sonic carries a self-contained charge.
+const PLATFORM_AMMO := {
+	"TANK01": ["HWP Solid Harpoon Bolts", 30],
+	"TANK01J": ["HWP Aqua Jet Missiles", 8],
+	"TANK01S": ["", 100],
+	"TANK01P": ["P.W. Torpedo", 8],
+}
 const CRAFT_ITEMS_MAX := {"TRITON": 80, "HAMMER": 80, "LEVIATH": 80}
 
 ## The armour an aquanaut can wear, and the item it is kept as in the stores.

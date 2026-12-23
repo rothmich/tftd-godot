@@ -10,14 +10,15 @@ func _ready() -> void:
 
 func _added(n: Node) -> void:
 	if n is TftdUnitNode:
-		_register.call_deferred(n)
+		_register.call_deferred(n.get_instance_id())
 
-func _register(u: TftdUnitNode) -> void:
+func _register(id: int) -> void:
+	# An equipment portrait can be replaced before the deferred call runs.
+	var u := instance_from_id(id) as TftdUnitNode
 	if not is_instance_valid(u) or not u.is_inside_tree(): return
 	var key := u.get_type_key()
 	var diver := key.begins_with("TDXCOM_")
 	if not diver and not key in HUMANS: return
-	var id := u.get_instance_id()
 	if actors.has(id): return
 	var materials := {}
 	for part in u.find_children("*","MeshInstance3D",true,false):

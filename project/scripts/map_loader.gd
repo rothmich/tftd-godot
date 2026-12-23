@@ -129,8 +129,10 @@ func _build_mission() -> void:
 	elif has_meta("skirmish_shade"):
 		remove_meta("skirmish_shade")
 	const Stages=preload("res://geoscape/stages.gd")
-	for key in ["interior_blocks","interior_size","remaining_rounds","vehicle_hp","stage_inventory"]:
+	for key in ["interior_blocks","interior_size","remaining_rounds","vehicle_hp","vehicle_ammo","stage_inventory"]:
 		if has_meta(key):remove_meta(key)
+	set_meta("vehicle_hp",deployment.get("vehicle_hp",[]))
+	set_meta("vehicle_ammo",deployment.get("vehicle_ammo",[]))
 	var stage_name:String=deployment.get("deployment","")
 	if has_meta("civilian_models"):remove_meta("civilian_models")
 	if stage_name in ["PORT_TERROR","ISLAND_TERROR","CARGO_SHIP_P1","CARGO_SHIP_P2","CRUISE_SHIP_P1","CRUISE_SHIP_P2"]:
@@ -157,7 +159,6 @@ func _build_mission() -> void:
 		set_meta("interior_size",dims)
 		if deployment.has("stage_inventory"):set_meta("stage_inventory",deployment.stage_inventory)
 		set_meta("remaining_rounds",deployment.get("remaining_rounds",[]))
-		set_meta("vehicle_hp",deployment.get("vehicle_hp",[]))
 		_stock()
 	if deployment.get("base_modules",[]).size()==36:
 		battlefield=false

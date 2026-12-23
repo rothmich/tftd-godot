@@ -34,7 +34,7 @@ Dictionary TftdMapNode::tactical_snapshot() const {
         for (int j = 0; j < int(_units.size()); ++j)
             if (u->has_sighted(_units[j]->get_instance_id())) seen.push_back(j);
         Dictionary meta;
-        for(const char *key:{"energy","morale","original_side","killed_by","panic_turn","campaign_stats","magnetic_ion","stun_points"})
+        for(const char *key:{"energy","morale","original_side","killed_by","panic_turn","campaign_stats","magnetic_ion","stun_points","sws_ammo"})
             if(u->has_meta(key)) meta[key]=u->get_meta(key);
         PackedInt32Array plates;
         for (int value : u->_plates) plates.push_back(value);
@@ -172,6 +172,8 @@ bool TftdMapNode::restore_tactical(const Dictionary &s) {
         const Dictionary meta=status.get(i,Dictionary());
         for(const char *key:{"energy","morale","original_side","killed_by","panic_turn","campaign_stats","magnetic_ion","stun_points"})
             if(meta.has(key)) u->set_meta(key,meta[key]);
+        if (u->has_meta("sws_capacity") && meta.has("sws_ammo"))
+            u->set_meta("sws_ammo", std::clamp(int(meta["sws_ammo"]), 0, int(u->get_meta("sws_capacity"))));
         // Older saves only have a pristine front value. Reconstruct the
         // remaining sides using the spawn difficulty, without resetting stats.
         const int front = int(a[15]);

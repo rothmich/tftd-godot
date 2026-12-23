@@ -351,7 +351,13 @@ class CraftEquipment extends "res://basescape/page.gd":
 		return c.get("vehicles",[]).count(n) if n in Rules.PLATFORMS else int(c.get("items",{}).get(n,0))
 
 	func _load(n: String, count: int) -> void:
-		if n in Rules.PLATFORMS: Ops.load_vehicle(state,base,c,n,count)
+		if n in Rules.PLATFORMS:
+			var spec: Array = Rules.PLATFORM_AMMO[Rules.PLATFORMS[n]]
+			var stock := int(base.stores.get(spec[0],0))
+			if count > 0 and base.stores.get(n,0) > 0 and spec[0] != "" and stock < spec[1]:
+				message = "Not enough %s\n%d available, %d needed" % [spec[0],stock,spec[1]]
+				return
+			Ops.load_vehicle(state,base,c,n,count)
 		else: Ops.load_craft(base,c,n,count)
 
 	func _names() -> Array:
@@ -382,8 +388,12 @@ class CraftEquipment extends "res://basescape/page.gd":
 		Kit.text(px, 160, 32, 42, 9, Text.line(934, "STORES"), 1, false, 2)
 		Kit.text(px, 245, 32, 50, 9, Text.line(337, "CRAFT"), 1)
 		var names := _names()
-		var rows := names.map(func(n): return [("  " if Rules.item(n).get("ammo", false) else "") + Text.name(n),
-			str(base.stores.get(n, 0)), str(_aboard(n))])
+		var rows := names.map(func(n):
+			var label := ("  " if Rules.item(n).get("ammo", false) else "") + Text.name(n)
+			if n in Rules.PLATFORMS:
+				var spec: Array = Rules.PLATFORM_AMMO[Rules.PLATFORMS[n]]
+				label += " (%d)" % spec[1]
+			return [label, str(base.stores.get(n, 0)), str(_aboard(n))])
 		var colours := names.map(func(n): return 239 if _aboard(n) > 0 else 244)
 		list(px, 8, 40, 288, 128, [[16, 156, 0], [172, 30, 2], [255, 41, 0]], rows, colours, Callable(), Callable(), true)
 		var visible := 16

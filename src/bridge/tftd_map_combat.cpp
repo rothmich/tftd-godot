@@ -336,6 +336,7 @@ bool TftdMapNode::weapon_blocked_on_land(TftdUnitNode *unit) const {
 
 bool TftdMapNode::can_shoot(TftdUnitNode *shooter, bool aimed) const {
     if (!shooter || !shooter->is_alive() || weapon_blocked_on_land(shooter)) return false;
+    if (int(shooter->get_meta("sws_ammo", 1)) <= 0) return false;
     if (shooter->uses_items()) { // a weapon in hand, with rounds in it if it takes any
         const int w = weapon_item(shooter);
         if (w < 0) return false;

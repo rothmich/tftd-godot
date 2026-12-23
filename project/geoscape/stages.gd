@@ -67,6 +67,7 @@ static func advance(m:Dictionary,result:Dictionary,map)->Dictionary:
 	plan.crew=[]
 	plan.vehicles=[]
 	plan.vehicle_hp=[]
+	plan.vehicle_ammo=[]
 	var units=map.get_units()
 	for i in units.size():
 		var u=units[i]
@@ -75,6 +76,7 @@ static func advance(m:Dictionary,result:Dictionary,map)->Dictionary:
 			if result.get("crossing",false) and map.get_part_info(map.get_tile_parts_xyz(u.get_grid_pos()).x).get("special",0)!=13:continue
 			plan.vehicles.append(u.get_type_key())
 			plan.vehicle_hp.append(u.get_health())
+			plan.vehicle_ammo.append(u.get_meta("sws_ammo"))
 			continue
 		for soldier in m.crew:
 			if soldier.id!=u.get_meta("soldier_id",-1) or soldier.id in result.lost_ids:continue

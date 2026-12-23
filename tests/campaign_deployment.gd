@@ -47,6 +47,7 @@ func run():
 		c.type=spec[0]
 		if spec[1]==10:
 			b.stores["Coelacanth/Gas Cannon"]=1
+			b.stores["HWP Solid Harpoon Bolts"]=30
 			var added=Ops.load_vehicle(state,b,c,"Coelacanth/Gas Cannon",1)
 			assert(added==1 and Ops.crew_space(c)==10)
 		for j in 20:
@@ -65,6 +66,15 @@ func run():
 		assert(us.size()==spec[1]+mission.vehicles.size())
 		assert(us[0].get_max_tu()==mission.crew[0].stats.tu and us[0].get_max_health()==mission.crew[0].stats.health)
 		assert(us[0].get_meta("soldier_id")==mission.crew[0].id)
+		if spec[1]==10:
+			var tank=us.filter(func(v):return v.get_type_key()=="TANK01")[0]
+			assert(tank.get_meta("sws_ammo")==30)
+			tank.set_meta("sws_ammo",24)
+			var result=battle._mission_result(mission)
+			result.outcome="won"
+			state.apply_result(result)
+			assert(c.vehicles.is_empty() and b.stores["Coelacanth/Gas Cannon"]==1)
+			assert(b.stores["HWP Solid Harpoon Bolts"]==24)
 		battle.queue_free()
 		Engine.remove_meta("tftd_mission")
 		for j in 6: await process_frame

@@ -418,6 +418,10 @@ void TftdMapNode::sync_unit_weapon(TftdUnitNode *unit) {
 
 // A shot takes a round from the clip; an empty clip is thrown away, as in the game.
 void TftdMapNode::use_round(TftdUnitNode *unit) {
+    if (unit && unit->has_meta("sws_ammo")) {
+        unit->set_meta("sws_ammo", std::max(0, int(unit->get_meta("sws_ammo")) - 1));
+        return;
+    }
     if (!unit || !unit->uses_items()) return;
     const int w = weapon_item(unit);
     if (w < 0 || _items[w].clip < 0) return;
@@ -562,9 +566,11 @@ Dictionary TftdMapNode::recovery_inventory() const {
 
 Array TftdMapNode::get_ground_items(const Vector3i &tile) const {
     Array out;
+    const bool preparing = has_meta("equipment_pool");
+    const Dictionary pool = get_meta("equipment_pool", Dictionary());
     for (int i = 0; i < static_cast<int>(_items.size()); ++i) {
         const tftd::Item &it = _items[i];
-        if (it.type >= 0 && !it.owner && it.loaded_in < 0 && it.tile == tile) out.push_back(item_info(i));
+        if (it.type >= 0 && !it.owner && it.loaded_in < 0 && (preparing ? pool.has(i) : it.tile == tile)) out.push_back(item_info(i));
     }
     return out;
 }
@@ -594,10 +600,14 @@ Dictionary TftdMapNode::inventory_move(TftdUnitNode *unit, int item, int contain
     tftd::Item &it = _items[item];
     const Vector3i at = unit->get_grid_pos();
     const bool mine = it.owner == unit;
-    if (it.type < 0 || it.loaded_in >= 0 || (!mine && (it.owner || it.tile != at))) return res;
+    const bool preparing = has_meta("equipment_pool");
+    Dictionary pool = get_meta("equipment_pool", Dictionary());
+    if (preparing && (unit->get_faction() != 0 || unit->get_size() != 1)) return res;
+    if (it.type < 0 || it.loaded_in >= 0 || (!mine && (it.owner || (preparing ? !pool.has(item) : it.tile != at)))) return res;
     const tftd::ItemType &t = _item_types[it.type];
     const int from = mine ? it.container : tftd::GROUND;
     auto spend = [&](int tu) {
+        if (preparing) tu = 0;
         if (unit->get_tu() < tu) {
             res["message"] = "Not Enough Time Units!";
             return false;
@@ -634,12 +644,100 @@ Dictionary TftdMapNode::inventory_move(TftdUnitNode *unit, int item, int contain
         return res;
     }
     if (!spend(from == container ? 0 : tftd::move_cost(from, container))) return res;
-    if (container == tftd::GROUND) set_item_place(item, nullptr, tftd::GROUND, 0, 0, at);
+    if (container == tftd::GROUND) {
+        if (preparing) pool[item] = true;
+        const Vector3i pile = preparing && !_field.squad.empty() ? _field.squad.front() : at;
+        set_item_place(item, nullptr, tftd::GROUND, 0, 0, pile);
+    }
     else set_item_place(item, unit, container, x, y, at);
     sync_unit_weapon(unit);
     if (from == tftd::GROUND || container == tftd::GROUND) refresh_ground_items();
     res["sound"] = inventory_sound(this, unit, tftd::ITEM_MOVE_SOUND);
     return res;
+}
+
+// Deployment only. Like OpenXcom InventoryState, move actual items through
+// the shared pile. A layout never supplies ammunition or creates an item.
+Array TftdMapNode::apply_equipment_layouts(const Array &crew, const Array &layouts) {
+    Array missing;
+    if (!has_meta("equipment_pool") || crew.size() != layouts.size()) return missing;
+    Dictionary pool = get_meta("equipment_pool");
+    std::vector<TftdUnitNode *> targets;
+    for (int n = 0; n < crew.size(); ++n) {
+        TftdUnitNode *u = Object::cast_to<TftdUnitNode>(static_cast<Object *>(crew[n]));
+        if (!u || unit_index(u) < 0 || !u->is_alive() || u->get_faction() != 0 || u->get_size() != 1 ||
+            std::find(targets.begin(), targets.end(), u) != targets.end() || layouts[n].get_type() != Variant::ARRAY)
+            return Array();
+        targets.push_back(u);
+    }
+    auto put_down = [&](int i, const Vector3i &at) {
+        pool[i] = true;
+        set_item_place(i, nullptr, tftd::GROUND, 0, 0, at);
+    };
+    // Pool all participating kits first. Other soldiers and fixed mounts
+    // are never donors, even when a requested weapon is unavailable.
+    for (int i = 0; i < int(_items.size()); ++i) {
+        const auto &it = _items[i];
+        if (it.type < 0 || !it.owner || it.loaded_in >= 0) continue;
+        auto *u = static_cast<TftdUnitNode *>(it.owner);
+        if (std::find(targets.begin(), targets.end(), u) != targets.end())
+            put_down(i, _field.squad.empty() ? u->get_grid_pos() : _field.squad.front());
+    }
+    auto available = [&](int i) {
+        const auto &it = _items[i];
+        return it.type >= 0 && !it.owner && it.loaded_in < 0 && pool.has(i);
+    };
+    for (int n = 0; n < int(targets.size()); ++n) {
+        auto *u = targets[n];
+        const Array plan = layouts[n];
+        Array shortfall;
+        for (int j = 0; j < plan.size(); ++j) {
+            const Dictionary row = plan[j];
+            const int type = row.get("type", -1), slot = row.get("container", -1);
+            const int x = row.get("x", 0), y = row.get("y", 0), ammo = row.get("clip_type", -1);
+            if (type < 0 || type >= int(_item_types.size()) || slot < 2 || slot >= tftd::CONTAINERS ||
+                x < 0 || y < 0 || x > 3 || y > 2 || ammo < -1 || ammo >= int(_item_types.size()) ||
+                (ammo >= 0 && !_item_types[type].takes(ammo))) continue;
+            int item = -1, clip = -1, best = -1;
+            for (int i = 0; i < int(_items.size()); ++i) {
+                const auto &it = _items[i];
+                if ((it.type != type && it.type != ammo) || !available(i)) continue;
+                if (it.type == ammo) {
+                    if (clip < 0 || it.rounds > _items[clip].rounds) clip = i;
+                    continue;
+                }
+                const int loaded = it.clip < 0 ? -1 : _items[it.clip].type;
+                const int score = loaded == ammo ? 2 : loaded < 0 ? 1 : 0;
+                if (score > best) { best = score; item = i; }
+            }
+            if (item < 0 || !item_fits(u, item, slot, x, y)) {
+                shortfall.push_back(type);
+                continue;
+            }
+            auto &it = _items[item];
+            if (best != 2) {
+                if (ammo >= 0 && clip < 0) {
+                    shortfall.push_back(ammo);
+                    continue;
+                }
+                if (it.clip >= 0) {
+                    _items[it.clip].loaded_in = -1;
+                    put_down(it.clip, it.tile);
+                }
+                it.clip = clip;
+                if (clip >= 0) {
+                    _items[clip].loaded_in = item;
+                    set_item_place(clip, u, -1, 0, 0, u->get_grid_pos());
+                }
+            }
+            if (_item_types[type].grenade) it.fuse = std::clamp(int(row.get("fuse", -1)), -1, 23);
+            set_item_place(item, u, slot, x, y, u->get_grid_pos());
+        }
+        sync_unit_weapon(u);
+        missing.push_back(shortfall);
+    }
+    refresh_ground_items();
+    return missing;
 }
 
 // Takes the clip out of a weapon: the weapon to the right hand, the clip to the left, both of which must be free.
@@ -654,11 +752,13 @@ Dictionary TftdMapNode::inventory_unload(TftdUnitNode *unit, int item) {
         res["message"] = "Both hands must be empty";
         return res;
     }
-    if (unit->get_tu() < tftd::UNLOAD_TU) {
+    const bool preparing = has_meta("equipment_pool");
+    if (preparing && (unit->get_faction() != 0 || unit->get_size() != 1)) return res;
+    if (!preparing && unit->get_tu() < tftd::UNLOAD_TU) {
         res["message"] = "Not Enough Time Units!";
         return res;
     }
-    unit->spend_tu(tftd::UNLOAD_TU);
+    if (!preparing) unit->spend_tu(tftd::UNLOAD_TU);
     const int clip = w.clip;
     w.clip = -1;
     set_item_place(item, unit, tftd::RIGHT_HAND, 0, 0, unit->get_grid_pos());
@@ -956,6 +1056,14 @@ void TftdMapNode::issue_manifest(const Dictionary &stock) {
     for (int i = 0; i < int(left.size()); ++i)
         left[i] = std::clamp(int(stock.get(i, 0)), 0, 999);
     const Vector3i pile = _field.squad.front();
+    // Record only unissued manifest items, never battlefield loot or alien gear.
+    Dictionary stock_ids;
+    set_meta("deployment_stock", stock_ids);
+    auto reserve = [&](int type, const Vector3i &tile) {
+        const int id = new_item(type, nullptr, tftd::GROUND, 0, 0, tile);
+        stock_ids[id] = true;
+        return id;
+    };
     size_t store_index = 0;
     if (has_meta("stage_inventory")) {
         // Rebuild the actual hand, belt and pack layouts, including attached clips.
@@ -987,11 +1095,11 @@ void TftdMapNode::issue_manifest(const Dictionary &stock) {
             const int type=entry[0];
             if(type<0 || type>=int(left.size()) || !left[type]) continue;
             --left[type];
-            const int item=new_item(type,nullptr,tftd::GROUND,0,0,pile);
+            const int item=reserve(type, pile);
             _items[item].rounds=std::max(0,int(entry[1]));
         }
         for(int i=0;i<int(left.size());++i)
-            for(int j=0;j<left[i];++j) new_item(i,nullptr,tftd::GROUND,0,0,pile);
+            for(int j=0;j<left[i];++j) reserve(i, pile);
         refresh_ground_items();
         return;
     }
@@ -1027,7 +1135,7 @@ void TftdMapNode::issue_manifest(const Dictionary &stock) {
     for (int i = 0; i < int(left.size()); ++i)
         for (int j = 0; j < left[i]; ++j) {
             const auto location = has_meta("base_modules") ? _field.squad[store_index++ % _field.squad.size()] : pile;
-            new_item(i, nullptr, tftd::GROUND, 0, 0, location);
+            reserve(i, location);
         }
     refresh_ground_items();
 }

@@ -92,6 +92,7 @@ var _panel_hand_rounds: Array[Label] = []
 const ItemPictures := preload("res://scripts/item_pictures.gd")
 const InventoryScreen := preload("res://scripts/inventory_screen.gd")
 var _inventory: Control
+var _equipment_layer: CanvasLayer
 var _panel_info: Label
 var _panel_bars: Control # drawn as the game draws them: the most as an outline, what is left filled in
 var _palette := PackedColorArray() # of the panel's picture, kept for the bars' colours
@@ -155,6 +156,10 @@ func _ready() -> void:
 		if not _map.uso_hits.is_empty() or not _map.crash_blasts.is_empty():
 			_check_win_loss.call_deferred() # the crash may have killed the entire crew
 		_apply_daylight()
+		# Only a playable mission gets a deployment screen. Map previews and
+		# tactical restores also instantiate this controller.
+		if get_tree().current_scene == self and scene_file_path == "res://scenes/battle.tscn" and not _map.restored:
+			_prepare_squad()
 
 func _build_preview_assets() -> void:
 	_preview_root = Node3D.new()
@@ -673,6 +678,10 @@ func _mental_attack(tile:Vector3i,panic:bool)->void:
 const WATER_ONLY := "This equipment will not function above water!"
 
 func _set_fire_mode(mode: int) -> void:
+	var selected = _map.get_selected_unit()
+	if mode in [1,2,4] and selected and selected.get_meta("sws_ammo",1) <= 0:
+		mode = 0
+		_cost_label.text = "Out of ammunition"
 	if mode in [1,2,4] and _map.weapon_blocked_on_land(_map.get_selected_unit()):
 		mode = 0
 		_cost_label.text = WATER_ONLY
@@ -979,7 +988,7 @@ func _on_exit(u)->bool:
 	return _map.get_part_info(p.x).get("special",0)==13 or _map.get_part_info(p.y).get("special",0)==13
 
 func _check_win_loss() -> void:
-	if _battle_over:
+	if _battle_over or _equipment_layer:
 		return
 	var alive := [0, 0, 0] # X-COM, aliens, civilians
 	for u in _map.get_units():
@@ -1011,6 +1020,7 @@ func _start_battle(map_name: String) -> void:
 	_last_hover_tile = Vector3i(-1, -1, -1)
 	_set_fire_mode(0)
 	_cam.recenter()
+	if get_tree().current_scene == self and scene_file_path == "res://scenes/battle.tscn": _prepare_squad()
 
 # The battle's outcome for the Geoscape (geoscape/geo_state.gd apply_result): won, lost or aborted, and how many of
 # the squad came home. Campaign roster order follows deployment order.
@@ -1043,6 +1053,7 @@ func _mission_result(mission: Dictionary) -> Dictionary:
 	var lost_ids := []
 	var service := {}
 	var lost_vehicles := []
+	var vehicle_returns := []
 	var crew: Array = mission.get("crew",[])
 	var index := 0
 	for u in _map.get_units():
@@ -1051,6 +1062,7 @@ func _mission_result(mission: Dictionary) -> Dictionary:
 		if _transfer_exit and not lost and not _on_exit(u):lost=true
 		if u.get_type_key().begins_with("TANK01"):
 			if lost:lost_vehicles.append(u.get_type_key())
+			else: vehicle_returns.append({"model":u.get_type_key(),"rounds":u.get_meta("sws_ammo")})
 			continue
 		if index < crew.size():
 			var id := int(u.get_meta("soldier_id",crew[index].id))
@@ -1072,7 +1084,7 @@ func _mission_result(mission: Dictionary) -> Dictionary:
 		captives.clear()
 	var result := {"craft_id":mission.get("craft_id",-1),"site_id":mission.get("site_id",-1),
 		"outcome":outcome,"survivors":survivors,"aliens_left":alive[1],"salvage":loot.get("salvage",{}),
-		"returned":loot.get("returned",{}),"issued":mission.get("loadout",{}),"service":service,"lost_ids":lost_ids,"lost_vehicles":lost_vehicles,"captives":captives}
+		"returned":loot.get("returned",{}),"issued":mission.get("loadout",{}),"service":service,"lost_ids":lost_ids,"lost_vehicles":lost_vehicles,"vehicle_returns":vehicle_returns,"captives":captives}
 	# An item picked up in an earlier stage can be in the current kit
 	# without being part of the transport's original loadout.
 	if mission.has("prior"):
@@ -1103,6 +1115,12 @@ func _on_enemy_spotted(_unit: TftdUnitNode, _count: int) -> void:
 	_cost_label.text = "Alien spotted!"
 
 func _on_shot_fired(shooter: TftdUnitNode, result: Dictionary) -> void:
+	if shooter == _map.get_selected_unit() and shooter.has_meta("sws_ammo"):
+		if shooter.get_meta("sws_ammo") == 0:
+			_cost_label.text = "Out of ammunition"
+			_walk_again()
+		else:
+			_refresh_panel()
 	# The simulation resolves the burst as a single order. Space out the
 	# muzzle reports and projectiles even when the first hit kills the target.
 	var index := int(result.get("burst_index", 0))
@@ -1536,7 +1554,7 @@ func _build_original_panel(root: Control) -> void:
 	_panel_built = true
 
 func _mine() -> bool: # may the player give an order now?
-	return _burst_pending == 0 and _map != null and not _battle_over and _map.get_active_faction() == 0 and not _map.any_unit_moving()
+	return not _equipment_layer and _burst_pending == 0 and _map != null and not _battle_over and _map.get_active_faction() == 0 and not _map.any_unit_moving()
 
 func _show_options() -> void:
 	if not _map or (_result_panel and _result_panel.visible): return
@@ -1566,6 +1584,10 @@ func _show_hand_menu(hand: int) -> void:
 			right_weapon = rt.firearm or rt.melee or not (rt.ammo as Array).is_empty()
 	_shots_menu.clear()
 	var mounted := hand == 2 and MOUNTS.has(u.get_type_key())
+	if mounted and int(u.get_meta("sws_ammo")) <= 0:
+		_cost_label.text = "Out of ammunition"
+		_walk_again()
+		return
 	if held.is_empty() and not types.is_empty() and not mounted:
 		return
 	var t: Dictionary = types[held.type] if not held.is_empty() else {}
@@ -1976,7 +1998,48 @@ func _look_at_alien(alien: TftdUnitNode) -> void:
 	_map.set_visible_level(alien.get_grid_pos().z)
 	_refresh_hud()
 
-# The inventory of the selected aquanaut, over everything; Escape or OK closes it.
+# Share only the stock issued to this mission. Spare items remain on the
+# deployment tile (or in base stores) when the squad enters combat.
+func _prepare_squad() -> void:
+	if _equipment_layer or _map.get_item_types().is_empty(): return
+	var crew := _squad().filter(func(u): return u.is_alive() and u.get_type_key().begins_with("TDXCOM_"))
+	if crew.is_empty(): return
+	_map.set_meta("equipment_pool", _map.get_meta("deployment_stock", {}))
+	if _map.has_meta("deployment_stock"): _map.remove_meta("deployment_stock")
+	_equipment_layer = CanvasLayer.new()
+	_equipment_layer.name = "SquadEquipment"
+	_equipment_layer.layer = 100
+	_equipment_layer.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(_equipment_layer)
+	var screen := InventoryScreen.new()
+	_equipment_layer.add_child(screen)
+	screen.deployment_crew = crew
+	screen.open(_map, crew[0])
+	screen.options_requested.connect(_show_options)
+	screen.switch_unit.connect(func(step: int):
+		screen.show_unit(crew[posmod(crew.find(screen.unit) + step, crew.size())]))
+	screen.closed.connect(_deploy_squad)
+	# Freeze the battlefield and its input while the inventory and Escape
+	# menu retain their own processing modes.
+	process_mode = Node.PROCESS_MODE_DISABLED
+
+func _deploy_squad() -> void:
+	if not _equipment_layer: return
+	_map.remove_meta("equipment_pool")
+	_equipment_layer.hide()
+	_equipment_layer.queue_free()
+	_equipment_layer = null
+	process_mode = Node.PROCESS_MODE_INHERIT
+	_map.update_visibility()
+	if not _map.get_selected_unit():
+		for member in _squad():
+			if member.is_alive():
+				_select_unit(member)
+				break
+	_refresh_hud()
+	_check_win_loss()
+
+# Ordinary inventory uses the current tile and normal time costs.
 func _toggle_inventory() -> void:
 	if _inventory and is_instance_valid(_inventory):
 		_inventory.queue_free()
@@ -2151,6 +2214,7 @@ func _refresh_panel() -> void:
 		pic.texture = null
 		_panel_hand_rounds[i].text = ""
 		if i == 1 and u and MOUNTS.has(u.get_type_key()):
+			_panel_hand_rounds[i].text = str(u.get_meta("sws_ammo"))
 			pic.texture = ItemPictures.mount(u.get_type_key())
 			pic.position = Vector2(280,4) * _panel_scale
 			if not pic.texture:

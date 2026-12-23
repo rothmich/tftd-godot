@@ -73,6 +73,7 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_ground_items", "tile"), &TftdMapNode::get_ground_items);
     ClassDB::bind_method(D_METHOD("inventory_move", "unit", "item", "container", "x", "y"), &TftdMapNode::inventory_move);
     ClassDB::bind_method(D_METHOD("spawn_item", "type", "tile"), &TftdMapNode::spawn_item);
+    ClassDB::bind_method(D_METHOD("apply_equipment_layouts", "crew", "layouts"), &TftdMapNode::apply_equipment_layouts);
     ClassDB::bind_method(D_METHOD("inventory_unload", "unit", "item"), &TftdMapNode::inventory_unload);
     ClassDB::bind_method(D_METHOD("unit_reload", "unit"), &TftdMapNode::unit_reload);
     ClassDB::bind_method(D_METHOD("get_move_cost", "from", "to"), &TftdMapNode::get_move_cost);
@@ -472,6 +473,12 @@ TftdUnitNode *TftdMapNode::create_unit(const String &key, const Vector3i &tile, 
     auto *unit = memnew(TftdUnitNode);
     unit->set_name(type->name);
     unit->setup_from_model(tftd::get_cached_unit_model(model_key, no_sprites, false), tile, facing, *type);
+    const int magazine = model_key == "TANK01" ? 30 : model_key == "TANK01S" ? 100 :
+        (model_key == "TANK01J" || model_key == "TANK01P") ? 8 : 0;
+    if (magazine) {
+        unit->set_meta("sws_capacity", magazine);
+        unit->set_meta("sws_ammo", magazine);
+    }
     if (type->faction == 0) unit->set_look(0);
     if (type->faction == 1 && has_meta("alien_difficulty"))
         unit->apply_alien_difficulty(int(get_meta("alien_difficulty")));
@@ -652,6 +659,8 @@ void TftdMapNode::spawn_battlefield_units(int count) {
     // Reserve contiguous 2x2 bays in embarkation order, before issuing equipment.
     Array vehicles = get_meta("campaign_vehicles", Array());
     if (vehicles.is_empty() && has_meta("demo_platform")) vehicles.push_back(get_meta("demo_platform"));
+    const Array hp = get_meta("vehicle_hp", Array());
+    const Array rounds = get_meta("vehicle_ammo", Array());
     std::vector<TftdUnitNode *> platforms;
     for (int i = 0; i < vehicles.size(); ++i) {
         const String model = vehicles[i];
@@ -669,16 +678,17 @@ void TftdMapNode::spawn_battlefield_units(int count) {
                 continue;
             }
             std::erase_if(_field.squad, bay);
+            if (i < hp.size()) platform->_health = std::clamp(int(hp[i]), 1, platform->_max_health);
+            if (i < rounds.size())
+                platform->set_meta("sws_ammo", std::clamp(int(rounds[i]), 0, int(platform->get_meta("sws_capacity"))));
             platforms.push_back(platform);
             break;
         }
     }
     spawn_squads(_field.squad, aliens, count);
     if (has_meta("craft_stock") && !_field.squad.empty()) issue_manifest(get_meta("craft_stock"));
-    const Array hp=get_meta("vehicle_hp",Array());
     for(int i=0;i<int(platforms.size());++i){
         auto *p=platforms[i];
-        if(i<hp.size()) p->_health=std::clamp(int(hp[i]),1,p->_max_health);
         place_unit(p);
     }
     const Array carry=has_meta("stage_inventory")?Array():Array(get_meta("remaining_rounds",Array()));

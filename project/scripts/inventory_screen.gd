@@ -21,9 +21,15 @@ const ORIGIN := {2: Vector2i(0, 64), 3: Vector2i(128, 64), 4: Vector2i(0, 120), 
 const NAMES := {2: "RIGHT HAND", 3: "LEFT HAND", 4: "RIGHT LEG", 5: "LEFT LEG", 6: "RIGHT SHOULDER",
 	7: "LEFT SHOULDER", 8: "BACK PACK", 9: "BELT", 0: "GROUND"}
 
+signal options_requested
 signal closed
 signal switch_unit(step: int)
 
+var deployment_crew: Array = []
+var layouts := preload("res://scripts/equipment_layouts.gd").new()
+var _dialog: Control
+var _dialog_stack: VBoxContainer
+var _dialog_scale := 1.0
 var map: TftdMapNode
 var unit: TftdUnitNode
 var _types: Array = []
@@ -39,7 +45,9 @@ var _message_time := 0.0
 const HandMenu := preload("res://scripts/hand_actions.gd")
 var _controls: Array[Button] = []
 const ACTION_RECTS := [Rect2(222,2,49,18),Rect2(274,2,21,18),Rect2(298,2,21,18),
-	Rect2(259,35,60,18),Rect2(263,137,56,13)]
+	Rect2(259,35,60,18),Rect2(263,137,56,13),Rect2(259,118,60,16),
+	Rect2(0,-22,66,17),Rect2(69,-22,66,17),Rect2(139,-22,70,17),
+	Rect2(212,-22,43,17),Rect2(259,-22,61,17)]
 var _font: Font
 
 func open(on_map: TftdMapNode, who: TftdUnitNode) -> void:
@@ -58,10 +66,17 @@ func open(on_map: TftdMapNode, who: TftdUnitNode) -> void:
 	add_child(_held_pic)
 	resized.connect(_layout)
 	show_unit(who)
+	if not deployment_crew.is_empty():
+		layouts.read_templates(_types)
+		var report := layouts.restore_preferences(map,deployment_crew,
+			Engine.get_meta("tftd_geo_state",null) if Engine.has_meta("tftd_geo_state") else null,
+			Engine.get_meta("tftd_mission",{}))
+		_refresh_layout(report)
 
 func show_unit(who: TftdUnitNode) -> void:
 	_put_back()
 	unit = who
+	_message = ""
 	_ground_start = 0
 	_portrait()
 	_layout()
@@ -69,12 +84,14 @@ func show_unit(who: TftdUnitNode) -> void:
 func _layout() -> void:
 	if map == null:
 		return
-	_k = maxf(1.0, floorf(minf(size.x / 320.0, size.y / 200.0) * 2.0) / 2.0)
-	_corner = ((size - Vector2(320, 200) * _k) * 0.5).floor()
+	var top := 0 if deployment_crew.is_empty() else 22
+	var extent := Vector2(320,200+top)
+	_k = maxf(1.0, floorf(minf(size.x / extent.x, size.y / extent.y) * 2.0) / 2.0)
+	_corner = ((size - extent * _k) * 0.5 + Vector2(0,top*_k)).floor()
 	for i in _controls.size():
 		var rect: Rect2 = ACTION_RECTS[i]
 		var b := _controls[i]
-		b.add_theme_font_size_override("font_size", roundi(_k * [7.,10.,10.,6.5,5.5][i]))
+		b.add_theme_font_size_override("font_size", roundi(_k * [7.,10.,10.,6.5,5.5,6.,6.4,6.4,6.4,6.4,6.4][i]))
 		b.position = _to_screen(rect.position)
 		b.size = rect.size*_k
 	_place_items()
@@ -123,6 +140,15 @@ func _build_controls() -> void:
 	var labels := ["Done", "❮", "❯", "Unload", "More  ›"]
 	var hints := ["Close inventory", "Previous aquanaut", "Next aquanaut",
 		"Pick up a loaded weapon, then unload it", "Next page of ground items"]
+	if not deployment_crew.is_empty():
+		labels[0] = "Deploy"
+		labels.append("Clear kit")
+		hints.append("Return this aquanaut’s gear to the shared equipment pool")
+		hints[0] = "Start the mission with these loadouts"
+		labels.append_array(["Save Template","Load Template","Copy Equipment","Paste","Apply to All"])
+		hints.append_array(["Save this layout by name (Ctrl+S)","Choose a saved layout (Ctrl+L)",
+			"Copy this aquanaut’s equipment (Ctrl+C)","Use the copied layout on this aquanaut (Ctrl+V)",
+			"Use this aquanaut’s layout for the squad"])
 	for i in labels.size():
 		var b := Button.new()
 		HandMenu.style_button(b)
@@ -138,19 +164,63 @@ func _build_controls() -> void:
 		b.gui_input.connect(_button_input.bind(i))
 		_controls.append(b)
 		add_child(b)
+	if not deployment_crew.is_empty():
+		_controls[9].disabled=true
+		_controls[10].disabled=deployment_crew.size()<2
 
 func _button_input(event: InputEvent, i: int) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
 		if not _held.is_empty(): _put_back()
-		elif i < 3: _close()
+		elif i < 3 and deployment_crew.is_empty(): _close()
+
+func _input(event: InputEvent) -> void:
+	if deployment_crew.is_empty() or not event is InputEventKey or not event.pressed or event.echo: return
+	if is_instance_valid(_dialog):
+		if event.keycode==KEY_ESCAPE:
+			_dismiss()
+			get_viewport().set_input_as_handled()
+		return
+	if event.ctrl_pressed:
+		var shortcut := [KEY_S,KEY_L,KEY_C,KEY_V].find(event.keycode)
+		if shortcut>=0:
+			_action(6+shortcut)
+			get_viewport().set_input_as_handled()
+		return
+	match event.keycode:
+		KEY_ESCAPE: options_requested.emit()
+		KEY_LEFT: _action(1)
+		KEY_RIGHT, KEY_TAB: _action(1 if event.shift_pressed else 2)
+		_: return
+	get_viewport().set_input_as_handled()
 
 func _action(i: int) -> void:
+	if is_instance_valid(_dialog): return
+	if i>=6:
+		if deployment_crew.is_empty() or not map.has_meta("equipment_pool"): return
+		_put_back()
 	match i:
+		6: _template_picker(true)
+		7: _template_picker(false)
+		8:
+			layouts.copied=layouts.capture(map,unit)
+			_controls[9].disabled=false
+			_say("Equipment copied")
+		9:
+			if layouts.copied!=null: _apply_template(layouts.copied)
+		10: _confirm_all()
 		0: _close()
 		1, 2:
 			_put_back()
 			switch_unit.emit(-1 if i == 1 else 1)
 		3: _unload()
+		5:
+			if deployment_crew.is_empty() or not map.has_meta("equipment_pool"): return
+			_put_back()
+			for it in map.get_unit_items(unit):
+				map.inventory_move(unit, it.id, 0, 0, 0)
+			_ground_start = 0
+			_place_items()
+			queue_redraw()
 		4:
 			_ground_start = 0 if not _ground_more else _ground_start + _ground_layout().size()
 			_place_items()
@@ -177,10 +247,18 @@ func _draw() -> void:
 	for x in GROUND_COLS:
 		for y in GROUND_ROWS:
 			draw_rect(Rect2(_to_screen(Vector2(ORIGIN[0]) + Vector2(x, y) * CELL), Vector2(CELL, CELL) * _k), Color(edge, 0.45), false, maxf(1.0, _k * 0.5))
-	_text("GROUND", Vector2(0, 145), 5.0, Color(0.55, 0.8, 0.95))
+	_text("GROUND" if deployment_crew.is_empty() else "SQUAD EQUIPMENT", Vector2(0, 145), 5.0, Color(0.55, 0.8, 0.95))
 	if unit:
+		if unit.has_meta("sws_ammo") and _held.is_empty():
+			_text("ROUNDS", Vector2(272, 58), 5.0, Color("ccefff"))
+			_text("%d / %d" % [unit.get_meta("sws_ammo"),unit.get_meta("sws_capacity")], Vector2(272, 67), 6.0, Color("ffe38c"))
 		_text(str(unit.name).replace("_", " ").to_upper(), Vector2(36, 4), 9.0, Color(1, 1, 1))
-		_text("%d TU" % unit.get_tu(), Vector2(261, 24), 6.0, Color(1.0, 1.0, 0.6))
+		if deployment_crew.is_empty():
+			_text("%d TU" % unit.get_tu(), Vector2(261, 24), 6.0, Color(1.0, 1.0, 0.6))
+		else:
+			_text("EQUIP SQUAD   %d / %d" % [deployment_crew.find(unit)+1, deployment_crew.size()], Vector2(222, 23), 6.0, Color("ffe38c"))
+			if _held.is_empty() and _message.is_empty():
+				_text("Share gear below. No TU cost.", Vector2(106, 143), 5.5, Color("b1d9ea"))
 	if not _held.is_empty():
 		var t: Dictionary = _types[_held.type]
 		_text(str(t.name).to_upper(), Vector2(128, 140), 6.0, Color(1.0, 0.85, 0.4))
@@ -269,6 +347,7 @@ func _ground_stacks() -> Array:
 # Lays the stacks out on the ground strip as the game lays out its items: first fit, column by column.
 func _ground_layout() -> Array:
 	var stacks := _ground_stacks()
+	if _ground_start >= stacks.size(): _ground_start = 0
 	var used := {}
 	var out := []
 	_ground_more = false
@@ -364,6 +443,7 @@ func _gui_input(event: InputEvent) -> void:
 
 func _close() -> void:
 	_put_back()
+	if not deployment_crew.is_empty(): layouts.remember(map)
 	closed.emit()
 
 func _take(p: Vector2) -> void:
@@ -455,3 +535,146 @@ func _container_at(p: Vector2) -> int:
 	if Rect2(Vector2(ORIGIN[0]), Vector2(GROUND_COLS, GROUND_ROWS) * CELL).has_point(p):
 		return 0
 	return -1
+
+# Pre-mission layouts. The modal belongs to this screen so closing it never
+# unpauses the battlefield or passes a click through to the inventory.
+func _dismiss() -> void:
+	if not is_instance_valid(_dialog): return
+	_dialog.hide()
+	_dialog.queue_free()
+	_dialog=null
+
+func _dialog_button(row: Control, caption: String, action: Callable) -> Button:
+	var b := Button.new()
+	HandMenu.style_button(b)
+	b.text=caption
+	b.size_flags_horizontal=SIZE_EXPAND_FILL
+	b.custom_minimum_size.y=34*_dialog_scale
+	b.add_theme_font_size_override("font_size",roundi(15*_dialog_scale))
+	b.add_theme_color_override("font_color",Color("ffe38c"))
+	b.pressed.connect(action)
+	row.add_child(b)
+	return b
+
+func _dialog_label(caption: String, heading:=false) -> Label:
+	var label := Label.new()
+	label.text=caption
+	label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	label.add_theme_font_size_override("font_size",roundi((21 if heading else 15)*_dialog_scale))
+	label.add_theme_color_override("font_color",Color("ffe38c") if heading else Color("c3e6f2"))
+	_dialog_stack.add_child(label)
+	return label
+
+func _modal(title: String) -> void:
+	_dismiss()
+	_dialog_scale=clampf(minf(size.y/800.0,size.x/1100.0),0.65,2.0)
+	var veil := ColorRect.new()
+	_dialog=veil
+	veil.name="EquipmentDialog"
+	veil.color=Color("020b19d9")
+	add_child(veil)
+	veil.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	var center := CenterContainer.new()
+	veil.add_child(center)
+	center.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	var panel := PanelContainer.new()
+	var style := HandMenu._frame(Color("081e32"),Color("468698"),Color("031225"))
+	style.set_content_margin_all(18*_dialog_scale)
+	panel.add_theme_stylebox_override("panel",style)
+	panel.custom_minimum_size.x=480*_dialog_scale
+	center.add_child(panel)
+	_dialog_stack=VBoxContainer.new()
+	_dialog_stack.add_theme_constant_override("separation",roundi(11*_dialog_scale))
+	panel.add_child(_dialog_stack)
+	_dialog_label(title,true)
+
+func _buttons() -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation",roundi(9*_dialog_scale))
+	_dialog_stack.add_child(row)
+	return row
+
+func _template_picker(saving: bool) -> void:
+	_modal("Save Template" if saving else "Load Template")
+	var names := layouts.templates.keys()
+	names.sort()
+	if layouts._read_error and saving:
+		_dialog_label("The saved templates file could not be read. It has been left unchanged.")
+		_dialog_button(_buttons(),"Back",_dismiss)
+		return
+	if not saving and names.is_empty():
+		_dialog_label("Save a template from an equipped aquanaut first.")
+		_dialog_button(_buttons(),"Back",_dismiss)
+		return
+	var input := LineEdit.new()
+	input.max_length=40
+	input.placeholder_text="Template name"
+	input.add_theme_font_size_override("font_size",roundi(17*_dialog_scale))
+	_dialog_stack.add_child(input)
+	input.visible=saving
+	var list := ItemList.new()
+	list.custom_minimum_size.y=185*_dialog_scale
+	list.add_theme_font_size_override("font_size",roundi(16*_dialog_scale))
+	list.add_theme_constant_override("v_separation",roundi(6*_dialog_scale))
+	for title in names: list.add_item(title)
+	list.visible=not names.is_empty()
+	_dialog_stack.add_child(list)
+	var status := _dialog_label("Choose a name or select a template to replace." if saving else "Replaces this aquanaut’s current kit using available supplies.")
+	var row := _buttons()
+	_dialog_button(row,"Cancel",_dismiss)
+	var accept := _dialog_button(row,"Save" if saving else "Load",func():
+		var title := input.text.strip_edges()
+		if title.is_empty(): return
+		if saving:
+			if not layouts.save_template(title,layouts.capture(map,unit)):
+				status.text="Could not save. Check your equipment template file."
+				return
+			_dismiss()
+			_say("Template saved")
+		else:
+			_dismiss()
+			_apply_template(layouts.templates[title]))
+	accept.disabled=true
+	var choose := func(value: String):
+		var title := value.strip_edges()
+		accept.disabled=title.is_empty()
+		if saving: accept.text="Replace" if layouts.templates.has(title) else "Save"
+	list.item_selected.connect(func(i):
+		input.text=names[i]
+		choose.call(input.text))
+	input.text_changed.connect(choose)
+	input.text_submitted.connect(func(_value):
+		if not accept.disabled and accept.text=="Save": accept.pressed.emit())
+	if saving: input.grab_focus()
+	else:
+		list.select(0)
+		list.item_selected.emit(0)
+		list.grab_focus()
+
+func _confirm_all() -> void:
+	_modal("Apply to All")
+	_dialog_label("Replace the other %d kits with %s’s current layout? Items will be shared in squad order. Any shortages will be listed." % [deployment_crew.size()-1,str(unit.name).replace("_"," ")])
+	var row := _buttons()
+	_dialog_button(row,"Cancel",_dismiss)
+	_dialog_button(row,"Apply to All",func():
+		_dismiss()
+		var people := deployment_crew.filter(func(u): return u!=unit)
+		var layout := layouts.capture(map,unit)
+		_refresh_layout(layouts.apply(map,people,people.map(func(_u): return layout))))
+
+func _apply_template(layout: Array) -> void:
+	_refresh_layout(layouts.apply(map,[unit],[layout]))
+
+func _refresh_layout(report: Array) -> void:
+	_ground_start=0
+	_place_items()
+	queue_redraw()
+	if report.is_empty(): return
+	_modal("Missing equipment")
+	_dialog_label("Available gear has been assigned. These items could not be equipped.")
+	var details := RichTextLabel.new()
+	details.custom_minimum_size.y=160*_dialog_scale
+	details.add_theme_font_size_override("normal_font_size",roundi(15*_dialog_scale))
+	details.text="\n\n".join(report)
+	_dialog_stack.add_child(details)
+	_dialog_button(_buttons(),"OK",_dismiss)
