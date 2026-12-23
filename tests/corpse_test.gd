@@ -29,7 +29,9 @@ func run():
 	var u=m.get_units()[0]
 	var a=m.get_units()[i]
 	a.take_damage(9999)
-	for j in 100:await process_frame
+	for j in 300:
+		if not a.is_dying(): break
+		await process_frame
 	m.reveal_map()
 	var id=a.get_meta("corpse_item",-1)
 	print("body ",id," ",a.get_grid_pos()," ",tile)

@@ -52,7 +52,7 @@ Vector3 vec(const Variant &v) { // sculpt space to Godot's axes
 
 constexpr int VERTEX_BYTES = 6 + 4 + 8 + 4 + 4;
 
-Ref<ArrayMesh> read_piece(const uint8_t *d, int nv, int nt, const Vector3 &lo, float size, const Vector3 &pivot, bool skinned, float hip_height = 0.f) {
+Ref<ArrayMesh> read_piece(const uint8_t *d, int nv, int nt, const Vector3 &lo, float size, const Vector3 &pivot, bool skinned, float hip_height = 0.f, bool shell_weights = false) {
     PackedVector3Array verts, norms;
     PackedColorArray cols;
     PackedByteArray c0, c1;
@@ -64,6 +64,7 @@ Ref<ArrayMesh> read_piece(const uint8_t *d, int nv, int nt, const Vector3 &lo, f
     c0.resize(nv * 4);
     c1.resize(nv * 4);
     inds.resize(nt * 3);
+    if (shell_weights) rest.resize(nv*3);
     if (skinned) {
         bones.resize(nv * 4);
         weights.resize(nv * 4);
@@ -80,6 +81,14 @@ Ref<ArrayMesh> read_piece(const uint8_t *d, int nv, int nt, const Vector3 &lo, f
         cols.set(i, Color(col[i * 4] / 255.0f, col[i * 4 + 1] / 255.0f, col[i * 4 + 2] / 255.0f, col[i * 4 + 3] / 255.0f));
         std::memcpy(w0 + i * 4, mat + i * 8, 4);
         std::memcpy(w1 + i * 4, mat + i * 8 + 4, 4);
+        // Rigid torso with articulated appendages. Use the rest-position
+        // attribute for the two claw weights and antenna flexibility.
+        if (shell_weights) {
+            for (int k = i*4; k < i*4+4; ++k) {
+                const int channel = bon[k] == RIG_ARM_L ? 0 : bon[k] == RIG_ARM_R ? 1 : bon[k] == RIG_HEAD ? 2 : -1;
+                if (channel >= 0) rest.set(i*3+channel, wgt[k]/255.f);
+            }
+        }
         if (!skinned) continue;
         rest.set(i * 3, p.x);
         rest.set(i * 3 + 1, p.y);
@@ -134,6 +143,8 @@ Ref<ArrayMesh> read_piece(const uint8_t *d, int nv, int nt, const Vector3 &lo, f
     if (skinned) {
         arrays[Mesh::ARRAY_BONES] = bones;
         arrays[Mesh::ARRAY_WEIGHTS] = weights;
+    }
+    if (skinned || shell_weights) {
         arrays[Mesh::ARRAY_CUSTOM2] = rest;
         flags |= static_cast<uint64_t>(Mesh::ARRAY_CUSTOM_RGB_FLOAT) << Mesh::ARRAY_FORMAT_CUSTOM2_SHIFT;
     }
@@ -201,7 +212,7 @@ UnitModel load_creature(const char *name) {
                 (lod == 0 ? model.skinned : model.skinned_far) = read_piece(data.ptr() + at, nv, nt, lo, size, Vector3(), true, model.right_leg.pivot.y);
             }
             for (const auto &[key, part] : slots) {
-                if (slot == key) (lod == 0 ? part->mesh : part->far_mesh) = read_piece(data.ptr() + at, nv, nt, lo, size, part->pivot, false);
+                if (slot == key) (lod == 0 ? part->mesh : part->far_mesh) = read_piece(data.ptr() + at, nv, nt, lo, size, part->pivot, false, 0.f, slot == "torso" && bool(head.get("shell_weights", false)));
             }
             at += bytes;
         }

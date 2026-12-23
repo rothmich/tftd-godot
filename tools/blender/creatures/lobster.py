@@ -340,19 +340,6 @@ def head(cell):
             for i in range(4):
                 w = 0.019 - 0.004 * i
                 F.add(cone(q[i], q[i + 1] + (q[i] - q[i + 1]) * 0.12, w * 0.80, w * 1.05), 0.002, "#a8601e", HARD, tag="red", soft=0.002)
-    # long feelers: one sweeps up and back, the other out to the side; two short forked ones between them
-    paths = ([(0.052, 2.335, 0.285), (0.085, 2.470, 0.330), (0.135, 2.640, 0.270), (0.140, 2.790, 0.110), (0.085, 2.880, -0.100), (0.00, 2.900, -0.330)],
-             [(-0.052, 2.335, 0.285), (-0.110, 2.460, 0.330), (-0.260, 2.630, 0.300), (-0.470, 2.760, 0.200), (-0.690, 2.800, 0.050), (-0.880, 2.720, -0.120)])
-    for q in paths:
-        s = math.copysign(1, q[0][0])
-        F.add(cone(V3(q[0]) - (0, 0.04, 0.03), V3(q[0]) + (V3(q[1]) - q[0]) * 0.28, 0.028, 0.026), 0.008, **shell)
-        F.add(cone(V3(q[0]) + (V3(q[1]) - q[0]) * 0.30, V3(q[0]) + (V3(q[1]) - q[0]) * 0.62, 0.020, 0.021), 0.003, **gold)
-        p, r = resample(q, [0.015, 0.014, 0.012, 0.010, 0.008, 0.005], 9)
-        for i in range(3, len(p) - 1, 9):
-            e = min(i + 9, len(p) - 1)
-            F.add(tube(p[i:e + 1], [thin(v * (1.16 if j % 2 else 0.92)) for j, v in enumerate(r[i:e + 1])]), 0.0, "#8a3a12", HARD, tag="red", soft=0.002)
-        for dx, dy in ((0.05, 0.13), (0.012, 0.15)):
-            F.add(tube([(s * 0.020, 2.325, 0.345), (s * 0.030, 2.375, 0.415), (s * (0.030 + dx), 2.375 + dy, 0.455)], [0.012, thin(0.008), thin(0.004)]), 0.003, "#8a3a12", HARD, tag="red", soft=0.002)
     p = F.mesh("torso")
     return p
 
@@ -490,6 +477,117 @@ def thinned(pieces, most):
     return pieces
 
 
+def golden_shell(parts, eyes, cell):
+    """Armoured variant with the bright breastplate and uneven claws of UP010."""
+    body, head, crusher, cutter = parts[:4]
+    for p in parts:
+        red, green = p.rgb[:, :2].T
+        gold = np.clip((green / (red + .0001) - .17) * 7, 0, 1)
+        p.rgb *= [1.16, 1.02, .66] * (1 + gold[:, None] * [.38, .59, .24])
+
+    for p in (head, eyes):
+        p.P = (p.P - [0, 2.12, .16]) * [1.25, 1.05, 1.34] + [0, 2.12, .218]
+    eyes.P[:, 1] = 2.215 + (eyes.P[:, 1] - 2.26) * .74 + np.abs(eyes.P[:, 0]) * .288
+    eyes.P[:, 0] *= 1.12
+    eyes.P[:, 2] += .053
+    eyes.rgb = (.045 + eyes.rgb[:, 1:2] * 2.32) * [.37, 1, .07]
+    head.P[:, 1] += .106 * np.clip((2.036 - head.P[:, 1]) / .242, 0, 1)
+
+    x, y, _ = body.P.T.copy()
+    body.P *= [1.08, 1, 1.14]
+    for side, claw_part, anchor in [(1, crusher, BIG_AT), (-1, cutter, SMALL_AT)]:
+        pivot = V3(.52 * side, 1.84, 0)
+        weight = np.clip((side*x - .47)/.195, 0, 1) * np.clip((y - 1.54)/.18, 0, 1)
+        M = rot((0,1,0), -side*8) @ rot((0,0,1), 9 if side > 0 else 10) @ np.diag([1.18,1.26,1])
+        wrist = M @ (anchor * [1.08,1,1.14] - pivot) + pivot
+        body.P += ((body.P - pivot) @ M.T + pivot - body.P) * weight[:, None]
+        delta = claw_part.P - anchor
+        if side > 0:
+            delta = (delta @ rot((0,0,1),38).T * [1.28,1.38,1.72]) @ rot((0,0,1),-34).T
+            claw_part.rgb *= [1.18,1.12,.98]
+        else:
+            delta = (delta * [1.31,1.13,1.29]) @ rot((0,0,1),-26).T
+        claw_part.P = delta @ rot((0,1,0),2*side).T + wrist
+
+    # Mirror only the rigid carapace. Keep weapon hands on their original rig.
+    for p in [body, head, crusher, cutter, eyes]:
+        p.P[:, 0] *= -1
+        p.T = p.T[:, ::-1]
+    for p in parts[4:8]:
+        p.P *= [1.09,1,1.15]
+    for p in parts[8:]:
+        x,y,z = p.P.T
+        x[:] = np.sign(x) * ((np.abs(x)-.31)*1.31 + .37 + .121*np.clip(1-y,0,1))
+        z *= 1.31
+        p.rgb *= 1 - np.clip((1-y[:,None])*1.5,0,1) * [.87,.33,.04]
+    for p in parts + [eyes]:
+        p.renormal()
+
+    # On the otherwise rigid shell the weights drive independent upper
+    # pincers. Mark them before merging, where the antennae cross the tips.
+    for p in (body, head, crusher, cutter, eyes):
+        p.W[:] = 0
+        p.W[:, TORSO] = 1
+    x,y,_ = body.P.T
+    w = step(.52,.76,np.abs(x))*step(1.57,1.8,y)
+    body.W[:, TORSO] = 1-w
+    body.W[:, ARM_L] = w*(x<0)
+    body.W[:, ARM_R] = w*(x>=0)
+    for p, bone in [(crusher, ARM_L), (cutter, ARM_R)]:
+        p.W[:, TORSO] = 0
+        p.W[:, bone] = 1
+    details = []
+    def ridge(points, radii, c, flat=1, axis=(0,0,1), end=None):
+        n = 8 if cell > CELL*1.6 else 18
+        steps = 2 if n == 8 else 5
+        q=np.column_stack([points,radii]);q=np.vstack([q[0],q,q[-1]])
+        S=[]
+        for j in range(len(q)-3):
+            a,h,k,f=q[j:j+4]
+            for t in np.arange(steps)/steps:
+                S.append(h+.5*t*(k-a+t*(2*a-5*h+4*k-f+t*(3*h-3*k+f-a))))
+        S=np.array(S+[q[-2]])
+        p=S[:,:3];w=unit(np.gradient(p,axis=0));u=unit(np.cross(w,axis));vv=np.cross(u,w)
+        theta=np.arange(n)*2*np.pi/n
+        pts=p[:,None,:]+np.maximum(.0001,S[:,3,None,None])*(np.cos(theta)[None,:,None]*u[:,None,:]+flat*np.sin(theta)[None,:,None]*vv[:,None,:])
+        idx=np.arange((len(S)-1)*n);nn=(idx//n)*n+(idx+1)%n
+        tris=np.vstack([np.stack([idx,idx+n,nn],1),np.stack([nn,idx+n,nn+n],1)])
+        F=pts.reshape(-1,3)
+        mix=np.repeat(np.linspace(0,1,len(S)),n)[:,None]
+        color=(1-mix)*np.array(c)+mix*np.array(end or c)
+        color*=np.random.default_rng(4).uniform(.79,1.13,(len(F),1))
+
+        # Close both ends and bind to the rigid torso.
+        caps = []
+        for i in range(1,n-1):
+            caps.extend([(0,i,i+1),(len(F)-n,len(F)-n+i+1,len(F)-n+i)])
+        piece = Piece("torso", F, np.vstack([tris,caps])[:, ::-1], cell)
+        piece.rgb = color
+        piece.mats[:, HARD] = 1
+        if points[-1][1] > 2.9:  # flexible antenna, fixed at its base
+            piece.W[:, HEAD] = mix[:,0]
+        piece.W[:, TORSO] = 1-piece.W[:, HEAD]
+        details.append(piece)
+
+    shell=(.31,.075,.013)
+    dark=(.041,.012,.004)
+    tip=(.86,.48,.18)
+    for s in [-1,1]:
+        def arc(paths,*args,**kw):ridge([(s*x,y,z) for x,y,z in paths],*args,**kw)
+        arc([(.042,2.316,.35),(.128,2.558,.391),(.321,2.825,.348),(.642,3.038,.152),(1.04,3.105,-.14),(1.38,2.969,-.47)],[.032,.017,.014,.013,.01,.001],shell,end=tip)
+        arc([(.005,2.28,.52),(.107,2.354,.481),(.21,2.395,.416),(.275,2.38,.284),(.301,2.29,.14)],[.004,.046,.067,.049,.001],dark,1.5,end=shell)
+        arc([(.11,2.07,.37),(.195,2.071,.479),(.217,1.961,.563),(.155,1.865,.615),(.04,1.903,.656)],[.02,.062,.053,.03,.001],shell,.75,end=dark)
+        arc([(.13,2.09,.453),(.13,1.99,.55),(.10,1.951,.611),(.04,1.974,.67)],[.013,.034,.025,.001],dark,end=tip)
+        for j in range(3):
+            arc([(.14,2.14-j*.058,.38),(.237,2.15-j*.069,.378),(.284,2.16-j*.074,.31),(.369,2.21-j*.079,.137)],[.002,.047,.043,.001],dark,end=shell)
+        for j in range(3):
+            arc([(.23,2.08-j*.064,.05),(.417,2.211-j*.085,.012),(.56,2.305-j*.104,-.058),(.626,2.45-j*.11,-.11)],[.054,.108,.049,.001],dark,.83,end=shell)
+        for j in range(2):
+            arc([(.2,1.14-j*.17,.03),(.364,1.16-j*.17,.06),(.515,1.112-j*.185,.02),(.604,1.03-j*.2,-.04)],[.014,.141,.085,.001],dark,1.29,end=shell)
+    ridge([(0,2.19,-.25),(0,2.305,.01),(0,2.365,.205),(0,2.375,.393),(0,2.305,.554),(0,2.247,.619)],[.01,.215,.161,.083,.04,.001],dark,.63,(0,1,0),shell)
+    return details
+
+
 def build(cell):
     body, hd, ey = carapace(cell), head(cell), eyes(cell)
     big = claw(cell * 0.92, BIG_AT, BIG_M, BIG, 7, 14)
@@ -513,7 +611,8 @@ def build(cell):
     far = cell > 1.6 * CELL
     ey, = thinned([ey], 2400 if far else 60000)
     parts = thinned([body, hd, big[0], small[0]] + limbs, 32000 if far else 290000)
-    return [merge(parts[:4] + [ey])] + parts[4:], {
-        "height": 2.65, "shoulder": f(SH), "elbow": f(EL), "palm": f(PALM), "hip": f(HIP), "hold": [0.16, 1.44, 0.38],
-        "two_legs": True, "has_neck": False, "back_depth": 0.45,
+    details = golden_shell(parts, ey, cell)
+    return [merge(parts[:4] + [ey] + details)] + parts[4:], {
+        "height": 2.65, "shoulder": f(SH*[1.09,1,1.15]), "elbow": f(EL*[1.09,1,1.15]), "palm": f(PALM*[1.09,1,1.15]), "hip": [.252,1.16,0], "hold": [0.16, 1.44, 0.38],
+        "shell_weights": True, "two_legs": True, "has_neck": False, "back_depth": 0.45,
         "uniforms": {"shell_gloss": 0.55, "shell_bumps": 0.9, "rim_strength": 0.08}}

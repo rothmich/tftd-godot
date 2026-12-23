@@ -95,6 +95,19 @@ void vertex() {
 			v_hidden = 1.0;
 		}
 	}
+	// Lobsterman upper arms share the shell mesh. Pivot the two pincers
+	// independently at their sockets and allow the long feelers to whip.
+	// Negative hand_to.w is only used on this unskinned torso during death.
+	if (!skinned_body && hand_to.w < 0.0) {
+		float side = CUSTOM2.x > CUSTOM2.y ? -1. : 1.;
+		float angle = dot(CUSTOM2.xy,vec2(hand_to.x,-hand_to.y));
+		float flex = hand_to.z * CUSTOM2.z * CUSTOM2.z;
+		vec4 rot = vec4(0.,0.,sin(.5*angle),cos(.5*angle));
+		vec3 pivot = vec3(.52*side,1.84,0.) - part_offset;
+		VERTEX = pivot + turn_by(rot,VERTEX-pivot);
+		NORMAL = turn_by(rot,NORMAL);
+		VERTEX.z += flex;
+	}
 	if (!skinned_body) VERTEX = react_limb(VERTEX, v_pos, part_offset, hand_cut);
 	if (joint_at.w != 0.0) {
 		float k = smoothstep(-1.0, 1.0, (VERTEX.y - joint_at.y) / joint_at.w);

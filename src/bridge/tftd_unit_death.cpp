@@ -201,6 +201,7 @@ void TftdUnitNode::begin_death() {
         case Gait::Tracks: d.time = 1.3f; break;
         case Gait::HoverTank: d.time = 1.6f; break;
     }
+    if (key == "LOBSTER") d.time = d.hard ? 1.40f : 1.68f;
     d.time += std::sqrt(_fall_height) * 0.5f;
     d.clock = -_death_delay;
     if (_fall_height > 0.0f) _body_pivot->set_position(d.start); // the unit itself is already at the bottom
@@ -299,8 +300,57 @@ void TftdUnitNode::animate_death(float dt) {
     update_skeleton();
 }
 
+static void spill(TftdUnitNode *unit, bool jelly, float age, float floor, float seed, bool shell = false);
+
 void TftdUnitNode::die_walking(float t) {
     const Death &d = _death;
+    if (std::string_view(_type->key) == "LOBSTER") {
+        // Four DOS collapse frames: legs give, shell rolls over the hip,
+        // forelimbs fold and green fluid escapes beneath the breastplate.
+        const float strike = d.time - .76f;
+        const float phase = t / strike;
+        const float buckle = ramp(.09f,.66f,phase);
+        const float pitch = std::clamp((phase-.22f)/.78f,0.f,1.f);
+        const float settle = ramp(.92f,1.24f,phase);
+        const float kick = std::sin(PI_F*ramp(0.f,.32f,phase));
+        const float impact = std::sin(PI_F*ramp(0.f,.18f,t-strike));
+        const float twist = d.side * (11.f*buckle - 8.f*settle);
+        const float lean = 90.f*pitch*pitch + (d.hard ? 13.f : 6.f)*kick - 3.f*impact;
+        const float yaw = d.yaw_from + d.yaw_turn*ramp(.08f,1.f,phase);
+        const Basis turn = Basis(up().cross(d.dir).normalized(),lean*DEG) * Basis(up(),yaw)
+                         * Basis(Vector3(0,0,1),twist*DEG);
+        Quaternion q[9];
+        constexpr int from[] = {0,2,1,3,4,5,6,7};
+        const bool back = d.lies == Lies::OnBack;
+        for (int i=0; i<8; ++i) {
+            const float side = (i%2) ? 1.f : -1.f;
+            const float lag = side == d.side ? 0.f : .11f;
+            const float fold = ramp(.04f+lag,.60f+lag,phase);
+            const float slack = ramp(.65f+lag,1.19f+lag,phase);
+            const float spread = 10.f + 17.f*d.rnd[i];
+            const Quaternion brace = i<4 ? limb(side, -13.f, i<2 ? 24.f : 57.f)
+                                          : limb(side, spread, (back ? 1.f : -1.f)*(d.hard ? 24.f : 44.f));
+            const Quaternion loose = i<4 ? limb(side, spread-18.f, (back ? 1.f : -1.f)*(i<2 ? 5.f : 29.f))
+                                          : limb(side, spread*.55f, back ? 12.f : -10.f);
+            q[i] = d.from[from[i]].slerp(brace,fold).slerp(loose,slack).normalized();
+        }
+        q[8] = Quaternion();
+        const float slide = _body_height*(d.room ? .37f : .5f)*ramp(.25f,1.f,phase);
+        const Vector3 pos = d.start*(1.f-ramp(0.f,1.f,phase)) - d.dir*slide;
+        lay_down(Transform3D(turn,pos),q,settle,0.f);
+
+        // Rigid torso uses the skinned-hand slot. The heavier crusher trails
+        // the cutter; a small recoil dies out after the carapace hits.
+        const float twitch = std::sin(PI_F*ramp(.14f,.39f,t-strike));
+        const Vector4 motion(.40f*ramp(.19f,.91f,phase)-.12f*impact+.046f*twitch,
+                             .53f*ramp(.04f,.72f,phase)-.065f*impact,
+                             kick*.18f - buckle*.37f + settle*.25f + impact*.14f,-1.f);
+        _torso->set_instance_shader_parameter("hand_to", motion);
+        if (auto *far = Object::cast_to<MeshInstance3D>(_torso->get_node_or_null(NodePath("Far"))))
+            far->set_instance_shader_parameter("hand_to", motion);
+        spill(this,false,t-strike,_corpse_floor,d.rnd[4]*6.28f,true);
+        return;
+    }
     // Beats of the fall: hit, (down on the knees), tipping over, striking the floor, lying still.
     const float tip = d.knees_first ? (d.kneeling ? 0.24f : 0.62f) : d.hard ? 0.02f : 0.16f;
     const float strike = tip + (d.knees_first ? 0.50f : d.hard ? 0.48f : 0.62f);
@@ -508,7 +558,7 @@ void TftdUnitNode::set_part_parameter(const char *name, const Variant &value) {
 // The lift fails: a shudder, then it comes down, strikes, and comes to rest.
 // Soft hoverers release fluid on impact. Keep it on the unit, outside the
 // collapsing body pivot, so the whole pose follows the same inventory item.
-static void spill(TftdUnitNode *unit, bool jelly, float age, float floor, float seed) {
+static void spill(TftdUnitNode *unit, bool jelly, float age, float floor, float seed, bool shell) {
     if (age < 0.f) return;
     auto *pool = Object::cast_to<Node3D>(unit->get_node_or_null(NodePath("Spill")));
     if (!pool) {
@@ -520,9 +570,9 @@ static void spill(TftdUnitNode *unit, bool jelly, float age, float floor, float 
         liquid->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
         liquid->set_roughness(.21f);
         liquid->set_cull_mode(BaseMaterial3D::CULL_DISABLED);
-        const Color dark = jelly ? Color(.036,.055,.17) : Color(.115,.005,.033);
-        const Color light = jelly ? Color(.11,.51,.54) : Color(.56,.045,.11);
-        const Color pulp = jelly ? Color(1,.36,.17) : Color(.95,.33,.32);
+        const Color dark = shell ? Color(.075,.16,.025) : jelly ? Color(.036,.055,.17) : Color(.115,.005,.033);
+        const Color light = shell ? Color(.53,.79,.075) : jelly ? Color(.11,.51,.54) : Color(.56,.045,.11);
+        const Color pulp = shell ? Color(.68,.93,.18) : jelly ? Color(1,.36,.17) : Color(.95,.33,.32);
         Ref<SurfaceTool> st;
         st.instantiate();
         st->begin(Mesh::PRIMITIVE_TRIANGLES);
@@ -575,7 +625,7 @@ static void spill(TftdUnitNode *unit, bool jelly, float age, float floor, float 
             }
         }
     }
-    const float radius = jelly ? 2.08f : 1.03f;
+    const float radius = shell ? .82f : jelly ? 2.08f : 1.03f;
     pool->set_position(Vector3(0,floor+.019f,0));
     const float spread = .06f+.94f*(1.f-std::pow(1.f-std::min(1.f,age/.76f),3.f));
     Object::cast_to<Node3D>(pool->get_child(0))->set_scale(Vector3(radius*spread,1,radius*spread));
@@ -584,8 +634,8 @@ static void spill(TftdUnitNode *unit, bool jelly, float age, float floor, float 
         const float a=seed+i*2.39996f, k=.5f+.5f*std::cos(13.23f*i+seed);
         const float u=std::clamp(age/(.39f+.32f*k),0.f,1.f);
         const float d=radius*(.16f+(.56f+.54f*k)*u*(1.5f-.5f*u));
-        const float h=.053f+(.32f+.43f*k)*4*u*(1-u);
-        const float size=radius*(i<7?.19f:.097f)*(1.f-.52f*k);
+        const float h=.053f+(shell ? .13f+.27f*k : .32f+.43f*k)*4*u*(1-u);
+        const float size=radius*(shell ? .064f : i<7?.19f:.097f)*(1.f-.52f*k);
         drop->set_position(Vector3(d*std::cos(a),h,d*std::sin(a)));
         drop->set_rotation(Vector3(0,-a,0));
         drop->set_scale(Vector3(size*(1.f+.63f*u),size*(1.3f-.92f*u),size*.86f));
