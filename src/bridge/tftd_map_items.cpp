@@ -355,6 +355,10 @@ const tftd::WeaponType *TftdMapNode::item_weapon(int weapon, int ammo) {
     if (!made.melee && (dmg == tftd::DamageType::HE || dmg == tftd::DamageType::Phosphor)) {
         made.blast_radius = made.power / (dmg == tftd::DamageType::HE ? 20 : 30); // shells, bolts and torpedoes burst
     }
+    // OBDATA 42/43: Thermal Shok detonates on the impact tile, including
+    // misses. The tazer uses the same damage class but is a contact attack.
+    if (weapon == 42 && ammo == 43 && dmg == tftd::DamageType::Stun)
+        made.blast_radius = made.power / 20;
     // Tactical sound numbers, before the depth-specific SAMPLE.CAT translation.
     // A projectile's damage class alone cannot identify the firing mechanism.
     switch (weapon) {
@@ -491,6 +495,7 @@ void TftdMapNode::_on_unit_died(TftdUnitNode *unit) {
 Dictionary TftdMapNode::item_info(int item) const {
     Dictionary d;
     const tftd::Item &it = _items[item];
+    if (it.type == 24) d["doses"] = it.doses;
     d["id"] = item;
     d["type"] = it.type;
     d["container"] = it.container;
@@ -595,7 +600,7 @@ Dictionary TftdMapNode::inventory_move(TftdUnitNode *unit, int item, int contain
     res["ok"] = false;
     res["tu"] = 0;
     res["message"] = "";
-    if (!unit || !unit->is_alive() || item < 0 || item >= static_cast<int>(_items.size()) || container == 1 ||
+    if (!unit || !unit->is_conscious() || item < 0 || item >= static_cast<int>(_items.size()) || container == 1 ||
         container < 0 || container >= tftd::CONTAINERS) return res;
     tftd::Item &it = _items[item];
     const Vector3i at = unit->get_grid_pos();
@@ -890,7 +895,7 @@ Dictionary TftdMapNode::prime_item(TftdUnitNode *unit, int item, int turns) {
     Dictionary res;
     res["ok"] = false;
     res["message"] = "";
-    if (!unit || !unit->is_alive() || unit->get_faction() != _active_faction || any_unit_moving() ||
+    if (!unit || !unit->is_conscious() || unit->get_faction() != _active_faction || any_unit_moving() ||
         turns < 0 || turns > 23 || item < 0 || item >= static_cast<int>(_items.size())) return res;
     tftd::Item &it = _items[item];
     if (it.type < 0 || it.owner != unit || !tftd::is_hand(it.container) || it.fuse >= 0) return res;
@@ -912,7 +917,7 @@ Dictionary TftdMapNode::throw_item(TftdUnitNode *unit, int item, const Vector3i 
     Dictionary res;
     res["ok"] = false;
     res["message"] = "";
-    if (!unit || !unit->is_alive() || any_unit_moving() || unit->get_faction() != _active_faction || item < 0 ||
+    if (!unit || !unit->is_conscious() || any_unit_moving() || unit->get_faction() != _active_faction || item < 0 ||
         item >= static_cast<int>(_items.size())) return res;
     tftd::Item &it = _items[item];
     if (it.type < 0 || it.owner != unit || !tftd::is_hand(it.container)) return res;
@@ -1079,6 +1084,7 @@ void TftdMapNode::issue_manifest(const Dictionary &stock) {
                 --left[type];
                 _items[item].rounds=std::max(0,int(row["rounds"]));
                 _items[item].fuse=int(row["fuse"]);
+                if (type == 24 && row.has("doses")) _items[item].doses = row["doses"];
                 if(clip>=0 && clip<int(left.size()) && left[clip]) {
                     const int ammo=new_item(clip,u,-1,0,0,p);
                     --left[clip];
@@ -1097,6 +1103,7 @@ void TftdMapNode::issue_manifest(const Dictionary &stock) {
             --left[type];
             const int item=reserve(type, pile);
             _items[item].rounds=std::max(0,int(entry[1]));
+            if (type == 24 && entry.size() > 2) _items[item].doses = entry[2];
         }
         for(int i=0;i<int(left.size());++i)
             for(int j=0;j<left[i];++j) reserve(i, pile);

@@ -432,8 +432,8 @@ NOSE_HALF = [
     (9.3, [(3.035, 0.1), (3.05, 0.75), (3.14, 0.90), (3.8, 1.02)]),
     (9.7, [(3.06, 0.1), (3.16, 0.66), (3.37, 0.745), (3.91, 1.0)]),
     (10.3, [(3.20, 0.1), (3.37, 0.56), (3.68, 0.60), (4.08, 0.85)]),
-    (10.7, [(3.37, 0.1), (3.52, 0.51), (3.86, 0.56), (4.17, 0.84)]),
-    (11.3, [(3.63, 0.1), (3.75, 0.31), (3.97, 0.34), (4.17, 0.35)]),
+    (10.7, [(3.37, 0.1), (3.52, 0.51), (3.895, 0.588), (4.21, 0.84)]),
+    (11.3, [(3.63, 0.1), (3.75, 0.31), (4.07, 0.31), (4.12, 0.35)]),
     (11.85, [(3.92, 0.1), (3.95, 0.27), (4.07, 0.31), (4.2, 0.34)]),
     (12.0, [(4.0, 0.1), (4.03, 0.23), (4.12, 0.27), (4.23, 0.30)]),
 ]
@@ -616,45 +616,56 @@ def band_plate(k, parts, h, mat, name="plate"):
 
 
 def windshield(k):
-    """Four flat panes on a continuous coaming. Build in craft space before cutting the tiles."""
+    """Build the three pressure windows on the bow facets before the tile cuts."""
     k.paint("seal", "night", 3, flat=True)
-    k.paint("canopy", "night", 7, flat=True, rough=0.28)
-    k.paint("reflection", "ice", 14, flat=True, rough=0.24)
+    k.paint("canopy", "night", 7, flat=True, rough=0.16)
+    k.paint("bezel", "steel", 5, walk=1)
+    k.paint("lip", "steel", 2, walk=1)
+    # The two cheek facets taper at the sill. Their drop per unit of span
+    # is the same at both stations, so each pane has a single flat seat.
+    (ya, a), (yb, b) = NOSE[4:6]
+    for edge in (2, 3, 4):
+        def rail(section, y, j):
+            x, z = section[j]
+            return k.to3(x, y, z)
 
-    # Each upright runs from the brow to the sill. The outer two sweep back
-    # over the cheeks. Their height follows a single plane on each side.
-    rails = []
-    for dx in (-0.57, -0.32, 0, 0.32, 0.57):
-        x = XC + dx
-        setback = max(0, abs(dx) - 0.32)
-        def point(y):
-            return k.to3(x, y, 0.858 - (0.49 / 0.6) * (y - 10.7) - 0.12 * setback)
-        rails.append((point(10.755), point(11.235 - 1.32 * setback)))
+        def at(j, t):
+            return rail(a, ya, j).lerp(rail(b, yb, j), t)
 
-    for left, right in zip(rails, rails[1:]):
-        def at(u, v):
-            return left[0].lerp(left[1], v).lerp(right[0].lerp(right[1], v), u)
-
-        def outline(margin, corner, height):
-            # Clip the corners and use a vertical offset so neighbouring frames meet.
-            a, b = margin, 1 - margin
-            c, d = margin * 0.78, 1 - margin * 0.78
-            return [at(u, v) + Vector((0, 0, height)) for u, v in (
-                (a + corner, c), (b - corner, c), (b, c + corner), (b, d - corner),
-                (b - corner, d), (a + corner, d), (a, d - corner), (a, c + corner))]
+        corners = [at(edge, .045), at(edge + 1, .045),
+                   at(edge + 1, .925), at(edge, .925)]
+        normal = (corners[1]-corners[0]).cross(corners[2]-corners[0]).normalized()
+        assert abs(normal.dot(corners[3]-corners[0])) < 1e-5
+        if normal.z < 0:
+            normal = -normal
+        # Use physical widths on every edge, including the slanted posts.
+        # A single closed frame wraps the glass. No overlapping plates or
+        # separate reflection polygons at the joins between map pieces.
+        center = sum(corners, Vector()) / 4
+        offsets = []
+        for i, point in enumerate(corners):
+            sides = []
+            for j in (i-1, (i+1) % 4):
+                inward = normal.cross(corners[j]-point).normalized()
+                sides.append(inward if inward.dot(center-point) > 0 else -inward)
+            offsets.append((sides[0]+sides[1]) / (1+sides[0].dot(sides[1])))
 
         bm = bmesh.new()
-        mats = ["hull_mid", "hull_light", "glass_frame", "seal", "canopy"]
+        mats = ["hull_mid", "lip", "bezel", "seal", "canopy"]
         rings = []
-        for margin, corner, height in ((0, 0.001, -0.52), (0, 0.001, 0),
-                                        (0.028, 0.045, 0.019), (0.06, 0.065, 0.019),
-                                        (0.082, 0.075, 0.005), (0.104, 0.075, 0.005)):
-            ring = [bm.verts.new(p) for p in outline(margin, corner, height)]
+        for width, elevation, slot in [(0, -.026, 0), (0, .008, 0), (.013, .030, 1),
+                                       (.032, .033, 2), (.043, .021, 3), (.053, .021, 3)]:
+            points = [p + width * v + elevation * normal for p, v in zip(corners, offsets)]
+            ring = []
+            for i, p in enumerate(points):
+                for j in (i-1, (i+1) % 4):
+                    delta = points[j] - p
+                    ring.append(bm.verts.new(p + delta.normalized() * min(.046, delta.length * .22)))
             if rings:
                 prev = rings[-1]
                 for j in range(8):
                     face = bm.faces.new((prev[j-1], prev[j], ring[j], ring[j-1]))
-                    face.material_index = (0, 1, 2, 3, 3)[len(rings)-1]
+                    face.material_index = slot
             rings.append(ring)
         bm.faces.new(rings[0])
         bm.faces.new(rings[-1]).material_index = 4
@@ -662,11 +673,6 @@ def windshield(k):
         obj = k._obj("windshield", bm, mats[0], False, 0)
         for mat in mats[1:]:
             obj.data.materials.append(k.mat(mat))
-
-        # Keep the glazing dark, with one narrow reflection under the lip.
-        glint = [at(u, v) for u, v in ((0.13, 0.19), (0.20, 0.10), (0.81, 0.10), (0.86, 0.16))]
-        skin_plate(k, [(p.x / 2, -p.y / 2, (p.z + 0.008) / 2.4) for p in glint],
-                   0.004, "reflection", "reflection")
 
 
 def nose(k):

@@ -54,7 +54,7 @@ static func tally(m:Dictionary, result:Dictionary, units:Array, state=null) -> D
 				total.dead += 1
 				var friendly:bool = u.get_meta("killed_by",1)==0
 				_add(total,"Civilians killed by X-COM" if friendly else "Civilians killed by aliens",1,-50 if friendly else -30)
-		elif side == 1 and not u.is_alive():
+		elif side == 1 and not u.is_conscious():
 			var role = u.get_meta("alien_role",ROLES.get(u.get_type_key(),""))
 			var value:int = Values.UNITS.get(role,[10])[0]
 			if u.has_meta("captured"):

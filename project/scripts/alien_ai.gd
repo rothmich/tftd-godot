@@ -50,8 +50,16 @@ func run_alien_turn() -> void:
 	for i in units.size():
 		var alien: TftdUnitNode = units[i]
 		if battle != _battle or _map.get_active_faction() != 1: return
-		if alien.is_alive() and alien.get_faction() == 1:
+		if alien.is_conscious() and alien.get_faction() == 1 and not alien.has_meta("original_side"):
 			await _run_single_alien(alien, i, battle)
+	# Soldiers normally precede aliens in the map array. A takeover must
+	# get its own action pass before end_turn restores the original sides.
+	for i in units.size():
+		if battle != _battle or _map.get_active_faction()!=1: return
+		var thrall: TftdUnitNode = units[i]
+		if thrall.get_meta("original_side",-1)==0 and thrall.is_conscious() and thrall.get_faction()==1:
+			await _run_single_alien(thrall,i,battle)
+			_modes.erase(i)
 	if battle != _battle: return
 	await _wait_until_idle(battle)
 	if battle == _battle: alien_turn_finished.emit()
@@ -67,13 +75,13 @@ func run_civilian_turn() -> void:
 	for i in units.size():
 		if battle != _battle or _map.get_active_faction()!=2: return
 		var person: TftdUnitNode = units[i]
-		if not person.is_alive() or person.get_faction()!=2: continue
+		if not person.is_conscious() or person.get_faction()!=2: continue
 		for attempt in 2:
-			if person.get_tu()<=0 or not person.is_alive(): break
+			if person.get_tu()<=0 or not person.is_conscious(): break
 			var here := person.get_grid_pos()
 			var threats := []
 			for hostile in units:
-				if not hostile.is_alive() or hostile.get_faction()!=1: continue
+				if not hostile.is_conscious() or hostile.get_faction()!=1: continue
 				if _map.can_see(person,hostile) or _map.can_see(hostile,person):
 					threats.append(hostile)
 			var turn := _map.get_turn_number()
@@ -112,7 +120,7 @@ func _observe(alien: TftdUnitNode, intelligence: int) -> Dictionary:
 	var exposed := 0
 	for i in units.size():
 		var u: TftdUnitNode = units[i]
-		if not u.is_alive() or u.get_faction() == 1:
+		if not u.is_conscious() or u.get_faction() == 1:
 			_memory.erase(i)
 			continue
 		if _map.can_see(alien,u):
@@ -132,7 +140,7 @@ func _run_single_alien(alien: TftdUnitNode, index: int, battle: int) -> void:
 	var repositioned := false
 	while actions < 2:
 		await _wait_until_idle(battle)
-		if battle != _battle or not alien.is_alive() or alien.get_faction()!=1 or _map.get_active_faction()!=1: return
+		if battle != _battle or not alien.is_conscious() or alien.get_faction()!=1 or _map.get_active_faction()!=1: return
 		if _map.any_unit_moving() or alien.get_tu() <= 0: return
 		var vision := _observe(alien,traits[0])
 		var visible: Array = vision.visible
@@ -146,7 +154,7 @@ func _run_single_alien(alien: TftdUnitNode, index: int, battle: int) -> void:
 				break
 		if target: goal = target.get_grid_pos()
 		elif visible: goal = visible[0].get_grid_pos()
-		if not did_psi and _try_psi(alien,visible):
+		if not did_psi and not alien.has_meta("original_side") and _try_psi(alien,visible):
 			did_psi = true
 			await _wait_seconds(0.65)
 			continue
@@ -207,7 +215,7 @@ func _run_single_alien(alien: TftdUnitNode, index: int, battle: int) -> void:
 		_modes[index] = mode
 		if dest==NOWHERE or not _map.unit_move(alien,dest): return
 		await _wait_until_idle(battle)
-		if battle!=_battle or not alien.is_alive(): return
+		if battle!=_battle or not alien.is_conscious(): return
 		if goal!=NOWHERE and mode!=Brain.ESCAPE:
 			_map.unit_turn(alien,goal)
 		if mode in [Brain.AMBUSH,Brain.ESCAPE]: return

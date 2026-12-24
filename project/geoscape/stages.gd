@@ -86,6 +86,8 @@ static func advance(m:Dictionary,result:Dictionary,map)->Dictionary:
 			for part in 6:person.wounds.append(u.get_wounds(part))
 			person.energy=u.get_meta("energy",60)
 			person.morale=u.get_meta("morale",100)
+			person.morale_restored=u.get_meta("morale_restored",0)
+			person.stun_points=u.get_meta("stun_points",0)
 			person.career=result.service[str(person.id)].duplicate(true)
 			for key in person.career.keys():
 				if typeof(key)==TYPE_INT:person.career.erase(key)
@@ -112,6 +114,7 @@ static func advance(m:Dictionary,result:Dictionary,map)->Dictionary:
 	plan.remaining_rounds=[]
 	for it in map.recovery_inventory().items:
 		if held.has(it.id):continue
-		if it.rounds>0:plan.remaining_rounds.append([it.type,it.rounds])
+		if it.has("doses"):plan.remaining_rounds.append([it.type,it.rounds,it.doses])
+		elif it.rounds>0:plan.remaining_rounds.append([it.type,it.rounds])
 		if it.clip_type>=0:plan.remaining_rounds.append([it.clip_type,it.clip_rounds])
 	return plan

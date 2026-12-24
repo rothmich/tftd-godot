@@ -29,7 +29,7 @@ constexpr int DRONE_POWER = 120, DRONE_RADIUS = 6;
 constexpr int DRONE_BLAST = -1; // outside the unsigned MCD he_type range
 
 bool can_observe(const TftdUnitNode *u) {
-    return u->is_alive() && int(u->get_meta("stun_points", 0)) < u->get_health();
+    return u->is_conscious();
 }
 
 bool drone_trigger(int type) {
@@ -60,7 +60,7 @@ std::vector<tftd::UnitVoxelBox> TftdMapNode::unit_boxes() const {
         const TftdUnitNode *u = _units[i];
         const Vector3i pos = u->get_grid_pos();
         boxes.push_back({i, pos, ground_height(pos, u->get_size()),
-            u->get_loft_id(), u->get_stand_height(), u->is_alive(), u->get_size()});
+            u->get_loft_id(), u->has_meta("unconscious") ? 5 : u->get_stand_height(), u->is_alive(), u->get_size()});
     }
     return boxes;
 }
@@ -208,7 +208,7 @@ int TftdMapNode::update_visibility() {
             ? squad_sees_step(u) : squad_sees(boxes, boxes[i]);
         // Only genuine hostile sightings interrupt a move.
         AlienSight &contact = _alien_sight[i];
-        if (!civilian && seen && !contact.in_view) ++newly_spotted;
+        if (!civilian && u->is_conscious() && seen && !contact.in_view) ++newly_spotted;
         contact.in_view = seen;
         u->set_meta("in_sight", seen);
         if (seen) contact.last_round = _turn_number;
@@ -335,7 +335,7 @@ bool TftdMapNode::weapon_blocked_on_land(TftdUnitNode *unit) const {
 }
 
 bool TftdMapNode::can_shoot(TftdUnitNode *shooter, bool aimed) const {
-    if (!shooter || !shooter->is_alive() || weapon_blocked_on_land(shooter)) return false;
+    if (!shooter || !shooter->is_conscious() || weapon_blocked_on_land(shooter)) return false;
     if (int(shooter->get_meta("sws_ammo", 1)) <= 0) return false;
     if (shooter->uses_items()) { // a weapon in hand, with rounds in it if it takes any
         const int w = weapon_item(shooter);
@@ -827,6 +827,7 @@ void TftdMapNode::expose_to_fire(TftdUnitNode *u, bool round_start) {
     u->set_death_delay(0.f);
     u->set_death_blow(Vector3(), 0);
     u->lose_health(damage);
+    if (u->is_alive() && !u->is_conscious()) u->sync_stun();
     if (!u->is_alive()) {
         if (u == _selected_unit) _selected_unit = nullptr;
         if (u->is_flying()) settle(u, 0.f);
@@ -1008,6 +1009,62 @@ static void credit_action(const TftdUnitNode *actor, const char *key) {
     const_cast<TftdUnitNode *>(actor)->set_meta("career", record);
 }
 
+TftdUnitNode *TftdMapNode::medikit_target(TftdUnitNode *actor) const {
+    if (!actor || unit_index(actor) < 0 || !actor->is_conscious() || actor->get_size() != 1 ||
+        actor->get_faction() != 0 || _active_faction != 0 || any_unit_moving() || has_meta("equipment_pool")) return nullptr;
+    const auto at = actor->get_grid_pos();
+    TftdUnitNode *ahead = nullptr;
+    for (auto *u : _units) {
+        if (!u || u == actor || !u->is_alive() || u->get_faction() != 0 || !u->can_be_wounded()) continue;
+        const auto tile = u->get_grid_pos();
+        if (tile == at && !u->is_conscious()) return u;
+        if (direction_to(at, tile) == actor->get_facing() && pathfinder_for(actor).can_strike(at, tile)) ahead = u;
+    }
+    return ahead;
+}
+
+Dictionary TftdMapNode::use_medikit(TftdUnitNode *actor, TftdUnitNode *patient, int item, int action, int part) {
+    Dictionary result;
+    result["ok"] = false;
+    result["message"] = "Face an adjacent aquanaut with the Medi-Kit in hand";
+    if (!patient || medikit_target(actor) != patient || item < 0 || item >= int(_items.size()) ||
+        action < 0 || action > 2) return result;
+    auto &kit = _items[item];
+    if (kit.type != 24 || kit.owner != actor || !tftd::is_hand(kit.container)) return result;
+    result["message"] = "No doses left";
+    if (kit.doses[action] <= 0) return result;
+    result["message"] = "Not enough time units";
+    if (actor->get_tu() < 10) return result;
+    const Dictionary stats = patient->get_meta("campaign_stats", Dictionary());
+    const int stamina = stats.get("stamina", 60);
+    const int stun = patient->get_meta("stun_points", 0);
+    const int energy = patient->get_meta("energy", stamina);
+    const int lost = patient->_max_health - patient->_health;
+    const int restored = patient->get_meta("morale_restored", 0);
+    const int morale = patient->get_meta("morale", 100);
+    result["message"] = "No treatment needed";
+    if (action == 0) {
+        if (!stun && energy >= stamina) return result;
+        patient->set_meta("stun_points", std::max(0, stun - 4));
+        patient->set_meta("energy", std::min(stamina, energy + 10));
+    } else if (action == 1) {
+        if (patient->get_wounds(part) <= 0) return result;
+        --patient->_wounds[part];
+        patient->_health = std::min(patient->_max_health, patient->_health + 3);
+    } else {
+        if (lost <= restored || morale >= 100) return result;
+        patient->set_meta("morale", std::min(100, morale + lost - restored));
+        patient->set_meta("morale_restored", lost);
+    }
+    --kit.doses[action];
+    actor->spend_tu(10);
+    result["ok"] = true;
+    result["message"] = "Treatment applied";
+    patient->sync_stun();
+    update_visibility();
+    return result;
+}
+
 void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *attacker, bool by_hand, const Vector3 *blast, int damage_type) {
     if (!victim->is_alive() || (victim->debug_invincible && victim->get_faction() == 0)) return;
     const int before = victim->get_health();
@@ -1030,19 +1087,15 @@ void TftdMapNode::hurt(TftdUnitNode *victim, int damage, const TftdUnitNode *att
         }
         prepare_death(victim);
         victim->lose_health(damage);
+        // OpenXcom BattleUnit::damage rolls stun on penetrating, non-incendiary hits.
+        if (victim->is_alive() && damage_type != 1 && victim->_protection->modifier[5] > 0 && damage >= 4)
+            victim->set_meta("stun_points", int(victim->get_meta("stun_points", 0)) + tftd::roll(0, damage / 4));
     }
     // Stun is compared with remaining HP, including after a later penetrating hit.
     if (victim->is_alive() && !can_observe(victim)) {
-        if (victim->get_type().faction == 1) {
-            victim->set_meta("captured", true);
-            victim->lose_health(victim->get_health());
-            if (victim->is_flying()) settle(victim, 0.f);
-            if (victim == _selected_unit) _selected_unit = nullptr;
-        } else {
-            victim->spend_tu(victim->get_tu());
-            victim->cancel_path();
-        }
-        return;
+        victim->sync_stun();
+        if (victim == _selected_unit) _selected_unit = nullptr;
+        update_visibility();
     }
     if (stun) return;
     if (before>0 && !victim->is_alive() && attacker)
@@ -1311,7 +1364,7 @@ bool TftdMapNode::order_turn(const Vector3i &toward) {
 }
 
 bool TftdMapNode::unit_turn(TftdUnitNode *unit, const Vector3i &toward) {
-    if (!unit || !unit->is_alive() || any_unit_moving() || unit->get_faction() != _active_faction) return false;
+    if (!unit || !unit->is_conscious() || any_unit_moving() || unit->get_faction() != _active_faction) return false;
     if (unit->covers(toward)) return false;
     const int dir = direction_to(unit->get_grid_pos(), toward, unit->get_size());
     const int cost = tftd::turn_tu_cost(unit->get_facing(), dir);
@@ -1333,9 +1386,12 @@ bool TftdMapNode::sees_any_enemy(TftdUnitNode *unit) const {
 // The enemy with the best reaction score gets one snap shot if it beats the mover's.
 bool TftdMapNode::check_reaction_fire(TftdUnitNode *mover) {
     TftdUnitNode *best = nullptr;
+    if (!mover->is_conscious()) return false;
     float best_score = mover->reaction_score();
     for (TftdUnitNode *e : _units) {
-        if (!e->is_alive() || e->get_faction() == mover->get_faction() || e->get_faction() == 2 || mover->get_faction() == 2) continue;
+        // In DOS TFTD the Deep One only uses its built-in attack on its turn.
+        if (e->get_type_key() == "DEEPONE") continue;
+        if (!e->is_conscious() || e->get_faction() == mover->get_faction() || e->get_faction() == 2 || mover->get_faction() == 2) continue;
         if (!can_shoot(e, false) || e->get_tu() < get_shot_tu(e, false) || e->reaction_score() <= best_score) continue;
         if (!can_see(e, mover) || !has_clear_shot(e, mover->get_grid_pos())) continue;
         best = e;

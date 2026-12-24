@@ -315,6 +315,9 @@ public:
     float stride_step() const;
     bool is_kneeling() const { return _kneeling; }
     void set_kneeling(bool on) { _kneeling = on && can_kneel(); }
+    bool is_conscious() const { return is_alive() && int(get_meta("stun_points", 0)) < _health; }
+    void sync_stun();
+    void panic_action(bool start);
     bool is_alive() const { return !_dead && !_dying && _health > 0; }
     int get_armor() const { return _plates[tftd::Front]; }
     int get_plate(int side) const { return side >= 0 && side < 5 ? _plates[side] : 0; }

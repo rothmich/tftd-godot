@@ -85,6 +85,9 @@ void TftdUnitNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_hit_sound"), &TftdUnitNode::get_hit_sound);
     ClassDB::bind_method(D_METHOD("get_death_sound"), &TftdUnitNode::get_death_sound);
     ClassDB::bind_method(D_METHOD("get_reactions"), &TftdUnitNode::get_reactions);
+    ClassDB::bind_method(D_METHOD("is_conscious"), &TftdUnitNode::is_conscious);
+    ClassDB::bind_method(D_METHOD("panic_action", "start"), &TftdUnitNode::panic_action);
+    ADD_SIGNAL(MethodInfo("condition_changed", PropertyInfo(Variant::STRING, "condition")));
     ClassDB::bind_method(D_METHOD("is_alive"), &TftdUnitNode::is_alive);
     ClassDB::bind_method(D_METHOD("get_plate", "side"), &TftdUnitNode::get_plate);
     ClassDB::bind_method(D_METHOD("get_armor"), &TftdUnitNode::get_armor);
@@ -1076,6 +1079,37 @@ void TftdUnitNode::spend_tu(int amount) {
     _tu = std::max(0, _tu - amount);
 }
 
+void TftdUnitNode::panic_action(bool start) {
+    if (!has_meta("panic_action")) return;
+    if (start && is_conscious()) {
+        reset_tu();
+    } else {
+        _tu = 0;
+        remove_meta("panic_action");
+    }
+}
+
+// Knockouts retain HP, gear and identity. Captured is a provisional
+// recovery flag and disappears when the alien wakes up or is killed.
+void TftdUnitNode::sync_stun() {
+    if (!is_alive()) return;
+    if (!is_conscious()) {
+        _tu = 0;
+        cancel_path();
+        if (has_meta("unconscious")) return;
+        set_meta("unconscious", true);
+        if (_type->faction == 1) set_meta("captured", true);
+        set_meta("stun_pose", -_death_delay);
+        emit_signal("condition_changed", "Unconscious");
+    } else if (has_meta("unconscious")) {
+        remove_meta("unconscious");
+        remove_meta("captured");
+        remove_meta("stun_pose");
+        _body_pivot->set_transform(Transform3D(Basis(Vector3(0,1,0),_current_yaw),Vector3()));
+        emit_signal("condition_changed", "Regained consciousness");
+    }
+}
+
 void TftdUnitNode::reset_tu() {
     _tu = _max_tu * std::max(0, 100 - 10 * (_wounds[WOUND_RIGHT_LEG] + _wounds[WOUND_LEFT_LEG])) / 100;
 }
@@ -1124,6 +1158,11 @@ void TftdUnitNode::lose_health(int net) {
     if (tftd::gait_has_turret(_type->gait) && _health > 0)
         set_part_parameter("burnt", tftd::sws_wear(_health, _max_health));
     if (_health == 0) {
+        if (has_meta("unconscious")) {
+            remove_meta("captured");
+            remove_meta("unconscious");
+            remove_meta("stun_pose");
+        }
         if (_rise_delay>0.f) {
             animate_change(CHANGE_TIME);
             _rise_delay=0.f;
@@ -1201,6 +1240,23 @@ void TftdUnitNode::_process(double delta) {
         return;
     }
     if (_dead) return;
+    if (has_meta("unconscious") && !_moving && _body_pivot) {
+        const float age = float(get_meta("stun_pose", 1.f));
+        if (age >= 1.f) return;
+        const float next = std::min(1.f, age + float(delta));
+        set_meta("stun_pose", next);
+        if (next < 0.f) return;
+        const float u = std::min(1.f, next / .55f);
+        const float t = u*u*(3.f-2.f*u);
+        const Basis yaw(Vector3(0,1,0),_current_yaw);
+        const float half = .5f*_body_height;
+        const float angle = t*1.53f;
+        const float drop = half*std::sin(angle);
+        _body_pivot->set_transform(Transform3D(yaw*Basis(Vector3(1,0,0),angle),
+            yaw.xform(Vector3(0,.34f*t,-drop))));
+        update_skeleton();
+        return;
+    }
     if (_moving && !_free_walk && _path_idx + 1 < _path_tiles.size() && _step_progress == 0.f) {
         Node *level = get_parent();
         auto *map = level ? Object::cast_to<TftdMapNode>(level->get_parent()) : nullptr;

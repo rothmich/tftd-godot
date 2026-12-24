@@ -72,6 +72,7 @@ struct Item {
     int clip = -1;         // a weapon: the item loaded in it
     int loaded_in = -1;    // a clip: the weapon it is in
     int rounds = 0;        // a clip: what is left in it
+    godot::Vector3i doses{10, 10, 10}; // Medi-Kit: stimulant, heal, painkiller
     int fuse = -1;         // a primed grenade: turns left (0: goes off at the end of this turn); -1: not primed
 };
 

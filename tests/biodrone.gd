@@ -92,8 +92,8 @@ func run():
 		m = build()
 		m.get_units()[1].set_meta("alien_role","BioDrone")
 		var hit = m.explode_at(Target,120,type)
-		check(not hit.has("drone_blasts") and not m.get_units()[1].is_alive(), "excluded blast type %d"%type)
-		if type==5: check(m.get_units()[1].has_meta("captured"), "stun captures safely")
+		check(not hit.has("drone_blasts") and not m.get_units()[1].is_conscious(), "excluded blast type %d"%type)
+		if type==5: check(m.get_units()[1].is_alive() and m.get_units()[1].has_meta("captured"), "stun captures safely")
 		await process_frame
 		m.free()
 	m = build()

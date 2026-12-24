@@ -429,6 +429,21 @@ func _on_option(i: int, menu: PopupMenu) -> void:
 		_last_hover_tile = Vector3i(-1, -1, -1)
 
 # One button for each aquanaut over the bar: who is left, how they are, and a click selects them.
+const STUN_GREY := Color("b0b5bc")
+
+func _stun_overlay(bar: Control, u: TftdUnitNode, maximum: int) -> void:
+	var grey := bar.get_node_or_null("Stun") as ColorRect
+	if not grey:
+		grey = ColorRect.new()
+		grey.name = "Stun"
+		grey.color = STUN_GREY
+		grey.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bar.add_child(grey)
+		bar.move_child(grey, 0)
+		grey.anchor_bottom = 1.0
+	var stun := int(u.get_meta("stun_points", 0)) if is_instance_valid(u) else 0
+	grey.anchor_right = float(mini(stun, u.get_health())) / maxi(1, maximum) if stun else 0.0
+
 func _refresh_roster() -> void:
 	var squad := _squad()
 	if _roster.get_child_count() != squad.size():
@@ -451,14 +466,18 @@ func _refresh_roster() -> void:
 	for i in squad.size():
 		var u: TftdUnitNode = squad[i]
 		var b: Button = _roster.get_child(i)
-		var alive := is_instance_valid(u) and u.is_alive()
-		b.disabled = not alive
+		var alive := is_instance_valid(u) and u.is_conscious()
+		var controlled := alive and u.has_meta("original_side")
+		var unconscious := is_instance_valid(u) and u.is_alive() and not alive
+		b.text = "KO" if unconscious else ("MC" if controlled else str(i+1))
+		b.disabled = not alive or u.get_faction()!=0
 		b.set_pressed_no_signal(alive and u == selected)
-		var part := float(u.get_health()) / maxf(1.0, u.get_max_health()) if alive else 0.0
+		var part := float(u.get_health()) / maxf(1.0, u.get_max_health()) if alive or unconscious else 0.0
 		var strip: ColorRect = b.get_node("Health")
 		strip.size.x = 32.0 * part
+		_stun_overlay(strip, u, u.get_health() if part else 1)
 		strip.color = Color(0.85, 0.25, 0.2).lerp(Color(0.25, 0.85, 0.4), part)
-		b.tooltip_text = "%s: TU %d/%d, health %d/%d" % [u.name, u.get_tu(), u.get_max_tu(), u.get_health(), u.get_max_health()] if alive else "Lost"
+		b.tooltip_text = "%s: TU %d/%d, health %d/%d" % [u.name, u.get_tu(), u.get_max_tu(), u.get_health(), u.get_max_health()] if alive else ("%s unconscious" % u.name if unconscious else "Lost")
 
 func _squad() -> Array:
 	var stale: bool = _squad_of != str(_map.map_name) or _squad_units.is_empty()
@@ -466,17 +485,17 @@ func _squad() -> Array:
 		stale = stale or not is_instance_valid(u)
 	if stale: # the squad as the battle began, so that the numbers stay
 		_squad_of = str(_map.map_name)
-		_squad_units = _map.get_units().filter(func(u): return u.get_faction() == 0)
+		_squad_units = _map.get_units().filter(func(u): return u.get_faction() == 0 or u.get_meta("original_side",-1)==0)
 	return _squad_units
 
 func _select_unit(u: TftdUnitNode) -> void:
-	if is_instance_valid(u) and u.is_alive() and _map.get_active_faction() == 0 and not _battle_over and _map.select_unit_at(u.get_grid_pos()):
+	if is_instance_valid(u) and u.is_conscious() and _map.get_active_faction() == 0 and not _battle_over and _map.select_unit_at(u.get_grid_pos()):
 		_clear_preview()
 		_centre_on_selected()
 	_refresh_hud()
 
 func _select_next(step: int) -> void:
-	var alive := _squad().filter(func(u): return is_instance_valid(u) and u.is_alive())
+	var alive := _squad().filter(func(u): return is_instance_valid(u) and u.is_conscious() and u.get_faction()==0)
 	if alive.is_empty():
 		return
 	var left := alive.filter(func(u): return not _done_units.has(u) or u == _map.get_selected_unit())
@@ -880,19 +899,94 @@ func _on_unit_moved(_unit: TftdUnitNode, _new_tile: Vector3i) -> void:
 		_cam.watch_contact(_unit)
 	_refresh_hud()
 
+var _panic_busy := false
+var _notice_list: VBoxContainer
+
+func _condition_changed(condition: String, unit: TftdUnitNode) -> void:
+	if not is_inside_tree(): return
+	var friendly: bool = unit.get_meta("original_side",unit.get_faction()) == 0
+	if not friendly and not unit.visible: return
+	if condition=="Unconscious":
+		var delay: float = unit.get_meta("stun_pose",0.0)
+		if delay < 0:
+			await get_tree().create_timer(-delay,false).timeout
+			if not is_instance_valid(unit) or not unit.is_alive() or unit.is_conscious(): return
+	_squad_units.clear()
+	_refresh_hud.call_deferred()
+	if not _notice_list:
+		var overlay := CanvasLayer.new()
+		overlay.layer = 10
+		add_child(overlay)
+		_notice_list = VBoxContainer.new()
+		overlay.add_child(_notice_list)
+		_notice_list.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+		_notice_list.grow_horizontal = Control.GROW_DIRECTION_BOTH
+		_notice_list.offset_top = 38
+		_notice_list.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var banner := Label.new()
+	banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var subject := str(unit.name).replace("_", " ")
+	if unit.get_meta("original_side", unit.get_faction()) == 1 and condition in ["Unconscious", "Regained consciousness"]:
+		subject = "Alien"
+	banner.text = "%s   •   %s" % [subject, condition.to_upper()]
+	if condition == "Died from a fatal wound":
+		banner.text = "%s has died from a fatal wound" % str(unit.name).replace("_", " ")
+	banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	banner.add_theme_font_size_override("font_size",19)
+	banner.add_theme_color_override("font_color",Color("ffe087"))
+	banner.add_theme_stylebox_override("normal",_box(Color("05192af0"),Color("779eab"),4,1,10))
+	_notice_list.add_child(banner)
+	if condition in ["Unconscious", "Died from a fatal wound"]: _check_win_loss.call_deferred()
+	get_tree().create_timer(5.0 if condition == "Died from a fatal wound" else 3.2,false).timeout.connect(banner.queue_free)
+
+func _resolve_panic(u: TftdUnitNode) -> void:
+	var action: String = u.get_meta("panic_action","")
+	if action.is_empty() or not u.is_conscious(): return
+	var titles := {"freeze":"Panicked and froze","flee":"Panicked and tried to flee","berserk":"Gone berserk"}
+	_condition_changed(titles[action],u)
+	if u.visible:
+		_cam.focus(u.global_position)
+		await get_tree().create_timer(.55,false).timeout
+	if not is_instance_valid(u) or not u.is_conscious() or _battle_over: return
+	u.panic_action(true)
+	if action=="flee":
+		var spots := _map.reachable_tiles_for(u,u.get_tu()).filter(func(t):
+			var diff: Vector3i = t-u.get_grid_pos()
+			return maxi(absi(diff.x),absi(diff.y)) in range(2,6))
+		if not spots.is_empty(): _map.unit_move(u,spots.pick_random())
+	elif action=="berserk":
+		# No targeting of hidden enemies. Fire wildly on the same level.
+		for i in 5:
+			if not is_instance_valid(u) or not u.is_conscious() or _battle_over: break
+			var goal := u.get_grid_pos()+Vector3i(randi_range(-5,5),randi_range(-5,5),0)
+			if goal.x<0 or goal.y<0 or goal.x>=_map.get_map_cols() or goal.y>=_map.get_map_rows(): continue
+			if not _map.can_shoot(u,false) or u.is_melee():
+				_map.unit_turn(u,goal)
+				break
+			if not _map.unit_fire(u,goal,false,true).fired: break
+			await get_tree().create_timer(.42,false).timeout
+	while is_inside_tree() and (_map.any_unit_moving() or _effects.is_flying() or get_tree().paused):
+		await get_tree().process_frame
+	if is_instance_valid(u): u.panic_action(false)
+
 func _on_turn_changed(_turn: int, active_faction: int) -> void:
 	_done_units.clear()
 	_visited.clear()
 	_squad_units.clear()
 	_refresh_hud()
-	if active_faction==0:
-		for member in _squad():
-			if member.get_meta("panic_turn",-1)==_turn:_cost_label.text="%s panicked and lost this turn"%member.name
-	_end_turn_btn.disabled = active_faction != 0 or _battle_over
+	_panic_busy = true
+	_end_turn_btn.disabled = true
 	_waypoints.clear()
 	var map_name: String = _map.map_name
 	while is_inside_tree() and (get_tree().paused or _effects.is_flying() or _towing > 0): # nobody acts before the last shot has struck
 		await get_tree().process_frame
+	if not is_inside_tree() or _map.map_name!=map_name: return
+	for u in _map.get_units():
+		if is_instance_valid(u) and u.get_faction()==active_faction and u.get_meta("panic_turn",-1)==_turn:
+			await _resolve_panic(u)
+	_panic_busy = false
+	_end_turn_btn.disabled = active_faction != 0 or _battle_over
+	_refresh_hud()
 	if active_faction == 1 and is_inside_tree() and not _battle_over and _map.get_active_faction() == 1 and _map.map_name == map_name:
 		_ai.run_alien_turn()
 	elif active_faction==2 and is_inside_tree() and not _battle_over and _map.get_active_faction()==2 and _map.map_name==map_name:
@@ -918,6 +1012,9 @@ func _build_result_panel(canvas: CanvasLayer) -> void:
 # Battle Only has no campaign roster. Give the combat credit system a stable
 # local ID, including after a tactical reload, without creating a campaign.
 func _track_squad() -> void:
+	for u in _map.get_units():
+		if not u.condition_changed.is_connected(_condition_changed):
+			u.condition_changed.connect(_condition_changed.bind(u))
 	if Engine.has_meta("tftd_mission"): return
 	var index := 0
 	for u in _map.get_units():
@@ -992,7 +1089,7 @@ func _check_win_loss() -> void:
 		return
 	var alive := [0, 0, 0] # X-COM, aliens, civilians
 	for u in _map.get_units():
-		if u.is_alive():
+		if u.is_conscious():
 			alive[int(u.get_meta("original_side",u.get_faction()))] += 1
 	var objective=_objective()
 	if alive[0]>0 and (_map.objective_count(objective)>0 if objective>0 else alive[1]>0):
@@ -1044,12 +1141,16 @@ func _back_to_geoscape() -> void:
 func _mission_result(mission: Dictionary) -> Dictionary:
 	var alive := [0, 0, 0]
 	for u in _map.get_units():
-		if u.is_alive():
+		if u.is_conscious():
 			alive[int(u.get_meta("original_side",u.get_faction()))] += 1
 	var outcome := "aborted" if _aborted else "won" if alive[1] == 0 and alive[0] > 0 else "lost"
 	if _transfer_exit or (_objective()>0 and _map.objective_count(_objective())==0 and alive[0]>0):outcome="won"
 	elif _objective()>0 and outcome=="won":outcome="lost"
 	var survivors: int = _abort_counts.x if outcome == "aborted" else alive[0]
+	if outcome=="won":
+		for unit in _map.get_units():
+			if unit.is_alive() and not unit.is_conscious() and unit.get_meta("original_side",unit.get_faction())==0:
+				survivors += 1
 	var lost_ids := []
 	var service := {}
 	var lost_vehicles := []
@@ -1058,7 +1159,7 @@ func _mission_result(mission: Dictionary) -> Dictionary:
 	var index := 0
 	for u in _map.get_units():
 		if u.get_meta("original_side",u.get_faction()) != 0: continue
-		var lost:bool=not u.is_alive() or (outcome=="aborted" and not _map.is_craft_tile(u.get_grid_pos()))
+		var lost:bool=not u.is_alive() or (outcome=="lost" and not u.is_conscious()) or (outcome=="aborted" and not _map.is_craft_tile(u.get_grid_pos()))
 		if _transfer_exit and not lost and not _on_exit(u):lost=true
 		if u.get_type_key().begins_with("TANK01"):
 			if lost:lost_vehicles.append(u.get_type_key())
@@ -1145,9 +1246,10 @@ func _on_shot_fired(shooter: TftdUnitNode, result: Dictionary) -> void:
 	var seen := victims.filter(func(u: Variant) -> bool: return is_instance_valid(u) and u.visible)
 	if result.has("victims") and result.hit_type != 0:
 		var killed := seen.filter(func(u: TftdUnitNode) -> bool: return not u.is_alive()).size()
-		_cost_label.text = "Explosion: %d caught, %d killed" % [seen.size(), killed]
+		var out := seen.filter(func(u):return u.is_alive() and not u.is_conscious()).size()
+		_cost_label.text = "Blast  %d caught, %d unconscious, %d killed" % [seen.size(),out,killed]
 	elif hit and hit.visible:
-		_cost_label.text = "%s %s" % [hit.name, "hit" if hit.is_alive() else ("stunned" if hit.has_meta("captured") else "killed")]
+		_cost_label.text = "%s %s" % [hit.name, "hit" if hit.is_conscious() else ("unconscious" if hit.is_alive() else "killed")]
 	elif result.get("destroyed", false):
 		_cost_label.text = "Terrain destroyed"
 	else:
@@ -1245,6 +1347,8 @@ func _refresh_hud() -> void:
 		pair[0].value = pair[2]
 		pair[0].modulate.a = 1.0 if u else 0.35
 		pair[0].get_node("Text").text = "%s  %d / %d" % [pair[1], pair[2], pair[3]] if u else ""
+	_stun_overlay(_hp_bar, u, u.get_max_health() if u else 1)
+	_hp_bar.tooltip_text = "Stun %d" % u.get_meta("stun_points", 0) if u else ""
 	_level_label.text = "%d / %d" % [_map.get_visible_level() + 1, _map.get_level_count()]
 	_refresh_roster()
 	_refresh_panel()
@@ -1324,10 +1428,12 @@ func _draw_panel_bars(ci: Control) -> void:
 	var energy:int=u.get_meta("energy",60)
 	var stamina:int=u.get_meta("campaign_stats",{}).get("stamina",60)
 	var morale:int=u.get_meta("morale",100)
+	var stun := clampi(u.get_meta("stun_points", 0), 0, mini(101, u.get_health()))
 	if not _panel_old_art: # the same bars, smooth, over the panel's own art
 		HudArt.draw_bars(ci, k, [[41, u.get_tu(), u.get_max_tu(), _palette[0x97], _palette[0x94]],
 			[45,energy,stamina,_palette[0x37],_palette[0x34]],[53,morale,100,_palette[0x57],_palette[0x54]],
 			[49, u.get_health(), u.get_max_health(), _palette[0x0B], _palette[9]]])
+		if stun: ci.draw_rect(Rect2(Vector2(170.45, 49.7) * k, Vector2(stun - 0.2, 1.6) * k), STUN_GREY)
 		return
 	for bar in [[41, u.get_tu(), u.get_max_tu(), 0x97, 0x94], [45,energy,stamina,0x37,0x34],[53,morale,100,0x57,0x54],[49, u.get_health(), u.get_max_health(), 0x0B, 9]]:
 		var most := mini(bar[2], 101)
@@ -1338,6 +1444,7 @@ func _draw_panel_bars(ci: Control) -> void:
 		ci.draw_rect(Rect2(Vector2(170, y + 2) * k, Vector2(most, 1) * k), edge)
 		ci.draw_rect(Rect2(Vector2(170 + most, y) * k, Vector2(1, 3) * k), edge)
 		ci.draw_rect(Rect2(Vector2(170, y + 1) * k, Vector2(now, 1) * k), _palette[bar[4]])
+	if stun: ci.draw_rect(Rect2(Vector2(170, 50) * k, Vector2(stun, 1) * k), STUN_GREY)
 
 func _scale2x(src: PackedByteArray, w: int, h: int) -> PackedByteArray:
 	var out := PackedByteArray()
@@ -1528,6 +1635,7 @@ func _build_original_panel(root: Control) -> void:
 		_shots_menu = HandActions.new()
 		_shots_menu.id_pressed.connect(func(id: int):
 			if id == 2: _on_aimed_pressed()
+			elif id == 14: _show_medikit()
 			elif id == 10: _prime()
 			elif id in [12,13]:
 				_set_fire_mode(0)
@@ -1554,7 +1662,7 @@ func _build_original_panel(root: Control) -> void:
 	_panel_built = true
 
 func _mine() -> bool: # may the player give an order now?
-	return not _equipment_layer and _burst_pending == 0 and _map != null and not _battle_over and _map.get_active_faction() == 0 and not _map.any_unit_moving()
+	return not _panic_busy and not _equipment_layer and _burst_pending == 0 and _map != null and not _battle_over and _map.get_active_faction() == 0 and not _map.any_unit_moving()
 
 func _show_options() -> void:
 	if not _map or (_result_panel and _result_panel.visible): return
@@ -1595,6 +1703,8 @@ func _show_hand_menu(hand: int) -> void:
 	var shots := mounted or types.is_empty() or (is_weapon and (hand == 2 or not right_weapon)) # the engine fights with this one
 	_menu_item = held.get("id", -1)
 	if not t.is_empty():
+		if held.type == 24:
+			_shots_menu.action(14, "Use Medi-Kit", 10)
 		if held.type==25:
 			_shots_menu.action(12,"Molecular Control",25)
 			_shots_menu.action(13,"Panic",25)
@@ -1616,6 +1726,61 @@ func _show_hand_menu(hand: int) -> void:
 	_shots_menu.present(get_viewport().get_mouse_position())
 
 # Priming: a timed grenade asks when; a proximity grenade is armed at once.
+func _show_medikit() -> void:
+	if not _mine(): return
+	var actor := _map.get_selected_unit()
+	var patient := _map.medikit_target(actor)
+	if not patient:
+		_condition_changed("Face an adjacent aquanaut to treat them", actor)
+		return
+	var item := _menu_item
+	var window := AcceptDialog.new()
+	window.title = "Medi-Kit   •   " + str(patient.name).replace("_", " ")
+	window.exclusive = true
+	window.visibility_changed.connect(func():
+		if not window.visible: window.queue_free())
+	add_child(window)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 9)
+	window.add_child(column)
+	var status := Label.new()
+	column.add_child(status)
+	var part := OptionButton.new()
+	for i in WOUND_PARTS.size():
+		part.add_item(WOUND_PARTS[i].capitalize())
+		if patient.get_wounds(i): part.select(i)
+	column.add_child(part)
+	var actions := ["Stimulant", "Heal selected wound", "Painkiller"]
+	var buttons: Array[Button] = []
+	for title in actions:
+		var button := _hud_button(title, "", 350)
+		column.add_child(button)
+		buttons.append(button)
+	var message := Label.new()
+	column.add_child(message)
+	var refresh := func():
+		var doses := Vector3i.ZERO
+		for it in _map.get_unit_items(actor):
+			if it.id == item: doses = it.doses
+		status.text = "Health %d/%d    Stun %d    %s\nEnergy %d    Morale %d    Medic TU %d" % [
+			patient.get_health(), patient.get_max_health(), patient.get_meta("stun_points", 0),
+			"Awake" if patient.is_conscious() else "Unconscious",
+			patient.get_meta("energy", patient.get_meta("campaign_stats", {}).get("stamina", 60)),
+			patient.get_meta("morale", 100), actor.get_tu()]
+		for i in WOUND_PARTS.size():
+			part.set_item_text(i, "%s   •   %d fatal wounds" % [WOUND_PARTS[i].capitalize(), patient.get_wounds(i)])
+		for i in buttons.size():
+			buttons[i].text = "%s   •   %d left   •   10 TU" % [actions[i], doses[i]]
+			buttons[i].disabled = doses[i] == 0 or actor.get_tu() < 10
+	for i in buttons.size():
+		buttons[i].pressed.connect(func():
+			var result := _map.use_medikit(actor, patient, item, i, part.selected)
+			message.text = result.message
+			refresh.call()
+			_refresh_hud())
+	refresh.call()
+	window.popup_centered(Vector2i(400, 340))
+
 func _prime() -> void:
 	var u: TftdUnitNode = _map.get_selected_unit()
 	if u == null or _menu_item < 0:
@@ -1655,7 +1820,16 @@ func _local_time() -> String:
 
 func _apply_daylight() -> void:
 	_darkness = clampf(_map.get_sun_shade() / 16.0, 0.0, 1.0)
+	var holder := get_node("WorldEnvironment") as WorldEnvironment
+	if holder.has_meta("outside_environment"):
+		holder.environment = holder.get_meta("outside_environment")
+		holder.remove_meta("outside_environment")
+	var interior: bool = _map.map_name == "XBASESDEF"
+	if interior:
+		_darkness = 0.0 # No daylight cycle or night-time helmet lights indoors.
 	preload("res://scripts/map_lighting.gd").apply(self, int(_map.depth) == 0, _darkness, false, _map.get("terrain") == "ISLAND" or str(_map.get("map_name")).begins_with("ISLAND"))
+	if interior:
+		preload("res://scripts/base_lighting.gd").apply(self, _map)
 	_update_lamps()
 
 func _make_lamp(colour: Color) -> OmniLight3D:
@@ -1672,7 +1846,7 @@ func _update_lamps() -> void:
 	if not _map:
 		return
 	for u in _map.get_units():
-		var lit: bool = u.get_faction() == 0 and u.is_alive()
+		var lit: bool = u.get_faction() == 0 and u.is_conscious()
 		if lit and not _unit_lamps.has(u):
 			var lamp := _make_lamp(Color(0.75, 0.9, 1.0))
 			lamp.position = Vector3(0.0, 1.6, 0.0)
@@ -1960,7 +2134,7 @@ func _refresh_spotted() -> void:
 	var u: TftdUnitNode = _map.get_selected_unit()
 	if u and not _battle_over and _map.get_active_faction() == 0:
 		for other in _map.get_units():
-			if other.get_faction() == 1 and other.is_alive() and other.visible and _map.can_see(u, other):
+			if other.get_faction() == 1 and other.is_conscious() and other.visible and _map.can_see(u, other):
 				seen.append(other)
 		seen = seen.slice(0, 10) # the game has room for ten
 	if seen == _spotted and _spotted_root and _spotted_root.is_inside_tree():
@@ -2033,7 +2207,7 @@ func _deploy_squad() -> void:
 	_map.update_visibility()
 	if not _map.get_selected_unit():
 		for member in _squad():
-			if member.is_alive():
+			if member.is_conscious():
 				_select_unit(member)
 				break
 	_refresh_hud()

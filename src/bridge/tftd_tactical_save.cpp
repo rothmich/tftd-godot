@@ -34,7 +34,7 @@ Dictionary TftdMapNode::tactical_snapshot() const {
         for (int j = 0; j < int(_units.size()); ++j)
             if (u->has_sighted(_units[j]->get_instance_id())) seen.push_back(j);
         Dictionary meta;
-        for(const char *key:{"energy","morale","original_side","killed_by","panic_turn","campaign_stats","magnetic_ion","stun_points","sws_ammo"})
+        for(const char *key:{"energy","morale","morale_restored","original_side","killed_by","panic_turn","campaign_stats","magnetic_ion","stun_points","sws_ammo"})
             if(u->has_meta(key)) meta[key]=u->get_meta(key);
         PackedInt32Array plates;
         for (int value : u->_plates) plates.push_back(value);
@@ -52,7 +52,7 @@ Dictionary TftdMapNode::tactical_snapshot() const {
     }
     for (const auto &it : _items) {
         items.push_back(fields(it.type, unit_index(static_cast<TftdUnitNode *>(it.owner)), it.container,
-            it.x, it.y, it.tile, it.clip, it.loaded_in, it.rounds, it.fuse));
+            it.x, it.y, it.tile, it.clip, it.loaded_in, it.rounds, it.fuse, it.doses));
     }
     for (const auto &door : _doors._open_doors) {
         Array leaves;
@@ -170,7 +170,7 @@ bool TftdMapNode::restore_tactical(const Dictionary &s) {
         if (key.begins_with("TDXCOM_")) u->set_look(int(a[8]));
         const Dictionary status=s.get("status",Dictionary());
         const Dictionary meta=status.get(i,Dictionary());
-        for(const char *key:{"energy","morale","original_side","killed_by","panic_turn","campaign_stats","magnetic_ion","stun_points"})
+        for(const char *key:{"energy","morale","morale_restored","original_side","killed_by","panic_turn","campaign_stats","magnetic_ion","stun_points"})
             if(meta.has(key)) u->set_meta(key,meta[key]);
         if (u->has_meta("sws_capacity") && meta.has("sws_ammo"))
             u->set_meta("sws_ammo", std::clamp(int(meta["sws_ammo"]), 0, int(u->get_meta("sws_capacity"))));
@@ -216,6 +216,10 @@ bool TftdMapNode::restore_tactical(const Dictionary &s) {
             u->set_meta("in_sight", contact.in_view);
         }
         u->_blow=a[23]; u->_blow_damage=a[24];
+        if (u->_health > 0 && !u->is_conscious()) {
+            u->sync_stun();
+            u->set_meta("stun_pose", .99f);
+        }
         if (u->_health <= 0) {
             const Dictionary bodies = s.get("bodies", Dictionary());
             if (!s.has("bodies")) u->set_meta("legacy_corpse", true);
@@ -232,7 +236,7 @@ bool TftdMapNode::restore_tactical(const Dictionary &s) {
     _items.clear();
     for (int i=0; i<items.size(); ++i) {
         const Array a=items[i];
-        if (a.size()!=10) return false;
+        if (a.size()!=10 && a.size()!=11) return false;
         int type=a[0], owner=a[1], clip=a[6], gun=a[7];
         if (type < -1 || type >= int(_item_types.size()) || owner < -1 || owner >= units.size() ||
             clip < -1 || gun < -1 || clip >= items.size() || gun >= items.size() ||
@@ -240,6 +244,11 @@ bool TftdMapNode::restore_tactical(const Dictionary &s) {
         new_item(type, owner<0 ? nullptr : _units[owner], a[2], a[3], a[4], a[5]);
         auto &it=_items.back();
         it.clip=clip; it.loaded_in=gun; it.rounds=a[8]; it.fuse=a[9];
+        if (a.size() == 11 && it.type == 24) {
+            if (a[10].get_type() != Variant::VECTOR3I) return false;
+            it.doses = a[10];
+            for (int j = 0; j < 3; ++j) if (it.doses[j] < 0 || it.doses[j] > 10) return false;
+        }
     }
     for (int i=0; i<items.size(); ++i) {
         const auto &it=_items[i];
@@ -255,7 +264,7 @@ bool TftdMapNode::restore_tactical(const Dictionary &s) {
             if (known[j]>=0 && known[j]<units.size()) u->_sighted.push_back(_units[known[j]]->get_instance_id());
         if (u->is_alive()) sync_unit_weapon(u);
     }
-    _selected_unit=selected<0 ? nullptr : _units[selected];
+    _selected_unit=selected<0 || !_units[selected]->is_conscious() ? nullptr : _units[selected];
     _seen.assign(seen.ptr(),seen.ptr()+count); _fog.assign(fog.ptr(),fog.ptr()+count);
     update_light(); upload_fog(); show_terrain_models(); refresh_ground_items();
     set_visible_level(int(s.get("level",0)));

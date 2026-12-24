@@ -82,7 +82,48 @@ func equipment():
 	await process_frame
 	await process_frame
 
+func thermal_shok():
+	var m=arena(42,43)
+	var actor=m.get_units()[0]
+	var target=m.get_units()[1]
+	var hp=target.get_health()
+	target.set_meta("stun_points",hp-1)
+	var shot=m.unit_fire(actor,TARGET,true)
+	check(shot.fired and shot.has("victims") and target in shot.victims,"Thermal Shok detonates on contact")
+	check(actor.get_meta("stun_points",0)>0,"nearby unit hit by stun blast")
+	check(target.is_alive() and not target.is_conscious() and target.has_meta("captured") and target.get_health()==hp,"live knockout, HP preserved")
+	target.set_meta("stun_points",hp)
+	var saved=m.tactical_snapshot()
+	m.free()
+	m=arena(42,43,6,saved)
+	target=m.get_units()[1]
+	check(target.is_alive() and not target.is_conscious() and target.get_tu()==0,"unconscious after reload")
+	m.end_turn()
+	check(target.is_conscious() and not target.has_meta("captured") and target.get_tu()>0,"wake when stun drops below health")
+	m.free()
+
+func deep_one_reaction():
+	var m=arena(36,37,6,null,"DEEPONE")
+	var snap=m.tactical_snapshot()
+	m.free()
+	snap.units[0][17]=0
+	snap.units[1][17]=100
+	m=arena(36,37,6,snap)
+	var mover=m.get_units()[0]
+	var deep=m.get_units()[1]
+	var dest=TARGET+Vector3i.LEFT
+	var tu=deep.get_tu()
+	check(m.can_shoot(deep,false) and m.can_see(deep,mover),"Deep One armed and watching")
+	check(m.unit_move(mover,dest),"move in sight of Deep One")
+	for tick in 120:
+		await process_frame
+		if not m.any_unit_moving():break
+	check(mover.get_grid_pos()==dest and deep.get_tu()==tu,"Deep One skips reaction even with superior reactions")
+	m.free()
+
 func run():
+	await deep_one_reaction()
+	thermal_shok()
 	await equipment()
 	for pair in [[6,0],[4,1],[2,2],[0,3]]:
 		var m=arena(36,37,pair[0])

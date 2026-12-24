@@ -71,6 +71,8 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("get_unit_items", "unit"), &TftdMapNode::get_unit_items);
     ClassDB::bind_method(D_METHOD("recovery_inventory"), &TftdMapNode::recovery_inventory);
     ClassDB::bind_method(D_METHOD("get_ground_items", "tile"), &TftdMapNode::get_ground_items);
+    ClassDB::bind_method(D_METHOD("medikit_target", "actor"), &TftdMapNode::medikit_target);
+    ClassDB::bind_method(D_METHOD("use_medikit", "actor", "patient", "item", "action", "part"), &TftdMapNode::use_medikit);
     ClassDB::bind_method(D_METHOD("inventory_move", "unit", "item", "container", "x", "y"), &TftdMapNode::inventory_move);
     ClassDB::bind_method(D_METHOD("spawn_item", "type", "tile"), &TftdMapNode::spawn_item);
     ClassDB::bind_method(D_METHOD("apply_equipment_layouts", "crew", "layouts"), &TftdMapNode::apply_equipment_layouts);
@@ -798,6 +800,11 @@ void TftdMapNode::spawn_squads(const std::vector<Vector3i> &xcom, const std::vec
                 unit->set_meta("campaign_stats", stats);
                 unit->set_meta("energy",person.get("energy",stats.get("stamina",60)));
                 unit->set_meta("morale",person.get("morale",100));
+                unit->set_meta("morale_restored",person.get("morale_restored",0));
+                if (person.has("stun_points")) {
+                    unit->set_meta("stun_points",person["stun_points"]);
+                    unit->sync_stun();
+                }
                 unit->set_meta("career", person.get("career", Dictionary()));
                 unit->set_name(String(person.get("name", "Aquanaut")).validate_node_name());
             } else {
@@ -1288,7 +1295,7 @@ static tftd::OccupiedSet collect_occupied(const std::vector<TftdUnitNode *> &uni
 
 bool TftdMapNode::select_unit_at(const Vector3i &tile) {
     for (TftdUnitNode *u : _units) {
-        if (u && u->is_alive() && u->get_faction() == _active_faction && u->covers(tile)) {
+        if (u && u->is_conscious() && u->get_faction() == _active_faction && u->covers(tile)) {
             _selected_unit = u;
             emit_signal("unit_selected", u);
             return true;
@@ -1308,7 +1315,7 @@ static int walk_budget(TftdUnitNode *u,int tu) {
 
 Array TftdMapNode::reachable_tiles_for(TftdUnitNode *unit, int max_tu) const {
     Array out;
-    if (!unit || !unit->is_alive() || _map_data.tiles.empty()) return out;
+    if (!unit || !unit->is_conscious() || _map_data.tiles.empty()) return out;
     const auto pf = pathfinder_for(unit);
     for (const auto &t : pf.get_reachable_tiles(
             unit->get_grid_pos(), unit->get_facing(), walk_budget(unit,max_tu), collect_occupied(_units, unit))) {
@@ -1318,7 +1325,7 @@ Array TftdMapNode::reachable_tiles_for(TftdUnitNode *unit, int max_tu) const {
 }
 
 int TftdMapNode::path_cost_for(TftdUnitNode *unit, const Vector3i &dest) const {
-    if (!unit || !unit->is_alive() || _map_data.tiles.empty()) return -1;
+    if (!unit || !unit->is_conscious() || _map_data.tiles.empty()) return -1;
     const auto pf = pathfinder_for(unit);
     const auto res = pf.find_path(
         unit->get_grid_pos(), unit->get_facing(), dest, -1, collect_occupied(_units, unit));
@@ -1377,7 +1384,7 @@ bool TftdMapNode::order_move(const Vector3i &dest) {
 }
 
 bool TftdMapNode::unit_move(TftdUnitNode *unit, const Vector3i &dest) {
-    if (!unit || !unit->is_alive() || any_unit_moving() || _map_data.tiles.empty()) return false;
+    if (!unit || !unit->is_conscious() || any_unit_moving() || _map_data.tiles.empty()) return false;
     if (unit->get_faction() != _active_faction) return false;
 
     const int rise = unit->is_kneeling() ? STAND_UP_TU : 0; // nobody walks on their knees
@@ -1409,7 +1416,7 @@ bool TftdMapNode::start_walk(TftdUnitNode *unit, const tftd::PathResult &res, in
 
 int TftdMapNode::order_move_toward(const Vector3i &dest, int keep_tu) {
     TftdUnitNode *unit = _selected_unit;
-    if (!unit || !unit->is_alive() || any_unit_moving() || _map_data.tiles.empty()) return 0;
+    if (!unit || !unit->is_conscious() || any_unit_moving() || _map_data.tiles.empty()) return 0;
     if (unit->get_faction() != _active_faction) return 0;
     const int rise = unit->is_kneeling() ? STAND_UP_TU : 0;
     const int budget = walk_budget(unit,unit->get_tu() - rise - std::max(0, keep_tu));
@@ -1452,7 +1459,7 @@ int TftdMapNode::order_move_toward(const Vector3i &dest, int keep_tu) {
 
 bool TftdMapNode::order_kneel() {
     TftdUnitNode *u = _selected_unit;
-    if (!u || !u->is_alive() || !u->can_kneel() || any_unit_moving() || u->get_faction() != _active_faction) return false;
+    if (!u || !u->is_conscious() || !u->can_kneel() || any_unit_moving() || u->get_faction() != _active_faction) return false;
     const int cost = u->is_kneeling() ? STAND_BUTTON_TU : KNEEL_TU;
     if (u->get_tu() < cost) return false;
     u->spend_tu(cost);
@@ -1463,7 +1470,7 @@ bool TftdMapNode::order_kneel() {
 
 bool TftdMapNode::order_spend_all() {
     TftdUnitNode *u = _selected_unit;
-    if (!u || !u->is_alive() || any_unit_moving() || u->get_faction() != _active_faction) return false;
+    if (!u || !u->is_conscious() || any_unit_moving() || u->get_faction() != _active_faction) return false;
     u->spend_tu(u->get_tu());
     return true;
 }
@@ -1488,7 +1495,7 @@ int TftdMapNode::objective_count(int special) const {
 }
 
 int TftdMapNode::molecular_attack(TftdUnitNode *actor,TftdUnitNode *target,bool panic) {
-    if (!actor || !target || unit_index(actor)<0 || unit_index(target)<0 || !actor->is_alive() || !target->is_alive()
+    if (!actor || !target || unit_index(actor)<0 || unit_index(target)<0 || !actor->is_conscious() || !target->is_conscious()
         || actor->get_tu()<25 || actor->get_faction()!=_active_faction || target->get_faction()!=1-_active_faction
         || target->get_size()!=1 || any_unit_moving() || !can_see(actor,target)) return -1;
     const Dictionary a=actor->get_meta("campaign_stats",Dictionary()), b=target->get_meta("campaign_stats",Dictionary());
@@ -1502,13 +1509,17 @@ int TftdMapNode::molecular_attack(TftdUnitNode *actor,TftdUnitNode *target,bool 
     int power=int(a.get("psi_strength",0))*int(a.get("psi_skill",0))/50 + (panic?55:35);
     int defense=int(b.get("psi_strength",30))+int(b.get("psi_skill",0))/5+int((actor->get_grid_pos()-target->get_grid_pos()).length());
     if(power-defense<=tftd::roll(0,99)) return 0;
-    if(panic) target->set_meta("morale",std::max(0,int(target->get_meta("morale",100))-std::max(0,110-int(b.get("bravery",50)))));
-    else {
+    if (panic) {
+        const int loss = std::max(0,110-int(b.get("bravery",50)));
+        target->set_meta("morale",std::max(0,int(target->get_meta("morale",100))-loss));
+        target->emit_signal("condition_changed", "M.C. panic attack");
+    } else {
         target->set_meta("original_side",target->_faction);
         target->_faction=_active_faction;
         target->reset_tu();
         target->set_visible(true);
         update_visibility();
+        target->emit_signal("condition_changed", "Under molecular control");
     }
     return 1;
 }
@@ -1520,6 +1531,8 @@ void TftdMapNode::end_turn() {
     for(auto *u:_units) if(u->has_meta("original_side")){
         u->_faction=int(u->get_meta("original_side"));
         u->remove_meta("original_side");
+        if (u->_faction == 0) u->set_visible(true);
+        if (u->is_conscious()) u->emit_signal("condition_changed", "Molecular control ended");
         if(u==_selected_unit) _selected_unit=nullptr;
     }
     // SavedBattleGame::endTurn skips the neutral phase without living civilians.
@@ -1543,13 +1556,20 @@ void TftdMapNode::end_turn() {
                 u->set_death_delay(0.0f);
                 u->set_death_blow(Vector3(), 0);
                 u->lose_health(bleeding);
+                if (!u->is_alive() && u->get_faction() == 0)
+                    u->emit_signal("condition_changed", "Died from a fatal wound");
                 if (!u->is_alive() && u == _selected_unit) _selected_unit = nullptr;
             }
             u->reset_tu();
+            if (u->has_meta("panic_action")) u->remove_meta("panic_action");
             const int stun = int(u->get_meta("stun_points", 0));
             if (stun > 0 && u->is_alive()) {
                 u->set_meta("stun_points", stun - 1);
-                if (stun - 1 >= u->get_health()) u->spend_tu(u->get_tu());
+                u->sync_stun();
+                if (!u->is_conscious()) {
+                    if (u == _selected_unit) _selected_unit = nullptr;
+                    continue;
+                }
             }
             const Dictionary stats=u->get_meta("campaign_stats",Dictionary());
             const int stamina=stats.get("stamina",60);
@@ -1560,12 +1580,23 @@ void TftdMapNode::end_turn() {
                 career["bravery"]=int(career.get("bravery",0))+1;
                 u->set_meta("career",career);
             }
-            if(u->is_alive() && morale<50 && tftd::roll(0,99)<100-2*morale) {
-                u->spend_tu(u->get_tu());
+            if(u->is_conscious() && u->get_size()==1 && morale<50 && tftd::roll(0,99)<100-2*morale) {
+                u->_tu = 0;
                 u->set_meta("morale",std::min(100,morale+15));
                 u->set_meta("panic_turn",_turn_number);
+                const int roll = tftd::roll(0,99);
+                u->set_meta("panic_action", roll < 33 ? "berserk" : roll < 67 ? "flee" : "freeze");
+                if (roll >= 33 && roll < 67 && u->uses_items()) {
+                    for (int i = 0; i < int(_items.size()); ++i) {
+                        const auto &it = _items[i];
+                        if (it.owner == u && it.type >= 0 && it.loaded_in < 0 && (it.container == 2 || it.container == 3))
+                            set_item_place(i, nullptr, tftd::GROUND, 0, 0, u->get_grid_pos());
+                    }
+                    sync_unit_weapon(u);
+                    refresh_ground_items();
+                }
             }
-            if (_active_faction == 1 && u->is_alive() && u->uses_items()) reload(u, true); // an empty weapon is loaded again
+            if (_active_faction == 1 && !u->has_meta("panic_action") && u->is_alive() && u->uses_items()) reload(u, true); // an empty weapon is loaded again
         }
     }
     update_visibility();

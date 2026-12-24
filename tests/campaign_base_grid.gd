@@ -21,6 +21,22 @@ func run():
 	var enemy=map.get_units().filter(func(u):return u.get_faction()==1)
 	print("BASE ",map.get_map_cols()," ",own.size()," ",enemy.size(),"/",mission.alien_roster.size())
 	assert(map.get_map_cols()==60 and own.size()==8 and not enemy.is_empty())
+	var env = battle.get_node("WorldEnvironment").environment
+	assert(env.ssao_enabled and not env.volumetric_fog_enabled)
+	var lights = map.find_children("Downlights", "Node3D", true, false)
+	assert(not lights.is_empty())
+	var lamps = map.find_children("PanelLight", "OmniLight3D", true, false)
+	assert(not lamps.is_empty())
+	var shade = map.get_sun_shade()
+	battle._apply_daylight()
+	assert(map.get_sun_shade() == shade)
+	assert(map.find_children("Downlights*", "Node3D", true, false).size() == lights.size())
+	var level = map.get_visible_level()
+	map.set_visible_level(0)
+	for bank in lights:
+		assert(bank.is_visible_in_tree() == (bank.get_parent().name == "Level_0"))
+	map.set_visible_level(level)
+	print("BASE LIGHTING PASS ", lamps.size(), " wall lights on ", lights.size(), " decks")
 	var clips=0
 	for x in range(20,30):
 		for y in range(30,40):

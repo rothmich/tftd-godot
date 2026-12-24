@@ -56,7 +56,7 @@ static func read(slot:int) -> Dictionary:
 
 static func capture(battle) -> Dictionary:
 	var map=battle._map
-	if battle._battle_over or battle._effects.is_flying() or battle._towing>0:return {}
+	if battle._panic_busy or battle._battle_over or battle._effects.is_flying() or battle._towing>0:return {}
 	var state:Dictionary=map.tactical_snapshot()
 	if state.is_empty():return {}
 	var setup:Dictionary={}

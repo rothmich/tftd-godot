@@ -490,6 +490,16 @@ void TftdMapNode::load_terrain_models() {
             }
             const bool glows = m->get_feature(BaseMaterial3D::FEATURE_EMISSION) && m->get_emission_energy_multiplier() > 0.0f;
             const String name = m->get_name();
+            if (_mcd_names[i].starts_with("TRITON_") && name.begins_with("canopy@flat")) {
+                Ref<Shader> glass = ResourceLoader::get_singleton()->load("res://shaders/triton_glass.gdshader");
+                if (glass.is_valid()) {
+                    Ref<ShaderMaterial> pane;
+                    pane.instantiate();
+                    pane->set_shader(glass);
+                    mesh->surface_set_material(s, pane);
+                    continue;
+                }
+            }
             if (painted && !glows && name.find("@flat") < 0) {
                 // Painted: the colour's ramp and place, how far it walks down the ramp as a face turns from the
                 // light ("@w" in its name, steps), how much darker an upright face's foot is ("@f") and how wide its checks
@@ -682,6 +692,20 @@ void TftdMapNode::place_chunk_models(int cx, int cy, int level) {
                         mi->add_child(light);
                     }
                 }
+                // The two-sided light strips are offset towards one end of the wall.
+                // Parent the spill to the panel so a destroyed wall loses its light.
+                const bool west_panel = id=="XBASES02_04" || id=="XBASES02_06";
+                if (west_panel || id=="XBASES02_23" || id=="XBASES02_25") {
+                    const float along = (id=="XBASES02_04" || id=="XBASES02_23") ? 1.57f : .43f;
+                    auto *strip = memnew(OmniLight3D);
+                    strip->set_name("PanelLight");
+                    strip->set_position(west_panel ? Vector3(.085f,1.18f,along) : Vector3(along,1.18f,.085f));
+                    strip->set_color(Color(.52f,.87f,1.f));
+                    strip->set_param(Light3D::PARAM_RANGE,2.95f);
+                    strip->set_param(Light3D::PARAM_ENERGY,1.6f);
+                    strip->set_param(Light3D::PARAM_SPECULAR,.25f);
+                    mi->add_child(strip);
+                }
                 const bool monitor = id=="XBASES03_26" || id=="XBASES03_31";
                 if (monitor || id=="XBASES03_20" || id=="XBASES03_21") {
                     auto *spill = memnew(OmniLight3D);
@@ -689,7 +713,7 @@ void TftdMapNode::place_chunk_models(int cx, int cy, int level) {
                     spill->set_position(Vector3(1,1.55f,monitor ? 1.45f : 1.f));
                     spill->set_color(monitor ? Color(.23f,.93f,1.f) : Color(.5f,1.f,.22f));
                     spill->set_param(Light3D::PARAM_RANGE,3.6f);
-                    spill->set_param(Light3D::PARAM_ENERGY,monitor ? .94f : .62f);
+                    spill->set_param(Light3D::PARAM_ENERGY,monitor ? 1.6f : .85f);
                     mi->add_child(spill);
                 }
                 mi->set_position(Vector3(tx * tftd::TILE_XY, level * tftd::TILE_Z + _part_lift[part], ty * tftd::TILE_XY));
