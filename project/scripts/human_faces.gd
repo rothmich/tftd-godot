@@ -31,8 +31,23 @@ func _register(id: int) -> void:
 		mi.set_surface_override_material(0,materials[src])
 	if materials.is_empty(): return
 	var task := key.begins_with("SCIENTIST")
-	var phase := float(absi(hash(id)) % 1009)/1009.0
-	var state := Vector4(.965 if diver and key.ends_with("F") else 1.0, .46 if diver else (-.34 if task else .12), phase, 0)
+	var fem := key in ["SCIENTISTF", "CIVIL_2F"] or (diver and (key.ends_with("F") or key.ends_with("FL")))
+	var fscale := 1.0
+	for part in u.find_children("*", "MeshInstance3D", true, false):
+		var mi := part as MeshInstance3D
+		if mi and mi.mesh and mi.name == "Body":
+			if diver:
+				# Bare-headed female aquanauts (TDXCOM_*FL) share type_key TDXCOM_*F; check actual mesh height too.
+				var top_y := mi.mesh.get_aabb().end.y
+				fem = fem or top_y < 2.52
+				fscale = 0.965 if fem else 1.0
+			elif key == "CIVIL_1T":
+				fscale = 0.94
+			elif fem:
+				fscale = 0.965
+			break
+	var phase := float(absi(hash(id)) % 1009) / 1009.0
+	var state := Vector4(-fscale if fem else fscale, .46 if diver else (-.34 if task else .12), phase, 0)
 	var a := {"unit":u,"mats":materials.values(),"state":state,"staff":task,"diver":diver,"hurt":0.0,"hp":u.get_health()}
 	actors[id] = a
 	u.tree_exiting.connect(_remove.bind(id),CONNECT_ONE_SHOT)

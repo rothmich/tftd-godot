@@ -298,9 +298,9 @@ void vertex() {
 	if (has_glasses && COLOR.g < 0.5 && glasses < 0.5) VERTEX = vec3(0.0); // folded away to nothing
 	v_rest_pos = skinned_body ? CUSTOM2.xyz : VERTEX;
 	v_body_pos = v_rest_pos + part_offset;
-	if (people_style == 1 && face_state.x > 0.0)
-		VERTEX += face_pose(v_body_pos*vec3(1.,1.,-1.), CUSTOM1.b);
 	v_rest_normal = normalize(NORMAL);
+	if (people_style == 1 && abs(face_state.x) > 0.0)
+		VERTEX += face_pose(v_body_pos * vec3(1., 1., -1.), v_rest_normal * vec3(1., 1., -1.), CUSTOM1.b) * vec3(1., 1., -1.) * abs(face_state.x);
 	if (!skinned_body) VERTEX = react_limb(VERTEX, v_body_pos, part_offset, hand_cut);
 	if (joint_at.w != 0.0) {
 		float k = smoothstep(-1.0, 1.0, (VERTEX.y - joint_at.y) / joint_at.w);
@@ -409,7 +409,7 @@ void fragment() {
 			w_cloth += blue;
 			w_skin -= on;
 		}
-		float brow = face_state.x > 0.0 ? 0.0 : w_skin * eyebrow(sp, aa);
+		float brow = abs(face_state.x) > 0.0 ? 0.0 : w_skin * eyebrow(sp, aa);
 		w_darkskin += brow;
 		w_skin -= brow;
 	}
@@ -519,16 +519,16 @@ void fragment() {
 				albedo *= mix(vec3(1.0), vec3(0.95, 0.52, 0.56), w_skin * nipple) * (1.0 - 0.6 * w_skin * navel);
 			}
 		}
-		if (swimwear) {
+		if (swimwear && abs(face_state.x) < 0.001) {
 			vec3 lp = (v_body_pos * flip - vec3(0.0, 2.316, 0.150)) / vec3(0.044, 0.0135, 0.035);
 			albedo = mix(albedo, albedo * vec3(0.88, 0.50, 0.58), w_skin * smoothstep(1.25, 0.75, length(lp)));
 		}
 		people_colour(v_body_pos * flip, v_rest_normal * flip, fp, w_cloth, w_hard, w_rubber, w_darkskin, w_claw, w_skin, people_style, albedo, rough, clearcoat);
-		if (face_state.x > 0.0) {
+		if (abs(face_state.x) > 0.0) {
 			human_skin(v_body_pos * flip, w_skin, fp, albedo, rough, clearcoat);
 		}
-		if (people_style == 1 && face_state.x > 0.0) {
-			human_face(v_body_pos * flip, w_skin, w_glass+w_claw, skin_base, hair_tint, fp, albedo, rough, clearcoat);
+		if (people_style == 1 && abs(face_state.x) > 0.0) {
+			human_face(v_body_pos * flip, v_rest_normal * flip, w_skin, w_glass + w_claw, 0.0, skin_base, col_darkskin * hair_tint, fp, albedo, rough, clearcoat);
 		}
 		if (lab_coat && w_cloth > 0.01) albedo = mix(albedo, lab_coat_colour(v_body_pos * flip, v_rest_normal * flip, v_arm, albedo, length(fwidth(v_body_pos))), w_cloth);
 		if (beach_shorts) { // dry cotton
@@ -558,16 +558,22 @@ void fragment() {
 	AO_LIGHT_AFFECT = 0.4;
 	ROUGHNESS = clamp(rough, 0.05, 0.95);
 	METALLIC = clamp(metal, 0.0, 1.0);
-	SPECULAR = mix(mix(0.5, 0.78, wetness), 0.32, face_state.x > 0.0 ? w_skin : 0.0);
+	SPECULAR = mix(mix(0.5, 0.78, wetness), 0.32, abs(face_state.x) > 0.0 ? w_skin : 0.0);
 	CLEARCOAT = clamp(clearcoat, 0.0, 1.0);
-	CLEARCOAT_ROUGHNESS = mix(0.24, 0.06, wetness);
+	CLEARCOAT_ROUGHNESS = mix(mix(0.24, 0.06, wetness), 0.28, abs(face_state.x) > 0.0 ? w_skin : 0.0);
 
 	if ((w_skin + w_darkskin) > 0.05) {
 		SSS_STRENGTH = w_skin * 0.45;
 		BACKLIGHT = skin * (w_skin * 0.30);
 	}
 
-	float fresnel = pow(1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 3.2);
+	// Fade the artificial rim before the silhouette. Spread grazing highlights
+	// over the surface instead of concentrating them in a one-pixel line.
+	float facing = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+	float edge_fade = smoothstep(0.0, 0.35, facing);
+	ROUGHNESS = mix(max(ROUGHNESS, 0.54), ROUGHNESS, edge_fade);
+	CLEARCOAT *= edge_fade;
+	float fresnel = pow(1.0 - facing, 3.2) * (0.42 * edge_fade);
 	vec3 rim = rim_color * (fresnel * rim_strength);
 	vec3 glow = col_lamp * (w_lamp * 1.2 * lamp_glow * (1.0 - burnt));
 	EMISSION = rim * v_ao + glow;

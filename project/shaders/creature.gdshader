@@ -81,9 +81,13 @@ float complexion_noise(vec3 p) { return noise3(p); }
 
 void vertex() {
 	v_pos = skinned_body ? CUSTOM2.xyz : VERTEX + part_offset;
-	if (face_state.x > 0.0 && skinned_body)
-		VERTEX += face_pose(v_pos*vec3(1.,1.,-1.)/face_state.x, CUSTOM1.b)*face_state.x;
 	v_normal = NORMAL;
+	if (abs(face_state.x) > 0.0 && skinned_body) {
+		float fscale = abs(face_state.x);
+		float w_brow_skin = clamp(CUSTOM1.b + max(0.0, 1.0 - dot(CUSTOM0, vec4(1.0)) - dot(CUSTOM1, vec4(1.0))) * step(0.10, -v_pos.z / fscale) * (1.0 - step(2.50, v_pos.y / fscale)), 0.0, 1.0);
+		// Model space has Z negated relative to sculpt space (+Z forward), so negate Z back after face_pose!
+		VERTEX += face_pose(v_pos * vec3(1., 1., -1.) / fscale, normalize(v_normal) * vec3(1., 1., -1.), w_brow_skin) * vec3(fscale, fscale, -fscale);
+	}
 	v_hidden = 0.0;
 	if (skinned_body && hand_cut.w > 0.0) {
 		vec3 r = CUSTOM2.xyz - hand_cut.xyz;
@@ -211,7 +215,17 @@ void fragment() {
 	}
 
 	vec3 albedo = paint.rgb * paint.rgb; // stored as square roots
-	albedo *= mix(vec3(1.0), skin_tint, w_skin) * mix(vec3(1.0), hair_tint, w_claw);
+	float hair_mask = w_claw;
+	if (abs(face_state.x) > 0.0 && skinned_body) {
+		// On dark-haired aquanauts (hair_tint << 1), blend vertex-painted hair transitions cleanly on scalp & brows so pale vertex edges don't halo
+		float fscale = abs(face_state.x);
+		float head_region = step(2.24, v_pos.y / fscale);
+		float brow_band = step(2.43, v_pos.y / fscale) * (1.0 - step(2.495, v_pos.y / fscale)) * step(0.06, -v_pos.z / fscale);
+		float dark_hair = 1.0 - clamp(dot(hair_tint, vec3(0.333)) * 2.5, 0.0, 1.0);
+		float clean_claw = mix(smoothstep(0.04, 0.35, w_claw), smoothstep(0.02, 0.25, w_claw) * 0.88, brow_band);
+		hair_mask = mix(w_claw, clean_claw, head_region * dark_hair);
+	}
+	albedo *= mix(vec3(1.0), skin_tint, w_skin) * mix(vec3(1.0), hair_tint, hair_mask);
 	float ao = paint.a;
 	float tone = noise3(v_pos * 21.0) * 0.6 + noise3(v_pos * 55.0 + 7.0) * 0.4;
 	albedo *= mix(1.0, mix(0.86, 1.14, tone), w_skin + w_hard * 0.6 + w_cloth * 0.5);
@@ -225,10 +239,12 @@ void fragment() {
 		+ w_glass * 0.06 + w_lamp * 0.2 + w_skin * mix(0.72, 0.34, gloss) * patchy + w_wet * 0.18 + w_claw * (hair_tint == vec3(1.0) ? 0.38 : 0.62);
 	float metal = w_metal * 0.65;
 	float coat = w_glass + w_skin * gloss * 0.45 + w_wet * 0.7 + w_hard * shell_gloss * 0.35;
-	if (face_state.x > 0.0 && skinned_body) {
-		human_skin(v_pos * vec3(1.,1.,-1.) / face_state.x, w_skin, fp, albedo, rough, coat);
-		human_face(v_pos * vec3(1.0,1.0,-1.0) / face_state.x, w_skin, w_glass,
-			vec3(.60,.38,.28)*skin_tint, hair_tint, fp, albedo, rough, coat);
+	if (abs(face_state.x) > 0.0 && skinned_body) {
+		float fscale = abs(face_state.x);
+		vec3 fp_pos = v_pos * vec3(1., 1., -1.) / fscale;
+		human_skin(fp_pos, w_skin, fp / fscale, albedo, rough, coat);
+		human_face(fp_pos, n0 * vec3(1., 1., -1.), w_skin, w_glass, 1.0,
+			vec3(.60, .38, .28) * skin_tint, hair_tint, fp / fscale, albedo, rough, coat);
 	}
 	if (burnt > 0.0) {
 		// Anchor expanding scorch patches in rest space so they follow the turret.
@@ -249,11 +265,17 @@ void fragment() {
 	AO_LIGHT_AFFECT = 0.45;
 	ROUGHNESS = clamp(rough, 0.05, 0.95);
 	METALLIC = clamp(metal, 0.0, 1.0);
-	SPECULAR = mix(0.5, 0.32, face_state.x > 0.0 ? w_skin : 0.0);
+	SPECULAR = mix(0.5, 0.32, abs(face_state.x) > 0.0 ? w_skin : 0.0);
 	CLEARCOAT = clamp(coat, 0.0, 1.0) * ao;
 	CLEARCOAT_ROUGHNESS = mix(0.30, 0.10, gloss);
 	SSS_STRENGTH = (w_skin + w_wet) * 0.35;
 	BACKLIGHT = albedo * (w_skin + w_wet) * skin_glow * (1.0 - burnt);
-	float fresnel = pow(1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 3.5);
+	// Fade the artificial rim before the silhouette. Spread grazing highlights
+	// over the surface instead of concentrating them in a one-pixel line.
+	float facing = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+	float edge_fade = smoothstep(0.0, 0.35, facing);
+	ROUGHNESS = mix(max(ROUGHNESS, 0.54), ROUGHNESS, edge_fade);
+	CLEARCOAT *= edge_fade;
+	float fresnel = pow(1.0 - facing, 3.2) * (0.42 * edge_fade);
 	EMISSION = rim_color * (fresnel * rim_strength * ao) + lamp_color * (w_lamp * lamp_power * lamp_glow * (1.0 - burnt));
 }
