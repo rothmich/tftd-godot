@@ -5,7 +5,7 @@ extends RefCounted
 ## - Started, the first unit is paid for at once, its money and special materials; a project holds its workshop space
 ##   from then on, engineers or not. Workshop space: 50 a finished workshop, less each project's engineers and space.
 ## - Each hour every engineer on a project takes an hour off the unit under way; when it is done the unit goes to the
-##   stores (or a new craft to the base), at most one unit an hour, and the next is paid for: materials checked first,
+##   stores (or a new craft to the base), or are sold, then the next is paid for: materials checked first,
 ##   money last. Short of either, or with all the units made, the project ends.
 ## - Stopped, the unit under way is lost; units made stay.
 
@@ -105,20 +105,21 @@ static func set_total(state, base: Dictionary, m: Dictionary, n: int) -> String:
 	n = maxi(n, int(m.produced) + 1)
 	if project(m.item).get("craft", false) and n > int(m.total) and n - int(m.total) > pens_free(state, base):
 		return "NO FREE SUB PENS FOR CRAFT PRODUCTION!"
+	m.infinite = false
 	m.total = mini(n, 32767)
 	return ""
 
 static func stop(state, m: Dictionary) -> void:
 	state.manufacture.erase(m)
 
-## Hours to finish all of it at the present engineers (-1: none on it). At most a unit an hour.
+## Hours to finish all of it at the present engineers (-1: none on it).
 static func hours_left(m: Dictionary) -> int:
 	var e := int(m.get("engineers", 0))
-	if e <= 0:
+	if e <= 0 or m.get("infinite",false):
 		return -1
 	var unit := int(project(m.item).get("hours", 1))
 	var work := int(m.hours_left) + (int(m.total) - int(m.produced) - 1) * unit
-	return maxi(ceili(float(work) / e), int(m.total) - int(m.produced))
+	return ceili(float(work) / e)
 
 ## An hour of the workshops everywhere. What ended: [{item, base, why: "done" / "money" / "materials"}].
 static func hour(state) -> Array:
@@ -135,16 +136,17 @@ static func hour(state) -> Array:
 		if int(m.hours_left) >= 1:
 			continue
 		var p := project(m.item)
-		m.hours_left = maxi(1, int(m.hours_left) + int(p.hours)) # a unit an hour at most: work past it is lost
-		m.produced = int(m.produced) + 1
-		_deliver(state, base, p)
 		var why := ""
-		if int(m.produced) >= int(m.total):
-			why = "done"
-		else:
+		while int(m.hours_left)<=0:
+			m.hours_left = int(m.hours_left) + maxi(1,int(p.hours))
+			m.produced = int(m.produced) + 1
+			_deliver(state, base, p, m.get("sell",false))
+			if int(m.produced) >= int(m.total) and not m.get("infinite",false):
+				why = "done"
+				break
 			why = short_of(state, base, m.item)
-			if why == "":
-				_pay(state, base, m.item)
+			if why!="":break
+			_pay(state, base, m.item)
 		if why != "":
 			state.manufacture.erase(m)
 			out.append({"item": m.item, "base": int(base.id), "why": why})
@@ -156,12 +158,14 @@ static func hour(state) -> Array:
 	return out
 
 ## A unit made: into the stores, or a new craft at the base.
-static func _deliver(state, base: Dictionary, p: Dictionary) -> void:
+static func _deliver(state, base: Dictionary, p: Dictionary, sell:=false) -> void:
 	for what in p.get("makes", {}):
 		var n := int(p.makes[what])
 		if p.get("craft", false):
 			var Ops = load("res://basescape/base_ops.gd")
 			for i in n:
 				Ops._arrive(state, base, {"kind": "craft", "what": what, "count": 1, "quiet": true})
+		elif sell:
+			state.funds+=n*int(Rules.item(what).get("sell",0))
 		else:
 			base.stores[what] = int(base.stores.get(what, 0)) + n

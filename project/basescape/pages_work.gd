@@ -150,7 +150,7 @@ class CurrentProduction extends "res://basescape/page.gd":
 		var mine := Production.projects(state, base)
 		var rows: Array = mine.map(func(m):
 			var h := Production.hours_left(m)
-			return [Text.name(m.item), str(m.engineers), str(m.produced), str(m.total),
+			return [Text.name(m.item), str(m.engineers), str(m.produced), "Endless" if m.get("infinite",false) else str(m.total),
 				Kit.money(int(Production.project(m.item).get("cost", 0))),
 				"-" if h < 0 else "%d/%d" % [h / 24, h % 24]])
 		list(px, 8, 80, 298, 88, [[16, 72, 0], [88, 52, 1], [142, 44, 1], [188, 40, 1], [226, 46, 2], [274, 32, 1]],
@@ -239,12 +239,20 @@ class ProductionInfo extends "res://basescape/page.gd":
 		arrow(px, 120, 80, 24, 13, "up", func(): _eng(1), func(): _eng(9999))
 		arrow(px, 120, 96, 24, 13, "down", func(): _eng(-1), func(): _eng(-9999))
 		Kit.text(px, 168, 76, 150, 17, Text.line(121, "Units to") + " " + Text.line(122, "Produce"), 1, false)
-		Kit.text(px, 168, 86, 100, 17, str(m.total), 244, true)
+		Kit.text(px, 168, 86, 100, 17, "Endless" if m.get("infinite",false) else str(m.total), 244, true)
 		arrow(px, 272, 80, 24, 13, "up", func(): _units(1), func(): _units(10))
 		arrow(px, 272, 96, 24, 13, "down", func(): _units(-1), func(): _units(-10))
 		Kit.text(px, 16, 120, 290, 9, Text.line(99, "Units Produced") + "> %d" % int(m.produced), 1)
+		if not Production.project(m.item).get("craft",false):
+			btn(px,8,134,148,16,"Continuous: On" if m.get("infinite",false) else "Continuous: Off",_toggle.bind("infinite"))
+			btn(px,164,134,148,16,"Sell output" if m.get("sell",false) else "Keep output",_toggle.bind("sell"))
 		btn(px, 8, 156, 148, 16, Text.line(114, "STOP PRODUCTION"), _stop)
 		btn(px, 164, 156, 148, 16, Text.line(76, "OK"), back)
+
+	func _toggle(key:String) -> void:
+		m[key]=not m.get(key,false)
+		if key=="infinite" and not m[key]:m.total=maxi(int(m.total),int(m.produced)+1)
+		host.redraw()
 
 	func _eng(n: int) -> void:
 		Production.set_engineers(state, base, m, int(m.engineers) + n)

@@ -209,6 +209,7 @@ void TftdUnitNode::setup_from_model(
             static_cast<MeshInstance3D *>(far)->set_cast_shadows_setting(GeometryInstance3D::SHADOW_CASTING_SETTING_OFF);
         }
     }
+    _left_forearm = _right_forearm = nullptr;
     if (model.right_forearm.mesh.is_valid() || model.skinned.is_valid()) {
         _left_forearm = add_part("LeftForearm", model.left_forearm);
         _right_forearm = add_part("RightForearm", model.right_forearm);
@@ -393,6 +394,7 @@ void TftdUnitNode::clear_held_item() {
 Vector3 TftdUnitNode::aim_at(const Vector3 &world_target) {
     if (!_body_pivot) return get_global_position();
     if (_type->gait != tftd::Gait::Walk) {
+        if (_type->gait == tftd::Gait::AllFours) _kick_timer = KICK_TIME;
         // The weapon is part of the body, or sits in the turret.
         const Vector3 to = world_target - get_global_position();
         _aim_yaw = std::atan2(-to.x, -to.z);
@@ -730,11 +732,45 @@ void TftdUnitNode::pose_special(float dt) {
                 limb_response(limb, Vector4(.28f * side * drag, -.24f * drag, 0, 0));
                 limb->rotate_object_local(Vector3(1,0,0), .11f * drag);
             }
-        } else if (_type->gait == tftd::Gait::AllFours) {
-            const float drop = .178f * flinch_amount(.046f);
-            lift -= drop;
-            for (auto *limb : {_left_arm, _right_arm, _left_leg, _right_leg})
-                limb_response(limb, Vector4(0,0,0,drop));
+        }
+    }
+    if (_type->gait == tftd::Gait::AllFours) {
+        // Four-beat lateral sequence. The front paw lands just after the
+        // opposite hind paw. Drive the cycle from distance, even on diagonals.
+        _stride_blend += ((_moving ? 1.f : 0.f) - _stride_blend) * std::min(1.f, dt * 13.f);
+        const float w = _stride_blend, phase = _gait * 2.f * PI_F;
+        const float breath = std::sin(_hover_time * 2.34f);
+        const float kick = _kick_timer > 0 ? std::sin(PI_F * _kick_timer / KICK_TIME) : 0.f;
+        const float duck = .178f * flinch_amount(.046f);
+        lift = .021f * breath * (1.f-w) - w * (.055f + .038f * std::cos(2.f * phase))
+             - duck - .045f * kick;
+        // Transmit head yaw, nod and tail sweep to both LODs. The head
+        // counters the vertical motion of the shoulder line during travel.
+        limb_response(_torso, Vector4(.12f * std::sin(_hover_time * 1.12f) * (1.f-w),
+            .044f * breath + .035f * w * std::cos(phase*2.f) - .42f * duck + .083f * kick,
+            .19f * std::sin(_hover_time * 1.75f) + .30f * w * std::sin(phase-.7f), -2.f));
+        MeshInstance3D *feet[] = {_left_arm, _right_arm, _left_leg, _right_leg};
+        for (int i=0; i<4; ++i) {
+            const bool front = i<2;
+            const float p = std::fmod(_gait + (i%2 ? .5f : 0.f) + (front ? 0.f : .68f), 1.f);
+            const float u = std::clamp((p-.62f)/.38f, 0.f, 1.f);
+            const float reach = 2.f * stride_step() * (.31f-p+u*u*(3.f-2.f*u)) * w;
+            const float arc = std::sin(PI_F*u);
+            const float rise = (front ? .22f : .165f) * arc * arc * w;
+            // Sagittal two-link IK from the sculpt's shoulder/elbow/wrist
+            // or hip/knee/hock. Solve relative to rest to avoid a pose snap.
+            const float a = front ? std::hypot(.49f,.27f) : std::hypot(.43f,.48f);
+            const float b = front ? std::hypot(.51f,.43f) : std::hypot(.54f,.62f);
+            const float down = (front ? 1.f : .97f) + lift - rise;
+            const float fwd = (front ? .16f : -.14f) + reach;
+            const float dist = std::clamp(std::hypot(down,fwd), std::abs(a-b)+.001f, a+b-.001f);
+            const float sign = front ? -1.f : 1.f;
+            const float angle = std::atan2(fwd,down);
+            const float upper = angle + sign*std::acos(std::clamp((a*a+dist*dist-b*b)/(2*a*dist),-1.f,1.f))
+                                - (front ? std::atan2(-.27f,.49f) : std::atan2(.48f,.43f));
+            const float lower = angle - sign*std::acos(std::clamp((b*b+dist*dist-a*a)/(2*b*dist),-1.f,1.f))
+                                - (front ? std::atan2(.43f,.51f) : std::atan2(-.62f,.54f));
+            limb_response(feet[i],Vector4(upper,lower,-.28f * arc * arc * w * (1.f-u),-1.f));
         }
     }
     lean += blow.lean;
@@ -948,7 +984,7 @@ void TftdUnitNode::animate(float dt) {
     } else {
         pose_special(dt);
         if (_shudder_timer > 0.0f) _body_pivot->set_rotation(_body_pivot->get_rotation() + shudder_rotation()); // tftd_unit_strike.cpp
-        if (_type->gait != tftd::Gait::AllFours) return;
+        return;
     }
 
     const bool legs = _type->gait == tftd::Gait::Walk && _rig && _rig->knees;
@@ -1043,21 +1079,6 @@ void TftdUnitNode::animate(float dt) {
             _body_pivot->set_basis(_body_pivot->get_basis() * turn);
         }
         _body_pivot->set_position(pelvis + strike_shift);
-    } else {
-        float bob = 0.0f;
-        swing = _left_leg->get_rotation().x;
-        if (_moving) {
-            swing = std::sin(_gait * 2.0f * PI_F) * 0.55f;
-            bob = std::abs(std::cos(_gait * 2.0f * PI_F)) * 0.06f; // highest when the legs pass each other
-        } else {
-            swing *= 1.0f - std::min(1.0f, dt * 12.0f);
-        }
-        _left_leg->set_rotation(Vector3(swing, 0.0f, 0.0f));
-        _right_leg->set_rotation(Vector3(-swing, 0.0f, 0.0f));
-        for (MeshInstance3D *part : {_torso, _left_arm, _right_arm}) {
-            part->set_position(part->get_position() + Vector3(0.0f, bob - _bob, 0.0f));
-        }
-        _bob = bob;
     }
     pose_arms(swing, std::min(1.0f, dt * (_lively ? 6.0f : 14.0f)));
     if (_lively) live_head(dt);
@@ -1065,6 +1086,7 @@ void TftdUnitNode::animate(float dt) {
 
 // How far one step carries the body: as long as the legs allow, up to a little more than half a tile.
 float TftdUnitNode::stride_step() const {
+    if (_type && _type->gait == tftd::Gait::AllFours) return .85f;
     if (!_rig || !_rig->knees) return 1.0f;
     if (_faction != 1) return std::min(1.10f, _rig->joint[tftd::RIG_THIGH_L].y * .745f);
     return std::min(1.15f, _rig->joint[tftd::RIG_THIGH_L].y * 0.85f);
@@ -1180,6 +1202,10 @@ void TftdUnitNode::lose_health(int net) {
         end_gesture(); // no rude hand left in the air while he falls (tftd_unit_gesture.cpp)
         if (_flinch_timer > 0.f && _type->gait != tftd::Gait::Walk)
             clear_response(_left_arm, _right_arm, _left_leg, _right_leg);
+        if (_type->gait == tftd::Gait::AllFours) {
+            clear_response(_left_arm, _right_arm, _left_leg, _right_leg);
+            limb_response(_torso, Vector4());
+        }
         begin_death();
         emit_signal("unit_died");
     }
@@ -1274,11 +1300,14 @@ void TftdUnitNode::_process(double delta) {
     // opposite motion around the yaw axis when turning on the spot.
     auto drive = [&](float metres, float yaw) {
         if (_type->gait != tftd::Gait::Tracks) return;
-        constexpr float radius = .49f * 1.60f; // roller radius in tank01.py
-        for (auto *wheel : {_left_leg, _right_leg}) {
-            if (!wheel) continue;
+        // tank01.py puts the small front wheels in the forearm slots.
+        // Each pair follows its own arc and rolls at its actual tyre radius.
+        auto roll = [&](MeshInstance3D *wheel, float radius) {
+            if (!wheel) return;
             wheel->rotate_object_local(Vector3(1,0,0), -(metres + wheel->get_position().x * yaw) / radius);
-        }
+        };
+        for (auto *wheel : {_left_leg, _right_leg}) roll(wheel, .49f * 1.60f);
+        for (auto *wheel : {_left_forearm, _right_forearm}) roll(wheel, .207f * 1.60f);
     };
     if (_type->gait == tftd::Gait::Tracks) drive(0.f, wrap_angle(_current_yaw-old_yaw));
     if (_free_walk) {

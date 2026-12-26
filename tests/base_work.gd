@@ -145,7 +145,7 @@ func _production() -> void:
 		var mc: Dictionary = Production.projects(s, b).back()
 		Production.set_engineers(s, b, mc, 40)
 		Production.hour(s)
-		_check(int(mc.produced) == 1, "manufacture: no more than a unit an hour (%s)" % cheap)
+		_check(int(mc.produced) == mini(5,int(mc.engineers)/int(Production.project(cheap).hours)), "manufacture: all completed units delivered (%s)" % cheap)
 	# short of money: it stops
 	s.funds = 0
 	var short := Production.start(s, b, "Gauss Pistol")

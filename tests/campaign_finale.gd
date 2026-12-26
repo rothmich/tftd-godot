@@ -21,7 +21,7 @@ func run():
 		assert(s.strategy.has("ending"))
 		var slides=Ending.new()
 		root.add_child(slides)
-		slides.start(Geo.TFTD_ROOT,won)
+		slides.start(Geo.TFTD_ROOT,won,false)
 		for i in (12 if won else 5):
 			assert(slides.frame==i+1 and slides.picture.texture!=null)
 			slides.advance()

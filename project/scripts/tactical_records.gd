@@ -15,7 +15,12 @@ static func watch_shutdown(tree:SceneTree) -> void:
 	if not tree.root.tree_exiting.is_connected(release_campaign):
 		tree.root.tree_exiting.connect(release_campaign,CONNECT_ONE_SHOT)
 
+static func iron_slot() -> int:
+	if not Engine.has_meta("tftd_geo_state") or Engine.get_meta("tftd_mission",{}).get("skirmish",false):return 0
+	return Engine.get_meta("tftd_geo_state").iron_slot()
+
 static func path(slot:int) -> String:
+	if slot>=10000:return Geo.iron_path(slot)
 	return FOLDER+"/battle%d.tft"%slot
 
 static func describe(data:Dictionary) -> String:
@@ -59,6 +64,8 @@ static func capture(battle) -> Dictionary:
 	if battle._panic_busy or battle._battle_over or battle._effects.is_flying() or battle._towing>0:return {}
 	var state:Dictionary=map.tactical_snapshot()
 	if state.is_empty():return {}
+	if map.has_meta("interior_blocks"):
+		state.interior_layout=map.get_meta("interior_blocks").duplicate(true)
 	var setup:Dictionary={}
 	for field in FIELDS:setup[field]=map.get(field)
 	setup.quick_level=map.get_meta("alien_difficulty",map.quick_level)
@@ -80,9 +87,11 @@ static func capture(battle) -> Dictionary:
 	return data
 
 static func save(battle,slot:int) -> String:
+	if iron_slot() and slot!=iron_slot():return "Ironman uses one automatic save."
 	var data:=capture(battle)
 	if data.is_empty():return "Finish the current action before saving."
 	if DirAccess.make_dir_recursive_absolute(FOLDER)!=OK:return "Cannot create the battle save folder."
+	if slot>=10000 and DirAccess.make_dir_recursive_absolute(Geo.SAVE_DIR)!=OK:return "Cannot open Ironman save folder."
 	var file:=path(slot)
 	var tmp:=file+".tmp"
 	var body:=var_to_bytes(data)
@@ -95,6 +104,8 @@ static func save(battle,slot:int) -> String:
 	f.flush()
 	f.close()
 	if read_file(tmp).is_empty():return "Save failed verification. Check available disk space."
+	if slot>=10000:
+		return "" if DirAccess.rename_absolute(tmp,file)==OK else "Ironman save failed."
 	var dir:=DirAccess.open(FOLDER)
 	var name:=file.get_file()
 	if dir.file_exists(name):
@@ -121,6 +132,14 @@ static func load_slot(tree:SceneTree,slot:int) -> bool:
 		next.get_node("Camera3D").set_meta("playable_mission",true)
 	var old_plan:Dictionary=Engine.get_meta("tftd_mission",{})
 	if Engine.has_meta("tftd_mission"):Engine.remove_meta("tftd_mission")
+	if data.state.has("interior_layout"):
+		var layout=preload("res://geoscape/stages.gd")
+		var bank:String=layout.BANK.get(data.mission.get("deployment",""),"")
+		var seed_value:int=data.mission.get("seed",0)
+		if bank=="" or (data.state.interior_layout!=layout.layout(bank,seed_value) and data.state.interior_layout!=layout.legacy_layout(bank,seed_value)):
+			next.free()
+			if not old_plan.is_empty():Engine.set_meta("tftd_mission",old_plan)
+			return false
 	if not data.mission.is_empty():Engine.set_meta("tftd_mission",data.mission)
 	tree.root.add_child(next)
 	if not map.restored:

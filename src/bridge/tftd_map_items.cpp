@@ -553,7 +553,9 @@ Dictionary TftdMapNode::recovery_inventory() const {
         const auto &it = _items[i];
         if (it.type < 0 || it.loaded_in >= 0) continue;
         const auto *owner = static_cast<TftdUnitNode *>(it.owner);
-        if (owner && (owner->get_faction() != 0 || !owner->is_alive())) continue;
+        // Stunned aliens keep their inventory until revival. On a secured
+        // battlefield recover it once, including the weapon's loaded magazine.
+        if (owner && owner->get_faction()!=0 && !owner->has_meta("captured")) continue;
         if (!it.owner && it.container != tftd::GROUND) continue;
         items.push_back(item_info(i));
     }
@@ -1003,7 +1005,10 @@ void TftdMapNode::grenade_goes_off(int item) {
         }
     }
     if (thrower) thrower->set_meta("grenade_blast", true);
-    explode(center, blast, thrower, 0.0f, res);
+    // DOS stores a low-power HE record for dye. TFTD items.rul
+    // explicitly replaces it with radius-five non-destructive smoke.
+    if (t.grenade == 3) blasts({{center,60,0}},5,9,thrower,0.f,res);
+    else explode(center, blast, thrower, 0.0f, res);
     if (thrower) thrower->remove_meta("grenade_blast");
     update_visibility();
     refresh_ground_items();

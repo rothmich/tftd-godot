@@ -123,6 +123,9 @@ static func can_place(base: Dictionary, type: String, x: int, y: int) -> bool:
 
 ## Builds it if it may go there and there is the money: "" when done, else why not (the game's message).
 static func build(state, base: Dictionary, type: String, x: int, y: int) -> String:
+	var prerequisite: String = Rules.facility(type).get("needs", "")
+	if not prerequisite.is_empty() and prerequisite not in state.researched:
+		return "RESEARCH REQUIRED!"
 	if not can_place(base, type, x, y):
 		return "CANNOT BUILD HERE!"
 	var r := Rules.facility(type)
@@ -663,9 +666,9 @@ static func train(state, rng: RandomNumberGenerator = null) -> void:
 			var skill := int(st.get("psi_skill", 0))
 			var gain := rng.randi_range(16, 24) if skill <= 16 else (rng.randi_range(5, 12) if skill <= 50 else (
 				rng.randi_range(1, 3) if skill < 100 else 0))
-			st.psi_skill = skill + gain
+			st.psi_skill = mini(100, skill + gain)
 			x.stats = st
-			x.psi_gain = gain
+			x.psi_gain = maxi(0, st.psi_skill - skill)
 
 ## The counts the 3D base shows: aliens held, aquanauts in M.C. training.
 static func refresh_counts(state, base: Dictionary) -> void:

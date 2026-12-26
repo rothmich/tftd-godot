@@ -7,6 +7,7 @@ from creature_lib import *
 CELL = 0.0098
 YELLOW, STEEL, DARK, RUBBERY, HOSE = "#eba72b", "#8d9ca2", "#23292c", "#303c43", "#bd5824"
 AXLE, RAD = V3(0, 0.50, -0.14), 0.49   # the rollers
+FRONT, FRONT_R = V3(.898, .217, .548), .207
 BODY_Y, BODY_R = 0.66, 0.43           # the barrel of the hull
 
 
@@ -27,9 +28,6 @@ def finish(p, others=(), rust=0.25):
     c = mix(c, lin("#1c1a15"), np.clip(grime, 0, 0.85) * (1 - p.mat(LAMP)) * (1 - p.mat(GLASS)))
     streak = step(0.58, 0.75, fbm(P * (1, 0.15, 1), 22, 3, 7)) * step(0.2, 0.9, fbm(P, 3, 2, 5)) * rust
     c = mix(c, lin("#7a3d14"), streak * yellow)
-    port = (np.hypot(P[:, 1] - 0.27, P[:, 2] - 0.455) < 0.098) & (np.abs(P[:, 0]) > 0.72) & (p.slot == "torso")
-    c[port] = lin("#0a1830")
-    p.mats[port] = np.eye(9)[GLASS]
     p.rgb = np.clip(c * (1 + 0.35 * np.clip(k, 0, 1))[:, None], 0, 1)
     return p
 
@@ -39,7 +37,7 @@ def hull(cell):
     # the bumper: a thick blade across the whole width, higher at the headlights, scooped out under the lens
     blade = box((0, 0.30, 0.66), (0.80, 0.135, 0.16), 0.045)
     F.add(blade, 0.0, YELLOW, HARD)
-    F.add(box((0, 0.175, 0.70), (0.84, 0.045, 0.16), 0.03), 0.03, YELLOW, HARD)
+    F.add(box((0, 0.175, 0.70), (0.797, 0.045, 0.16), 0.03), 0.03, YELLOW, HARD)
     F.add(box((0.575, 0.40, 0.64), (0.225, 0.165, 0.19), 0.05), 0.04, YELLOW, HARD, both=True)
     F.cut(cylinder((0, BODY_Y, 0.30), (0, BODY_Y, 0.95), 0.50, 0.0, 0.44), 0.03, YELLOW, HARD)
     F.cut(box((0.575, 0.415, 0.86), (0.135, 0.105, 0.07), 0.03), 0.008, "#14181a", METAL, both=True)
@@ -75,10 +73,9 @@ def hull(cell):
         F.add(box((x, BODY_Y - 0.02, -0.605), (0.014, h, 0.022), 0.006), 0.0, "#93a0a4", METAL)
     # struts from the hull to the bumper
     F.add(box((0.40, 0.33, 0.42), (0.055, 0.075, 0.22), 0.02), 0.0, DARK, METAL, both=True)
-    # round port low on each side, between roller and bumper, with its ring
-    F.add(cylinder((0.50, 0.27, 0.455), (0.80, 0.27, 0.455), 0.150, 0.025), 0.0, STEEL, METAL, both=True)
-    F.cut(cylinder((0.77, 0.27, 0.455), (0.95, 0.27, 0.455), 0.105), 0.006, "#0b1a2c", METAL, both=True)
-    F.add(ellipsoid((0.765, 0.27, 0.455), (0.022, 0.100, 0.100)), 0.0, "#0a1830", GLASS, both=True)
+    # Front axle runs through the bumper to the two outboard guide wheels.
+    F.add(cylinder((.43, FRONT[1], FRONT[2]), (.91, FRONT[1], FRONT[2]), .069, .009), 0., DARK, METAL, both=True)
+    F.add(cylinder((.78, FRONT[1], FRONT[2]), (.845, FRONT[1], FRONT[2]), .111, .008), 0., STEEL, METAL, both=True)
     # the axles
     F.add(cylinder((0.30, AXLE[1], AXLE[2]), (0.60, AXLE[1], AXLE[2]), 0.13, 0.01), 0.0, DARK, METAL, both=True)
     # Protective pressure collar, brass locks and fluted wheel guards.
@@ -89,29 +86,57 @@ def hull(cell):
         F.add(sphere((x,y,.561),.013),0,STEEL,METAL)
     for side in (-1,1):
         x=.594*side
-        F.add(box((x,1.008,-.145),(.176,.056,.30),.052),0,YELLOW,HARD)
-        F.add(box((x,1.055,-.126),(.123,.023,.17),.016),0,DARK,METAL)
+        F.add(box((x,1.078,-.145),(.176,.056,.30),.052),0,YELLOW,HARD)
+        F.add(box((x,1.125,-.126),(.123,.023,.17),.016),0,DARK,METAL)
         for j in range(6):
-            F.add(box((x,1.082,-.266+j*.056),(.105,.012,.012),.005),0,STEEL,METAL)
+            F.add(box((x,1.152,-.266+j*.056),(.105,.012,.012),.005),0,STEEL,METAL)
         for z in [-.366,.093]:
-            F.add(box((x,1.065,z),(.148,.012,.021),.005),0,"#ebe5c9",HARD)
-        F.add(tube([(side*.33,.82,-.54),(side*.42,1.03,-.45),(x,1.032,-.41)],[.033]*3),.004,DARK,RUBBER)
+            F.add(box((x,1.135,z),(.148,.012,.021),.005),0,"#ebe5c9",HARD)
+        F.add(tube([(side*.33,.82,-.54),(side*.42,1.03,-.45),(x,1.092,-.41)],[.033]*3),.004,DARK,RUBBER)
         F.add(cylinder((x,.226,.863),(x,.226,.90),.046,.006),0,STEEL,METAL)
     # Tow sockets and replaceable front skid plates.
     for i in range(-3,4):
         F.add(box((i*.115,.205,.866),(.052,.049,.019),.009),0,DARK,METAL)
-    # Hydraulic lines are fixed to the chassis and clear the rotating hubs.
-    for s in [-1,1]:
-        x1=.765
-        X=lambda x,y,z: V3(s*x,AXLE[1]+y,AXLE[2]+z)
-        F.add(tube([X(x1 + 0.02, -0.445, -0.02), X(x1 + 0.085, -0.425, 0.14), X(x1 + 0.095, -0.31, 0.32), X(x1 + 0.085, -0.10, 0.455), X(x1 + 0.02, 0.02, 0.50), X(x1 - 0.12, 0.03, 0.50)],
-                    [0.026] * 6), 0.006, HOSE, RUBBER)
-        F.add(cylinder(X(x1 - 0.06, -0.445, -0.02), X(x1 + 0.05, -0.445, -0.02), 0.038, 0.006), 0.004, STEEL, METAL)
+    for side in (-1,1):
+        x=.594*side
+        # Both couplings attach to fixed structure above the tread envelope.
+        F.add(box((side*.409,1.048,-.126),(.066,.028,.224),.021),0,DARK,METAL)
+        for z in (-.312,.054):
+            F.add(cylinder((x,1.106,z),(x,1.167,z),.049,.006),0,STEEL,METAL)
+            F.add(cylinder((x,1.155,z),(x,1.185,z),.037,.005),0,DARK,METAL)
+        F.add(tube([(x,1.172,-.312),(side*.525,1.20,-.327),(side*.414,1.173,-.245),
+                    (side*.414,1.173,-.020),(side*.525,1.20,.065),(x,1.172,.054)], [.022]*6),.003,HOSE,RUBBER)
+        F.add(box((side*.414,1.151,-.133),(.036,.055,.024),.009),0,STEEL,METAL)
     return F.mesh("torso")
 
 
+def guide_wheel(cell, side):
+    # The forearm slots give each wheel a separate local X axis on the vehicle rig.
+    sign = 1 if side == "right" else -1
+    centre = FRONT * (sign,1,1)
+    F = Field(centre - (.155,.235,.235), centre + (.155,.235,.235), cell*.82)
+    def hub(x,y=0,z=0):
+        return centre + (sign*x,y,z)
+    def tyre(P):
+        a,r = around(P, FRONT)
+        w = np.abs(P[:,0]-centre[0])
+        phase = (a * 16 / math.tau + 4*w) % 1.
+        tread = step(.06,.20,phase) * step(.83,.69,phase)
+        radius = FRONT_R - .018*(1-tread) - .011*step(.047,.073,w)
+        return np.maximum(np.maximum(r-radius,.121-r), w-.073)*.8
+    F.add(custom(tyre,centre-(.08,.215,.215),centre+(.08,.215,.215)),0,RUBBERY,RUBBER)
+    F.add(cylinder(hub(-.059),hub(.081),.147,.011),0,STEEL,METAL)
+    F.add(cylinder(hub(.075),hub(.088),.111,.008),0,DARK,METAL)
+    F.add(cylinder(hub(.078),hub(.107),.054,.008),0,STEEL,METAL)
+    for i in range(6):
+        a=i*math.tau/6
+        F.add(sphere(hub(.09,.081*math.sin(a),.081*math.cos(a)),.013),0,STEEL,METAL)
+    F.add(box(hub(.086,.110,0),(.009,.035,.021),.004),0,YELLOW,HARD)
+    return F.mesh(side+"_forearm")
+
+
 def roller(cell, side):
-    """One drum with slanting ribs and its studded, perforated hub; the hose in front of it."""
+    """One drum with slanting ribs and its studded, perforated hub."""
     s = 1 if side == "right" else -1
     x0, x1 = 0.455, 0.745
     xm, hw = (x0 + x1) / 2, (x1 - x0) / 2
@@ -204,7 +229,8 @@ def gun(cell, jet):
 
 def build_variant(cell,jet):
     h,r,l,g=hull(cell),roller(cell,"right"),roller(cell,"left"),gun(cell,jet)
-    for p,others in [(h,(r,l,g)),(r,(h,)),(l,(h,)),(g,(h,))]:finish(p,others,.17)
+    fr,fl=guide_wheel(cell,"right"),guide_wheel(cell,"left")
+    for p,others in [(h,(r,l,g,fr,fl)),(r,(h,)),(l,(h,)),(g,(h,)),(fr,(h,)),(fl,(h,))]:finish(p,others,.17)
     # Fit the two by two bay in world units. Both wheel axes and the
     # turret socket stay aligned with the corresponding rig pivots.
     h.P *= (1.88,1.60,1.82)
@@ -212,9 +238,12 @@ def build_variant(cell,jet):
         wheel.P -= AXLE
         wheel.P *= (1.88,1.60,1.60)
         wheel.P += AXLE*(1.88,1.60,1.82)
+    for wheel in (fr,fl):
+        origin = FRONT * (1 if wheel is fr else -1,1,1)
+        wheel.P[:] = (wheel.P-origin)*(1.88,1.60,1.60)+origin*(1.88,1.60,1.82)
     t=list(map(float,TURRET*(1.88,1.60,1.82)))
     g.P[:] = (g.P-TURRET)*(1.69,1.0,1.57)+t
-    return [h,r,l,g], {"height":2.18,"shoulder":t,"elbow":[0,t[1]+.21,.49],"palm":[0,t[1]+.21,.80],
+    return [h,r,l,g,fr,fl], {"height":2.18,"shoulder":t,"elbow":(FRONT*(1.88,1.60,1.82)).tolist(),"palm":[0,t[1]+.21,.80],
         "hip":[1.128,.80,-.2548],"hold":[0,t[1]+.21,.895 if jet else 1.931],"has_neck":False,
         "uniforms":{"shell_gloss":.64,"shell_bumps":.24,"lamp_color":[.79,.95,1.],"lamp_power":.82,"rim_strength":.06}}
 

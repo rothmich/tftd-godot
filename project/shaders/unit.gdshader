@@ -140,7 +140,13 @@ void fragment() {
 	}
 
 	// Soft Fresnel rim + restrained orange emission (visor/eyes)
-	float fresnel = pow(1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 3.2);
+	// Fade the artificial rim before the silhouette. Spread grazing highlights
+	// over the surface instead of concentrating them in a one-pixel line.
+	float facing = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
+	float edge_fade = smoothstep(0.0, 0.35, facing);
+	ROUGHNESS = mix(max(ROUGHNESS, 0.54), ROUGHNESS, edge_fade);
+	CLEARCOAT *= edge_fade;
+	float fresnel = pow(1.0 - facing, 3.2) * (0.42 * edge_fade);
 	vec3 rim = rim_color * (fresnel * rim_strength);
 	vec3 glow = base_lin * (orange_w * 0.8 + glass_w * 0.12);
 	EMISSION = rim * COLOR.a + glow;

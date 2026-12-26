@@ -59,6 +59,7 @@ func _start_battle(level: int) -> void:
 
 class LevelPage extends "res://basescape/page.gd":
 	var battle := false
+	var iron := false
 	func _init(h, quick := false) -> void:
 		battle = quick
 		super(h)
@@ -69,8 +70,14 @@ class LevelPage extends "res://basescape/page.gd":
 		Kit.window(px,32,10,256,180,1,"BACK01.SCR")
 		Kit.text(px,40,21,240,17,"BATTLE DIFFICULTY" if battle else "CAMPAIGN DIFFICULTY",1,true,1)
 		for i in MenuGeoState.LEVELS.size():
-			btn(px,66,44+i*21,188,18,MenuGeoState.LEVELS[i],host._start_battle.bind(i) if battle else host._begin_game.bind(i))
-		btn(px,66,158,188,17,"Cancel",back)
+			btn(px,66,44+i*21,188,18,MenuGeoState.LEVELS[i],host._start_battle.bind(i) if battle else host._begin_game.bind(i,iron))
+		if not battle:
+			btn(px,66,149,188,15,"Ironman: ONE SAVE" if iron else "Ironman: Off",_iron)
+		btn(px,66,166,188,16,"Cancel",back)
+
+	func _iron():
+		iron=not iron
+		host.redraw()
 
 func _desk(which: String) -> void:
 	preload("res://geoscape/campaign_desk.gd").new().open(self,which)
@@ -81,8 +88,13 @@ func _terrain() -> void:
 func _new_game() -> void:
 	push(LevelPage.new(self))
 
-func _begin_game(level: int) -> void:
-	Engine.set_meta("tftd_geo_state", MenuGeoState.new_campaign(level))
+func _begin_game(level: int, iron:=false) -> void:
+	var campaign=MenuGeoState.new_campaign(level)
+	if iron:
+		var id:=randi_range(10000,2147483646)
+		while FileAccess.file_exists(MenuGeoState.iron_path(id)):id=randi_range(10000,2147483646)
+		campaign.strategy.ironman=id
+	Engine.set_meta("tftd_geo_state",campaign)
 	_clear_mission()
 	get_tree().change_scene_to_file(GEOSCAPE_SCENE)
 

@@ -239,7 +239,7 @@ static func complete(s, u: Dictionary, m: Dictionary, hour: int, events: Array) 
 			RETALIATION:
 				var base: Dictionary = s.find(s.bases, int(m.get("base_id", -1)))
 				points = 0
-				if not base.is_empty():
+				if not base.is_empty() and u.get("assault",true):
 					Ops.ensure(s, base)
 					var raid := base_salvo(base, u, random_for(s, int(u.id) * 37 + 511))
 					if resolver_covers(s,u):u.decoded=true
@@ -358,7 +358,36 @@ static func _orders(s, month:int, hour:int, events:Array) -> void:
 		_order(s,OBJECTIVES.find_key(objective),area,at,0)
 	if Progress.retaliation_due(s,month) and not s.bases.is_empty():
 		var base:Dictionary=s.bases[rng.randi_range(0,s.bases.size()-1)]
-		_order(s,RETALIATION,_region(base),at,150,base.id)
+		_order(s,RETALIATION,_region(base),at,150)
+
+# OpenXcom Base::getDetectionChance. Only completed floor area counts.
+static func detection_chance(base:Dictionary) -> int:
+	var area:=0
+	var generators:=0
+	for f in base.fac:
+		if int(f.days)>0: continue
+		var width:=int(Rules.facility(f.type).get("size",1))
+		area+=width*width
+		if f.type=="M.C. Generator": generators+=1
+	return (area/6+15)/(generators+1)
+
+static func search_for_base(s,m:Dictionary,u:Dictionary,at:int) -> void:
+	if m.kind!=RETALIATION or m.get("base_id",-1)!=-1 or u.get("assault",false):return
+	if u.leg<=1 or u.get("finished",false) or u.get("crashed",false):return
+	if Ocean.PATHS["P8"][int(u.leg)][0]==5:return
+	if int(u.get("last_scan",-1))==at:return
+	u.last_scan=at
+	var rng:=random_for(s,at/600+int(u.id)*131)
+	for base in s.bases:
+		if _region(base)!=m.region or Math.distance_nm(base.lat,base.lon,u.lat,u.lon)>=268:continue
+		if rng.randi_range(0,99)<detection_chance(base):
+			m.base_id=base.id
+			# Discovery on the last patrol still earns a separate attack run.
+			if u.get("final",false):
+				u.final=false
+				m.wave-=1
+				m.launch_at=at
+			return
 
 static func _launch_wave(s,m:Dictionary) -> void:
 	var waves:Array=Ocean.WAVES[OBJECTIVES[m.kind]]
@@ -368,13 +397,16 @@ static func _launch_wave(s,m:Dictionary) -> void:
 	for leg in Ocean.PATHS[wave[2]]:
 		var pt:=_point(m.region,leg[0],rng)
 		route.append([pt[0],pt[1],leg[1],leg[2],pt[2]])
-	if m.kind==RETALIATION and m.wave==waves.size()-1:
+	var assault:bool=m.kind==RETALIATION and int(m.get("base_id",-1))>=0
+	if assault:
 		var b:Dictionary=s.find(s.bases,m.base_id)
-		if not b.is_empty():route[-1]=[b.lat,b.lon,1,100,0]
+		if not b.is_empty():
+			route=[route[0],[b.lat,b.lon,1,100,0]]
+			m.wave=waves.size()-1
 	var id:int=s.take_id()
-	var ship:String=wave[0]
+	var ship:String="Dreadnought" if assault else wave[0]
 	var u:={"id":id,"type":ship,"mission":m.id,"race":m.race,"month":m.month,
-		"route":route,"leg":0,"lat":route[0][0],"lon":route[0][1],"detected":false,
+		"assault":assault,"route":route,"leg":0,"lat":route[0][0],"lon":route[0][1],"detected":false,
 		"hits":[],"damage":0,"country":m.country,"final":m.wave==waves.size()-1,
 		"deadline":-1,"objective":wave[3]}
 	_leg(u)
@@ -417,6 +449,7 @@ static func ocean_tick(s, at:int) -> Array:
 		if m.active==-1 and at>=m.launch_at:_launch_wave(s,m)
 		var u:Dictionary=s.find(s.usos,m.active)
 		if u.is_empty():continue
+		search_for_base(s,m,u,at)
 		if u.get("finished",false):
 			if not just_arrived(s,u.id,at/HOUR):complete(s,u,m,at/HOUR,events)
 		elif at%1800==0:

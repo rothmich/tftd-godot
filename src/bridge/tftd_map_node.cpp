@@ -19,6 +19,7 @@
 using namespace godot;
 
 void TftdMapNode::_bind_methods() {
+    ClassDB::bind_method(D_METHOD("use_mc_reader", "actor", "target", "item"), &TftdMapNode::use_mc_reader);
     ClassDB::bind_method(D_METHOD("molecular_attack","actor","target","panic"), &TftdMapNode::molecular_attack);
     ClassDB::bind_method(D_METHOD("objective_count","special"), &TftdMapNode::objective_count);
     ClassDB::bind_method(D_METHOD("tactical_snapshot"), &TftdMapNode::tactical_snapshot);
@@ -97,6 +98,8 @@ void TftdMapNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("debug_place_unit", "unit", "tile"), &TftdMapNode::debug_place_unit);
     ClassDB::bind_method(D_METHOD("order_move_toward", "dest", "keep_tu"), &TftdMapNode::order_move_toward);
     ClassDB::bind_method(D_METHOD("end_turn"), &TftdMapNode::end_turn);
+    ClassDB::bind_method(D_METHOD("smoke_tiles"), &TftdMapNode::smoke_tiles);
+    ClassDB::bind_method(D_METHOD("use_sensor","actor","item"), &TftdMapNode::use_sensor);
     ClassDB::bind_method(D_METHOD("fire_tiles"), &TftdMapNode::fire_tiles);
     ClassDB::bind_method(D_METHOD("get_turn_number"), &TftdMapNode::get_turn_number);
     ClassDB::bind_method(D_METHOD("get_active_faction"), &TftdMapNode::get_active_faction);
@@ -322,6 +325,7 @@ void TftdMapNode::show_map(const String &tftd_root, const std::vector<std::strin
     _bubble_columns.clear();
     _selected_unit = nullptr;
     _fires.clear();
+    _smoke.clear();
     set_meta("drone_trail", Dictionary());
     _turn_number = 1;
     _active_faction = 0;
@@ -1494,6 +1498,63 @@ int TftdMapNode::objective_count(int special) const {
     return count;
 }
 
+// TFTD item 46 uses 50% of base TU. Unlike the Disruptor it needs no
+// trained operator. A live spotter anywhere in the squad can guide it.
+Dictionary TftdMapNode::use_sensor(TftdUnitNode *actor, int item) {
+    Dictionary result;
+    result["ok"] = false;
+    if (!actor || unit_index(actor)<0 || !actor->is_conscious() || actor->get_faction()!=0 ||
+        _active_faction!=0 || any_unit_moving() || has_meta("equipment_pool") ||
+        item<0 || item>=int(_items.size())) return result;
+    const auto &sensor = _items[item];
+    if (sensor.type!=23 || sensor.owner!=actor || !tftd::is_hand(sensor.container)) return result;
+    const int cost = actor->get_max_tu()/4;
+    if (actor->get_tu()<cost) return result;
+    actor->spend_tu(cost);
+    Dictionary blips;
+    for (auto *u : _units) {
+        const int motion = int(u->get_meta("motion_points",0));
+        if (!motion || !u->is_conscious()) continue;
+        const auto delta = u->get_grid_pos()-actor->get_grid_pos();
+        const int size = u->get_size();
+        for (int j=0;j<size*size;++j) {
+            const Vector2i offset(delta.x+j%size,delta.y+j/size);
+            if (std::abs(offset.x)<=9 && std::abs(offset.y)<=9)
+                blips[offset] = std::max(int(blips.get(offset,0)), 1+std::min(5,motion/5));
+        }
+    }
+    result["ok"]=true;
+    result["blips"]=blips;
+    return result;
+}
+
+Dictionary TftdMapNode::use_mc_reader(TftdUnitNode *actor, TftdUnitNode *target, int item) {
+    Dictionary result;
+    result["ok"] = false;
+    result["message"] = "Hold the M.C. Reader in either hand";
+    if (!actor || unit_index(actor) < 0 || actor->get_faction() != 0 || _active_faction != 0 ||
+        !actor->is_conscious() || any_unit_moving() || has_meta("equipment_pool") ||
+        item < 0 || item >= int(_items.size())) return result;
+    const auto &reader = _items[item];
+    if (reader.owner != actor || reader.type != 46 || !tftd::is_hand(reader.container)) return result;
+    result["message"] = "Select a unit in sight of your squad";
+    if (!target || target->get_faction() == 0 || !target->is_conscious() || !target->is_visible()) return result;
+    const int index = unit_index(target);
+    if (index < 0) return result;
+    const auto boxes = unit_boxes();
+    if (!squad_sees(boxes, boxes[index])) return result;
+    const int cost = actor->get_max_tu() / 2;
+    result["message"] = "Not enough time units";
+    if (actor->get_tu() < cost) return result;
+    actor->spend_tu(cost);
+    result["ok"] = true;
+    result["message"] = "";
+    result["tu"] = cost;
+    result["strength"] = target->get_strength();
+    result["melee"] = target->get_melee_skill();
+    return result;
+}
+
 int TftdMapNode::molecular_attack(TftdUnitNode *actor,TftdUnitNode *target,bool panic) {
     if (!actor || !target || unit_index(actor)<0 || unit_index(target)<0 || !actor->is_conscious() || !target->is_conscious()
         || actor->get_tu()<25 || actor->get_faction()!=_active_faction || target->get_faction()!=1-_active_faction
@@ -1547,10 +1608,15 @@ void TftdMapNode::end_turn() {
     }
     if (_active_faction == 0) {
         ++_turn_number;
+        for (auto it = _smoke.begin(); it != _smoke.end();) {
+            if (--it->second<=0) it = _smoke.erase(it);
+            else ++it;
+        }
         advance_fires();
     }
     for (TftdUnitNode *u : _units) {
         if (u && u->get_faction() == _active_faction) {
+            u->set_meta("motion_points",0);
             if (const int bleeding = u->get_total_wounds(); bleeding > 0 && u->is_alive()) { // 1 health for every wound
                 prepare_death(u);
                 u->set_death_delay(0.0f);

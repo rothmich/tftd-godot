@@ -39,6 +39,7 @@ var _panel: Control # kit_screen.gd: the panel at the right, as the base screens
 var _dialog: Control # kit_screen.gd over everything while a window is open
 var _panel_art: RefCounted # geo_art.gd: the deep behind the globe
 var _arrived: Dictionary = {}
+var _contacts: Array = []
 var _panel_dirty := true
 var _music: AudioStreamPlayer # geo_music.gd
 var picking := false # Build New Base: a site for the new base to be clicked on the globe
@@ -60,6 +61,7 @@ func _ready() -> void:
 		var result: Dictionary = Engine.get_meta("tftd_mission_result")
 		Engine.remove_meta("tftd_mission_result")
 		state.apply_result(result)
+		_checkpoint()
 		if result.has("report") and not result.get("shown",false):_news.append({"what":"debrief","data":result.report})
 		for start in range(0,state.service_news.size(),5):
 			_news.append({"what":"service","names":state.service_news.slice(start,start+5)})
@@ -84,6 +86,12 @@ func _ready() -> void:
 	Engine.set_meta("tftd_geo_news", {"of": state, "queue": _news})
 	if Engine.has_meta("tftd_interception_result"): # back from an interception
 		_back_from_interception()
+	if Engine.has_meta("tftd_contact_reports"):
+		var reports:Array=Engine.get_meta("tftd_contact_reports")
+		Engine.remove_meta("tftd_contact_reports")
+		for report in reports:
+			_news.append({"what":"service","title":"Interception report","names":report})
+		if state.iron_slot():_checkpoint()
 	_next_news.call_deferred()
 
 # ---- the globe ----
@@ -275,17 +283,23 @@ func _run_clock(ticks: int) -> int:
 			var arrived: Array = state.move(piece)
 			# One dialog at a time. Other eligible fighters at this contact join the same battle.
 			if not arrived.is_empty():
+				_contacts.clear()
 				var first: Dictionary = arrived[0]
 				var group: Array = []
 				if first.target.kind == "uso":
 					group = state.interceptors_at(first.target.id)
 					if not group.is_empty(): first = group[0]
 				for craft in arrived:
+					if first.target.kind=="uso" and craft.target.kind=="uso" and craft.target.id not in _contacts and _contacts.size()<4:
+						if not state.interceptors_at(craft.target.id).is_empty():_contacts.append(craft.target.id)
+				for craft in arrived:
 					if craft != first and craft not in group: craft.status = "out"
 				_arrive(first)
 			var told: Array = BaseOps.advance(state, piece) # facilities built, research at midnight, the workshops by the hour
 			if state.strategy.get("classic",false) and state.clock.seconds%600==0:
 				told.append_array(GeoState.Strategy.ocean_tick(state,state.clock.seconds))
+			if state.clock.seconds%86400==0 or (state.iron_slot() and state.clock.seconds%3600==0):
+				_checkpoint()
 			news(told)
 			if not arrived.is_empty() or not told.is_empty() or state.clock.paused:
 				state.clock.drop()
@@ -444,8 +458,34 @@ func _engage(craft: Dictionary) -> void:
 				_after_fight()])
 		_window([craft.name, reason], options)
 		return
-	_window(["%s is in range" % craft.name, "of the alien sub.", "", "Engage?"],
-		[["Attack", func(): _attack(craft)], ["Disengage", func(): _break_off(craft, "%s breaks off." % craft.name)]])
+	var options:=[["Attack",func():_attack(craft)],["Disengage",func():_break_off(craft,"%s breaks off."%craft.name)]]
+	if _contacts.size()>1 and uso_id in _contacts:
+		options.insert(1,["Engage all %d contacts"%_contacts.size(),_attack_all])
+	_window(["%s is in range" % craft.name, "of the alien sub.", "", "Engage?"],options)
+
+func _attack_all() -> void:
+	var orders:=[]
+	for id in _contacts:
+		var sub:Dictionary=state.find(state.usos,id)
+		if sub.is_empty():continue
+		var pending:=[]
+		for craft in state.crafts:
+			if craft.status=="out" and craft.target.get("kind")=="uso" and craft.target.id==id and craft.get("arrival_time",-1)==state.clock.seconds:
+				craft.status="there"
+				pending.append(craft)
+		var group:Array=state.interceptors_at(id)
+		for craft in pending:
+			if craft not in group:craft.status="out"
+		if group.is_empty():continue
+		var setup:Dictionary=state.interception_for(id,group)
+		setup.seed+=int(id)
+		orders.append(setup)
+		for fighter in group:state.add_log("%s engages USO %d."%[fighter.name,id])
+	if orders.is_empty():
+		_after_fight()
+		return
+	Engine.set_meta("tftd_contact_orders",orders)
+	_go("res://interception/contacts.tscn")
 
 ## Into the interception: its setting in Engine's "tftd_interception" (geo_state.gd interception_for), the fight it is
 ## kept in "tftd_interception_of" so only its result is taken back.
@@ -477,6 +517,7 @@ func _back_from_interception() -> void:
 	if of.get("of") != state or int(of.get("uso_id", -1)) != int(result.get("uso_id", -2)):
 		return
 	var lines: Array = state.apply_interception(result)
+	if state.iron_slot():_checkpoint()
 	_panel_dirty = true
 	if lines.is_empty():
 		return
@@ -548,6 +589,7 @@ func confirm_new_base() -> void:
 	var base:Dictionary
 	if state.strategy.get("placing",false):
 		state.place_first_base(_site.x,_site.y)
+		_checkpoint()
 		base=state.bases[0]
 	else:
 		base=BaseOps.found_base(state,"",_site.x,_site.y)
@@ -814,6 +856,9 @@ func _next_news() -> void:
 	if has_node("Ending"):return
 	if has_node("BaseRaid") or has_node("CampaignDesk") or _dialog.visible or picking or _leaving or not is_inside_tree():
 		return
+	if state.strategy.has("defeat"):
+		state.strategy.ending="defeat"
+		_news.clear()
 	if state.strategy.has("ending") and _news.is_empty():
 		state.clock.paused=true
 		var won=state.strategy.ending=="victory"
@@ -822,16 +867,15 @@ func _next_news() -> void:
 			var slides=preload("res://geoscape/ending.gd").new()
 			slides.name="Ending"
 			add_child(slides)
+			_music.stream_paused=true
 			slides.finished.connect(func():
+				_music.stream_paused=false
 				slides.name="FinishedSlides"
 				_next_news.call_deferred())
 			slides.start(TFTD_ROOT,won)
 			return
-		var ending=["T’LETH DESTROYED","The Sleeper is dead.","X-COM has saved Earth."] if won else ["PROJECT TERMINATED","The expedition to T’leth failed."]
+		var ending=["T’LETH DESTROYED","The Sleeper is dead.","X-COM has saved Earth."] if won else ["PROJECT TERMINATED",state.strategy.get("defeat","The expedition to T’leth failed.")]
 		_window(ending+["Final score %d"%state.score],[["Main menu",_to_menu]])
-		return
-	if state.bases.is_empty() and state.strategy.has("defeat"):
-		_window(["PROJECT TERMINATED",state.strategy.defeat],[["Main menu",_to_menu]])
 		return
 	if _news.is_empty(): return
 	var n: Dictionary = _news.pop_front()
@@ -865,7 +909,7 @@ func _next_news() -> void:
 			_notice(["Mission debriefing","Aliens killed %d     Captured %d"%[report.kills,report.live],
 				"Civilians saved %d     Lost %d"%[report.saved,report.dead],"Mission score %d"%report.points],[ok])
 		"service":
-			_notice(["Personnel report"] + _list(n.names),[ok])
+			_notice([n.get("title","Personnel report")] + _list(n.names),[ok])
 		"salvage":
 			_notice(["Recovered at base"]+_list(n.names),[ok,["Research archive",_desk.bind("ufopaedia")]])
 		"contact":
@@ -876,9 +920,6 @@ func _next_news() -> void:
 			elif n.target>=0: choices.append(["Dispatch",_desk.bind("missions")])
 			_notice([n.title]+_wrap(n.message.replace(" â€¢ "," - ")),choices)
 		"budget":
-			if state.strategy.has("defeat"):
-				_window(["PROJECT TERMINATED",state.strategy.defeat,n.row.period],[["Main menu",_to_menu]])
-				return
 			_notice([n.row.get("warning","Monthly report")+" - "+n.row.period,"X-COM %d   Aliens %d   Rating %+d" % [n.row.xcom,n.row.alien,n.row.rating],
 				"Funding $%d" % n.row.income,"Upkeep $%d" % n.row.cost,"Balance $%d" % n.row.funds,
 				"Next funding $%d (%+d)" % [n.row.next_income,n.row.change]],[ok,["Council report",_desk.bind("funding")]])
@@ -966,7 +1007,12 @@ func _go(path: String) -> void:
 	_leaving = true
 	get_tree().change_scene_to_file(path)
 
+func _checkpoint() -> void:
+	if get_tree().current_scene!=self or state.strategy.get("placing",false):return
+	if not state.checkpoint(): _news.append({"what":"service","title":"Saved games","names":["Autosave failed. Check free disk space."]})
+
 func _to_menu() -> void:
+	if state.iron_slot():_checkpoint()
 	_go(MENU_SCENE)
 
 static func site_name(site: Dictionary) -> String:

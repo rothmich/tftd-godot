@@ -79,6 +79,8 @@ float noise3(vec3 p) {
 float complexion_noise(vec3 p) { return noise3(p); }
 #include "res://shaders/human_face.gdshaderinc"
 
+#include "res://shaders/triscene.gdshaderinc"
+
 void vertex() {
 	v_pos = skinned_body ? CUSTOM2.xyz : VERTEX + part_offset;
 	v_normal = NORMAL;
@@ -112,7 +114,13 @@ void vertex() {
 		NORMAL = turn_by(rot,NORMAL);
 		VERTEX.z += flex;
 	}
-	if (!skinned_body) VERTEX = react_limb(VERTEX, v_pos, part_offset, hand_cut);
+	if (!skinned_body) {
+		if (hand_cut.w < -0.5) {
+			triscene_pose(VERTEX, NORMAL, v_pos, part_offset, hand_cut);
+		} else {
+			VERTEX = react_limb(VERTEX, v_pos, part_offset, hand_cut);
+		}
+	}
 	if (joint_at.w != 0.0) {
 		float k = smoothstep(-1.0, 1.0, (VERTEX.y - joint_at.y) / joint_at.w);
 		vec4 q = normalize(mix(vec4(0.0, 0.0, 0.0, 1.0), joint_turn * (joint_turn.w < 0.0 ? -1.0 : 1.0), k));

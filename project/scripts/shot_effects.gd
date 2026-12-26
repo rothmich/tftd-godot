@@ -199,6 +199,7 @@ func _update_fire(delta: float) -> void:
 		return
 	_fire_poll = 0.1
 	_update_drone_marks()
+	_update_smoke()
 	var fires := battlefield.fire_tiles()
 	var wet: bool = battlefield.get("depth") != 0
 	var visible := {}
@@ -1163,3 +1164,34 @@ static func _torpedo() -> Node3D:
 		mi.rotation.z = p[3]
 		body.add_child(mi)
 	return body
+
+var _clouds := {}
+var _cloud_quad: QuadMesh
+
+func _update_smoke() -> void:
+	var smoke := battlefield.smoke_tiles()
+	for tile in _clouds.keys():
+		if not smoke.has(tile):
+			_clouds[tile].queue_free()
+			_clouds.erase(tile)
+	for tile in smoke:
+		var visible_here: bool = tile.z <= battlefield.get_visible_level() and battlefield.get_tile_fog(tile)==255
+		if not visible_here:
+			if _clouds.has(tile): _clouds[tile].visible=false
+			continue
+		if not _cloud_quad:
+			_cloud_quad=QuadMesh.new()
+			_cloud_quad.size=Vector2(3.9,3.2)
+			var material := ShaderMaterial.new()
+			material.shader=preload("res://shaders/dye.gdshader")
+			material.set_shader_parameter("wet",battlefield.depth!=0)
+			_cloud_quad.material=material
+		if not _clouds.has(tile):
+			var cloud := MeshInstance3D.new()
+			cloud.mesh=_cloud_quad
+			cloud.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(cloud)
+			cloud.global_position=battlefield.unit_world_pos(tile)+Vector3.UP*1.15
+			_clouds[tile]=cloud
+		_clouds[tile].visible=true
+		_clouds[tile].set_instance_shader_parameter("density",smoke[tile]/15.)

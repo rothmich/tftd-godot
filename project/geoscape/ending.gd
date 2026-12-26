@@ -1,5 +1,10 @@
 extends CanvasLayer
 signal finished
+var video:RefCounted
+var player:AudioStreamPlayer
+var video_index:=0
+var video_clock:=0.
+
 var folder:String
 var prefix:String
 var last:int
@@ -58,7 +63,7 @@ static func slide(path:String)->Image:
 	if dest!=rgb.size():return null
 	return Image.create_from_data(320,200,false,Image.FORMAT_RGB8,rgb)
 
-func start(root:String,won:bool):
+func start(root:String,won:bool,prefer_video:=true):
 	layer=105
 	folder=root.path_join("FLOP_INT")
 	prefix="OUT" if won else "GAO"
@@ -89,7 +94,35 @@ func start(root:String,won:bool):
 	caption.add_theme_font_size_override("font_size",20)
 	add_child(timer)
 	timer.timeout.connect(advance)
+	video=preload("res://geoscape/tftd_video.gd").new()
+	if prefer_video and video.open(root.path_join("ANIMS/"+("OUTRO.VID" if won else "GAMEOVER.VID"))) and video.decode(0):
+		picture.anchor_bottom=1.
+		picture.texture=ImageTexture.create_from_image(video.image())
+		player=AudioStreamPlayer.new()
+		player.stream=video.sound
+		add_child(player)
+		player.play()
+		return
+	video=null
 	advance()
+
+func _process(delta:float):
+	if video==null:return
+	video_clock+=delta
+	var next:=int(video_clock/video.seconds)
+	if next>=video.offsets.size():
+		advance()
+		return
+	if next<=video_index:return
+	while video_index<next:
+		video_index+=1
+		if not video.decode(video_index):
+			video=null
+			player.stop()
+			picture.anchor_bottom=.78
+			advance()
+			return
+	picture.texture.update(video.image())
 
 func _input(e):
 	if e is InputEventKey and e.pressed and not e.echo:
@@ -101,6 +134,10 @@ func _input(e):
 		if e.button_index==MOUSE_BUTTON_LEFT:advance()
 
 func advance():
+	if video!=null:
+		video=null
+		player.stop()
+		frame=last
 	while frame<last:
 		frame+=1
 		var img=slide(folder.path_join("%s%02d.LBM"%[prefix,frame]))

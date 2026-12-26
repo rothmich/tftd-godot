@@ -149,6 +149,8 @@ func _build_mission() -> void:
 		quick_level=deployment.difficulty
 		battle_hour=deployment.get("hour",12)
 		var layout=Stages.layout(terrain,deployment.seed)
+		if not pending_restore.is_empty():
+			layout=pending_restore.get("interior_layout",Stages.legacy_layout(terrain,deployment.seed))
 		map_name=layout[0][0]
 		mcd_names=PackedStringArray(preload("res://geoscape/terrain_gallery.gd").BANKS[terrain])
 		set_meta("interior_blocks",layout)

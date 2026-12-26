@@ -89,6 +89,7 @@ func _ready() -> void:
 	extra.pressed.connect(show_more.bind(true))
 	actions.add_child(extra)
 	for pair in [["Save game","Save"],["Load game","Load"],["Exit game","Exit"]]:
+		if Records.iron_slot() and pair[1]=="Load":continue
 		var action:=button(pair[0])
 		if pair[1]=="Save" and (not battle._mine() or battle._effects.is_flying() or battle._towing>0 or battle._map.any_unit_dying()):
 			action.disabled=true
@@ -133,12 +134,21 @@ func open_page(which:String) -> void:
 	if which=="Exit":
 		status.text="Exit to desktop? Unsaved progress will be lost."
 		var leave:=button("Exit game")
-		leave.pressed.connect(func(): get_tree().quit())
+		if Records.iron_slot():status.text="Ironman saves before exiting. Finish any action first."
+		leave.pressed.connect(func():
+			if Records.iron_slot():
+				var issue:=Records.save(battle,Records.iron_slot())
+				if issue!="":
+					status.text=issue
+					return
+			get_tree().quit())
 		slots.add_child(leave)
 	else:
-		for i in range(1,7):
+		var choices=range(0 if which=="Load" else 1,7)
+		if Records.iron_slot():choices=[Records.iron_slot()]
+		for i in choices:
 			var data:=Records.read(i)
-			var b:=button("%d     %s" % [i,Records.describe(data)])
+			var b:=button("%s     %s" % ["Ironman" if i>=10000 else ("Auto" if i==0 else str(i)),Records.describe(data)])
 			b.disabled=which=="Load" and data.is_empty()
 			b.pressed.connect(slot_action.bind(i))
 			slots.add_child(b)

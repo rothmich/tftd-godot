@@ -120,6 +120,8 @@ private:
     TftdUnitNode *_selected_unit = nullptr;
     int _turn_number = 1;
     std::map<Vector3i, int> _fires; // rounds remaining, in stable spread order
+    std::map<Vector3i, int> _smoke;
+    Dictionary smoke_tiles() const;
     void advance_fires();
     void expose_to_fire(TftdUnitNode *unit, bool round_start);
     void ignite(const Vector3i &tile, int power, bool phosphor);
@@ -419,6 +421,8 @@ public:
     // 0 = no step possible, 1 = all the way, 2 = part of the way, 3 = toward the nearest place it can reach.
     int order_move_toward(const Vector3i &dest, int keep_tu);
     void end_turn();
+    Dictionary use_sensor(TftdUnitNode *actor, int item);
+    Dictionary use_mc_reader(TftdUnitNode *actor, TftdUnitNode *target, int item);
     int molecular_attack(TftdUnitNode *actor, TftdUnitNode *target, bool panic);
     int objective_count(int special) const;
     int get_turn_number() const { return _turn_number; }

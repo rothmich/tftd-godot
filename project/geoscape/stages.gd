@@ -6,7 +6,59 @@ const NEXT={"CARGO_SHIP_P1":"CARGO_SHIP_P2","CRUISE_SHIP_P1":"CRUISE_SHIP_P2",
 const BANK={"CARGO_SHIP_P2":"CARGO","CRUISE_SHIP_P2":"LINERB","ARTIFACT_SITE_P2":"GRUNGE",
 	"ALIEN_COLONY_P2":"A_BASE","TLETH_P1":"ALSHIP","TLETH_P2":"LEVEL","TLETH_P3":"CRYPT"}
 
+# Use the installed TFTD mapScripts/terrains block groups. Draw from all
+# fitting positions, retrying only when the remaining rooms cannot fit.
 static func layout(bank:String,seed_value:int)->Array:
+	if not bank in ["ALSHIP","GRUNGE","A_BASE"]:return legacy_layout(bank,seed_value)
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=seed_value
+	var side:=4 if bank=="GRUNGE" else 6
+	for attempt in 128:
+		var used:={}
+		var blocks:=[]
+		var put:=func(id:int,pos:Vector2i):
+			blocks.append(["%s%02d"%[bank,id],pos.x,pos.y])
+			var size:=2 if id>=11 else 1
+			for dx in size:
+				for dy in size:used[pos+Vector2i(dx,dy)]=true
+		var draw:=func(id:int,width:int):
+			var options:=[]
+			for y in side-width+1:
+				for x in side-width+1:
+					var pos:=Vector2i(x,y)
+					if used.has(pos):continue
+					if width==2 and (used.has(pos+Vector2i.RIGHT) or used.has(pos+Vector2i.DOWN) or used.has(pos+Vector2i.ONE)):continue
+					options.append(pos)
+			if options.is_empty():return false
+			put.call(id,options[rng.randi_range(0,options.size()-1)])
+			return true
+		if bank=="ALSHIP":
+			for x in [0,5]:
+				for y in [0,5]:put.call(0,Vector2i(x,y))
+			put.call(3,Vector2i(rng.randi_range(1,4),5))
+			var first:=rng.randi_range(1,4)
+			put.call(1,Vector2i(first,0))
+			put.call(2,Vector2i(1+(first-1+rng.randi_range(1,3))%4,0))
+		else:
+			draw.call(15,2)
+			for i in 2:draw.call(4 if bank=="GRUNGE" else 0,1)
+		var count:int={"ALSHIP":3,"GRUNGE":2,"A_BASE":4}[bank]
+		var complete:=true
+		for i in count:
+			if not draw.call(rng.randi_range(11,17 if bank=="ALSHIP" else 14),2):
+				complete=false
+				break
+		if not complete:continue
+		for y in side:
+			for x in side:
+				if used.has(Vector2i(x,y)):continue
+				var id:=rng.randi_range(5 if bank=="GRUNGE" else 4,10)
+				if bank=="A_BASE":id=7 if rng.randi_range(1,5)<=2 else rng.randi_range(8,9)
+				put.call(id,Vector2i(x,y))
+		return blocks
+	return legacy_layout(bank,seed_value)
+
+static func legacy_layout(bank:String,seed_value:int)->Array:
 	var blocks=[]
 	var rng=RandomNumberGenerator.new()
 	rng.seed=seed_value

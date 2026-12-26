@@ -233,13 +233,27 @@ static func from_json(text: String) -> RefCounted:
 	var d = JSON.parse_string(text)
 	return from_dict(d) if d is Dictionary else null
 
+func iron_slot() -> int:
+	return int(strategy.get("ironman",0))
+
+static func iron_path(id:int) -> String:
+	return SAVE_DIR+"/iron%d.run"%id
+
+func checkpoint() -> bool:
+	return save("iron" if iron_slot() else "auto")
+
 func save(slot: String) -> bool:
+	if iron_slot() and slot!="iron":return false
 	DirAccess.make_dir_recursive_absolute(SAVE_DIR)
-	var f := FileAccess.open("%s/%s.json" % [SAVE_DIR, slot], FileAccess.WRITE)
-	if f == null:
-		return false
-	f.store_string(to_json())
-	return true
+	var file:=iron_path(iron_slot()) if iron_slot() else "%s/%s.json" % [SAVE_DIR,slot]
+	var f:=FileAccess.open(file+".tmp",FileAccess.WRITE)
+	if not f:return false
+	var text:=to_json()
+	f.store_string(text)
+	f.flush()
+	f.close()
+	if FileAccess.get_file_as_string(file+".tmp")!=text:return false
+	return DirAccess.rename_absolute(file+".tmp",file)==OK
 
 static func load_slot(slot: String) -> RefCounted:
 	var path := "%s/%s.json" % [SAVE_DIR, slot]
@@ -360,8 +374,8 @@ func settle_month(at := -1) -> Dictionary:
 	funds += int(row.net)
 	row.funds = funds
 	if strategy.get("classic",false):
-		var poor:bool=row.rating < -900
-		var debt:bool=funds < -1000000
+		var poor:bool=row.rating <= -900+100*int([0,1,2,4,6][difficulty])
+		var debt:bool=funds <= -1000000
 		if (poor and strategy.get("poor",false)) or (debt and strategy.get("debt",false)):
 			strategy.defeat="Council funding withdrawn"
 			clock.paused=true

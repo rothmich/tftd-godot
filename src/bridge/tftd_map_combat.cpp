@@ -776,6 +776,12 @@ void TftdMapNode::explode(const Vector3i &center, const tftd::WeaponType &weapon
     blasts({{center, weapon.power, 0}}, weapon.blast_radius, tftd::terrain_damage_type(weapon), attacker, delay, res);
 }
 
+Dictionary TftdMapNode::smoke_tiles() const {
+    Dictionary result;
+    for (const auto &[pos,density] : _smoke) result[pos]=density;
+    return result;
+}
+
 Dictionary TftdMapNode::fire_tiles() const {
     Dictionary result;
     for (const auto &[tile, turns] : _fires) result[tile] = turns;
@@ -901,6 +907,16 @@ void TftdMapNode::blasts(std::vector<tftd::SecondaryBlast> queue, int radius, in
             radius = b.power / 10, damage_type = 2;
         }
         const auto blast = tftd::spread_blast(_map_data, _mcd_table, b.tile, b.power, radius);
+        if (damage_type==9) {
+            for (const auto &t : blast) {
+                if (t.tile.z!=b.tile.z || t.power<=0) continue;
+                if (_smoke[t.tile]<10) {
+                    _fires.erase(t.tile);
+                    _smoke[t.tile]=tftd::roll(7,15);
+                }
+            }
+            continue;
+        }
         if (b.tile.z>=0 && b.tile.z<int(_level_roots.size())) {
             if (auto *pool=TftdPool::find(_level_roots[b.tile.z]))
                 pool->splash(b.tile.x+.5f,b.tile.y+.5f,std::clamp(b.power*.027f,1.2f,3.f),impact_time);
@@ -1404,6 +1420,8 @@ bool TftdMapNode::check_reaction_fire(TftdUnitNode *mover) {
 }
 
 void TftdMapNode::_on_unit_step(const Vector3i &tile, TftdUnitNode *unit) {
+    const int motion = unit->get_size()>1 ? 30 : unit->get_stand_height()>16 ? 4 : 3;
+    unit->set_meta("motion_points", int(unit->get_meta("motion_points",0))+motion);
     const bool new_level = unit->get_parent() != _level_roots[tile.z];
     if (new_level) unit->reparent(_level_roots[tile.z]);
     // As in the game, the view goes up or down a level with a unit one sees stepping onto another (onto a rock's top,

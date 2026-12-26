@@ -112,9 +112,13 @@ class SoldierInfo extends "res://basescape/page.gd":
 		if s.get("recovery_days",0)>0:
 			Kit.text(px, 0, 67, 320, 9, "WOUNDED   %d DAYS TO RECOVERY" % s.recovery_days, 1)
 		var stats: Dictionary = s.get("stats", {})
-		for r in STAT_ROWS.size():
-			var row: Array = STAT_ROWS[r]
-			var y := 80 + r * 11
+		var rows := STAT_ROWS.duplicate()
+		if stats.get("psi_skill", 0) > 0:
+			rows.append(["M.C. Strength", "psi_strength", 144, 151, 794])
+			rows.append(["M.C. Skill", "psi_skill", 111, 116, -1])
+		for r in rows.size():
+			var row: Array = rows[r]
+			var y := 80 + r * 10
 			var v := int(stats.get(row[1], 0))
 			Kit.text(px, 6, y, 120, 9, Text.line(int(row[4]), row[0]), 1)
 			Kit.text(px, 131, y, 18, 9, str(v), 244)

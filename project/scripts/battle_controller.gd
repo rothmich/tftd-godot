@@ -612,7 +612,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if tile.x < 0:
 			return
 		if _mental_action:
-			_mental_attack(tile,_mental_action==13)
+			if _mental_action == 15:
+				_read_mind(tile)
+			else:
+				_mental_attack(tile, _mental_action == 13)
 			return
 		if _steering():
 			_add_waypoint(tile + Vector3i(0, 0, 1) if event.shift_pressed else tile)
@@ -658,11 +661,24 @@ func _unhandled_input(event: InputEvent) -> void:
 				3: _cost_label.text = "No way there: as close as possible"
 			_refresh_hud()
 
+var _saved_turn := -1
+
+func _turn_checkpoint() -> void:
+	if get_tree().current_scene!=self or _battle_over or _equipment_layer or _map.get_active_faction()!=0:return
+	if _map.get_turn_number()==_saved_turn or _map.any_unit_moving() or _map.any_unit_dying() or _effects.is_flying() or _panic_busy:return
+	if not Engine.has_meta("tftd_mission"):return
+	var records=preload("res://scripts/tactical_records.gd")
+	var issue:String=records.save(self,records.iron_slot())
+	if issue.begins_with("Finish"):return
+	_saved_turn=_map.get_turn_number()
+	if issue!="":_cost_label.text=issue
+
 func _process(delta: float) -> void:
 	_lamp_clock += delta
 	if _lamp_clock > 0.25 and _map: # aquanauts fall, flares are thrown and picked up
 		_lamp_clock = 0.0
 		_update_lamps()
+		_turn_checkpoint()
 		if not _battle_over and _objective()>0 and _map.get_map_cols()>0 and not _effects.is_flying():
 			_check_win_loss()
 	_spotted_clock -= delta
@@ -678,7 +694,95 @@ func _process(delta: float) -> void:
 	if _map and _map.any_unit_moving():
 		_refresh_hud() # TUs drop with every step
 
+func _mc_known(topic: String) -> bool:
+	var mission: Dictionary = Engine.get_meta("tftd_mission", {})
+	if mission.get("skirmish", false) or not Engine.has_meta("tftd_geo_state"):
+		return true
+	return topic in Engine.get_meta("tftd_geo_state").researched
+
+func _scan_motion() -> void:
+	if not _mine() or not _mc_known("Particle Disturbance Sensor"): return
+	var actor := _map.get_selected_unit()
+	var scan := _map.use_sensor(actor,_menu_item)
+	if not scan.ok:
+		_cost_label.text = "Check sensor and available time units"
+		return
+	_set_fire_mode(0)
+	_refresh_hud()
+	var dialog := AcceptDialog.new()
+	dialog.name = "MotionSensor"
+	dialog.title = "Particle Disturbance Sensor"
+	dialog.exclusive = true
+	add_child(dialog)
+	dialog.visibility_changed.connect(func():
+		if not dialog.visible: dialog.queue_free())
+	var display := preload("res://scripts/motion_sensor.gd").new()
+	display.blips = scan.blips
+	display.facing = actor.get_facing()
+	dialog.add_child(display)
+	dialog.popup_centered()
+
+func _read_mind(tile: Vector3i) -> void:
+	if not _mine() or not _mc_known("M.C. Reader"): return
+	var target := _map.unit_at(tile)
+	var result := _map.use_mc_reader(_map.get_selected_unit(), target, _menu_item)
+	if not result.ok:
+		_cost_label.text = result.message
+		return
+	_set_fire_mode(0)
+	_map.play_sound(43, target.global_position)
+	_refresh_hud()
+	_show_reader(target, result)
+
+func _show_reader(u: TftdUnitNode, scan: Dictionary) -> void:
+	var stats: Dictionary = u.get_meta("campaign_stats", {})
+	var stamina := int(stats.get("stamina", 60))
+	var rows := [
+		["Time units", u.get_tu(), u.get_max_tu()],
+		["Energy", u.get_meta("energy", stamina), stamina],
+		["Health", u.get_health(), u.get_max_health()],
+		["Stun", u.get_meta("stun_points", 0)], ["Fatal wounds", u.get_total_wounds()],
+		["Morale", u.get_meta("morale", 100)], ["Bravery", stats.get("bravery", 50)],
+		["Reactions", u.get_reactions()], ["Firing accuracy", u.get_firing_accuracy()],
+		["Throwing accuracy", stats.get("throwing", u.get_firing_accuracy())],
+		["Melee accuracy", scan.melee], ["Strength", scan.strength]]
+	if stats.get("psi_skill", 0) > 0:
+		rows.append(["M.C. strength", stats.get("psi_strength", 0)])
+		rows.append(["M.C. skill", stats.psi_skill])
+	var sides := ["Front", "Right", "Rear", "Left", "Under"]
+	for i in sides.size():
+		rows.append([sides[i] + " armour", u.get_plate(i)])
+	var dialog := AcceptDialog.new()
+	dialog.name = "MCReader"
+	dialog.title = "M.C. Reader   •   " + str(u.get_meta("alien_role", u.name)).capitalize()
+	dialog.exclusive = true
+	add_child(dialog)
+	dialog.visibility_changed.connect(func():
+		if not dialog.visible: dialog.queue_free())
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 6)
+	dialog.add_child(grid)
+	var half := (rows.size() + 1) / 2
+	for n in half * 2:
+		var index := n / 2 + (n % 2) * half
+		if index >= rows.size(): continue
+		var row: Array = rows[index]
+		var key := Label.new()
+		key.text = row[0]
+		key.add_theme_color_override("font_color", Color("9ecedd"))
+		grid.add_child(key)
+		var value := Label.new()
+		value.text = "%d / %d" % [row[1], row[2]] if row.size() == 3 else str(row[1])
+		value.custom_minimum_size.x = 86
+		grid.add_child(value)
+	dialog.popup_centered(Vector2i(540, 370))
+
 func _mental_attack(tile:Vector3i,panic:bool)->void:
+	if not _mc_known("M.C. Disruptor"):
+		_cost_label.text = "M.C. Disruptor research required"
+		return
 	if not _mine():return
 	var user=_map.get_selected_unit()
 	var target=_map.unit_at(tile)
@@ -941,13 +1045,19 @@ func _condition_changed(condition: String, unit: TftdUnitNode) -> void:
 
 func _resolve_panic(u: TftdUnitNode) -> void:
 	var action: String = u.get_meta("panic_action","")
-	if action.is_empty() or not u.is_conscious(): return
+	if action.is_empty(): return
+	if not u.is_conscious():
+		u.panic_action(false)
+		return
 	var titles := {"freeze":"Panicked and froze","flee":"Panicked and tried to flee","berserk":"Gone berserk"}
 	_condition_changed(titles[action],u)
 	if u.visible:
 		_cam.focus(u.global_position)
 		await get_tree().create_timer(.55,false).timeout
-	if not is_instance_valid(u) or not u.is_conscious() or _battle_over: return
+	if not is_instance_valid(u):return
+	if not u.is_conscious() or _battle_over:
+		u.panic_action(false)
+		return
 	u.panic_action(true)
 	if action=="flee":
 		var spots := _map.reachable_tiles_for(u,u.get_tu()).filter(func(t):
@@ -1052,6 +1162,9 @@ func _show_debrief() -> void:
 	_result_panel.present(_final_result,roster,title,location.replace("_"," "),interim)
 
 func _leave_mission() -> void:
+	if preload("res://scripts/tactical_records.gd").iron_slot():
+		_back_to_geoscape()
+		return
 	if not Engine.has_meta("tftd_geo_state"):
 		_return_to_menu()
 		return
@@ -1636,12 +1749,13 @@ func _build_original_panel(root: Control) -> void:
 		_shots_menu.id_pressed.connect(func(id: int):
 			if id == 2: _on_aimed_pressed()
 			elif id == 14: _show_medikit()
+			elif id == 16: _scan_motion()
 			elif id == 10: _prime()
-			elif id in [12,13]:
+			elif id in [12,13,15]:
 				_set_fire_mode(0)
 				_mental_action=id
 				_cam.set_cursor_mode(true,"aim")
-				_cost_label.text="Select a visible alien"
+				_cost_label.text = "Select a visible target" if id == 15 else "Select a visible alien"
 			elif id == 11:
 				_set_fire_mode(3)
 				_throw_item = _menu_item
@@ -1703,9 +1817,13 @@ func _show_hand_menu(hand: int) -> void:
 	var shots := mounted or types.is_empty() or (is_weapon and (hand == 2 or not right_weapon)) # the engine fights with this one
 	_menu_item = held.get("id", -1)
 	if not t.is_empty():
+		if held.type == 23 and _mc_known("Particle Disturbance Sensor"):
+			_shots_menu.action(16, "Use Sensor", u.get_max_tu()/4)
 		if held.type == 24:
 			_shots_menu.action(14, "Use Medi-Kit", 10)
-		if held.type==25:
+		if held.type == 46 and _mc_known("M.C. Reader"):
+			_shots_menu.action(15, "Use M.C. Reader", u.get_max_tu() / 2)
+		if held.type == 25 and _mc_known("M.C. Disruptor"):
 			_shots_menu.action(12,"Molecular Control",25)
 			_shots_menu.action(13,"Panic",25)
 		_shots_menu.action(11, "Throw", u.get_max_tu() * 25 / 100)
@@ -1838,6 +1956,8 @@ func _make_lamp(colour: Color) -> OmniLight3D:
 	lamp.omni_range = LAMP_REACH
 	lamp.omni_attenuation = 0.3 # nearly even to its edge: a shade a tile over 15 tiles, as the game fades it
 	lamp.light_energy = 0.9 * _darkness
+	# Squad lamps overlap at close range. Limit glare without reducing their reach.
+	lamp.light_specular = 0.10
 	lamp.shadow_enabled = false # the game's light goes through walls
 	lamp.visible = _darkness > 0.01
 	return lamp
@@ -2261,6 +2381,9 @@ func _toggle_sheet() -> void:
 		["Stun", str(u.get_meta("stun_points",0))], ["Armour · front / rear", "%d / %d" % [u.get_plate(0), u.get_plate(2)]],
 		["Right / left / under", "%d / %d / %d" % [u.get_plate(1), u.get_plate(3), u.get_plate(4)]], ["Firing accuracy", str(u.get_firing_accuracy())], ["Reactions", str(u.get_reactions())],
 		["Fatal wounds", _wounds_text(u)], ["Stance", "Kneeling" if u.is_kneeling() else "Standing"], ["In the right hand", str(u.get_weapon_key()).replace("_", " ").capitalize()]]
+	var mental: Dictionary = u.get_meta("campaign_stats", {})
+	if mental.get("psi_skill", 0) > 0:
+		rows.append(["M.C. strength / skill", "%d / %d" % [mental.get("psi_strength", 0), mental.psi_skill]])
 	if _map.can_shoot(u, false):
 		var burst: Dictionary = _map.auto_shot_info(u)
 		if not burst.is_empty():

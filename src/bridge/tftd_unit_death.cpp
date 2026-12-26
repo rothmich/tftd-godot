@@ -178,7 +178,7 @@ void TftdUnitNode::begin_death() {
     d.variant = std::min(2, static_cast<int>(d.rnd[6] * 3.0f));
 
     for (int i = 0; i < 4; ++i) d.from[i] = _arm_rot[i];
-    if (!_right_forearm) {
+    if (!_right_forearm || _type->gait == Gait::Tracks) {
         d.from[0] = d.from[1] = _left_arm->get_quaternion();
         d.from[2] = d.from[3] = _right_arm->get_quaternion();
     }
@@ -711,11 +711,18 @@ void TftdUnitNode::die_hovering(float t) {
 // The forelegs give way, then it rolls over on its side with the legs slack.
 void TftdUnitNode::die_on_fours(float t) {
     const Death &d = _death;
-    const float strike = 0.95f;
-    const float stumble = ramp(0.0f, 0.42f, t) * (1.0f - ramp(0.45f, strike, t));
+    const float strike = .77f;
+    const float stumble = ramp(0.0f, 0.26f, t) * (1.0f - ramp(0.30f, strike, t));
     const float u = std::clamp((t - 0.35f) / (strike - 0.35f), 0.0f, 1.0f);
     const float after = std::clamp((t - strike) / 0.35f, 0.0f, 1.0f);
-    const float roll = std::pow(u, 1.8f) * 82.0f - 6.0f * std::sin(after * PI_F) * (1.0f - after);
+    const float roll = std::pow(u, 1.55f) * 87.0f - 4.0f * std::sin(after * PI_F) * (1.0f - after);
+    // Tail snaps after the shoulders hit. Leave the head slack on the floor.
+    const float lag = std::max(0.f,t-strike);
+    const float whip = std::sin(16.f*lag)*std::exp(-5.f*lag)*(1.f-ramp(1.28f,1.65f,t));
+    const Vector4 motion(.04f*d.side*stumble, -.17f*stumble, d.side*(.37f*whip-.22f*stumble), -2.f);
+    _torso->set_instance_shader_parameter("hand_cut", motion);
+    if (auto *far = Object::cast_to<MeshInstance3D>(_torso->get_node_or_null(NodePath("Far"))))
+        far->set_instance_shader_parameter("hand_cut", motion);
     const Basis turn = Basis(up(), d.yaw_from) * Basis(Vector3(0, 0, 1), d.side * roll * DEG) * Basis(Vector3(1, 0, 0), -20.0f * stumble * DEG);
 
     static constexpr float SLACK[4][2] = {{4, 24}, {10, -6}, {6, -22}, {2, 12}}; // out, forward: forelegs, hind legs
@@ -726,7 +733,7 @@ void TftdUnitNode::die_on_fours(float t) {
     float trunk = lowest(RIG_TORSO, Transform3D(turn, body.xform(_rig->joint[RIG_TORSO]))), all = trunk;
     for (int i = 0; i < 4; ++i) {
         const float s = i % 2 == 0 ? -1.0f : 1.0f;
-        Quaternion q = d.from[FROM[i]].slerp(limb(s, 8.0f, i < 2 ? 52.0f : 20.0f), ramp(0.0f, 0.4f, t));
+        Quaternion q = d.from[FROM[i]].slerp(limb(s, 8.0f, i < 2 ? (i == 0 ? 41.f : 56.f) : (i == 2 ? -14.f : 9.f)), ramp(0.0f, 0.4f, t));
         q = q.slerp(limb(s, SLACK[i][0], SLACK[i][1] + (d.rnd[i] - 0.5f) * 14.0f), ramp(0.5f, strike + 0.2f, t));
         xf[i] = Transform3D(turn * Basis(q), body.xform(_rig->joint[PIECES[i]]));
         all = std::min(all, lowest(PIECES[i], xf[i]));
@@ -766,7 +773,7 @@ void TftdUnitNode::die_as_wreck(float t) {
         Basis(Vector3(1, 0, 0), (2.2f * sunk + 2.0f * kick) * DEG);
     Transform3D body(turn, d.start);
     float low = lowest(RIG_TORSO, Transform3D(turn, turn.xform(_rig->joint[RIG_TORSO])));
-    for (int wheels : {RIG_THIGH_L, RIG_THIGH_R}) { // rollers are parts of their own
+    for (int wheels : {RIG_THIGH_L, RIG_THIGH_R, RIG_FORE_L, RIG_FORE_R}) { // rollers are parts of their own
         if (!_rig->hull[wheels].empty()) low = std::min(low, lowest(wheels, Transform3D(turn, turn.xform(_rig->joint[wheels]))));
     }
     body.origin.y = -low - 0.03f * sunk;

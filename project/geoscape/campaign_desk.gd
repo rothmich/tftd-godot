@@ -365,26 +365,46 @@ class Plot extends Control:
 
 func records() -> void:
 	heading.text="Saved games"
+	if state and state.iron_slot():
+		line("Ironman   •   One checkpoint",true)
+		line("Only the current game can be saved.")
+		button(row(),"Save checkpoint",func(): heading.text="Checkpoint saved" if state.checkpoint() else "Cannot save")
+		return
 	var battle_records=preload("res://scripts/tactical_records.gd")
 	var first:=true
-	for n in range(1,7):
+	for n in range(0,7):
 		var snapshot:Dictionary=battle_records.read(n)
 		if snapshot.is_empty():continue
 		if first:line("Battlescape",true)
 		first=false
 		var slot:=row()
-		line("%d    %s" % [n,battle_records.describe(snapshot)],false,slot)
+		line("%s    %s" % ["Auto" if n==0 else str(n),battle_records.describe(snapshot)],false,slot)
 		button(slot,"Resume",resume_battle.bind(n))
 	line("Campaign",true)
 	var manager=load("res://geoscape/geo_state.gd")
-	for i in range(1,7):
-		var key:="slot%d" % i
-		var saved=manager.load_slot(key)
+	var keys:=range(0,7)
+	if DirAccess.dir_exists_absolute(manager.SAVE_DIR):
+		for file in DirAccess.get_files_at(manager.SAVE_DIR):
+			if file.begins_with("iron") and file.ends_with(".run") and file.substr(4).get_basename().is_valid_int():
+				keys.append(int(file.substr(4).get_basename()))
+	for i in keys:
+		var key:="auto" if i==0 else "slot%d" % i
+		var saved
+		if i>=10000:
+			var file:String=manager.iron_path(i)
+			var snapshot:Dictionary=battle_records.read_file(file)
+			if not snapshot.is_empty():
+				var slot:=row()
+				line("Ironman    "+battle_records.describe(snapshot),false,slot)
+				button(slot,"Resume",resume_battle.bind(i))
+				continue
+			saved=manager.from_json(FileAccess.get_file_as_string(file))
+		else:saved=manager.load_slot(key)
 		var r:=row()
 		var desc:="Empty"
 		if saved: desc="%s    %s    $%d" % [saved.clock.text(),saved.LEVELS[saved.difficulty],saved.funds]
-		line("%d    %s" % [i,desc],false,r)
-		if state:
+		line("%s    %s" % ["Ironman" if i>=10000 else ("Auto" if i==0 else str(i)),desc],false,r)
+		if state and i>0 and i<10000:
 			var save_button:=button(r,"Save",func(): pass)
 			save_button.pressed.connect(func():
 				if saved and save_button.text!="Replace?":

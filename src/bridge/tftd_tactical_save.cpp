@@ -34,7 +34,7 @@ Dictionary TftdMapNode::tactical_snapshot() const {
         for (int j = 0; j < int(_units.size()); ++j)
             if (u->has_sighted(_units[j]->get_instance_id())) seen.push_back(j);
         Dictionary meta;
-        for(const char *key:{"energy","morale","morale_restored","original_side","killed_by","panic_turn","campaign_stats","magnetic_ion","stun_points","sws_ammo"})
+        for(const char *key:{"motion_points","energy","morale","morale_restored","original_side","killed_by","panic_turn","campaign_stats","magnetic_ion","stun_points","sws_ammo"})
             if(u->has_meta(key)) meta[key]=u->get_meta(key);
         PackedInt32Array plates;
         for (int value : u->_plates) plates.push_back(value);
@@ -66,6 +66,7 @@ Dictionary TftdMapNode::tactical_snapshot() const {
         tiles.push_back(t.north_wall); tiles.push_back(t.object);
     }
     out["tiles"] = tiles;
+    out["smoke"] = smoke_tiles();
     out["fires"] = fire_tiles();
     out["drone_trail"] = Dictionary(get_meta("drone_trail", Dictionary())).duplicate();
     Dictionary burning;
@@ -135,6 +136,13 @@ bool TftdMapNode::restore_tactical(const Dictionary &s) {
         if (valid(t) && _map_data.at(t.x,t.y,t.z).floor == int(saved_trail[t])) trail[t] = saved_trail[t];
     }
     set_meta("drone_trail", trail);
+    _smoke.clear();
+    const Dictionary smoke = s.get("smoke", Dictionary());
+    const Array clouds = smoke.keys();
+    for (int i=0;i<clouds.size();++i) {
+        Vector3i t=clouds[i];
+        if (valid(t) && int(smoke[t])>0) _smoke[t]=std::min(15,int(smoke[t]));
+    }
     _fires.clear();
     const Array sites = fires.keys();
     for (int j = 0; j < sites.size(); ++j) {
@@ -170,7 +178,7 @@ bool TftdMapNode::restore_tactical(const Dictionary &s) {
         if (key.begins_with("TDXCOM_")) u->set_look(int(a[8]));
         const Dictionary status=s.get("status",Dictionary());
         const Dictionary meta=status.get(i,Dictionary());
-        for(const char *key:{"energy","morale","morale_restored","original_side","killed_by","panic_turn","campaign_stats","magnetic_ion","stun_points"})
+        for(const char *key:{"motion_points","energy","morale","morale_restored","original_side","killed_by","panic_turn","campaign_stats","magnetic_ion","stun_points"})
             if(meta.has(key)) u->set_meta(key,meta[key]);
         if (u->has_meta("sws_capacity") && meta.has("sws_ammo"))
             u->set_meta("sws_ammo", std::clamp(int(meta["sws_ammo"]), 0, int(u->get_meta("sws_capacity"))));

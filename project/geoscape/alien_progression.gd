@@ -55,8 +55,8 @@ static func roster(site: Dictionary, level: int, default_month: int) -> Array:
 		for j in count:
 			var tier: int=Tables.LEVELS[month][rng.randi_range(0,9)]
 			var gear: Array=[] if kits.is_empty() else Tables.KITS[kits[mini(tier,kits.size()-1)]]
-			var v:Array=preload("res://geoscape/mission_values.gd").UNITS.get(role,[10,30,0,50,60])
-			crew.append({"mental":{"psi_strength":v[1],"psi_skill":v[2],"bravery":v[3],"stamina":v[4]},"model":MODELS[role.get_slice("_",0)],"role":role,"stats":Tables.STATS[role],
+			var v:Array=preload("res://geoscape/mission_values.gd").UNITS.get(role,[10,30,0,50,60,50])
+			crew.append({"mental":{"psi_strength":v[1],"psi_skill":v[2],"bravery":v[3],"stamina":v[4],"throwing":v[5]},"model":MODELS[role.get_slice("_",0)],"role":role,"stats":Tables.STATS[role],
 				"items":gear,"tier":tier,"outside":rng.randi_range(1,100)<=int(group[5])})
 	return crew
 

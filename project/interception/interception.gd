@@ -45,6 +45,7 @@ var time_speed := 1              # 1, 2 or 4
 var _beams := {} # shot id -> contact point until the pulse resolves
 var paused := false
 var selected := 0
+var grouped := false
 var stay_on_end := false         # tests and pictures: keep the scene when the fight ends
 var finished := false
 var result := {}
@@ -1087,6 +1088,10 @@ func _close() -> void:
 	_apply_hits()
 	if not result.has("result"):
 		result = fight.result(uso_t.hits())
+	if grouped:
+		set_process(false)
+		ended.emit(result)
+		return
 	Engine.set_meta("tftd_interception_result", result)
 	ended.emit(result)
 	set_process(false)
