@@ -28,14 +28,13 @@ Manage research, production, crews, fuel and funding as alien activity changes a
 
 Damage from an interception carries over to the crash site. On the ground, floors can collapse, light affects sight and surviving aliens can be stunned for capture. Bring the squad and recovered equipment home, then prepare for the next contact.
 
-## Original artwork and rebuilt terrain
+## Rebuilt terrain
 
-Each pair shows the same map block and camera in Godot. The left side uses upscaled sprites from an original installation. The right side uses the Blender terrain library. Some tiles still use fallback artwork.
+The map blocks are drawn with the project's own Blender terrain library. Some tiles still use fallback artwork.
 
-| Original artwork in Godot | Rebuilt in Blender |
+| Island building | Underwater ruins |
 | --- | --- |
-| ![Island building with original sprites](docs/images/island-original.png) | ![Island building with rebuilt palms, railings and walls](docs/images/island-blender.png) |
-| ![Original underwater ruins](docs/images/atlantis-original.png) | ![Rebuilt underwater ruins](docs/images/atlantis-blender.png) |
+| ![Island building with rebuilt palms, railings and walls](docs/images/island-blender.png) | ![Rebuilt underwater ruins](docs/images/atlantis-blender.png) |
 
 ## Beta status
 
