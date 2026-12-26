@@ -445,6 +445,7 @@ public:
     void show_seen(const PackedByteArray &bits); // draws the map as if these seen bits were all X-COM knows (probe pictures)
     Vector3i get_tile_parts_xyz(const Vector3i &tile) const; // (floor, object, west * 65536 + north), for tests
     TftdUnitNode *unit_at(const Vector3i &tile) const;
+    void make_room_on_waking(TftdUnitNode *unit); // one coming round under another steps to a free tile beside him
     bool can_see(TftdUnitNode *viewer, TftdUnitNode *target) const;
     bool has_clear_shot(TftdUnitNode *shooter, const Vector3i &tile) const;
     bool weapon_blocked_on_land(TftdUnitNode *unit) const;

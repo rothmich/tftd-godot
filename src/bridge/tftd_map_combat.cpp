@@ -72,11 +72,41 @@ int TftdMapNode::unit_index(const TftdUnitNode *unit) const {
     return -1;
 }
 
+// The unit on a tile: one on his feet before one lying there unconscious (as in the game, a body can be stood over).
 TftdUnitNode *TftdMapNode::unit_at(const Vector3i &tile) const {
+    TftdUnitNode *lying = nullptr;
     for (TftdUnitNode *u : _units) {
-        if (u->is_alive() && u->covers(tile)) return u;
+        if (!u->is_alive() || !u->covers(tile)) continue;
+        if (u->is_conscious()) return u;
+        if (!lying) lying = u;
     }
-    return nullptr;
+    return lying;
+}
+
+// As in the game an unconscious unit is a body on the floor, and another may stand on its tile. If it comes round
+// while someone stands there, it gets up on the nearest free tile it could stand on (one size-one unit only).
+void TftdMapNode::make_room_on_waking(TftdUnitNode *unit) {
+    if (!unit || !unit->is_conscious() || unit->get_size() != 1) return;
+    const Vector3i at = unit->get_grid_pos();
+    auto taken = [&](const Vector3i &t) {
+        for (TftdUnitNode *u : _units)
+            if (u != unit && u->is_conscious() && u->covers(t)) return true;
+        return false;
+    };
+    if (!taken(at)) return;
+    for (int ring = 1; ring <= 4; ++ring) {
+        for (int dy = -ring; dy <= ring; ++dy) {
+            for (int dx = -ring; dx <= ring; ++dx) {
+                if (std::max(std::abs(dx), std::abs(dy)) != ring) continue;
+                const Vector3i t = at + Vector3i(dx, dy, 0);
+                if (t.x < 0 || t.y < 0 || t.x >= _map_data.cols || t.y >= _map_data.rows) continue;
+                if (!is_standable(t) || taken(t)) continue;
+                unit->set_grid_pos(t);
+                unit->set_position(world_pos_of(unit, t));
+                return;
+            }
+        }
+    }
 }
 
 bool TftdMapNode::can_see(TftdUnitNode *viewer, TftdUnitNode *target) const {
@@ -1077,6 +1107,7 @@ Dictionary TftdMapNode::use_medikit(TftdUnitNode *actor, TftdUnitNode *patient, 
     result["ok"] = true;
     result["message"] = "Treatment applied";
     patient->sync_stun();
+    make_room_on_waking(patient);
     update_visibility();
     return result;
 }
@@ -1319,7 +1350,7 @@ void TftdMapNode::settle(TftdUnitNode *u, float delay) {
         const int size = u->get_size();
         for (int i = 0; i < size * size && u->is_alive(); ++i) { // not on top of somebody else: beside him
             const TftdUnitNode *below = unit_at(p + Vector3i(i % size, i / size, 0));
-            if (!below || below == u) continue;
+            if (!below || below == u || !below->is_conscious()) continue; // landing on a body on the floor is fine
             find_room(u, p);
             break;
         }
@@ -1475,7 +1506,7 @@ void TftdMapNode::_on_unit_step(const Vector3i &tile, TftdUnitNode *unit) {
     const int size = unit->get_size();
     for (int i = 0; i < size * size && unit->next_tile(next); ++i) {
         const TftdUnitNode *other = unit_at(next + Vector3i(i % size, i / size, 0));
-        if (other && other != unit) unit->cancel_path(); // walked up to a unit nobody had seen
+        if (other && other != unit && other->is_conscious()) unit->cancel_path(); // walked up to a unit nobody had seen
     }
     if (check_reaction_fire(unit)) unit->cancel_path(); // being shot at stops the walk
     if (unit->get_faction() == 0 && spotted == 0 && unit->next_tile(next) && look_before_step(unit, next)) {

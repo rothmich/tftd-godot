@@ -1289,7 +1289,8 @@ static tftd::OccupiedSet collect_occupied(const std::vector<TftdUnitNode *> &uni
     tftd::OccupiedSet occ;
     for (const TftdUnitNode *u : units) {
         // A player order must not give away aliens nobody has spotted.
-        if (u && u != ignore && u->is_alive() && (ignore->get_faction() != 0 || u->is_visible())) {
+        // An unconscious unit is a body on the floor: it can be walked over and stood on, as in the game.
+        if (u && u != ignore && u->is_conscious() && (ignore->get_faction() != 0 || u->is_visible())) {
             const int size = u->get_size();
             for (int i = 0; i < size * size; ++i) occ.insert(u->get_grid_pos() + Vector3i(i % size, i / size, 0));
         }
@@ -1632,6 +1633,7 @@ void TftdMapNode::end_turn() {
             if (stun > 0 && u->is_alive()) {
                 u->set_meta("stun_points", stun - 1);
                 u->sync_stun();
+                make_room_on_waking(u);
                 if (!u->is_conscious()) {
                     if (u == _selected_unit) _selected_unit = nullptr;
                     continue;
