@@ -132,6 +132,7 @@ void TftdUnitNode::_bind_methods() {
     ClassDB::bind_method(D_METHOD("lie_on_back"), &TftdUnitNode::lie_on_back);
     ClassDB::bind_method(D_METHOD("set_glasses", "on"), &TftdUnitNode::set_glasses);
     ClassDB::bind_method(D_METHOD("get_part_point", "part"), &TftdUnitNode::get_part_point);
+    ClassDB::bind_method(D_METHOD("get_idle"), &TftdUnitNode::get_idle);
     ClassDB::bind_method(D_METHOD("get_body_height"), &TftdUnitNode::get_body_height);
     ClassDB::bind_method(D_METHOD("get_body_yaw"), &TftdUnitNode::get_body_yaw);
     ClassDB::bind_method(D_METHOD("set_hand_targets", "left", "right", "use_left", "work"), &TftdUnitNode::set_hand_targets, DEFVAL(true), DEFVAL(1.0f));
@@ -538,6 +539,8 @@ void TftdUnitNode::pose_arms(float swing, float blend) {
             } else {
                 grip += Vector3(.019f*std::sin(phase),.018f*std::cos(2.f*phase),-.025f*std::cos(phase))*weight;
                 dir.y += .019f*weight*std::sin(2.f*phase);
+                grip += _idle_hands; // standing about: the breath and a drift (tftd_unit_idle.cpp)
+                dir = Basis(Vector3(0,1,0), _idle_aim).xform(dir);
             }
         } else if (active && aiming) {
             // Extend the firing arm from its own shoulder.
@@ -561,9 +564,9 @@ void TftdUnitNode::pose_arms(float swing, float blend) {
             rest.x *= sign;
             rest.z -= arc*cycle;
             rest.y += .035f*std::cos(2.f*phase)*weight + .24f*arc*cycle + .24f*_kneel;
-            grip = sh + rest*length;
+            grip = sh + rest*length + _idle_hands;
             pitch += arc*.42f*cycle;
-            dir = Vector3(.05f*sign,std::sin(pitch),-std::cos(pitch));
+            dir = Basis(Vector3(0,1,0), _idle_aim).xform(Vector3(.05f*sign,std::sin(pitch),-std::cos(pitch)));
         }
         Basis &basis = active ? weapon_basis : gear_basis[side];
         basis = Basis::looking_at(dir);
@@ -988,6 +991,7 @@ void TftdUnitNode::animate(float dt) {
     }
 
     const bool legs = _type->gait == tftd::Gait::Walk && _rig && _rig->knees;
+    if (legs) tick_idle(dt); // standing about: breath, sway, glances (tftd_unit_idle.cpp)
     float swing = 0.0f;
     if (legs) {
         // Two-legged walk: each foot stays where it is put while it bears the weight and the knee lifts it forward
@@ -1056,6 +1060,12 @@ void TftdUnitNode::animate(float dt) {
             _left_leg->rotate_object_local(Vector3(0,0,1), bank);
             _right_leg->rotate_object_local(Vector3(0,0,1), bank);
         }
+        if (_idle_sway != 0.0f) { // standing about: the hips over one foot, then the other; the feet stay put
+            pelvis += Basis(Vector3(0, 1, 0), _current_yaw).xform(Vector3(_idle_sway, 0, 0));
+            const float bank = -_idle_sway / h;
+            _left_leg->rotate_object_local(Vector3(0,0,1), bank);
+            _right_leg->rotate_object_local(Vector3(0,0,1), bank);
+        }
         // Fold at the hips. Counter-transform both legs so turning the shoulders
         // carries the hands and gun together without sweeping the feet sideways.
         _left_leg->set_position(_rig->joint[tftd::RIG_THIGH_L]);
@@ -1082,6 +1092,11 @@ void TftdUnitNode::animate(float dt) {
     }
     pose_arms(swing, std::min(1.0f, dt * (_lively ? 6.0f : 14.0f)));
     if (_lively) live_head(dt);
+    else if (legs && _rig->neck && (_idle > 0.0f || _idle_neck_on)) { // the idle glance; left alone once it has faded
+        _idle_neck_on = _idle > 0.0f;
+        _bend[2] = _idle_neck_on ? _idle_neck : Quaternion();
+        apply_bends();
+    }
 }
 
 // How far one step carries the body: as long as the legs allow, up to a little more than half a tile.

@@ -100,6 +100,19 @@ private:
     float gesture_yaw(float yaw) const;
     void tick_gesture(float dt);
     static void bind_gesture_methods();
+    // Standing about (tftd_unit_idle.cpp): breathing, the weight from foot to foot, glances about, the weapon drifting.
+    float _idle = 0.0f;        // 0..1: how much of it shows; faded in while nothing else is going on
+    float _idle_time = 0.0f;
+    float _idle_seed = -1.0f;  // each unit its own rhythm (from its instance id)
+    float _idle_sway = 0.0f;   // the hips to the side, in metres (feet kept where they are)
+    Vector3 _idle_hands;       // added to the hands' places at rest: the breath, a drift
+    float _idle_aim = 0.0f;    // the weapon's drift to the side, radians
+    Quaternion _idle_neck;     // the head's glance and nod
+    bool _idle_neck_on = false;
+    void tick_idle(float dt);
+public:
+    float get_idle() const { return _idle; } // for tests: how much of the idle motion shows
+private:
     float _aim_yaw = 0.0f;
     float _aim_pitch = 0.0f;
     float _bob = 0.0f;
