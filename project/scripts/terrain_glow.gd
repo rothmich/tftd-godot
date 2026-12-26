@@ -130,8 +130,15 @@ func _tag_levels() -> void:
 				_tag(c, 1 << (LEVEL_LAYER + z))
 
 func _tag(node: Node, bits: int) -> void:
-	if node is VisualInstance3D:
+	if node is VisualInstance3D and node.layers != bits:
+		# Godot 4.6 does not pair lights again when a lit mesh's layers change: the old pairing is left behind, and
+		# when a light it was paired with is freed (a glow lamp rebuilt) the renderer reports "indexing did not unpair
+		# geometries from light" and later crashes on the freed light. Hidden for the change, the mesh is unpaired
+		# under its old layers and paired afresh under the new ones.
+		var shown: bool = node.visible
+		node.visible = false
 		node.layers = bits
+		node.visible = shown
 	for c in node.get_children():
 		_tag(c, bits)
 
