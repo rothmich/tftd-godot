@@ -54,7 +54,7 @@ void TftdUnitNode::tick_idle(float dt) {
     // Only when nothing else is going on. Out quickly, in slowly (and only after a short wait while it builds up).
     const bool quiet = is_conscious() && !_moving && _aim_timer <= 0.0f && !striking() && _present_timer <= 0.0f &&
         !gesturing() && _flinch_timer <= 0.0f && _flinch_delay <= 0.0f && _shudder_timer <= 0.0f && !_lively &&
-        _stride_blend < 0.05f && !has_meta("unconscious");
+        _stride_blend < 0.05f && !has_meta("unconscious") && !has_meta("no_idle"); // no_idle: a still model (renders)
     _idle += ((quiet ? 1.0f : 0.0f) - _idle) * std::min(1.0f, dt * (quiet ? 0.9f : 9.0f));
     if (_idle < 0.0005f) _idle = 0.0f;
     _idle_time += dt;

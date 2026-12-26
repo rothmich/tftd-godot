@@ -2,7 +2,9 @@ extends SceneTree
 func _initialize():run.call_deferred()
 func run():
 	# Render the whole rotation at double the old linear resolution.
+	root.mode=Window.MODE_WINDOWED # not the player's saved fullscreen or maximised window: its own size
 	root.size=Vector2i(1152,1344)
+	root.set_flag(Window.FLAG_NO_FOCUS,true) # rendered off to the side: never takes the player's keyboard or mouse
 	root.msaa_3d=Viewport.MSAA_4X
 	var world=Node3D.new()
 	root.add_child(world)
@@ -39,6 +41,7 @@ func run():
 		var actor=spec[0]
 		if "--sws" in OS.get_cmdline_user_args() and actor!="TANK01":continue
 		var unit=map.create_unit(actor,Vector3i.ZERO,4)
+		unit.set_meta("no_idle",true) # standing still: no breath or sway, so the turn loops without a jump
 		world.add_child(unit)
 		unit.position=Vector3.ZERO
 		cam.size=spec[1]
