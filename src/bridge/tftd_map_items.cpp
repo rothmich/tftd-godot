@@ -522,6 +522,7 @@ Array TftdMapNode::get_item_types() const {
         d["clip"] = t.clip;
         d["firearm"] = t.firearm;
         d["melee"] = t.melee;
+        d["damage"] = static_cast<int>(t.melee ? t.melee_damage : t.damage); // 5: stuns
         d["two_handed"] = t.two_handed;
         d["corpse"] = t.corpse;
         d["grenade"] = t.grenade;

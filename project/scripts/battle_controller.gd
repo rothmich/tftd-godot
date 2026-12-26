@@ -1465,9 +1465,11 @@ func _refresh_hud() -> void:
 	_level_label.text = "%d / %d" % [_map.get_visible_level() + 1, _map.get_level_count()]
 	_refresh_roster()
 	_refresh_panel()
-	_mode_btn_aimed.disabled = u != null and not _map.can_shoot(u, true)
+	var blow := _melee_action(u)
+	_mode_btn_aimed.disabled = u != null and (not _map.can_shoot(u, true) or blow != "")
 	_mode_btn_snap.disabled = u != null and not _map.can_shoot(u, false)
-	_mode_btn_snap.text = "Snap (%d TU)" % _map.get_shot_tu(u, false) if u and not _mode_btn_snap.disabled else "Snap"
+	var snap_text := blow if blow != "" else "Snap"
+	_mode_btn_snap.text = "%s (%d TU)" % [snap_text, _map.get_shot_tu(u, false)] if u and not _mode_btn_snap.disabled else snap_text
 	var aimed_text := "Launch" if u and _map.get_max_waypoints(u) > 0 else "Aimed"
 	_mode_btn_aimed.text = "%s (%d TU)" % [aimed_text, _map.get_shot_tu(u, true)] if u else aimed_text
 
@@ -1833,6 +1835,12 @@ func _show_hand_menu(hand: int) -> void:
 		_cost_label.text = WATER_ONLY
 		_refresh_hud()
 		if mounted: return
+	if shots and t.get("melee", false) and not t.get("firearm", false):
+		# A blade, a lance or the tazer: one blow, as in the game ("Stun" for the tazer, "Hit" for the rest).
+		if _map.can_shoot(u, false):
+			_shots_menu.action(1, _melee_action(u), _map.get_shot_tu(u, false), _map.get_hit_chance(u, false))
+		_shots_menu.present(get_viewport().get_mouse_position())
+		return
 	var burst: Dictionary = _map.auto_shot_info(u)
 	if shots and not burst.is_empty():
 		_shots_menu.action(4, "Auto Shot", burst.tu, burst.chance)
@@ -2285,6 +2293,17 @@ func _refresh_spotted() -> void:
 		b.pressed.connect(_look_at_alien.bind(seen[i]))
 		_spotted_root.add_child(b)
 
+## The blow of the hand weapon an aquanaut fights with: "Stun" for one that stuns (the Thermal Tazer), "Hit" for the
+## other blades and lances; "" for a gun or an empty hand.
+func _melee_action(u: TftdUnitNode) -> String:
+	if u == null or not u.is_melee() or not u.get_type_key().begins_with("TDXCOM_"):
+		return ""
+	var types: Array = _map.get_item_types()
+	for it in _map.get_unit_items(u):
+		if it.container in [2, 3] and it.type < types.size() and types[it.type].melee:
+			return "Stun" if int(types[it.type].get("damage", -1)) == 5 or it.type == 26 else "Hit"
+	return "Hit"
+
 func _look_at_alien(alien: TftdUnitNode) -> void:
 	if not is_instance_valid(alien):
 		return
@@ -2388,8 +2407,8 @@ func _toggle_sheet() -> void:
 		var burst: Dictionary = _map.auto_shot_info(u)
 		if not burst.is_empty():
 			rows.append(["Auto Shot", "%d%%, %d TU" % [burst.chance, burst.tu]])
-		rows.append(["Snap shot", "%d%%, %d TU" % [_map.get_hit_chance(u, false), _map.get_shot_tu(u, false)]])
-	if _map.can_shoot(u, true):
+		rows.append([_melee_action(u) if _melee_action(u) != "" else "Snap shot", "%d%%, %d TU" % [_map.get_hit_chance(u, false), _map.get_shot_tu(u, false)]])
+	if _map.can_shoot(u, true) and _melee_action(u) == "":
 		rows.append(["Launch" if _map.get_max_waypoints(u) > 0 else "Aimed shot", "%d%%, %d TU" % [_map.get_hit_chance(u, true), _map.get_shot_tu(u, true)]])
 	for r in rows:
 		for k in 2:

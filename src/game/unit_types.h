@@ -32,15 +32,17 @@ struct UnitType {
     const char *leaves = "";         // what comes out of the body when it dies
 };
 
+// Aquanauts outside a campaign (Battle Only) melee 30 and strength 30, the middle of a recruit's 20-40; a campaign
+// or skirmish soldier brings his own.
 // Aliens have the soldier (or terrorist) values of OpenXcom's units.rul and armors.rul.
 inline constexpr UnitType UNIT_TYPES[] = {
-    {"TDXCOM_0", "Aquanaut",   0, 60, 40, 45, 65, 12, 22, 3, "gauss rifle", "gauss rifle"},
-    {"TDXCOM_1", "Aquanaut",   0, 60, 40, 45, 65, 60, 22, 3, "gauss rifle", "gauss rifle"},  // Plastic Aqua-Armour
-    {"TDXCOM_2", "Aquanaut",   0, 60, 40, 45, 65, 132, 22, 3, "gauss rifle", "gauss rifle"}, // Ion Armour
+    {"TDXCOM_0", "Aquanaut",   0, 60, 40, 45, 65, 12, 22, 3, "gauss rifle", "gauss rifle", 30, 30},
+    {"TDXCOM_1", "Aquanaut",   0, 60, 40, 45, 65, 60, 22, 3, "gauss rifle", "gauss rifle", 30, 30},  // Plastic Aqua-Armour
+    {"TDXCOM_2", "Aquanaut",   0, 60, 40, 45, 65, 132, 22, 3, "gauss rifle", "gauss rifle", 30, 30}, // Ion Armour
     // The women of the squad: the same values, other models.
-    {"TDXCOM_0F", "Aquanaut", 0, 60, 40, 45, 65, 12, 22, 3, "gauss rifle", "gauss rifle"},
-    {"TDXCOM_1F", "Aquanaut", 0, 60, 40, 45, 65, 60, 22, 3, "gauss rifle", "gauss rifle"},
-    {"TDXCOM_2F", "Aquanaut", 0, 60, 40, 45, 65, 132, 22, 3, "gauss rifle", "gauss rifle"},
+    {"TDXCOM_0F", "Aquanaut", 0, 60, 40, 45, 65, 12, 22, 3, "gauss rifle", "gauss rifle", 30, 30},
+    {"TDXCOM_1F", "Aquanaut", 0, 60, 40, 45, 65, 60, 22, 3, "gauss rifle", "gauss rifle", 30, 30},
+    {"TDXCOM_2F", "Aquanaut", 0, 60, 40, 45, 65, 132, 22, 3, "gauss rifle", "gauss rifle", 30, 30},
     {"AQUA",     "Aquatoid",   1, 54, 30, 63, 52, 4, 16, 2, "sonic-blasta rifle", "sonic-blasta rifle"},
     {"GILLMAN",  "Gillman",    1, 40, 45, 45, 45, 15, 20, 3, "sonic-blasta rifle", "sonic-blasta rifle"},
     {"LOBSTER",  "Lobsterman", 1, 56, 90, 60, 54, 20, 22, 4, "sonic-blasta rifle", "sonic-blasta rifle"},
