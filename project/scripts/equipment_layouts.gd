@@ -8,6 +8,7 @@ var copied = null
 var _soldiers := {}
 var _partial := {}
 var _read_error := false
+var _skirmish := {} # the skirmish mission whose kits remember() keeps
 
 func capture(map, person) -> Array:
 	var layout := []
@@ -96,14 +97,25 @@ func apply(map, people: Array, plans: Array) -> Array:
 	return report
 
 func restore_preferences(map, crew: Array, campaign, mission: Dictionary) -> Array:
-	if not campaign or mission.is_empty() or mission.get("skirmish",false) or mission.has("stage_inventory"): return []
+	if mission.is_empty() or mission.has("stage_inventory"): return []
+	var skirmish: bool = mission.get("skirmish",false)
+	if not skirmish and not campaign: return []
+	# A skirmish has no campaign: each aquanaut's kit comes with the mission from the generator's loadout, as a
+	# small record that remember() writes back to, so a replay and the next skirmish keep it.
+	if skirmish:
+		if not mission.get("skirmish_kits") is Dictionary: mission.skirmish_kits = {}
+		_skirmish = mission
 	var types: Array = map.get_item_types()
 	var people := []
 	var plans := []
 	var defaults := []
 	for u in crew:
-		var soldier: Dictionary = campaign.find(campaign.soldiers,int(u.get_meta("soldier_id",-1)))
-		if not soldier.is_empty(): _soldiers[u]=soldier
+		var id := int(u.get_meta("soldier_id",-1))
+		var soldier: Dictionary
+		if skirmish:
+			if id >= 0: soldier = mission.skirmish_kits.get_or_add(str(id),{})
+		else: soldier = campaign.find(campaign.soldiers,id)
+		if not soldier.is_empty() or skirmish and id >= 0: _soldiers[u]=soldier
 		if valid(soldier.get("equipment_layout"),types):
 			people.append(u)
 			plans.append(soldier.equipment_layout)
@@ -123,3 +135,5 @@ func remember(map) -> void:
 		if _partial.has(u) and _partial[u].received==layout:
 			layout=_partial[u].wanted
 		_soldiers[u].equipment_layout=layout.duplicate(true)
+	if not _skirmish.is_empty():
+		preload("res://geoscape/skirmish.gd").store_kits(_skirmish)

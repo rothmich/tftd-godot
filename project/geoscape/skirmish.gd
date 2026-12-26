@@ -6,6 +6,8 @@ const Tables := preload("res://geoscape/alien_tables.gd")
 const Stages := preload("res://geoscape/stages.gd")
 const Stock := preload("res://scripts/map_loader.gd").STOCK_IDS
 const SAVE := "user://skirmish.json"
+const LOADOUTS := "user://skirmish_loadouts.json" # name: the squad, its armour, SWS, cargo and each one's kit
+const LOADOUT_MAX := 20
 const WATER := ["CORAL","VOLC","SEABED","PIPES","PLANE","ATLAN","MU","GAL","MSUNK"]
 const TERRAIN := {"CORAL":"Coral reef","VOLC":"Volcanic seabed","SEABED":"Seabed","PIPES":"Pipelines",
 	"PLANE":"Aircraft wreck","ATLAN":"Atlantis","MU":"Mu","GAL":"Galleon","MSUNK":"Shipwreck",
@@ -25,6 +27,8 @@ const CRAFT := ["TRITON","HAMMER","LEVIATH"]
 const RACES := ["AQUATOID","GILLMAN","LOBSTERMAN","TASOTH","MIXED_CREW","MIXED_CREW_2"]
 const CONDITIONS := ["Random","Crashed","Intact"]
 var craft: Dictionary
+var kits := {} # roster index (as text): that aquanaut's kit, as the battle's inventory screen left it
+var loadouts := {}
 var options := {"Mission":"SURVEY_SHIP","Terrain":"CORAL","Transport":"TRITON","Depth":1,
 	"Darkness":0,"Difficulty":1,"Alien race":"AQUATOID","Alien tech":0,"Sub condition":"Random"}
 
@@ -45,6 +49,7 @@ func _init(h, remember := true) -> void:
 	h.state = state
 	h.base = base
 	set_craft(options.Transport)
+	loadouts = read_loadouts()
 	if remember and FileAccess.file_exists(SAVE):
 		var data = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
 		if data is Dictionary: restore(data)
@@ -109,8 +114,88 @@ func randomize_options() -> void:
 		if values.size()>1: choose(key,values.pick_random())
 
 func setup_data() -> Dictionary:
-	return {"settings":options.duplicate(),"items":craft.items.duplicate(),"vehicles":craft.vehicles.duplicate(),
-		"crew":state.soldiers.map(func(s): return [s.craft==craft.id,s.armour])}
+	var data := loadout_data()
+	data.settings = options.duplicate()
+	return data
+
+## What a loadout keeps: the transport, who goes and in what armour, the SWS, the craft's cargo and each one's kit.
+func loadout_data() -> Dictionary:
+	return {"transport":options.Transport,"items":craft.items.duplicate(),"vehicles":craft.vehicles.duplicate(),
+		"crew":state.soldiers.map(func(s): return [s.craft==craft.id,s.armour]),"kits":kits.duplicate(true)}
+
+## The loadout's name if the squad is exactly as saved, else "Custom".
+func loadout_name() -> String:
+	var now := JSON.stringify(Geo.plain(loadout_data()),"",true)
+	for title in loadouts:
+		if JSON.stringify(loadouts[title],"",true)==now: return title
+	return "Custom"
+
+static func read_loadouts() -> Dictionary:
+	if not FileAccess.file_exists(LOADOUTS): return {}
+	var data = JSON.parse_string(FileAccess.get_file_as_string(LOADOUTS))
+	if not data is Dictionary: return {}
+	var out := {}
+	for title in data:
+		if data[title] is Dictionary and str(title).strip_edges()!="": out[str(title)] = Geo.plain(data[title])
+	return out
+
+func write_loadouts() -> bool:
+	var file := FileAccess.open(LOADOUTS+".tmp",FileAccess.WRITE)
+	if not file: return false
+	var written := file.store_string(JSON.stringify(loadouts))
+	file.close()
+	return written and DirAccess.rename_absolute(LOADOUTS+".tmp",LOADOUTS)==OK
+
+func save_loadout(title: String) -> String:
+	title = title.strip_edges()
+	if title=="" or title=="Custom": return "Choose a name first."
+	if not loadouts.has(title) and loadouts.size()>=LOADOUT_MAX: return "No more room: delete a loadout first."
+	loadouts[title] = Geo.plain(loadout_data())
+	return "" if write_loadouts() else "The loadouts could not be saved."
+
+func delete_loadout(title: String) -> void:
+	if loadouts.erase(title): write_loadouts()
+
+## The squad as a loadout has it: everyone off the craft first, then the SWS (they take crew room), the crew in
+## roster order with their armour, the cargo and the kits.
+func apply_loadout(data: Dictionary) -> void:
+	if not data.get("crew") is Array or not data.get("items") is Dictionary or not data.get("vehicles") is Array: return
+	if data.get("transport") in CRAFT and choices("Transport").size()>1: set_craft(data.transport)
+	for person in state.soldiers: person.craft = -1
+	while not craft.vehicles.is_empty(): Ops.load_vehicle(state,base,craft,craft.vehicles.back(),-1)
+	for item in craft.get("items",{}).keys(): Ops.load_craft(base,craft,item,-int(craft.items[item]))
+	for vehicle in data.vehicles:
+		if vehicle in Rules.PLATFORMS and options.Mission!="BASE_DEFENSE": Ops.load_vehicle(state,base,craft,vehicle,1)
+	for i in mini(data.crew.size(),state.soldiers.size()):
+		var row = data.crew[i]
+		if not row is Array or row.size()!=2: continue
+		if row[0]: Ops.toggle_crew(state,craft,state.soldiers[i])
+		if row[1] in Rules.ARMOURS: state.soldiers[i].armour = row[1]
+	craft.items = {}
+	for item in data.items:
+		if item in Stock and typeof(data.items[item]) in [TYPE_INT,TYPE_FLOAT]:
+			Ops.load_craft(base,craft,item,clampi(int(data.items[item]),0,80))
+	kits = {}
+	if data.get("kits") is Dictionary:
+		for key in data.kits:
+			if str(key).is_valid_int() and data.kits[key] is Array: kits[str(int(key))] = Geo.plain(data.kits[key])
+
+## Called by the battle's inventory screen when it closes: the kits it left, by soldier id, kept by roster place
+## in the generator's save so the next skirmish starts with them.
+static func store_kits(mission: Dictionary) -> void:
+	if not FileAccess.file_exists(SAVE) or not mission.get("skirmish_slots") is Dictionary: return
+	var data = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
+	if not data is Dictionary: return
+	var by_place := {}
+	for id in mission.get("skirmish_kits",{}):
+		var record = mission.skirmish_kits[id]
+		if mission.skirmish_slots.has(id) and record is Dictionary and record.get("equipment_layout") is Array:
+			by_place[str(mission.skirmish_slots[id])] = record.equipment_layout
+	data.kits = by_place
+	var file := FileAccess.open(SAVE, FileAccess.WRITE)
+	if file:
+		file.store_string(JSON.stringify(data))
+		file.close()
 
 func restore(data: Dictionary) -> void:
 	if not data.get("settings") is Dictionary: return
@@ -123,19 +208,7 @@ func restore(data: Dictionary) -> void:
 		elif key=="Alien race" and value in RACES: options[key] = value
 		elif key=="Sub condition" and value in CONDITIONS: options[key] = value
 		elif value in choices(key) and choices(key).size()>1: choose(key,value)
-	if not data.get("crew") is Array or not data.get("items") is Dictionary or not data.get("vehicles") is Array: return
-	for person in state.soldiers: person.craft = -1
-	for vehicle in data.vehicles:
-		if vehicle in Rules.PLATFORMS and options.Mission!="BASE_DEFENSE": Ops.load_vehicle(state,base,craft,vehicle,1)
-	for i in mini(data.crew.size(),state.soldiers.size()):
-		var row = data.crew[i]
-		if not row is Array or row.size()!=2: continue
-		if row[0]: Ops.toggle_crew(state,craft,state.soldiers[i])
-		if row[1] in Rules.ARMOURS: state.soldiers[i].armour = row[1]
-	craft.items = {}
-	for item in data.items:
-		if item in Stock and typeof(data.items[item]) in [TYPE_INT,TYPE_FLOAT]:
-			Ops.load_craft(base,craft,item,clampi(int(data.items[item]),0,80))
+	apply_loadout(data)
 
 func plan(seed_value: int) -> Dictionary:
 	var key: String = options.Mission
@@ -153,6 +226,13 @@ func plan(seed_value: int) -> Dictionary:
 	state.difficulty = options.Difficulty
 	var mission: Dictionary = state.mission_for(craft)
 	mission.skirmish = true
+	# Each aquanaut's kit, by soldier id, and where each stands on the roster (for remembering them afterwards).
+	mission.skirmish_kits = {}
+	mission.skirmish_slots = {}
+	for i in state.soldiers.size():
+		var id := str(state.soldiers[i].id)
+		mission.skirmish_slots[id] = i
+		if kits.has(str(i)): mission.skirmish_kits[id] = {"equipment_layout":kits[str(i)].duplicate(true)}
 	mission.seed = seed_value
 	mission.shade = SHADES.get(key,options.Darkness)
 	mission.hour = 12 if mission.shade==0 else (0 if mission.shade>=14 else 18)
@@ -192,15 +272,19 @@ func paint(px) -> void:
 	Kit.text(px,10,7,300,17,"MISSION GENERATOR",1,true,1)
 	_field(px,"Mission",14,26,292)
 	for i in 4:
-		_field(px,["Terrain","Depth","Darkness","Sub condition"][i],14,51+24*i,142)
-		_field(px,["Alien race","Alien tech","Difficulty","Transport"][i],164,51+24*i,142)
+		_field(px,["Terrain","Depth","Darkness","Sub condition"][i],14,49+22*i,142)
+		_field(px,["Alien race","Alien tech","Difficulty","Transport"][i],164,49+22*i,142)
+	# The loadout: a pulldown of the saved squads, with saving and deleting in it.
+	Kit.text(px,14,140,60,13,"LOADOUT",1,false,0)
+	Kit.button(px,66,139,240,13,1,loadout_name(),pressed_id=="Loadout")
+	add_hot(66,139,240,13,func(): go(LoadoutPicker.new(host,self)),"Loadout")
 	var summary := "%d / %d aquanauts     %d SWS     %d / 80 items" % [Ops.crew_of(state,craft).size(),Ops.crew_space(craft),craft.vehicles.size(),Ops.equipment_count(craft)]
-	Kit.text(px,10,149,300,10,summary,1,false,1)
-	btn(px,14,160,92,14,"Select Squad",func(): go(Crew.CraftCrew.new(host,craft)))
-	btn(px,110,160,100,14,"Equip Craft",func(): go(Crew.CraftEquipment.new(host,craft)))
-	btn(px,214,160,92,14,"Randomize",randomize_options)
-	btn(px,14,177,144,14,"Deploy" if Ops.crew_of(state,craft).is_empty() else "Equip Aquanauts",launch)
-	btn(px,162,177,144,14,"Cancel",back)
+	Kit.text(px,10,155,300,9,summary,1,false,1)
+	btn(px,14,166,92,13,"Select Squad",func(): go(Crew.CraftCrew.new(host,craft)))
+	btn(px,110,166,100,13,"Equip Craft",func(): go(Crew.CraftEquipment.new(host,craft)))
+	btn(px,214,166,92,13,"Randomize",randomize_options)
+	btn(px,14,181,144,13,"Deploy" if Ops.crew_of(state,craft).is_empty() else "Equip Aquanauts",launch)
+	btn(px,162,181,144,13,"Cancel",back)
 
 class Picker extends "res://basescape/page.gd":
 	var generator
@@ -233,3 +317,101 @@ class Picker extends "res://basescape/page.gd":
 	func _pick(value) -> void:
 		generator.choose(field,value)
 		back()
+
+## The saved loadouts as a pulldown: a click loads one. Save As names the squad as it is now; Delete, then a
+## click, takes one away.
+class LoadoutPicker extends "res://basescape/page.gd":
+	var generator
+	var deleting := false
+	func _init(h, page) -> void:
+		super(h)
+		generator = page
+		pal = Kit.PAL_GEOSCAPE
+		backpal = 4
+		full = false
+
+	func paint(px) -> void:
+		var names: Array = generator.loadouts.keys()
+		names.sort_custom(func(a, b): return a.naturalnocasecmp_to(b) < 0)
+		var cols := 2 if names.size()>8 else 1
+		var count := maxi(1,ceili(float(names.size())/cols))
+		var top := 100 - (count*13+62)/2
+		Kit.window(px,8,top,304,count*13+62,1,"BACK01.SCR")
+		Kit.text(px,16,top+6,288,14,"DELETE WHICH LOADOUT?" if deleting else "LOADOUT",1,true,1)
+		if names.is_empty():
+			Kit.text(px,16,top+22,288,12,"No loadouts yet: set up a squad, then Save As.",244,false,1)
+		var width := 288/cols
+		var current: String = generator.loadout_name()
+		for i in names.size():
+			var x := 16+(i/count)*width
+			var y := top+22+(i%count)*13
+			var title: String = names[i]
+			Kit.button(px,x,y,width-2,12,1,title,title==current)
+			add_hot(x,y,width-2,12,_pick.bind(title),title)
+		var y2 := top+26+count*13
+		Kit.text(px,16,y2,288,9,"Saves the squad, armour, SWS, cargo and each aquanaut's kit." if not deleting else "Click the loadout to delete.",244,false,1)
+		if deleting:
+			btn(px,106,y2+12,108,15,"Cancel",func(): deleting=false)
+			return
+		btn(px,16,y2+12,92,15,"Save As",func(): go(NameLoadout.new(host,generator,current)))
+		btn(px,114,y2+12,92,15,"Delete",func(): deleting=not names.is_empty())
+		btn(px,212,y2+12,92,15,"Cancel",back)
+
+	func escape() -> bool:
+		if deleting:
+			deleting = false
+			host.redraw()
+			return true
+		return false
+
+	func _pick(title: String) -> void:
+		if deleting:
+			generator.delete_loadout(title)
+			deleting = false
+			return
+		generator.apply_loadout(generator.loadouts[title])
+		back()
+
+## The name for a new loadout, typed: letters, Backspace, Enter (Save). A name already used replaces that loadout.
+class NameLoadout extends "res://basescape/page.gd":
+	var generator
+	var text := ""
+	func _init(h, page, title: String) -> void:
+		super(h)
+		generator = page
+		text = "" if title=="Custom" else title
+		pal = Kit.PAL_GEOSCAPE
+		backpal = 4
+		full = false
+
+	func paint(px) -> void:
+		Kit.window(px,32,60,256,84,1,"BACK01.SCR")
+		Kit.text(px,37,68,246,17,"LOADOUT NAME?",1,true,1)
+		Kit.fill(px,52,90,216,14,0)
+		Kit.text(px,56,92,208,9,text + "_",244)
+		var taken: bool = generator.loadouts.has(text.strip_edges())
+		Kit.text(px,37,107,246,9,"Replaces the loadout of that name." if taken else "",244,false,1)
+		btn(px,64,120,92,16,"Replace" if taken else "Save",_ok)
+		btn(px,164,120,92,16,"Cancel",back)
+
+	## A key typed: true if it was taken.
+	func typed(event: InputEventKey) -> bool:
+		if event.keycode == KEY_BACKSPACE:
+			text = text.left(-1)
+		elif event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER:
+			_ok()
+		elif event.unicode >= 32 and event.unicode < 127 and text.length() < 24:
+			text += char(event.unicode)
+		else:
+			return false
+		host.redraw()
+		return true
+
+	func _ok() -> void:
+		var error: String = generator.save_loadout(text)
+		if error != "":
+			message = error
+			host.redraw()
+			return
+		back() # the name box
+		host.pop() # and the pulldown, back to the generator
