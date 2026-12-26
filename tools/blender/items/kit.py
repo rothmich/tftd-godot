@@ -360,8 +360,32 @@ def render(path):
     bpy.ops.render.render(write_still=True)
 
 
+def flatten_for_gltf(parts):
+    """glTF has no colour ramps: a paint shaded by one (the lacquers, pale to dark across the part) was written as
+    plain white, and its glow made it whiter still. Give such a paint the ramp's colour where the part faces the
+    viewer and a little away from the light (three quarters along) as a plain colour, for its base and its glow. Run after the picture is
+    rendered: the picture keeps the shaded paint."""
+    done = set()
+    for p in parts:
+        for slot in p.material_slots:
+            m = slot.material
+            if m is None or m.name in done or not m.use_nodes:
+                continue
+            done.add(m.name)
+            b = m.node_tree.nodes.get("Principled BSDF")
+            if b is None:
+                continue
+            for socket in ("Base Color", "Emission Color"):
+                inp = b.inputs[socket]
+                if inp.is_linked and inp.links[0].from_node.bl_idname == "ShaderNodeValToRGB":
+                    colour = inp.links[0].from_node.color_ramp.evaluate(0.75)
+                    m.node_tree.links.remove(inp.links[0])
+                    inp.default_value = colour
+
+
 def export_glb(path, parts):
     """The model for the battlescape: picture pixels as they are (the game scales them)."""
+    flatten_for_gltf(parts)
     bpy.ops.object.select_all(action="DESELECT")
     for p in parts:
         p.select_set(True)
