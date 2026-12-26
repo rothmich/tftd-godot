@@ -541,8 +541,25 @@ func _refresh_footprint() -> void:
 			cell.global_position = _map.unit_world_pos(at)+Vector3(0,.03,0)
 	_show_levels_below()
 
+# The last answer and what it was for: with the mouse, the view and the level unchanged and nobody walking, the same
+# answer again, so a unit's breathing and swaying gun cannot flick the cursor between it and the tile beside it.
+var _pick_memo := {}
+
 # The tile under a point of the screen: the one the cursor shows, and the one a click there means.
 func tile_at(screen_pos: Vector2) -> Vector3i:
+	var standing := PackedInt32Array() # who is to be seen where, and on his feet or not
+	for u in _map.get_units():
+		if u.visible and u.is_alive():
+			var at: Vector3i = u.get_grid_pos()
+			standing.append(((at.z * 256 + at.y) * 256 + at.x) * 2 + int(u.is_conscious()))
+	var key := [screen_pos, global_transform, _map.get_visible_level(), _aiming, Input.is_key_pressed(KEY_CTRL), standing]
+	if not _pick_memo.is_empty() and _pick_memo.key == key and not _map.any_unit_moving():
+		return _pick_memo.tile
+	var tile := _tile_at(screen_pos)
+	_pick_memo = {"key": key, "tile": tile}
+	return tile
+
+func _tile_at(screen_pos: Vector2) -> Vector3i:
 	var origin := project_ray_origin(screen_pos)
 	var dir := project_ray_normal(screen_pos)
 	var on_unit := _map.pick_unit(origin, dir)
