@@ -6,8 +6,37 @@ const Tables := preload("res://geoscape/alien_tables.gd")
 const Stages := preload("res://geoscape/stages.gd")
 const Stock := preload("res://scripts/map_loader.gd").STOCK_IDS
 const SAVE := "user://skirmish.json"
-const LOADOUTS := "user://skirmish_loadouts.json" # name: the squad, its armour, SWS, cargo and each one's kit
-const LOADOUT_MAX := 20
+# Quick setups by technology level, as the old strategy guides kit a squad out (UFOpaedia's TFTD Strategy Guide,
+# Best Starting Weapons and Weapons by Role; Kasey Chang's TFTD walkthrough): the armour for everyone, the SWS for the
+# bays, and per aquanaut aboard how many of each item the craft carries ([item, per aquanaut, at least]); scaled down
+# together to fit the craft's 80 places.
+const PRESETS := {
+	# A Gas Cannon for everyone (it fires on land and under water), AP and HE about one to one; a dozen Magna-Blast
+	# grenades to a full squad, a few Magna-Packs for the tough ones, a Tazer each for captures, flares, and a pair of
+	# Hydro-Jet Cannons with phosphor shells to light the dark (under water only). No harpoons or dart guns.
+	"Low tech": {"armour":"Diving Suit","sws":"Coelacanth/Gas Cannon","items":[["Gas Cannon",1,1],["GC-AP Bolts",0.75,2],
+		["GC-HE Bolts",0.75,2],["Magna-Blast Grenade",0.8,2],["Magna-Pack Explosive",0.2,2],["Thermal Tazer",1,1],
+		["Chemical Flare",0.5,2],["Hydro-Jet Cannon",0.2,1],["HJC-P Shells",0.3,2],["Medi-Kit",0.2,1]]},
+	# The Gauss Rifle for its auto shot, but Gas Cannons with AP kept (two to ten) for the Lobstermen and Tasoths
+	# Gauss hardly hurts; no Heavy Gauss (no auto shot). Thermic Lances, grenades, a sensor for the scouts.
+	"Medium tech": {"armour":"Plastic Aqua Armour","sws":"Coelacanth/Gas Cannon","items":[["Gauss Rifle",1,1],
+		["Gauss Rifle Clip",1.5,2],["Gas Cannon",0.2,1],["GC-AP Bolts",0.6,2],["Magna-Blast Grenade",0.5,2],
+		["Particle Disturbance Grenade",0.2,1],["Thermic Lance",0.5,1],["Thermal Tazer",0.25,1],
+		["Particle Disturbance Sensor",0,1],["Chemical Flare",0.25,1],["Medi-Kit",0.25,1]]},
+	# Sonic-Blasta Rifles with one clip each (the guides: one is enough), two to ten Sonic Cannons, a Disruptor Pulse
+	# Launcher for under water, a Sonic Pulser each (twice a grenade), Thermic Lances.
+	"High tech": {"armour":"Ion Armour","sws":"Displacer/Sonic","items":[["Sonic-Blasta Rifle",1,1],
+		["Blasta Power Clip",1,1],["Sonic Cannon",0.2,1],["Cannon Power Clip",0.4,1],["Disruptor Pulse Launcher",0.1,1],
+		["Disruptor Ammo",0.3,2],["Sonic Pulser",1,1],["Particle Disturbance Grenade",0.2,1],["Thermic Lance",0.5,1],
+		["Particle Disturbance Sensor",0,1],["Chemical Flare",0.25,1],["Medi-Kit",0.25,1]]},
+	# The assault on the colonies and T'leth: Magnetic Ion Armour, more Sonic Cannons and Disruptor rounds with reloads,
+	# M.C. Disruptors for the strongest minds and a reader, extra grenades and Medi-Kits for the long stages. The
+	# Displacer/Sonic stays: the guides rate the P.W.T. poorly (eight shots, none on land).
+	"Molecular control": {"armour":"Magnetic Ion Armour","sws":"Displacer/Sonic","items":[["Sonic-Blasta Rifle",1,1],
+		["Blasta Power Clip",1,1],["Sonic Cannon",0.3,1],["Cannon Power Clip",0.9,2],["Disruptor Pulse Launcher",0.2,1],
+		["Disruptor Ammo",0.6,2],["M.C. Disruptor",0.25,1],["M.C. Reader",0,1],["Sonic Pulser",1,1],
+		["Particle Disturbance Grenade",0.3,1],["Thermic Lance",0.5,1],["Chemical Flare",0.25,1],["Medi-Kit",0.4,1]]},
+}
 const WATER := ["CORAL","VOLC","SEABED","PIPES","PLANE","ATLAN","MU","GAL","MSUNK"]
 const TERRAIN := {"CORAL":"Coral reef","VOLC":"Volcanic seabed","SEABED":"Seabed","PIPES":"Pipelines",
 	"PLANE":"Aircraft wreck","ATLAN":"Atlantis","MU":"Mu","GAL":"Galleon","MSUNK":"Shipwreck",
@@ -28,7 +57,8 @@ const RACES := ["AQUATOID","GILLMAN","LOBSTERMAN","TASOTH","MIXED_CREW","MIXED_C
 const CONDITIONS := ["Random","Crashed","Intact"]
 var craft: Dictionary
 var kits := {} # roster index (as text): that aquanaut's kit, as the battle's inventory screen left it
-var loadouts := {}
+var preset := "" # the preset last picked, and the squad it made (shown by name while nothing is changed)
+var _preset_made := ""
 var options := {"Mission":"SURVEY_SHIP","Terrain":"CORAL","Transport":"TRITON","Depth":1,
 	"Darkness":0,"Difficulty":1,"Alien race":"AQUATOID","Alien tech":0,"Sub condition":"Random"}
 
@@ -49,7 +79,6 @@ func _init(h, remember := true) -> void:
 	h.state = state
 	h.base = base
 	set_craft(options.Transport)
-	loadouts = read_loadouts()
 	if remember and FileAccess.file_exists(SAVE):
 		var data = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
 		if data is Dictionary: restore(data)
@@ -116,45 +145,47 @@ func randomize_options() -> void:
 func setup_data() -> Dictionary:
 	var data := loadout_data()
 	data.settings = options.duplicate()
+	data.preset = [preset,_preset_made]
 	return data
 
-## What a loadout keeps: the transport, who goes and in what armour, the SWS, the craft's cargo and each one's kit.
+## The squad: the transport, who goes and in what armour, the SWS, the craft's cargo and each one's kit.
 func loadout_data() -> Dictionary:
 	return {"transport":options.Transport,"items":craft.items.duplicate(),"vehicles":craft.vehicles.duplicate(),
 		"crew":state.soldiers.map(func(s): return [s.craft==craft.id,s.armour]),"kits":kits.duplicate(true)}
 
-## The loadout's name if the squad is exactly as saved, else "Custom".
+func _squad_key() -> String:
+	var data := loadout_data()
+	data.erase("kits")
+	return JSON.stringify(Geo.plain(data),"",true)
+
+## The preset's name while the squad is as the preset made it, else "Custom".
 func loadout_name() -> String:
-	var now := JSON.stringify(Geo.plain(loadout_data()),"",true)
-	for title in loadouts:
-		if JSON.stringify(loadouts[title],"",true)==now: return title
-	return "Custom"
+	return preset if preset!="" and _squad_key()==_preset_made else "Custom"
 
-static func read_loadouts() -> Dictionary:
-	if not FileAccess.file_exists(LOADOUTS): return {}
-	var data = JSON.parse_string(FileAccess.get_file_as_string(LOADOUTS))
-	if not data is Dictionary: return {}
-	var out := {}
-	for title in data:
-		if data[title] is Dictionary and str(title).strip_edges()!="": out[str(title)] = Geo.plain(data[title])
-	return out
-
-func write_loadouts() -> bool:
-	var file := FileAccess.open(LOADOUTS+".tmp",FileAccess.WRITE)
-	if not file: return false
-	var written := file.store_string(JSON.stringify(loadouts))
-	file.close()
-	return written and DirAccess.rename_absolute(LOADOUTS+".tmp",LOADOUTS)==OK
-
-func save_loadout(title: String) -> String:
-	title = title.strip_edges()
-	if title=="" or title=="Custom": return "Choose a name first."
-	if not loadouts.has(title) and loadouts.size()>=LOADOUT_MAX: return "No more room: delete a loadout first."
-	loadouts[title] = Geo.plain(loadout_data())
-	return "" if write_loadouts() else "The loadouts could not be saved."
-
-func delete_loadout(title: String) -> void:
-	if loadouts.erase(title): write_loadouts()
+## A preset: everyone in its armour, the SWS aboard swapped for its kind (as many as before), and the cargo for the
+## aquanauts aboard (at least one of each), scaled down together if it would not fit. The kits are forgotten: they
+## were made for other weapons.
+func apply_preset(title: String) -> void:
+	var spec: Dictionary = PRESETS[title]
+	for person in state.soldiers: person.armour = spec.armour
+	var bays: int = craft.vehicles.size()
+	while not craft.vehicles.is_empty(): Ops.load_vehicle(state,base,craft,craft.vehicles.back(),-1)
+	if options.Mission!="BASE_DEFENSE":
+		for i in bays: Ops.load_vehicle(state,base,craft,spec.sws,1)
+	for item in craft.get("items",{}).keys(): Ops.load_craft(base,craft,item,-int(craft.items[item]))
+	var people := maxi(1,Ops.crew_of(state,craft).size())
+	var want := {}
+	var total := 0
+	for row in spec.items:
+		want[row[0]] = maxi(int(row[2]),int(round(float(row[1])*people)))
+		total += want[row[0]]
+	var room: int = Rules.CRAFT_ITEMS_MAX.get(craft.type,80)
+	for item in want:
+		var n: int = want[item] if total<=room else maxi(1,int(floor(want[item]*float(room)/total)))
+		Ops.load_craft(base,craft,item,n)
+	kits = {}
+	preset = title
+	_preset_made = _squad_key()
 
 ## The squad as a loadout has it: everyone off the craft first, then the SWS (they take crew room), the crew in
 ## roster order with their armour, the cargo and the kits.
@@ -209,6 +240,9 @@ func restore(data: Dictionary) -> void:
 		elif key=="Sub condition" and value in CONDITIONS: options[key] = value
 		elif value in choices(key) and choices(key).size()>1: choose(key,value)
 	apply_loadout(data)
+	if data.get("preset") is Array and data.preset.size()==2 and data.preset[0] in PRESETS:
+		preset = data.preset[0]
+		_preset_made = str(data.preset[1])
 
 func plan(seed_value: int) -> Dictionary:
 	var key: String = options.Mission
@@ -274,10 +308,10 @@ func paint(px) -> void:
 	for i in 4:
 		_field(px,["Terrain","Depth","Darkness","Sub condition"][i],14,49+22*i,142)
 		_field(px,["Alien race","Alien tech","Difficulty","Transport"][i],164,49+22*i,142)
-	# The loadout: a pulldown of the saved squads, with saving and deleting in it.
-	Kit.text(px,14,140,60,13,"LOADOUT",1,false,0)
+	# The loadout: a pulldown of quick setups by technology level.
+	Kit.text(px,14,141,60,13,"LOADOUT",1,false,0)
 	Kit.button(px,66,139,240,13,1,loadout_name(),pressed_id=="Loadout")
-	add_hot(66,139,240,13,func(): go(LoadoutPicker.new(host,self)),"Loadout")
+	add_hot(66,139,240,13,func(): go(PresetPicker.new(host,self)),"Loadout")
 	var summary := "%d / %d aquanauts     %d SWS     %d / 80 items" % [Ops.crew_of(state,craft).size(),Ops.crew_space(craft),craft.vehicles.size(),Ops.equipment_count(craft)]
 	Kit.text(px,10,155,300,9,summary,1,false,1)
 	btn(px,14,166,92,13,"Select Squad",func(): go(Crew.CraftCrew.new(host,craft)))
@@ -318,11 +352,9 @@ class Picker extends "res://basescape/page.gd":
 		generator.choose(field,value)
 		back()
 
-## The saved loadouts as a pulldown: a click loads one. Save As names the squad as it is now; Delete, then a
-## click, takes one away.
-class LoadoutPicker extends "res://basescape/page.gd":
+## The presets as a pulldown: a click sets the squad's armour, SWS and cargo for that technology level.
+class PresetPicker extends "res://basescape/page.gd":
 	var generator
-	var deleting := false
 	func _init(h, page) -> void:
 		super(h)
 		generator = page
@@ -331,87 +363,19 @@ class LoadoutPicker extends "res://basescape/page.gd":
 		full = false
 
 	func paint(px) -> void:
-		var names: Array = generator.loadouts.keys()
-		names.sort_custom(func(a, b): return a.naturalnocasecmp_to(b) < 0)
-		var cols := 2 if names.size()>8 else 1
-		var count := maxi(1,ceili(float(names.size())/cols))
-		var top := 100 - (count*13+62)/2
-		Kit.window(px,8,top,304,count*13+62,1,"BACK01.SCR")
-		Kit.text(px,16,top+6,288,14,"DELETE WHICH LOADOUT?" if deleting else "LOADOUT",1,true,1)
-		if names.is_empty():
-			Kit.text(px,16,top+22,288,12,"No loadouts yet: set up a squad, then Save As.",244,false,1)
-		var width := 288/cols
+		var names: Array = generator.PRESETS.keys()
+		var top := 100 - (names.size()*13+62)/2
+		Kit.window(px,8,top,304,names.size()*13+62,1,"BACK01.SCR")
+		Kit.text(px,16,top+6,288,14,"LOADOUT",1,true,1)
 		var current: String = generator.loadout_name()
 		for i in names.size():
-			var x := 16+(i/count)*width
-			var y := top+22+(i%count)*13
-			var title: String = names[i]
-			Kit.button(px,x,y,width-2,12,1,title,title==current)
-			add_hot(x,y,width-2,12,_pick.bind(title),title)
-		var y2 := top+26+count*13
-		Kit.text(px,16,y2,288,9,"Saves the squad, armour, SWS, cargo and each aquanaut's kit." if not deleting else "Click the loadout to delete.",244,false,1)
-		if deleting:
-			btn(px,106,y2+12,108,15,"Cancel",func(): deleting=false)
-			return
-		btn(px,16,y2+12,92,15,"Save As",func(): go(NameLoadout.new(host,generator,current)))
-		btn(px,114,y2+12,92,15,"Delete",func(): deleting=not names.is_empty())
-		btn(px,212,y2+12,92,15,"Cancel",back)
-
-	func escape() -> bool:
-		if deleting:
-			deleting = false
-			host.redraw()
-			return true
-		return false
+			var y := top+22+i*13
+			Kit.button(px,16,y,286,12,1,names[i],names[i]==current)
+			add_hot(16,y,286,12,_pick.bind(names[i]),names[i])
+		var y2 := top+26+names.size()*13
+		Kit.text(px,16,y2,288,9,"Armour, SWS and weapons for the aquanauts aboard.",244,false,1)
+		btn(px,106,y2+12,108,15,"Cancel",back)
 
 	func _pick(title: String) -> void:
-		if deleting:
-			generator.delete_loadout(title)
-			deleting = false
-			return
-		generator.apply_loadout(generator.loadouts[title])
+		generator.apply_preset(title)
 		back()
-
-## The name for a new loadout, typed: letters, Backspace, Enter (Save). A name already used replaces that loadout.
-class NameLoadout extends "res://basescape/page.gd":
-	var generator
-	var text := ""
-	func _init(h, page, title: String) -> void:
-		super(h)
-		generator = page
-		text = "" if title=="Custom" else title
-		pal = Kit.PAL_GEOSCAPE
-		backpal = 4
-		full = false
-
-	func paint(px) -> void:
-		Kit.window(px,32,60,256,84,1,"BACK01.SCR")
-		Kit.text(px,37,68,246,17,"LOADOUT NAME?",1,true,1)
-		Kit.fill(px,52,90,216,14,0)
-		Kit.text(px,56,92,208,9,text + "_",244)
-		var taken: bool = generator.loadouts.has(text.strip_edges())
-		Kit.text(px,37,107,246,9,"Replaces the loadout of that name." if taken else "",244,false,1)
-		btn(px,64,120,92,16,"Replace" if taken else "Save",_ok)
-		btn(px,164,120,92,16,"Cancel",back)
-
-	## A key typed: true if it was taken.
-	func typed(event: InputEventKey) -> bool:
-		if event.keycode == KEY_BACKSPACE:
-			text = text.left(-1)
-		elif event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER:
-			_ok()
-		elif event.unicode >= 32 and event.unicode < 127 and text.length() < 24:
-			text += char(event.unicode)
-		else:
-			return false
-		host.redraw()
-		return true
-
-	func _ok() -> void:
-		var error: String = generator.save_loadout(text)
-		if error != "":
-			message = error
-			host.redraw()
-			return
-		back() # the name box
-		host.pop() # and the pulldown, back to the generator
