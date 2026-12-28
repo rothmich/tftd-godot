@@ -2,7 +2,7 @@
 each to look at.
 
 blender -b --factory-startup --python tools/blender/base/build_rooms.py -- [out dir] [Name ...] [norender] [quick] [stamp=TEXT]
-    [samples=N] [view=se|close|body|top|nw] [people=0|1]
+    [samples=N] [view=se|close|body|top|nw] [people=0|1] [lab-stock] [lab-close]
 
 out dir defaults to <repo>/cache/base (git-ignored). Writes <out>/models/<Name>.glb and, unless norender,
 <out>/renders/<Name>.png (3/4 view from the south-east, the roof off), <Name>_roof.png (the same with the roof) and
@@ -28,7 +28,7 @@ sys.modules["base_kit"] = kit2   # the rooms modelled with kit.py find it here
 _spec.loader.exec_module(kit2)
 
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-FLAGS = {a for a in ARGS if a in ("norender", "quick", "gpu")}
+FLAGS = {a for a in ARGS if a in ("norender", "quick", "gpu", "lab-stock", "lab-close")}
 OPTS = dict(a.split("=", 1) for a in ARGS if "=" in a)
 STAMP = OPTS.get("stamp", "")
 REST = [a for a in ARGS if a not in FLAGS and "=" not in a]
@@ -249,7 +249,10 @@ def preview_kit(k, info, renders, name):
         for o in roof_parts:
             o.hide_render = not roofed
         eye, target, lens = views[view]
-        kit2.camera(scene, eye, target, lens, w, h)
+        if name == "Laboratory" and "lab-close" in FLAGS and suffix == "_close":
+            kit2.camera(scene, (0.35, -1.05, 0.85), (0.35, 0.10, 1.60), 65.0, w, h)
+        else:
+            kit2.camera(scene, eye, target, lens, w, h)
         render(os.path.join(renders, name + suffix + ".png"))
 
 
@@ -257,6 +260,12 @@ def build_kit_room(name, mod):
     kit2.new_scene()
     k = kit2.Kit()
     info = mod.build(k)
+    if name == "Laboratory" and "lab-stock" not in FLAGS:
+        detail_path = os.path.join(HERE, "laboratory_detail.py")
+        detail_spec = importlib.util.spec_from_file_location("laboratory_detail", detail_path)
+        detail = importlib.util.module_from_spec(detail_spec)
+        detail_spec.loader.exec_module(detail)
+        detail.add_scanner_detail(k)
     k.finish()
     export_kit(k, os.path.join(OUT, "models", name + ".glb"))
     write_spots(os.path.join(OUT, "models", name + "_spots.json"), name, k, info)
