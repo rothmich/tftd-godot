@@ -4,8 +4,13 @@ from mathutils import Vector
 from pathlib import Path
 import sys
 from mathutils import noise
-# blender -b --factory-startup -P build_volcanic.py -- <models_dir> [library.blend]
+# blender -b --factory-startup -P build_volcanic.py -- <models_dir> [library.blend] [--stock-vents]
 args=sys.argv[sys.argv.index('--')+1:]
+# Retain --fissured for existing export commands.
+if '--stock-vents' in args and '--fissured' in args:
+    raise SystemExit('Choose one vent profile')
+FISSURED='--stock-vents' not in args
+args=[arg for arg in args if arg not in ('--fissured','--stock-vents')]
 dest=Path(args[0]).resolve()
 dest.mkdir(parents=True,exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -211,6 +216,50 @@ def scatter(n,h,rad=.91):
         x,y=U(-rad,rad),U(-rad,rad)
         size=U(.025,.13)
         peb((x,y,h(x,y)),(size,size*U(.6,1.2),size*U(.3,.8)),random.choice([sulfur,pyrite,ochre,basalt]))
+def vent_architecture(seed):
+    """Optional fractured basalt buttresses around the volcanic chimneys."""
+    points=[];faces=[];palette=[]
+    count=12
+    for index in range(count):
+        theta=tau*index/count+U(-.018,.018)
+        sweep=tau/count-U(.065,.085)
+        inner=U(.755,.79);outer=U(.925,.96)
+        height=U(.075,.12);slope=U(-.012,.012)
+        offset=len(points)
+        middle=theta+sweep*.5
+        footprint=[(inner,theta),(outer,theta),(outer+U(-.015,.008),middle),
+                   (outer,theta+sweep),(inner,theta+sweep),
+                   (inner+U(-.008,.015),middle)]
+        for level in range(2):
+            for edge,(radius,angle) in enumerate(footprint):
+                x=radius*cos(angle);y=radius*sin(angle)
+                ground=.178+.008*sin(3*x+2*y+seed)
+                lift=0. if level==0 else height+slope*cos(tau*edge/6+seed)
+                points.append((x,y,ground+lift))
+        for edge in range(6):
+            faces.append((offset+edge,offset+(edge+1)%6,
+                          offset+6+(edge+1)%6,offset+6+edge))
+            palette.append(0 if index%3 else 1)
+        # The footprint pinches inward at vertex 5. Split the top into
+        # four non-overlapping triangles so every face stays inside it.
+        top_triangles=((0,1,2),(0,2,5),(5,2,3),(5,3,4))
+        for tri in top_triangles:
+            faces.append(tuple(offset+6+idx for idx in tri))
+            palette.append(2 if index%4==0 else 0 if index%2 else 1)
+        for tri in top_triangles:
+            faces.append(tuple(offset+idx for idx in reversed(tri)))
+            palette.append(0)
+    mesh('Fractured basalt vent ring',points,faces,[basalt,ash,pyrite],palette,smooth=False)
+    for j in range(8):
+        theta=tau*j/8+.11;radius=U(.80,.84);length=U(.065,.105)
+        peb((radius*cos(theta),radius*sin(theta),.246),(.018,length,.012),ochre if j%2 else pyrite)
+        start=U(.93,.96);end=U(.975,.985);angle=theta+U(-.12,.12);v=[]
+        for radial,a,w,z in [(start,angle,.014,.205),((start+end)*.5,angle+.035,.029,.218),(end,angle+.07,.006,.211)]:
+            v.extend([(radial*cos(a)-sin(a)*w,radial*sin(a)+cos(a)*w,z),
+                      (radial*cos(a)+sin(a)*w,radial*sin(a)-cos(a)*w,z)])
+        mesh('Cooling fissure',v,[(0,1,2),(1,3,2),(2,3,4),(3,5,4)],[sed,pyrite],[0,0,1,0],False)
+
+
 def volcano(i):
     if i in (29,47,48,50,51,52,53,54):
         # Striated edge of a volcanic shelf. Keep the wall on its owning boundary.
@@ -289,6 +338,8 @@ for index,i in enumerate(tiles):
     name='VOLC_%02d'%i
     group(name)
     volcano(i)
+    if FISSURED and i in (15,16,17,19,20,31,40,41,43):
+        vent_architecture(i)
     export(name,0,index)
 
 if len(args)>1:
