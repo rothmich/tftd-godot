@@ -49,7 +49,7 @@ Use Godot 4.6.3, a C++20 compiler, Python 3, CMake, Ninja and Git. From the repo
 ```sh
 git clone https://github.com/godotengine/godot-cpp.git thirdparty/godot-cpp
 git -C thirdparty/godot-cpp checkout 7d69bf214ce5f4bd2a75ce9047f606bdd536e679
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGODOTCPP_API_VERSION=4.6
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DGODOTCPP_API_VERSION=4.6"
 cmake --build build -j
 godot --headless --editor --path project --import
 ```
