@@ -48,8 +48,9 @@ func run_alien_turn() -> void:
 	_claimed.clear()
 	var units := _map.get_units()
 	for i in units.size():
-		var alien: TftdUnitNode = units[i]
+		# A new battle can free the old unit array's actors during the await below.
 		if battle != _battle or _map.get_active_faction() != 1: return
+		var alien: TftdUnitNode = units[i]
 		if alien.is_conscious() and alien.get_faction() == 1 and not alien.has_meta("original_side"):
 			await _run_single_alien(alien, i, battle)
 	# Soldiers normally precede aliens in the map array. A takeover must
@@ -59,6 +60,7 @@ func run_alien_turn() -> void:
 		var thrall: TftdUnitNode = units[i]
 		if thrall.get_meta("original_side",-1)==0 and thrall.is_conscious() and thrall.get_faction()==1:
 			await _run_single_alien(thrall,i,battle)
+			if battle != _battle: return
 			_modes.erase(i)
 	if battle != _battle: return
 	await _wait_until_idle(battle)
