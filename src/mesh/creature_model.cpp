@@ -2,11 +2,14 @@
 #include "mesh/human_body.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 #include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/json.hpp>
 #include <godot_cpp/classes/mesh.hpp>
+#include <godot_cpp/classes/os.hpp>
+#include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/resource_loader.hpp>
 #include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/variant/array.hpp>
@@ -29,16 +32,27 @@ namespace {
 // File 'TCR1': u32 size, then that many bytes packed by zlib: u32 length of a JSON head, the head, and for each of its
 // pieces: positions (3 u16, 0..65535 of `size` from `lo`), colour and shade (4 u8), shares of materials (8 u8), bones (4 u8) and
 // weights (4 u8) of nv points, then nt triangles (3 u32). Normals are worked out here. Sculpt space: z is forward.
-bool read_file(const String &path, PackedByteArray &data, Dictionary &head, int64_t &body) {
-    const PackedByteArray raw = FileAccess::get_file_as_bytes(path);
+bool read_file(const String &path, PackedByteArray &data, Dictionary &head, int64_t &body, bool external = false) {
+    PackedByteArray raw;
+    if (external) {
+        const Ref<FileAccess> file = FileAccess::open(path, FileAccess::READ);
+        if (file.is_null() || file->get_length() > 32 * 1024 * 1024) return false;
+        raw = file->get_buffer(file->get_length());
+    } else {
+        raw = FileAccess::get_file_as_bytes(path);
+    }
     uint32_t size = 0, length = 0;
     if (raw.size() < 8 || std::memcmp(raw.ptr(), "TCR1", 4) != 0) return false;
     std::memcpy(&size, raw.ptr() + 4, 4);
+    if (external && (size < 4 || size > 64 * 1024 * 1024)) return false;
     data = raw.slice(8).decompress(size, FileAccess::COMPRESSION_DEFLATE);
     if (data.size() != size || size < 4) return false;
     std::memcpy(&length, data.ptr(), 4);
-    if (length > size - 4) return false;
-    const Variant v = JSON::parse_string(data.slice(4, 4 + length).get_string_from_utf8());
+    if (length > size - 4 || (external && length > 128 * 1024)) return false;
+    Ref<JSON> json;
+    json.instantiate();
+    if (json->parse(data.slice(4, 4 + length).get_string_from_utf8()) != OK) return false;
+    const Variant v = json->get_data();
     if (v.get_type() != Variant::DICTIONARY) return false;
     head = v;
     body = 4 + length;
@@ -154,13 +168,95 @@ Ref<ArrayMesh> read_piece(const uint8_t *d, int nv, int nt, const Vector3 &lo, f
     return mesh;
 }
 
+bool set_piece(UnitModel &model, const uint8_t *data, int nv, int nt, const Vector3 &lo, float size,
+        const String &slot, bool far, bool shell_weights) {
+    if (slot == "skinned") {
+        Ref<ArrayMesh> &dest = far ? model.skinned_far : model.skinned;
+        dest = read_piece(data, nv, nt, lo, size, Vector3(), true, model.right_leg.pivot.y);
+        return dest.is_valid();
+    }
+    const std::pair<const char *, UnitPartMesh *> slots[] = {{"torso", &model.torso}, {"left_arm", &model.left_arm},
+        {"right_arm", &model.right_arm}, {"left_leg", &model.left_leg}, {"right_leg", &model.right_leg},
+        {"left_forearm", &model.left_forearm}, {"right_forearm", &model.right_forearm}, {"shell", &model.shell}};
+    for (const auto &[key, part] : slots) {
+        if (slot != key) continue;
+        Ref<ArrayMesh> &dest = far ? part->far_mesh : part->mesh;
+        dest = read_piece(data, nv, nt, lo, size, part->pivot, false, 0.f, slot == "torso" && shell_weights);
+        return dest.is_valid();
+    }
+    return false;
+}
+
+// The simulation has already built its rig, floor support and item anchors from
+// the installed model. Only replace render meshes, and only as a complete pair.
+String detail_base(const String &name) {
+    const String dir = OS::get_singleton()->get_environment("TFTD_CREATURE_DIR");
+    if (!dir.is_empty()) return dir.is_absolute_path() ? dir.path_join(name) : String();
+    const String cache = ProjectSettings::get_singleton()->globalize_path("res://../cache");
+    const String common = cache.path_join("creatures").path_join(name);
+    if (FileAccess::file_exists(common + String("_near.bin"))) return common;
+    const char *bank = name.begins_with("tdxcom_") ? "aquanaut" : name == "aqua" ? "aquatoid" : "fauna-detail";
+    return cache.path_join(bank).path_join(name);
+}
+
+bool number(const Variant &value) {
+    return value.get_type() == Variant::INT || value.get_type() == Variant::FLOAT;
+}
+
+bool read_detail(const String &path, const Dictionary &stock, UnitModel &candidate, bool far) {
+    PackedByteArray data;
+    Dictionary head;
+    int64_t at = 0;
+    if (!read_file(path, data, head, at, true) || head["pieces"].get_type() != Variant::ARRAY) return false;
+    const Array pieces = head["pieces"], original = stock["pieces"];
+    Dictionary expected = stock.duplicate();
+    expected.erase("pieces");
+    head.erase("pieces");
+    if (head != expected || pieces.size() != original.size()) return false;
+
+    for (int i = 0; i < pieces.size(); ++i) {
+        if (pieces[i].get_type() != Variant::DICTIONARY) return false;
+        const Dictionary p = pieces[i], ref = original[i];
+        const Variant n = p.get("nv", Variant()), t = p.get("nt", Variant()), span = p.get("size", Variant());
+        if (p.get("slot", Variant()) != ref["slot"] || !number(n) || !number(t) || !number(span) ||
+            p.get("lo", Variant()).get_type() != Variant::ARRAY) return false;
+        const double count = n, faces = t, size = span;
+        if (!(count >= 3 && count <= 1000000 && faces >= 1 && faces <= 2000000 && size > 0 && size <= 32)) return false;
+        const int nv = int(count), nt = int(faces);
+        const int64_t bytes = int64_t(nv) * VERTEX_BYTES + int64_t(nt) * 12;
+        if (nv != count || nt != faces || at + bytes > data.size()) return false;
+        const Array origin = p["lo"];
+        if (origin.size() != 3) return false;
+        for (int axis = 0; axis < 3; ++axis) {
+            if (!number(origin[axis]) || !(std::abs(double(origin[axis])) <= 32)) return false;
+        }
+        const String slot = ref["slot"];
+        if (slot == "skinned") {
+            const uint8_t *bone = data.ptr() + at + int64_t(nv) * 18;
+            const uint8_t *weight = bone + int64_t(nv) * 4;
+            for (int j = 0; j < nv * 4; j += 4) {
+                int total = 0;
+                for (int k = j; k < j + 4; ++k) {
+                    if (bone[k] >= RIG_PARTS) return false;
+                    total += weight[k];
+                }
+                if (total != 255) return false;
+            }
+        }
+        if (!set_piece(candidate, data.ptr() + at, nv, nt, vec(origin), size, slot, far,
+                bool(stock.get("shell_weights", false)))) return false;
+        at += bytes;
+    }
+    return at == data.size();
+}
+
 } // namespace
 
 UnitModel load_creature(const char *name) {
     UnitModel model;
     const String base = String("res://meshes/creatures/") + name;
     if (!FileAccess::file_exists(base + String("_near.bin"))) return model;
-    Dictionary meta;
+    Dictionary meta, distant;
     for (int lod = 0; lod < 2; ++lod) {
         const String path = base + String(lod == 0 ? "_near.bin" : "_far.bin");
         PackedByteArray data;
@@ -193,6 +289,7 @@ UnitModel load_creature(const char *name) {
                 model.skin_joint[2] = vec(head["neck"]);
             }
         }
+        if (lod == 1) distant = head;
         const Array pieces = head["pieces"];
         for (int i = 0; i < pieces.size(); ++i) {
             const Dictionary piece = pieces[i];
@@ -205,15 +302,7 @@ UnitModel load_creature(const char *name) {
             const String slot = piece["slot"];
             const Vector3 lo = vec(piece["lo"]);
             const float size = piece["size"];
-            const std::pair<const char *, UnitPartMesh *> slots[] = {{"torso", &model.torso}, {"left_arm", &model.left_arm},
-                {"right_arm", &model.right_arm}, {"left_leg", &model.left_leg}, {"right_leg", &model.right_leg},
-                {"left_forearm", &model.left_forearm}, {"right_forearm", &model.right_forearm}, {"shell", &model.shell}};
-            if (slot == "skinned") {
-                (lod == 0 ? model.skinned : model.skinned_far) = read_piece(data.ptr() + at, nv, nt, lo, size, Vector3(), true, model.right_leg.pivot.y);
-            }
-            for (const auto &[key, part] : slots) {
-                if (slot == key) (lod == 0 ? part->mesh : part->far_mesh) = read_piece(data.ptr() + at, nv, nt, lo, size, part->pivot, false, 0.f, slot == "torso" && bool(head.get("shell_weights", false)));
-            }
+            set_piece(model, data.ptr() + at, nv, nt, lo, size, slot, lod != 0, bool(head.get("shell_weights", false)));
             at += bytes;
         }
     }
@@ -297,6 +386,17 @@ UnitModel load_creature(const char *name) {
         tail.radius = t["radius"];
     }
     build_rig(model, meta.get("two_legs", false), tail, meta.get("has_neck", true), meta.get("soft_front", 1e9f));
+    const String detail = detail_base(name);
+    if (!detail.is_empty() && !distant.is_empty() && FileAccess::file_exists(detail + String("_near.bin"))) {
+        UnitModel candidate = model;
+        const String far_path = detail + String("_far.bin");
+        if (FileAccess::file_exists(far_path) && read_detail(detail + String("_near.bin"), meta, candidate, false) &&
+                read_detail(far_path, distant, candidate, true)) {
+            model = std::move(candidate);
+        } else {
+            UtilityFunctions::push_warning("Ignoring incomplete or incompatible creature pair for ", name);
+        }
+    }
     model.valid = true;
     return model;
 }
