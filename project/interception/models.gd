@@ -62,13 +62,50 @@ static func bounds(n: Node3D) -> AABB:
 static func marker(n: Node, name: String) -> Node3D:
 	return n.find_child(name, true, false) as Node3D
 
+## Prefer locally built workshop hulls. A missing workshop keeps the ordinary craft.
+## Set TFTD_CRAFT_PREVIEW_DIR to "stock" for comparisons or an absolute folder to override.
+## Only the four rule-defined craft filenames are eligible. A partial folder is fine.
+static func preview_hull(file: String) -> Node3D:
+	var dir := OS.get_environment("TFTD_CRAFT_PREVIEW_DIR")
+	if dir.is_empty():
+		dir = ProjectSettings.globalize_path("res://../cache/fidelity/aaa/models")
+	elif not dir.is_absolute_path():
+		return null
+	for craft in R.CRAFT.values():
+		if file != craft.model:
+			continue
+		var model := load_glb(dir, file)
+		if model == null:
+			return null
+		var box := bounds(model)
+		var valid := box.is_finite() and box.has_volume() and marker(model, "Engine_1") != null
+		for i in int(craft.weapons):
+			if marker(model, "Hardpoint_%d" % (i + 1)) == null:
+				valid = false
+		if valid:
+			for m in model.find_children("*", "MeshInstance3D", true, false):
+				if m.mesh == null:
+					continue
+				for i in m.mesh.get_surface_count():
+					var mat := m.get_active_material(i) as BaseMaterial3D
+					if mat:
+						mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+			return model
+		model.free()
+		push_warning("Ignoring craft preview without a hull, engine or required weapon mounts: " + file)
+		return null
+	return null
+
+
 ## The craft as the fight shows it: its model (placed by its centre at the rig's origin, the bow at -Z), its weapon
 ## pods hung under its hardpoints. Meta "hull" the model node, "pods" [pod per weapon], "length" its length in metres.
 static func craft_rig(craft: Dictionary) -> Node3D:
 	var rig := Node3D.new()
 	rig.name = "Craft_%s" % craft.get("name", "craft")
 	var data: Dictionary = craft.data
-	var model := load_glb(R.CRAFT_MODEL_DIR, str(data.model))
+	var model := preview_hull(str(data.model))
+	if model == null:
+		model = load_glb(R.CRAFT_MODEL_DIR, str(data.model))
 	if model == null:
 		model = _stand_in(Vector3(11, 3.2, 14), Color(0.35, 0.4, 0.45))
 	model.name = "Model"

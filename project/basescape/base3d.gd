@@ -21,6 +21,7 @@ extends Node3D
 ## Used by basescape.gd in a SubViewport (no class_name: preload it). plan() and build() need no rendering, so the
 ## scene can be built and counted headless (tests/base_operations.gd).
 
+const CraftModels := preload("res://interception/models.gd")
 const Rules := preload("res://basescape/base_rules.gd")
 const Ops := preload("res://basescape/base_ops.gd")
 const Life := preload("res://basescape/base_life.gd")
@@ -2619,6 +2620,11 @@ static func craft_files(dir := "") -> void:
 ## An interceptor's Craft_<TYPE>.glb read and its meshes joined into one (each where it lies under the file's top),
 ## nothing of the file's nodes kept; null while there is no file.
 static func _glb_mesh(type: String) -> Mesh:
+	# An explicit craft_files() directory must still take precedence in tests.
+	if craft_dir == MODELS:
+		var preview := CraftModels.preview_hull("Craft_%s.glb" % type)
+		if preview:
+			return _join_craft(preview)
 	var path := ProjectSettings.globalize_path(craft_dir).path_join("Craft_%s.glb" % type)
 	if not FileAccess.file_exists(path):
 		return null
@@ -2630,6 +2636,9 @@ static func _glb_mesh(type: String) -> Mesh:
 	var made := doc.generate_scene(gs)
 	if made == null:
 		return null
+	return _join_craft(made)
+
+static func _join_craft(made: Node) -> Mesh:
 	var joined := ArrayMesh.new()
 	for mi in made.find_children("*", "MeshInstance3D", true, false):
 		var m: Mesh = (mi as MeshInstance3D).mesh
