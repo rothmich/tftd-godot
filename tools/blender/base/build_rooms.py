@@ -13,7 +13,7 @@ Prints each room's triangle count. When all are done, <out>/models/stamp.txt hol
 A room script that sets KIT = "kit.py" (the Laboratory) is modelled with kit.py instead: its build(k) returns its
 staff places, written beside the model as <out>/models/<Name>_spots.json; its pictures are <Name>.png (from the view=
 side, se by default, the roof off, stand-in people at the places unless people=0), <Name>_roof.png and <Name>_close.png.
-samples=N sets the render samples of any room.
+samples=N sets the render samples of any room. The Air Lock uses the stepped shaft and recessed roof lining by default. Pass hydraulic=0 to build the original profile.
 """
 import bpy, importlib.util, json, math, os, sys, time
 from mathutils import Vector, Matrix
@@ -34,6 +34,8 @@ STAMP = OPTS.get("stamp", "")
 REST = [a for a in ARGS if a not in FLAGS and "=" not in a]
 OUT = REST[0] if REST and ("/" in REST[0] or "\\" in REST[0]) else os.path.normpath(os.path.join(HERE, "..", "..", "..", "cache", "base"))
 ONLY = REST[1:] if REST and ("/" in REST[0] or "\\" in REST[0]) else REST
+# Blender resolves relative render paths separately after resetting the scene.
+OUT = os.path.abspath(OUT)
 
 
 def rooms():
@@ -280,6 +282,9 @@ def main():
             continue
         new_scene()
         k = kit.Kit()
+        if "hydraulic" in OPTS and OPTS["hydraulic"] not in ("0", "1"):
+            raise SystemExit("hydraulic must be 0 (stock Air Lock) or 1 (lined Air Lock)")
+        k.hydraulic = name == "Air_Lock" and OPTS.get("hydraulic", "1") == "1"
         mod.build(k)
         k.finish()
         tris = k.triangles()

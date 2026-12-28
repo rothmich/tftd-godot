@@ -32,6 +32,8 @@ Damage from an interception carries over to the crash site. On the ground, floor
 
 The map blocks are drawn with the project's own Blender terrain library. Some tiles still use fallback artwork.
 
+For a base room example, [compare the original and lined Air Lock](docs/air-lock.md) and build either version with Blender.
+
 | Island building | Underwater ruins |
 | --- | --- |
 | ![Island building with rebuilt palms, railings and walls](docs/images/island-blender.png) | ![Rebuilt underwater ruins](docs/images/atlantis-blender.png) |

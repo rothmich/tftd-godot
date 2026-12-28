@@ -778,6 +778,18 @@ class Kit(item_kit.Kit):
         for i in range(8):
             j = (i + 1) % 8
             bm.faces.new((lo[i], lo[j], hi[j], hi[i]))
+        if getattr(self, "hydraulic", False):
+            # Close the roof at its eave with a recessed, stepped ceiling.
+            # The whole assembly stays in the original cut-away roof group.
+            last = lo
+            for scale, offset in ((.967, .0), (.954, .023), (.949, .037), (.91, .037),
+                                  (.903, .026), (.885, .026), (.75, .108), (.732, .12)):
+                row = [bm.verts.new((x*scale, y*scale, z0+offset)) for x, y in self.outline(0.0)]
+                for i in range(8):
+                    j = (i+1) % 8
+                    bm.faces.new((last[j], last[i], row[i], row[j]))
+                last = row
+            bm.faces.new(last[::-1])
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         self._obj("roof", bm, "hull", False, 0.0)
         self.roof_z, self.roof_half = z1, H - inset

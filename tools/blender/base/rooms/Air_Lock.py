@@ -12,19 +12,46 @@ _spec.loader.exec_module(kb)
 POOL_R = 1.25
 
 
+def lined(k, profile, mat, name, n=96):
+    """Revolve an annular section, including the two returns. Leave the diving aperture open."""
+    import bmesh
+    bm = bmesh.new()
+    rings = [[bm.verts.new((r*math.cos(math.tau*i/n), r*math.sin(math.tau*i/n), z))
+              for i in range(n)] for z, r in profile]
+    for a, b in zip(rings, rings[1:] + rings[:1]):
+        for i in range(n):
+            j = (i+1) % n
+            bm.faces.new((a[i], a[j], b[j], b[i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return k._obj(name, bm, mat, True, 0.0)
+
+
 def pool(k):
     """The dive pool at the origin: a shaft down through the floor and the pad, lit blue, its water 0.3 m down."""
     R = POOL_R
-    k.flip(k.turned(0, 0, [(-2.4, R), (0.0, R)], "hull_dark", 32, "shaft", caps=False))         # its wall, seen from inside
+    if getattr(k, "hydraulic", False):
+        lined(k, [(-2.4, R), (-2.37, R-.018), (-2.32, R-.018), (-2.3, R),
+                  (-1.98, R), (-1.965, R-.012), (-1.931, R-.012), (-1.916, R),
+                  (-.4, R), (-.377, R-.012), (-.355, R-.012), (-.34, R),
+                  (-.275, R), (-.275, R+.028), (-2.4, R+.028)], "hull_dark", "shaft")
+    else:
+        k.flip(k.turned(0, 0, [(-2.4, R), (0.0, R)], "hull_dark", 32, "shaft", caps=False))
     k.disc(0, 0, -2.4, R, "black", "z", 32, 0.02, "shaft_floor")                    # the open sea, far below
     for i in range(8):
         a = i * math.pi / 4
         k.obox((math.cos(a) * (R - 0.02), math.sin(a) * (R - 0.02), -1.0), (0.04, 0.25, 0.08), math.degrees(a) + 90, "glow_blue", 0.0, "shaft_lamp")
     k.water(0, 0, -0.3, r=R)
     # the coaming: a hazard-striped kerb round the hole, a steel lip
-    k.flip(k.turned(0, 0, [(-0.3, R), (0.32, R)], "hazard", 32, "coaming_in", caps=False))
-    k.turned(0, 0, [(0.0, R + 0.12), (0.3, R + 0.12), (0.32, R + 0.06), (0.32, 0.0)], "hazard", 32, "coaming")
-    k.cut(k.parts[-1], 0, 0, R)
+    if getattr(k, "hydraulic", False):
+        lined(k, [(-.309, R-.008), (-.294, R-.017), (.274, R-.017),
+                  (.303, R-.009), (.32, R+.012), (.32, R+.076), (.313, R+.1),
+                  (.29, R+.12), (.053, R+.12), (.042, R+.113), (.028, R+.113),
+                  (.015, R+.12), (-.04, R+.12), (-.069, R+.055), (-.309, R+.055)],
+              "hazard", "coaming")
+    else:
+        k.flip(k.turned(0, 0, [(-0.3, R), (0.32, R)], "hazard", 32, "coaming_in", caps=False))
+        k.turned(0, 0, [(0.0, R + 0.12), (0.3, R + 0.12), (0.32, R + 0.06), (0.32, 0.0)], "hazard", 32, "coaming")
+        k.cut(k.parts[-1], 0, 0, R)
     k.ring(0, 0, 0.32, R + 0.06, 0.04, "steel", "z", 32, 6, "coaming_lip")
     # the hand rail, open to the south where the ladder goes down
     pts = []
