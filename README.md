@@ -42,6 +42,8 @@ The campaign runs from base placement through the T’leth mission. A complete p
 
 [Controls, technical notes and tests](docs/reference.md) · [How to contribute](CONTRIBUTING.md)
 
+See [Triton surface details](docs/triton_surface_details.md) to build and compare the optional deck fittings and service hatch.
+
 ## Build from source
 
 Use Godot 4.6.3, a C++20 compiler, Python 3, CMake, Ninja and Git. From the repository root, with the game closed, run
