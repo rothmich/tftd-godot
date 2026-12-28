@@ -4,12 +4,19 @@ from mathutils import Vector
 from pathlib import Path
 import sys
 from mathutils import noise
-# blender -b --factory-startup -P build_coral.py -- <models_dir> [library.blend]
+# blender -b --factory-startup -P build_coral.py -- <models_dir> [library.blend] [--stock-benthic | --benthic]
 args=sys.argv[sys.argv.index('--')+1:]
 dest=Path(args[0]).resolve()
 dest.mkdir(parents=True,exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 s=bpy.context.scene
+# Folded kelp and seagrass are the standard WEEDS export.
+# Pass --stock-benthic to recreate the original ribbon geometry.
+BENTHIC='--benthic' in args or '--stock-benthic' not in args
+args=[arg for arg in args if arg not in ('--benthic','--stock-benthic')]
+if BENTHIC:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from benthic import garden as benthic_garden
 s.render.engine='CYCLES'
 s.cycles.samples=10
 s.cycles.use_denoising=True
@@ -257,11 +264,15 @@ def limestone(i):
                 x=.91*cos(a)-(d+.04*k)*sin(a);y=.91*sin(a)+(d+.04*k)*cos(a)
                 peb((x,y,z+.043*k),(.08 if side%2==0 else r,r if side%2==0 else .08,.037),[algae,rock,chalk][k])
 def garden(i):
+    if BENTHIC:
+        benthic_garden(mesh,green,i)
+    # Keep the original random draws so the stems behind the leaves do not move.
     # An outer skirt of broad curved blades fills the space between stems.
     for j in range(36):
         a=j*2.4
         d=U(.37,.65);height=U(.23,.53) if i<=2 else U(.13,.36)
         width=U(.038,.088);v=[]
+        if BENTHIC:continue
         for k in range(6):
             t=k/5;r=d+.22*t*t;angle=a+.28*t
             for side in (-1,0,1):
@@ -420,4 +431,3 @@ if len(args)>1:
             view.region_3d.view_distance=31
     bpy.context.preferences.filepaths.save_version=0
     bpy.ops.wm.save_as_mainfile(filepath=str(Path(args[1]).resolve()),compress=True)
-
