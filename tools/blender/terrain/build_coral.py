@@ -4,8 +4,11 @@ from mathutils import Vector
 from pathlib import Path
 import sys
 from mathutils import noise
-# blender -b --factory-startup -P build_coral.py -- <models_dir> [library.blend]
+# blender -b --factory-startup -P build_coral.py -- <models_dir> [library.blend] [--stock-relief | --relief]
+# The detailed relief is the standard export. Pass --stock-relief for the earlier contour.
 args=sys.argv[sys.argv.index('--')+1:]
+REEF_RELIEF='--stock-relief' not in args
+args=[arg for arg in args if arg not in ('--relief','--stock-relief')]
 dest=Path(args[0]).resolve()
 dest.mkdir(parents=True,exist_ok=True)
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -111,6 +114,86 @@ def peb(pos,size,mat):
 def flush():
     if V:mesh('Surface details',V,F,M,I)
     V.clear();F.clear();M.clear();I.clear()
+
+def shape_reef_relief(obj,tile_name):
+    """Add shallow wall erosion and retain the shared, flat edge envelope."""
+    import zlib
+    import numpy as np
+
+    mesh_data=obj.data
+    mesh_data.update()
+    verts=mesh_data.vertices
+    coords=np.empty((len(verts),3),dtype=np.float32)
+    normals=np.empty_like(coords)
+    verts.foreach_get('co',coords.ravel())
+    verts.foreach_get('normal',normals.ravel())
+    x,y,z=coords.T
+    bounds=(x.min(),x.max(),y.min(),y.max(),z.min())
+    seam=np.minimum.reduce((x-bounds[0],bounds[1]-x,y-bounds[2],bounds[3]-y))
+    edge=np.clip((seam-.025)/.225,0.,1.)
+    edge=edge*edge*(3.-2.*edge)
+    foundation=np.clip((z-bounds[4])/.18,0.,1.)
+    foundation=foundation*foundation*(3.-2.*foundation)
+    strength=np.clip((np.linalg.norm(normals[:,:2],axis=1)-.38)/.52,0.,1.)
+    # Average orientation into a position-space field so distinct smooth fans
+    # sharing one point deform together and cannot open cracks.
+    points=(coords.astype('d')-coords.min(0))/.12+2.
+    base=np.floor(points).astype(np.int32)
+    blend=points-base
+    shape=tuple(base.max(0)+4)
+    value=np.zeros(shape,dtype=np.float64)
+    weight=np.zeros(shape,dtype=np.float64)
+    for off in np.ndindex(2,2,2):
+        index=tuple((base+off).T)
+        k=np.prod(np.where(off,blend,1.-blend),axis=1)
+        np.add.at(weight,index,k)
+        np.add.at(value,index,k*strength)
+    for axis in range(3):
+        value[:]=(np.roll(value,1,axis)+2.*value+np.roll(value,-1,axis))*.25
+        weight[:]=(np.roll(weight,1,axis)+2.*weight+np.roll(weight,-1,axis))*.25
+    field=value/np.maximum(weight,1.e-12)
+    wall=np.zeros(len(coords),dtype=np.float64)
+    for off in np.ndindex(2,2,2):
+        wall+=field[tuple((base+off).T)]*np.prod(np.where(off,blend,1.-blend),axis=1)
+    seed=zlib.crc32(f'{tile_name}:{obj.name}'.encode('ascii'))
+    phase_x=x*4.9+y*3.7+np.sin(z*5.4+x*1.2)*.82+(seed%997)*.013
+    phase_y=y*5.7-z*3.2+np.sin(x*6.6+y*2.)*.72+((seed//997)%997)*.017
+    grain_x=np.sin(x*13.1+y*8.7+z*7.4+np.sin(y*6.1)*.45)
+    grain_y=np.sin(y*12.4-z*8.3+x*5.6+np.sin(x*7.2)*.40)
+    amp=.078 if tile_name.startswith('CORAL_') else .108
+    mask=edge*wall*foundation
+    proposed=coords.copy()
+    proposed[:,0]+=amp*mask*(np.sin(phase_x)*.74+grain_x*.26)
+    proposed[:,1]+=amp*mask*(np.sin(phase_y)*.74+grain_y*.26)
+    proposed[:,0]=np.clip(proposed[:,0],bounds[0],bounds[1])
+    proposed[:,1]=np.clip(proposed[:,1],bounds[2],bounds[3])
+    mesh_data.calc_loop_triangles()
+    tri=np.empty((len(mesh_data.loop_triangles),3),dtype=np.int32)
+    mesh_data.loop_triangles.foreach_get('vertices',tri.ravel())
+    def area_vectors(points):
+        a,b,c=points[tri[:,0]],points[tri[:,1]],points[tri[:,2]]
+        return np.cross(b-a,c-a)
+
+    # Back off the entire tile if a triangle flips or loses more than
+    # 80 percent of its area projected onto its original plane.
+    original=area_vectors(coords)
+    area2=(original*original).sum(1)
+    valid=area2>1.e-16
+    scale=1.
+    for _ in range(10):
+        if not valid.any():
+            break
+        moved=area_vectors(proposed)
+        ratio=(original[valid]*moved[valid]).sum(1)/area2[valid]
+        if float(ratio.min()) >= .20:
+            break
+        scale*=.5
+        proposed=coords+(proposed-coords)*.5
+    else:
+        raise ValueError(f'{obj.name}: relief could fold the stone shell')
+    verts.foreach_set('co',proposed.ravel())
+    mesh_data.update()
+    return len(verts),float(np.linalg.norm(proposed-coords,axis=1).max()),scale
 # Native terrain adds 0.212 to low floors, including the four half-decks.
 # Reserve 35 mm for shallow relief, buried shells and depth-buffer clearance.
 SEA_FLOOR=.177
@@ -328,6 +411,26 @@ white.use_backface_culling=False
 def export(name,lift,index):
     flush()
     objects=list(col.objects)
+    if REEF_RELIEF:
+        wanted=()
+        if name.startswith('CORAL_') and i<25:
+            wanted=('Eroded strata',)
+        elif name.startswith('ROCKS_') and i<3:
+            wanted=('Surface details',)
+        elif name.startswith('ROCKS_') and i<11:
+            wanted=('Shared boulder crown','Fracture plane')
+        relief_objects=[obj for obj in objects if obj.name.startswith(wanted)]
+        # The crown and both fracture planes need a common displacement field.
+        if 'Shared boulder crown' in wanted and len(relief_objects)>1:
+            bpy.ops.object.select_all(action='DESELECT')
+            for obj in relief_objects:obj.select_set(True)
+            bpy.context.view_layer.objects.active=relief_objects[0]
+            bpy.ops.object.join()
+            relief_objects=[bpy.context.view_layer.objects.active]
+        for obj in relief_objects:
+            count,max_shift,scale=shape_reef_relief(obj,name)
+            print(f'REEF_RELIEF {name}/{obj.name}: {count} vertices, max horizontal shift {max_shift:.4f} m, fold-safe scale {scale:.3f}')
+        objects=list(col.objects)
     verts=[];faces=[];mats=[];palette={}
     for obj in objects:
         data=obj.data;offset=len(verts)
@@ -354,7 +457,13 @@ def export(name,lift,index):
     factors=[]
     for x,y,z in verts:
         p=Vector((x%2,y%2,z))
-        factors.append(max(0,min(1,.53+noise.noise(p*3.6)*.69+noise.noise(p*18)*.29)))
+        grain=.53+noise.noise(p*3.6)*.69+noise.noise(p*18)*.29
+        if REEF_RELIEF and name.startswith('ROCKS_') and i<11:
+            # Use the same periodic field across all four pieces of a boulder.
+            # Dark iron deposits collect near its base, leaving paler upper bands.
+            warp=noise.noise(Vector((sin(pi*x),cos(pi*y),z*1.7)))
+            grain=.27+1.5*(grain-.5)+.46*z+.20*sin(14*z+4*warp)
+        factors.append(max(0,min(1,grain)))
     for p,mat in zip(data.polygons,mats):
         a,b=palette[mat]
         for l in p.loop_indices:
@@ -390,6 +499,18 @@ def export(name,lift,index):
                 if mat==chalk:a,b=color('7091ba')[:3],color('f3ffff')[:3]
                 if mat==rock:a,b=color('302d76')[:3],color('adacc9')[:3]
             gain=1.0 if mat==sand else 1.32 if mat==gold else 1.82 if mat in (gold,tip,lip,green,red,violet) else .94
+            if REEF_RELIEF and name.startswith('CORAL_') and i<25:
+                x,y,z=verts[data.loops[l].vertex_index]
+                if pavement:
+                    # Keep the cap's shared edge colours. Fine mineral streaks
+                    # vary only toward the middle of the walking surface.
+                    weight=(1-u*u)*(1-v*v)
+                    band=abs(sin(6*u+2*v+2.6*cloud))
+                    t=max(0,min(1,t+weight*(.52*grit-.42*max(0,1-4*band))))
+                else:
+                    # Emphasize recesses below the lip, independent of cast shadows.
+                    inset=max(0,1-max(abs(x-1),abs(y+1)))
+                    gain*=max(.43,1.13-3.7*inset)
             attr.data[l].color=tuple(min(1,(x*(1-t)+y*t)*gain) for x,y in zip(a,b))+(1,)
     # Two collision markers and animated bubble columns are native engine
     # records. Keep references in the Blender library only.
@@ -397,6 +518,8 @@ def export(name,lift,index):
         bpy.data.objects.remove(tmp,do_unlink=True)
         bpy.data.meshes.remove(data)
         return
+    if REEF_RELIEF:
+        bpy.ops.object.select_all(action='DESELECT')
     tmp.select_set(True)
     bpy.ops.export_scene.gltf(filepath=str(dest/(name+'.glb')),use_selection=True,export_format='GLB',export_vertex_color='ACTIVE',export_all_vertex_colors=True)
     bpy.data.objects.remove(tmp,do_unlink=True)
@@ -420,4 +543,3 @@ if len(args)>1:
             view.region_3d.view_distance=31
     bpy.context.preferences.filepaths.save_version=0
     bpy.ops.wm.save_as_mainfile(filepath=str(Path(args[1]).resolve()),compress=True)
-
