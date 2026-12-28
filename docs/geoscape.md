@@ -15,7 +15,13 @@ and the like) it goes straight into that battle, as it always has. The test:
 
 ```
 godot --path project --headless --script ../tests/geoscape.gd
+godot --path project --headless --script ../tests/geoscape_pointer.gd
 ```
+
+Drag with the left or middle mouse button to turn the globe. A place you grab follows the pointer until it
+reaches the edge of the globe or the camera's latitude limit. The wheel zooms towards the place under the
+pointer and accepts partial steps. Over empty space it zooms about the centre. The panel buttons still zoom
+about the centre. While choosing a base site, click to select it, drag to turn the globe or right-click to cancel.
 
 ## The pieces
 

@@ -32,7 +32,9 @@ var _cam: Camera3D
 var _yaw := 0.0
 var _pitch := 0.0
 var _dist := 3.2
-var _drag_from := Vector2(-1, -1)
+var _drag_button := MOUSE_BUTTON_NONE
+var _drag_from := Vector2.ZERO
+var _drag_point := Vector3.ZERO
 var _dragged := false
 var _marks := {} # "kind:id" -> Node3D
 var _panel: Control # kit_screen.gd: the panel at the right, as the base screens draw their buttons
@@ -143,17 +145,106 @@ func _place_camera() -> void:
 
 ## The point of the globe under a point of the screen, (lat, lon); x is NAN if the globe is not there.
 func pick(screen: Vector2) -> Vector2:
+	var point := _surface_point(screen)
+	return GeoMath.to_lat_lon(point) if point != Vector3.ZERO else Vector2(NAN, NAN)
+
+func _surface_point(screen: Vector2) -> Vector3:
 	var o := _cam.project_ray_origin(screen)
 	var d := _cam.project_ray_normal(screen)
 	var b := o.dot(d)
 	var c := o.length_squared() - 1.0
 	var disc := b * b - c
 	if disc < 0.0:
-		return Vector2(NAN, NAN)
-	return GeoMath.to_lat_lon(o + d * (-b - sqrt(disc)))
+		return Vector3.ZERO
+	return (o + d * (-b - sqrt(disc))).normalized()
+
+## Keep the grabbed place under the pointer. The camera offset for the panel turns with
+## the globe, so in camera axes the hit depends only on screen position and distance.
+func _pin(screen: Vector2, point: Vector3) -> bool:
+	if point == Vector3.ZERO:
+		return false
+	var hit := _surface_point(screen)
+	if hit == Vector3.ZERO:
+		return false
+	var local := _cam.global_basis.inverse() * hit
+	var span := Vector2(local.y, local.z).length()
+	if span < 0.00001:
+		return false
+	# Solve latitude first. Of the two rotations, take the one nearest the current pitch.
+	var pitch := deg_to_rad(_pitch)
+	var a := asin(clampf(point.y / span, -1.0, 1.0))
+	var phase := atan2(local.y, local.z)
+	var first := wrapf(a - phase - pitch, -PI, PI)
+	var second := wrapf(PI - a - phase - pitch, -PI, PI)
+	var change := first if absf(first) <= absf(second) else second
+	var next := clampf(pitch + change, deg_to_rad(-85.0), deg_to_rad(85.0))
+	var z := local.z * cos(next) - local.y * sin(next)
+	var yaw := atan2(point.x, point.z) - atan2(local.x, z)
+	if absf(wrapf(yaw - deg_to_rad(_yaw), -PI, PI)) > PI / 2.0:
+		return false # avoid flipping across a pole
+	_pitch = rad_to_deg(next)
+	_yaw = wrapf(rad_to_deg(yaw), 0.0, 360.0)
+	_place_camera()
+	return true
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_drag_button = MOUSE_BUTTON_NONE
+
+func _over_map(screen: Vector2) -> bool:
+	return get_viewport().get_visible_rect().has_point(screen) and not _panel._has_point(screen) \
+		and not (_bar.visible and _bar.get_global_rect().has_point(screen))
+
+func _pointer(event: InputEventMouse) -> void:
+	if _dialog.visible or _leaving or not _over_map(event.position):
+		_drag_button = MOUSE_BUTTON_NONE
+		return
+	if event is InputEventMouseButton:
+		var key: MouseButton = event.button_index
+		if key == MOUSE_BUTTON_WHEEL_UP or key == MOUSE_BUTTON_WHEEL_DOWN:
+			if event.pressed:
+				var point := _surface_point(event.position)
+				var steps := absf(event.factor) if event.factor != 0.0 else 1.0
+				var previous := _dist
+				_zoom(pow(0.9, steps if key == MOUSE_BUTTON_WHEEL_UP else -steps))
+				if _dist != previous:
+					_pin(event.position, point)
+				if _drag_button != MOUSE_BUTTON_NONE:
+					_dragged = true
+					_drag_point = _surface_point(event.position)
+		elif key == MOUSE_BUTTON_LEFT or key == MOUSE_BUTTON_MIDDLE:
+			if event.pressed:
+				if _drag_button != MOUSE_BUTTON_NONE:
+					# A release over a GUI control can be consumed before _unhandled_input.
+					var held := MOUSE_BUTTON_MASK_LEFT if _drag_button == MOUSE_BUTTON_LEFT else MOUSE_BUTTON_MASK_MIDDLE
+					if key != _drag_button and event.button_mask & held:
+						return
+				_drag_button = key
+				_drag_from = event.position
+				_drag_point = _surface_point(_drag_from)
+				_dragged = false
+			elif key == _drag_button:
+				_drag_button = MOUSE_BUTTON_NONE
+				if key == MOUSE_BUTTON_LEFT and not _dragged and _drag_from.distance_to(event.position) <= 4.0:
+					_clicked(event.position)
+	elif event is InputEventMouseMotion and _drag_button != MOUSE_BUTTON_NONE:
+		var mask := MOUSE_BUTTON_MASK_LEFT if _drag_button == MOUSE_BUTTON_LEFT else MOUSE_BUTTON_MASK_MIDDLE
+		if not (event.button_mask & mask):
+			_drag_button = MOUSE_BUTTON_NONE # e.g. the panel consumed the release
+			return
+		if not _dragged and _drag_from.distance_to(event.position) <= 4.0:
+			return
+		_dragged = true
+		if not _pin(event.position, _drag_point):
+			# Keep turning through empty space, even when the initial press missed the sphere.
+			var scale := rad_to_deg(2.0 * tan(deg_to_rad(_cam.fov) / 2.0) * (_dist - 1.0))
+			var turn: Vector2 = event.relative * scale / get_viewport().get_visible_rect().size.y
+			_turn(-turn.x, turn.y)
+			_drag_point = _surface_point(event.position)
 
 func _desk(which: String) -> void:
 	if has_node("CampaignDesk"): return
+	_drag_button = MOUSE_BUTTON_NONE
 	preload("res://geoscape/campaign_desk.gd").new().open(self,which)
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -181,28 +272,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		elif event is InputEventMouseMotion:
 			_hover_site(event.position)
-	if event is InputEventMouseButton:
-		if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
-			_dist = maxf(1.35, _dist * 0.9)
-			_place_camera()
-		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
-			_dist = minf(6.0, _dist / 0.9)
-			_place_camera()
-		elif event.button_index == MOUSE_BUTTON_LEFT:
-			if event.pressed:
-				_drag_from = event.position
-				_dragged = false
-			else:
-				if not _dragged:
-					_clicked(event.position)
-				_drag_from = Vector2(-1, -1)
-	elif event is InputEventMouseMotion and _drag_from.x >= 0.0:
-		if event.position.distance_to(_drag_from) > 4.0:
-			_dragged = true
-		var k := 0.25 * (_dist - 1.0) / 2.2
-		_yaw -= event.relative.x * k
-		_pitch = clampf(_pitch + event.relative.y * k, -85.0, 85.0)
-		_place_camera()
+	if event is InputEventMouse:
+		_pointer(event)
 
 func _clicked(screen: Vector2) -> void: # where on Earth: the new base's site, else only told in the log
 	var p := pick(screen)
@@ -647,6 +718,7 @@ func _mark_site(lat: float, lon: float, ok: bool) -> void:
 	(_site_mark.mesh.material as StandardMaterial3D).albedo_color = MARK_COLOURS.base if ok else MARK_COLOURS.uso
 
 func _on_resized() -> void:
+	_drag_button = MOUSE_BUTTON_NONE
 	_place_camera()
 	_place_bar()
 
@@ -796,6 +868,7 @@ func _notice(lines: Array, choices: Array) -> void:
 ## A window in the game's look over the Geoscape: lines of text, then a button for each choice; the clock stops
 ## while it is open.
 func _window(lines: Array, choices: Array) -> void:
+	_drag_button = MOUSE_BUTTON_NONE
 	var was_paused: bool = state.clock.paused
 	state.clock.paused = true
 	var h := 24 + lines.size() * 10 + choices.size() * 18
