@@ -58,6 +58,8 @@ Put the absolute path to your original game’s `TFD` directory on one line in `
 
 Generated Blender libraries live under `cache/` outside version control. A fresh checkout can look different from the packaged beta. See the [terrain notes](docs/reference.md#terrain-modelled-in-blender) and [Windows packaging guide](tools/win64/README.md).
 
+For a read-only check of generated GLBs, see [Check exported Blender meshes](docs/mesh-audit.md).
+
 ## Credits and license
 
 Project code and original contributions are released under the [GNU GPL v3.0](LICENSE). Rules draw on [OpenXcom](https://github.com/OpenXcom/OpenXcom) (GPL-3.0). Instruments come from [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) by Versilian Studios (CC0). See the [mesh credits](project/meshes/README.md) for Blender Studio’s human base meshes (CC0).
