@@ -24,6 +24,8 @@ If you move the original game, update the single line in `game\tftd-path.txt`. K
 
 Manage research, production, crews, fuel and funding as alien activity changes across the globe. Choose which contacts to chase, how close to engage and when to pull back.
 
+For an optional satellite view, seafloor relief and the campaign chart, see [Orbital Geoscape](docs/geoscape-orbit.md). The source build uses the standard globe unless you prepare the Earth layers and opt in.
+
 ![A Barracuda closing on an alien survey ship](docs/images/fight.png)
 
 Damage from an interception carries over to the crash site. On the ground, floors can collapse, light affects sight and surviving aliens can be stunned for capture. Bring the squad and recovered equipment home, then prepare for the next contact.

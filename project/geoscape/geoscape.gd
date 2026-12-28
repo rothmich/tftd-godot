@@ -96,6 +96,9 @@ func _ready() -> void:
 
 # ---- the globe ----
 
+func _map_resolution() -> int:
+	return 2048
+
 func _build_world() -> void:
 	var env := WorldEnvironment.new()
 	env.environment = Environment.new()
@@ -106,7 +109,7 @@ func _build_world() -> void:
 	state.sea_map = world
 	var tex: Texture2D = null
 	if world.load(TFTD_ROOT):
-		tex = ImageTexture.create_from_image(world.render_map(2048, 0))
+		tex = ImageTexture.create_from_image(world.render_map(_map_resolution(), 0))
 	else:
 		push_warning("Geoscape: the game's world map was not found under " + TFTD_ROOT)
 	var sphere := SphereMesh.new()
@@ -212,11 +215,11 @@ func _clicked(screen: Vector2) -> void: # where on Earth: the new base's site, e
 		pick_site(p.x, p.y)
 		return
 	if _dialog.visible: return
-	var best := 22.
+	var best := _marker_radius()
 	var chosen := ""
 	for k in _marks:
 		var node: Node3D = _marks[k]
-		if not node.visible or node.position.dot(_cam.global_position)<.99: continue
+		if not _marker_visible(node): continue
 		var dist := _cam.unproject_position(node.global_position).distance_to(screen)
 		if dist < best:
 			best = dist
@@ -242,17 +245,29 @@ func _clicked(screen: Vector2) -> void: # where on Earth: the new base's site, e
 			choices.append(["Cancel",func(): pass])
 			_window(["Dispatch a submarine" if choices.size()>1 else "No available submarine"],choices)
 
-func _process(delta: float) -> void:
-	if has_node("CampaignDesk"): return
+func _marker_radius() -> float:
+	return 22.
+
+func _marker_visible(node: Node3D) -> bool:
+	return node.visible and node.position.dot(_cam.global_position) >= .99
+
+func _move_camera(delta: float) -> void:
 	var keys := Vector2(Input.get_axis("ui_left", "ui_right"), Input.get_axis("ui_down", "ui_up"))
 	if keys != Vector2.ZERO:
 		_yaw += keys.x * delta * 60.0
 		_pitch = clampf(_pitch + keys.y * delta * 60.0, -85.0, 85.0)
 		_place_camera()
+
+func _set_sun(direction: Vector3) -> void:
+	_globe_mat.set_shader_parameter("sun_dir", direction)
+
+func _process(delta: float) -> void:
+	if has_node("CampaignDesk"): return
+	_move_camera(delta)
 	var moved := _run_clock(state.clock.ticks(delta))
 	var c: Dictionary = state.clock.now()
 	var sun: Vector2 = GeoMath.subsolar(c.hour * 3600 + c.minute * 60 + c.second, c.day_of_year)
-	_globe_mat.set_shader_parameter("sun_dir", GeoMath.to_vector(sun.x, sun.y))
+	_set_sun(GeoMath.to_vector(sun.x, sun.y))
 	_update_marks()
 	if picking and not _dialog.visible: # the mark under the mouse, wherever the globe has turned or the mouse gone
 		var at := get_viewport().get_mouse_position()
@@ -672,6 +687,9 @@ const PANEL_BUTTONS := [["intercept", "INTERCEPT"], ["bases", "BASES"], ["graphs
 const PANEL_ART_Y := 154 # GEOBORD.SCR's picture of the turn and zoom buttons, from here down
 const SPEED_PX := 7.0 # the speeds' letters, a little smaller than Kit's 8 so that "30 Mins" clears its 31-wide button
 
+func _site_bar(_back: CanvasLayer, _deep: TextureRect, _layer: CanvasLayer) -> Control:
+	return KitScreen.new(BAR, Kit.PAL_GEOSCAPE, 4)
+
 func _build_hud() -> void:
 	_panel_art = GeoArt.new()
 	var back := CanvasLayer.new() # behind the globe: the rest of GEOBORD.SCR, the deep
@@ -707,7 +725,7 @@ func _build_hud() -> void:
 	_panel.set_lit("speed%d" % state.clock.speed, true)
 	# The bar over the globe while a site for a new base is picked: the game's top left 256 x 28, at the panel's scale
 	# and at the top left of what the panel leaves free (_place_bar), whatever the window's shape.
-	_bar = KitScreen.new(BAR, Kit.PAL_GEOSCAPE, 4)
+	_bar = _site_bar(back, deep, layer)
 	_bar.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	_bar.paint = func(cv) -> void:
 		Kit.window(cv, BAR.position.x, BAR.position.y, BAR.size.x, BAR.size.y, _bar.colour, "BACK13.SCR")

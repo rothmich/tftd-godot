@@ -10,7 +10,7 @@ extends SceneTree
 const GeoClock := preload("res://geoscape/geo_clock.gd")
 const GeoMath := preload("res://geoscape/geo_math.gd")
 const GeoState := preload("res://geoscape/geo_state.gd")
-const TFTD_ROOT := "C:/Program Files (x86)/Steam/steamapps/common/X-COM Terror from the Deep/TFD"
+var TFTD_ROOT := preload("res://scripts/game_data.gd").root()
 
 var _fails := 0
 

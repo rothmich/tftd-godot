@@ -1,0 +1,8 @@
+# Optional offline map preparation, tested on 64-bit Python 3.12.
+numpy>=2.0,<3
+scipy>=1.13,<2
+Pillow>=10,<13
+imagecodecs>=2024.6.1
+tifffile>=2024.5.22
+ispc_texcomp==1.0.1
+texture2ddecoder==1.0.6
