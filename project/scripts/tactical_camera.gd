@@ -18,6 +18,9 @@ var _pivot: Vector3 = Vector3(10.0, 0.0, 10.0)
 var _yaw: float = 0.785398
 var _pitch: float = 0.65
 var _distance: float = 24.0
+# The original, fixed angle can still be inspected without changing its
+# isometric projection, the selected level, or the underlying battle map.
+var inspection_zoom := 1.0
 var _hovered_tile: Vector3i = Vector3i(-1, -1, -1)
 const WireBox := preload("res://scripts/wire_box.gd")
 var _cursor: Node3D
@@ -61,6 +64,7 @@ func _exit_tree() -> void:
 func recenter() -> void:
 	_watching = false
 	_contact_hold = 0.0
+	inspection_zoom = 1.0
 	if _map and _map.get_map_cols() > 0:
 		_pivot = Vector3(_map.get_map_cols(), 0.0, _map.get_map_rows())
 		if _map.get("battlefield") and _map.get_unit_count() > 0: # too large to look at as a whole: start at the squad
@@ -72,6 +76,7 @@ func set_original_view(on: bool) -> void:
 	if on == original_view:
 		return
 	original_view = on
+	inspection_zoom = 1.0
 	_update_camera_transform()
 	_update_tile_hover(get_viewport().get_mouse_position())
 	view_mode_changed.emit(on)
@@ -280,7 +285,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			_update_tile_hover(event.position)
 	elif event is InputEventMouseButton and event.pressed:
 		if original_view and (event.button_index == MOUSE_BUTTON_WHEEL_UP or event.button_index == MOUSE_BUTTON_WHEEL_DOWN):
-			pass # the game's view has one size
+			if event.ctrl_pressed and not _watching and _contact_hold <= 0.0:
+				var steps := clampf(event.factor, 0.01, 4.0)
+				var step_factor := pow(1.25, steps)
+				zoom_orthographic(event.position, step_factor if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / step_factor)
+				get_viewport().set_input_as_handled()
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			_distance = clamp(_distance - zoom_speed, min_distance, max_distance)
 			_update_camera_transform()
@@ -300,9 +309,35 @@ func _unhandled_input(event: InputEvent) -> void:
 			_map.set_visible_level(_map.get_visible_level() - 1)
 			print("Visible level: ", _map.get_visible_level())
 			_update_camera_transform()
+		elif event.keycode == KEY_HOME and original_view and inspection_zoom != 1.0:
+			inspection_zoom = 1.0
+			_update_camera_transform()
+			_update_tile_hover(get_viewport().get_mouse_position())
+			get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_V:
 			set_original_view(not original_view)
 			get_viewport().set_input_as_handled()
+
+## Zoom the game's orthographic view around a screen point, keeping the current level fixed.
+func zoom_orthographic(at: Vector2, factor: float) -> void:
+	if not original_view or not is_finite(factor) or factor <= 0.0:
+		return
+	var before := project_ray_origin(at)
+	inspection_zoom = clampf(inspection_zoom * factor, 1.0, 4.0)
+	_update_camera_transform()
+	# Translate only on the floor plane. This retains the point under the
+	# pointer while leaving the tactical projection and displayed level alone.
+	var shift := before - project_ray_origin(at)
+	var ray := project_ray_normal(at)
+	if absf(ray.y) < 1e-5:
+		return
+	shift -= ray * (shift.y / ray.y)
+	_pivot += Vector3(shift.x, 0.0, shift.z)
+	if _map and _map.get_map_cols() > 0:
+		_pivot.x = clampf(_pivot.x, 0.0, _map.get_map_cols() * 2.0)
+		_pivot.z = clampf(_pivot.z, 0.0, _map.get_map_rows() * 2.0)
+	_update_camera_transform()
+	_update_tile_hover(at)
 
 var _shown_level := -1
 
@@ -419,7 +454,7 @@ func _process(delta: float) -> void:
 	if move.length_squared() > 0.0 or edge != Vector2.ZERO:
 		var way := move.normalized() if move.length_squared() > 0.0 else Vector3.ZERO
 		way += right * edge.x - forward * edge.y
-		var speed := pan_speed * (2.0 if Input.is_key_pressed(KEY_SHIFT) else 1.0) * (1.0 if original_view else clampf(_distance / 24.0, 0.6, 2.0))
+		var speed := pan_speed * (2.0 if Input.is_key_pressed(KEY_SHIFT) else 1.0) * (1.0 / inspection_zoom if original_view else clampf(_distance / 24.0, 0.6, 2.0))
 		want = way.limit_length(1.0) * speed
 	# Starts and stops in a fifth of a second rather than at once.
 	_velocity = _velocity.lerp(want, 1.0 - exp(-delta * 14.0))
@@ -496,10 +531,10 @@ func _update_original_view() -> void:
 	projection = PROJECTION_ORTHOGONAL
 	if win.x / win.y >= ORIGINAL_SCREEN.x / ORIGINAL_SCREEN.y:
 		keep_aspect = KEEP_HEIGHT
-		size = ORIGINAL_SCREEN.y * ORIGINAL_UNITS_PER_PIXEL
+		size = ORIGINAL_SCREEN.y * ORIGINAL_UNITS_PER_PIXEL / inspection_zoom
 	else:
 		keep_aspect = KEEP_WIDTH
-		size = ORIGINAL_SCREEN.x * ORIGINAL_UNITS_PER_PIXEL
+		size = ORIGINAL_SCREEN.x * ORIGINAL_UNITS_PER_PIXEL / inspection_zoom
 	# As in the game, the level being viewed stays where it is on the screen when it changes.
 	var level := _map.get_visible_level() if _map else 0
 	var target := _pivot + Vector3(0.0, level * LEVEL_HEIGHT, 0.0)

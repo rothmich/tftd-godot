@@ -222,6 +222,7 @@ a floor or an object, whatever its strength).
 | Left-click | Select a soldier or walk to a tile, as in the game (no path is drawn; Options can show it). A tile out of reach is walked toward until the time units (less those reserved) run out; with no way there at all the soldier goes to the reachable tile nearest to it. Choosing another soldier puts the weapon down. An aquanaut stops on the tile where an alien comes into view, also when it is turning to the next tile |
 | Click on the weapon hand | Choose a shot (with its accuracy and TUs); a left-click on somebody seen fires it, and it stays chosen for the next one until a right-click |
 | Ctrl + left-click while aiming | Force a ranged shot at the tile centre, even through obscured sight. The projectile can still hit intervening cover or units. |
+| Ctrl + mouse wheel | [Zoom toward the cursor](tactical-inspection-zoom.md) up to 4× in the original isometric view. Press Home to restore 1×. The ordinary wheel remains inactive in this view. |
 | Red numbered boxes, right edge | One for each alien the selected aquanaut sees; a click looks at it |
 | Left-click after choosing Launch (Displacer with torpedoes) | Set the next waypoint, with Shift one level higher; the Launch button at the top right (or a second click on the last waypoint) sends it |
 | Right-click | Turn the selected soldier; while aiming put the weapon down; in Launch mode take back the last waypoint |
@@ -250,6 +251,7 @@ godot --path project --script ../tests/autoplay.gd -- <screenshot-prefix> <rando
 | `mesh_performance.gd -- <screenshot-prefix>` | Vertex count, rebuild time, reference pictures |
 | `unit_models.gd -- <screenshot-prefix>` | The aquanaut and aquatoid models from the original viewing angle |
 | `battlefield.gd` | Twelve battlefields: same seed, same field; places, ways to the enemy, the doors of the Triton, a battle |
+| `tactical_inspection_zoom.gd` | Ctrl + wheel in the original view, cursor-anchored movement picking, wheel and UI behavior, limits and reset |
 | `sight_probe.gd -- <picture-prefix> [tag]` | The squad's look round against the game's rules (90 degrees, reach, its own tile, seen stays seen, looking up) on the sea bed and two ports, how it differs from the earlier rays, and pictures of the worst places |
 | `spotting.gd` | A walk stops where an alien comes into view: straight, diagonal, on turning to set off, through a door just opened, an alien seen again; the fist-shaking gesture |
 | `nothing_overhead.gd` | With the view on a unit's level nothing is drawn over it that the game would not draw: on every tile one can stand on, every level, five maps and both craft models, no rock or weed hangs over the body, nothing above the level's top is in front of it, no model of the level reaches above its top; a unit walking up a level (a rock's top, the Triton's wing) takes the view with it |
