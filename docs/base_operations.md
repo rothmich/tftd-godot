@@ -96,6 +96,8 @@ stopped otherwise).
   `Captive_<n>` show while n aliens are held (`base.aliens`), `Trainee_<n>` by the number in M.C. training
   (`base.in_training`); both are 0 until those rules exist. Staff walk on a 0.2 m grid made from each room's own
   triangles, round the furniture.
+- **Defence rooms** can load local Gauss, Sonic, PWT and Torpedo assemblies with independently
+  rotating turrets. See the [model preparation and checks](defence-models.md) for the expected node layout.
 - **The craft in its pen**: a Triton, Hammerhead or Leviathan at home is shown by its own model, the one the battle
   draws (its Blender pieces from `tools/blender/terrain/models/<type>`, placed on the tiles of the game's
   `MAPS/<type>.MAP`): `TftdMapNode.build_craft_model(tftd_root, type)` sets the craft down alone as a battlefield

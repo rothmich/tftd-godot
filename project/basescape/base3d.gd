@@ -26,6 +26,9 @@ const Ops := preload("res://basescape/base_ops.gd")
 const Life := preload("res://basescape/base_life.gd")
 const Lab := preload("res://basescape/room3d/lab_people.gd")
 const MODELS := "res://../cache/base/models"
+## Only the four turret assemblies use this directory. Keep unfinished exports outside it.
+const DEFENCE_MODELS := "res://../cache/fidelity/defences/models"
+const SPLIT_DEFENCES := ["Gauss_Defences", "Sonic_Defences", "PWT_Defences", "Torpedo_Defences"]
 const SH := "res://basescape/shaders/"
 const CELL := 10.0
 const CUT := 2.8 # the cutaway height: what is above belongs to the roof
@@ -381,34 +384,69 @@ static func model_name(type: String) -> String:
 	return type.replace(" ", "_")
 
 static func model_path(name: String) -> String:
-	var dir := ProjectSettings.globalize_path(MODELS)
-	for n in [name, name.replace(".", ""), name.replace(".", "_").replace("__", "_")]:
-		var p := dir.path_join(n + ".glb")
-		if FileAccess.file_exists(p):
-			return p
+	for path in model_paths(name):
+		if FileAccess.file_exists(path):
+			return path
 	return ""
+
+static func model_paths(name: String) -> Array[String]:
+	var names := [name, name.replace(".", ""), name.replace(".", "_").replace("__", "_")]
+	var folders := [MODELS]
+	if SPLIT_DEFENCES.has(name):
+		folders = [DEFENCE_MODELS, MODELS]
+	var paths: Array[String] = []
+	for folder in folders:
+		var dir := ProjectSettings.globalize_path(folder)
+		for n in names:
+			var p := dir.path_join(n + ".glb")
+			if not paths.has(p):
+				paths.append(p)
+	return paths
+
+static func _valid_defence_model(name: String, model: Node, path: String) -> bool:
+	var defence_root := ProjectSettings.globalize_path(DEFENCE_MODELS).trim_suffix("/").trim_suffix("\\") + "/"
+	if not SPLIT_DEFENCES.has(name) or not path.begins_with(defence_root):
+		return true
+	var spin := model.find_child("Spin_turret", true, false)
+	if not (spin is MeshInstance3D) or (spin as MeshInstance3D).mesh == null:
+		return false
+	var roof := model.find_child("Shell_Roof", true, false)
+	if not (roof is MeshInstance3D) or (roof as MeshInstance3D).mesh == null:
+		return false
+	for side in ["N", "E", "S", "W"]:
+		var door := model.find_child("Door_" + side, true, false)
+		if not (door is MeshInstance3D) or (door as MeshInstance3D).mesh == null:
+			return false
+	return model.find_children("Spot_*", "Node3D", true, false).size() >= 4
 
 ## A room model (or the worker) from cache/base/models, read at run time; null while there is none. Read again
 ## when the file changes.
 static func load_model(name: String) -> Node3D:
-	var path := model_path(name)
-	if path == "":
-		return null
-	var mtime := FileAccess.get_modified_time(path)
-	if not _scenes.has(path) or int(_scenes[path].mtime) != mtime:
-		var doc := GLTFDocument.new()
-		var gs := GLTFState.new()
-		var scene: PackedScene = null
-		if doc.append_from_file(path, gs) == OK:
-			mipmapped(gs)
-			var made := doc.generate_scene(gs)
-			if made:
-				scene = PackedScene.new()
-				scene.pack(made)
-				made.free()
-		_scenes[path] = {"mtime": mtime, "scene": scene}
-	var sc: PackedScene = _scenes[path].scene
-	return sc.instantiate() as Node3D if sc else null
+	for path in model_paths(name):
+		if not FileAccess.file_exists(path):
+			continue
+		var mtime := FileAccess.get_modified_time(path)
+		if not _scenes.has(path) or int(_scenes[path].mtime) != mtime:
+			var doc := GLTFDocument.new()
+			var gs := GLTFState.new()
+			var scene: PackedScene = null
+			if doc.append_from_file(path, gs) == OK:
+				mipmapped(gs)
+				var made := doc.generate_scene(gs)
+				if made and _valid_defence_model(name, made, path):
+					var packed := PackedScene.new()
+					if packed.pack(made) == OK:
+						scene = packed
+				if made:
+					made.free()
+			_scenes[path] = {"mtime": mtime, "scene": scene}
+		var sc: PackedScene = _scenes[path].scene
+		if sc:
+			var result := sc.instantiate() as Node3D
+			if result and SPLIT_DEFENCES.has(name):
+				result.set_meta("defence_source", path)
+			return result
+	return null
 
 ## A model's textures come out of a glTF read at run time without mipmaps, so from afar their fine lines (the floor
 ## tiles' grout, gratings, hazard stripes) are point-sampled into a crawling moire: make the mip chain, and filter
