@@ -5,7 +5,6 @@ const MOTION := preload("res://shaders/seabed_motion.gdshader")
 const GAS := preload("res://shaders/vent_bubbles.gdshader")
 var caustic := ShaderMaterial.new()
 var sand_light := ShaderMaterial.new()
-var lit := {}
 var dust: MultiMesh
 var motes: Array[MultiMeshInstance3D] = []
 var field: TftdMapNode
@@ -34,12 +33,11 @@ func _added(node: Node) -> void:
 				var base := chunk.mesh.surface_get_material(index)
 				if not base or base.next_pass: continue
 				var sandy := part.begins_with("SAND_")
-				var key := [base,sandy]
-				if not lit.has(key):
-					var coat := base.duplicate() as Material
-					coat.next_pass = sand_light if sandy else caustic
-					lit[key] = coat
-				chunk.set_surface_override_material(index,lit[key])
+				# Each map owns its terrain meshes. Tiles share them until the map is replaced.
+				# Keep the pass on the mesh so it outlives every queued instance.
+				var coat := base.duplicate() as Material
+				coat.next_pass = sand_light if sandy else caustic
+				chunk.mesh.surface_set_material(index, coat)
 			var cell: Vector3i = chunk.get_meta("tile")
 			if slot == 0 and (cell.x*13+cell.y*7)%8 == 0:
 				_scatter.call_deferred(weakref(chunk), chunk.mesh.get_aabb().end.y)

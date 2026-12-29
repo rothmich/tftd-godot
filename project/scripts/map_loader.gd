@@ -181,7 +181,6 @@ func _build_mission() -> void:
 	if Engine.has_meta("tftd_battle_level"):
 		quick_level = int(Engine.get_meta("tftd_battle_level"))
 		Engine.remove_meta("tftd_battle_level")
-	$SeabedMotion.lit.clear()
 	$OceanLife.reset()
 	if has_meta("alien_difficulty"): remove_meta("alien_difficulty")
 	if quick_level >= 0: set_meta("alien_difficulty",quick_level)
