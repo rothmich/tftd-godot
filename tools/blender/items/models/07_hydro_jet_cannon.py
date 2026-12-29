@@ -20,7 +20,7 @@ def ring(k, y0, y1, r, mat, name):
             verts=48, squash=SQ, name=name)
 
 
-def build(k):
+def build(k, *, original_bolts=False):
     blue = k.material("housing_blue", (70, 104, 160), 0.55, 0.35)
     blue_dark = k.material("housing_dark", (34, 52, 96), 0.6, 0.4)
     pale = k.material("tank_pale", (176, 204, 222), 0.75, 0.25)
@@ -47,7 +47,10 @@ def build(k):
     ring(k, 15.6, 16.9, DR, gold, "band")
     # bolts round the flanges, on the front half
     for y in (4.1, 8.2, 16.25, 22.5):
-        for a in (-60, -25, 10, 45):
+        # Keep the heads on the camera-facing arc so they remain visible as
+        # fasteners seated into the flange instead of reading as loose beads.
+        angles = (-60, -25, 10, 45) if original_bolts else (-40, -15, 10, 35)
+        for a in angles:
             t = math.radians(a)
             x = DX + (DR + 0.25) * math.sin(t)
             z = (DR + 0.25) * math.cos(t) * SQ
