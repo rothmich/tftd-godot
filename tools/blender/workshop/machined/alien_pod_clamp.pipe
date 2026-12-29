@@ -1,0 +1,5 @@
+_arch = washer(2.24, 1.72, 0.46, segs=48)
+_half = box(3.0, 1.6, 0.9, at=(0, -0.85, 0))
+_foot_l = box(0.54, 0.44, 0.54, at=(-1.02, -0.02, 0)) | bevel(vertical, 0.08, segs=3)
+_foot_r = box(0.54, 0.44, 0.54, at=(1.02, -0.02, 0)) | bevel(vertical, 0.08, segs=3)
+part = (_arch | cut(_half)) | add(_foot_l) | add(_foot_r) | smooth()

@@ -1,0 +1,4 @@
+_plate = cyl(1.0, 0.22, segs=48) | bevel(top_rim, 0.05, segs=3)
+_recess = cyl(0.68, 0.12, segs=40, at=(0, 0, 0.09))
+_bolts = cyl(0.055, 0.14, segs=8, at=[(0.84*cos(i*pi/6), 0.84*sin(i*pi/6), 0.11) for i in range(12)])
+part = _plate | cut(_recess) | add(_bolts) | smooth()

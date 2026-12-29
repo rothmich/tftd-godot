@@ -1,0 +1,4 @@
+_shell = cyl(1.0, 0.56, segs=44) | bevel(top_rim, 0.18, segs=5)
+_rim = washer(2.12, 1.62, 0.24, segs=44, at=(0, 0, -0.20))
+_holes = cyl(0.11, 0.35, segs=12, at=[(0.48*cos(i*pi/3), 0.48*sin(i*pi/3), 0.22) for i in range(6)])
+part = _shell | add(_rim) | cut(_holes) | smooth()

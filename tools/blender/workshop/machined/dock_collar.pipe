@@ -1,0 +1,6 @@
+_base = washer(2.2, 1.48, 0.34, segs=56)
+_dome = cyl(0.82, 0.24, segs=48, at=(0, 0, 0.08)) | bevel(top_rim, 0.07, segs=4)
+_bolts = cyl(0.065, 0.18, segs=12, at=[(0.95*cos(i*pi/6), 0.95*sin(i*pi/6), 0.17) for i in range(12)])
+_wheel = washer(0.92, 0.72, 0.10, segs=36, at=(0, 0, 0.30))
+_spokes = (box(0.82, 0.09, 0.08, at=(0, 0, 0.30)) | radial(3)) | add(cyl(0.11, 0.24, segs=20, at=(0, 0, 0.22)))
+part = _base | add(_dome) | add(_bolts) | add(_wheel) | add(_spokes) | smooth()

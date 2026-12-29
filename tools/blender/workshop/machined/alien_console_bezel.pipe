@@ -1,0 +1,4 @@
+_frame = polygon(6, 1.35, 0.34) | bevel(top_rim, 0.08, segs=4)
+_well = polygon(6, 0.96, 0.36, at=(0, 0, 0.12))
+_boss = cyl(0.10, 0.22, segs=12, at=[(1.12*cos(i*pi/3), 1.12*sin(i*pi/3), 0.12) for i in range(6)])
+part = _frame | cut(_well) | add(_boss) | smooth()

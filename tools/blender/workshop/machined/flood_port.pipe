@@ -1,0 +1,4 @@
+_plate = box(2.8, 0.95, 0.26) | bevel(vertical, 0.22, segs=6)
+_s1 = slot(0.96, 0.36, 0.7, segs=18, at=(-0.62, 0, 0))
+_s2 = slot(0.96, 0.36, 0.7, segs=18, at=(0.62, 0, 0))
+part = _plate | cut(_s1) | cut(_s2) | smooth()

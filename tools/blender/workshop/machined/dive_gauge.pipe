@@ -1,0 +1,4 @@
+_body = cyl(1.0, 0.42, segs=48) | bevel(top_rim, 0.06, segs=4)
+_well = cyl(0.76, 0.24, segs=44, at=(0, 0, 0.16))
+_lugs = box(0.26, 2.28, 0.24) | bevel(vertical, 0.06, segs=3)
+part = _body | add(_lugs) | cut(_well) | smooth()

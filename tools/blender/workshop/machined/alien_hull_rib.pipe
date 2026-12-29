@@ -1,0 +1,5 @@
+_arch = washer(2.40, 1.82, 0.36, segs=56)
+_trim = box(2.80, 1.40, 0.80, at=(0, -0.74, 0))
+_spines = box(0.28, 0.18, 0.48, at=[(1.18*cos(i*pi/7), 1.18*sin(i*pi/7), 0) for i in range(1, 7)])
+_feet = box(0.46, 0.34, 0.44, at=[(-1.05, 0.02, 0), (1.05, 0.02, 0)]) | bevel(vertical, 0.06, segs=3)
+part = (_arch | cut(_trim)) | add(_spines) | add(_feet) | smooth()

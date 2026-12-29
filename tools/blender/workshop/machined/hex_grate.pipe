@@ -1,0 +1,3 @@
+_frame = box(3.4, 1.8, 0.26) | bevel(vertical, 0.24, segs=5)
+_grid = polygon(6, 0.22, 0.8, at=[(x*0.48 + (0.24 if y%2 else 0), y*0.42, 0) for x in range(-3, 4) for y in range(-1, 2)])
+part = _frame | cut(_grid) | smooth()

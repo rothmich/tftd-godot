@@ -1,0 +1,5 @@
+_outer = washer(2.30, 1.56, 0.38, segs=64)
+_step = washer(1.94, 1.38, 0.28, segs=64, at=(0, 0, -0.14))
+_vanes = box(0.42, 0.11, 0.32, at=(0.86, 0, -0.02)) | rot(0, 0, 22) | radial(12)
+_notches = box(0.18, 0.22, 0.55, at=(1.08, 0, 0.06)) | radial(12)
+part = _outer | add(_step) | add(_vanes) | cut(_notches) | smooth()

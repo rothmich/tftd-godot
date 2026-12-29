@@ -1,0 +1,5 @@
+_rim = washer(2.16, 1.72, 0.24, segs=48)
+_hub = cyl(0.32, 0.52, segs=32, at=(0, 0, -0.08)) | bevel(top_rim, 0.06, segs=3)
+_spokes = box(1.88, 0.16, 0.18) | radial(3)
+_knobs = cyl(0.09, 0.26, segs=16, at=[(0.97*cos(i*pi/3), 0.97*sin(i*pi/3), 0.16) for i in range(6)])
+part = _rim | add(_hub) | add(_spokes) | add(_knobs) | smooth()

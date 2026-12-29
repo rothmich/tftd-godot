@@ -1,0 +1,4 @@
+_ring = washer(2.18, 1.54, 0.44, segs=48)
+_ribs = box(0.32, 0.16, 0.56, at=(0.98, 0, 0.02)) | bevel(vertical, 0.05, segs=3) | radial(16)
+_flutes = cyl(0.11, 0.72, segs=14, at=[(0.91*cos(i*pi/8+pi/16), 0.91*sin(i*pi/8+pi/16), 0) for i in range(16)])
+part = _ring | add(_ribs) | cut(_flutes) | smooth()

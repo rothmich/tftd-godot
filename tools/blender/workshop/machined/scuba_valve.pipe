@@ -1,0 +1,8 @@
+_block = box(1.2, 0.72, 0.84) | bevel(vertical, 0.16, segs=5)
+_neck = cyl(0.28, 1.32, segs=32, at=(0, 0, -0.22))
+_stem = cyl(0.18, 1.85, segs=24, axis=x)
+_wheel_l = washer(0.76, 0.48, 0.22, segs=32, axis=x, at=(-0.92, 0, 0))
+_wheel_r = washer(0.76, 0.48, 0.22, segs=32, axis=x, at=(0.92, 0, 0))
+_spoke = box(0.20, 0.68, 0.14)
+_spokes_one = _spoke | add(_spoke | rot(90, 0, 0))
+part = _block | add(_neck) | add(_stem) | add(_wheel_l) | add(_wheel_r) | add(_spokes_one, at=[(-0.92, 0, 0), (0.92, 0, 0)]) | smooth()

@@ -1,0 +1,5 @@
+_body = box(1.5, 0.85, 2.0) | bevel(vertical, 0.18, segs=5)
+_lid = box(1.58, 0.92, 0.52, at=(0, 0, 0.76)) | bevel(vertical, 0.18, segs=5)
+_clasp = box(0.46, 0.24, 0.48, at=(0, -0.44, 0.56)) | bevel(vertical, 0.06, segs=3)
+_groove = box(1.12, 0.24, 0.14, at=(0, -0.44, -0.22))
+part = _body | add(_lid) | add(_clasp) | cut(_groove) | smooth()

@@ -1,0 +1,4 @@
+_frame = box(3.4, 1.5, 0.34) | bevel(vertical, 0.18, segs=5)
+_slits = slot(1.06, 0.16, 0.9, segs=14) | rot(0, 0, 90) | move(-1.2, 0, 0)
+_all = _slits | array(7, (0.40, 0, 0))
+part = _frame | cut(_all) | smooth()

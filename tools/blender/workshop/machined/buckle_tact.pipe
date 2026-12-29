@@ -1,0 +1,5 @@
+_outer = box(2.4, 1.5, 0.38) | bevel(vertical, 0.22, segs=5)
+_slot_l = slot(0.86, 0.28, 0.9, segs=16) | rot(0, 0, 90) | move(-0.78, 0, 0)
+_slot_r = slot(0.86, 0.28, 0.9, segs=16) | rot(0, 0, 90) | move(0.78, 0, 0)
+_latch = box(0.58, 0.76, 0.18, at=(0, 0, 0.17)) | bevel(vertical, 0.10, segs=4)
+part = _outer | cut(_slot_l) | cut(_slot_r) | add(_latch) | smooth()

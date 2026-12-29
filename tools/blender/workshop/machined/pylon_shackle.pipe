@@ -1,0 +1,5 @@
+_body = box(3.2, 0.92, 1.05) | bevel(vertical, 0.18, segs=5)
+_cut_l = box(0.95, 1.4, 0.42, at=(-0.72, 0, -0.34)) | bevel(vertical, 0.08, segs=3)
+_cut_r = box(0.95, 1.4, 0.42, at=(0.72, 0, -0.34)) | bevel(vertical, 0.08, segs=3)
+_pins = cyl(0.14, 1.12, segs=18, axis=y, at=[(-1.15, 0, -0.26), (1.15, 0, -0.26)])
+part = _body | cut(_cut_l) | cut(_cut_r) | add(_pins) | smooth()
