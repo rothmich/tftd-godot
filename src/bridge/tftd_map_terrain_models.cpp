@@ -16,6 +16,9 @@
 #include <godot_cpp/classes/mesh_instance3d.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
+#include <godot_cpp/classes/file_access.hpp>
+#include <godot_cpp/classes/texture2d.hpp>
+#include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/base_material3d.hpp>
@@ -52,6 +55,54 @@ void show_as_seen(Object *owner, GeometryInstance3D *mi, bool seen) {
         owner->set_meta("unseen_black", black);
     }
     if (mi->get_material_override().ptr() != black.ptr()) mi->set_material_override(black);
+}
+
+// These static repeated components keep the installed mesh for collision,
+// placement and damage. Share their PBR mesh between drawn instances, loading
+// once for the current terrain bank. Door leaf records stay on the stock path
+// because the animator matches triangles between their open and closed meshes.
+Ref<ArrayMesh> workshop_static_tile(const std::string &name, const Ref<ArrayMesh> &stock) {
+    if (stock->has_meta("workshop_static_tile")) return stock->get_meta("workshop_static_tile");
+    if (stock->has_meta("stock_workshop_tile")) return stock;
+    stock->set_meta("stock_workshop_tile", true);
+    const String selection = OS::get_singleton()->get_environment("TFTD_TILE_DIR");
+    if (!selection.is_empty() && !selection.is_absolute_path()) return stock;
+    const String folder = selection.is_empty()
+            ? ProjectSettings::get_singleton()->globalize_path("res://../cache/fidelity/aaa/models") : selection;
+    String path = folder.path_join(String(name.c_str()) + ".glb");
+    // Bounds-fitted door frame pieces are staged separately, preserving the
+    // workshop originals and their asset manifest. Explicit overrides still
+    // test or select exactly the directory requested by the caller.
+    if (selection.is_empty() && (name == "TRITON_44" || name == "TRITON_45")) {
+        const String fitted = ProjectSettings::get_singleton()->globalize_path("res://../cache/terrain/triton-fitted");
+        const String fitted_path = fitted.path_join(String(name.c_str()) + ".glb");
+        if (FileAccess::file_exists(fitted_path)) path = fitted_path;
+    }
+    if (!FileAccess::file_exists(path)) return stock;
+    const Ref<ArrayMesh> post = tftd::load_glb_mesh(path, Transform3D());
+    if (post.is_null() || post->get_surface_count() != 1) return stock;
+    const AABB a = stock->get_aabb(), b = post->get_aabb();
+    // Reject the opposite corner, a moved origin or an incompatible height.
+    if (!b.is_finite() || (a.position - b.position).length() > 0.025f ||
+            (a.get_end() - b.get_end()).length() > 0.025f) return stock;
+    Ref<BaseMaterial3D> material = post->surface_get_material(0);
+    if (material.is_null()) return stock;
+    for (auto slot : {BaseMaterial3D::TEXTURE_ALBEDO, BaseMaterial3D::TEXTURE_NORMAL,
+            BaseMaterial3D::TEXTURE_AMBIENT_OCCLUSION, BaseMaterial3D::TEXTURE_ROUGHNESS,
+            BaseMaterial3D::TEXTURE_METALLIC}) {
+        const Ref<Texture2D> tex = material->get_texture(slot);
+        if (tex.is_null() || tex->get_width() != 4096 || tex->get_height() != 4096) return stock;
+    }
+    const Ref<Texture2D> emission = material->get_texture(BaseMaterial3D::TEXTURE_EMISSION);
+    if ((name == "UINT3_09" || name == "UINT3_10") && emission.is_null()) return stock;
+    if (emission.is_valid() && (emission->get_width() != 4096 || emission->get_height() != 4096)) return stock;
+    // The regular palette shader reads flat material colors. Leave the UV
+    // material and its normal, packed ORM and emissive maps on this surface.
+    post->set_meta("workshop_static_tile", String(name.c_str()));
+    if (name == "UINT3_09" || name == "UINT3_10") post->set_meta("workshop_post", String(name.c_str()));
+    stock->set_meta("workshop_static_tile", post);
+    stock->remove_meta("stock_workshop_tile");
+    return post;
 }
 
 // The grain of worked metal, shared by every terrain model: a fine bump and a little uneven shine, laid on by
@@ -669,9 +720,11 @@ void TftdMapNode::place_chunk_models(int cx, int cy, int level) {
                     root->add_child(mi);
                     continue;
                 }
+                const auto &id = _mcd_names[part];
+                if (id == "UINT3_09" || id == "UINT3_10" || id == "TRITON_42" || id == "TRITON_43" ||
+                        id == "TRITON_44" || id == "TRITON_45") placed = workshop_static_tile(id, placed);
                 mi->set_mesh(placed);
                 // Keep the light attached to the equipment so damage removes it too.
-                const auto &id = _mcd_names[part];
                 if (placed->has_meta("colony")) {
                     // Lit organs are children of their tile, so damage, cutaways and
                     // deck changes also remove their pools of coloured light.
