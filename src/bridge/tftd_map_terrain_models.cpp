@@ -24,7 +24,10 @@
 #include <godot_cpp/classes/resource_loader.hpp>
 #include <godot_cpp/classes/shader.hpp>
 #include <godot_cpp/classes/shader_material.hpp>
+#include <godot_cpp/classes/file_access.hpp>
+#include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/standard_material3d.hpp>
+#include <godot_cpp/classes/texture2d.hpp>
 #include <godot_cpp/variant/packed_vector3_array.hpp>
 
 #include <algorithm>
@@ -150,6 +153,64 @@ float name_tag(const String &name, const String &tag, float fallback) {
         else break;
     }
     return digits.is_empty() ? fallback : static_cast<float>(digits.to_float());
+}
+
+// Only static scenery can have a second visual. The map keeps its original
+// meshes for door rigs, hit testing, tile elevation and damage rules.
+bool scenery_set(const std::string &key) {
+    for (const char *prefix : {"ISLAND1_", "ISLAND2_", "ISLAND3_", "PORT01_", "PORT02_", "PIPES_",
+                              "PLANE_", "ASUNK_", "MSUNK1_", "MSUNK2_", "DEBRIS_", "ATLANTIS_", "MU_",
+                              "PYRAMID_", "CRYPT1_", "CRYPT2_", "CRYPT3_", "CRYPT4_", "GRUNGE1_",
+                              "GRUNGE2_", "GRUNGE3_", "GRUNGE4_", "GRUNGE5_"}) {
+        if (key.starts_with(prefix)) return key != "PIPES_14"; // cut back beside a staircase
+    }
+    return false;
+}
+
+bool compatible_scenery(const Ref<ArrayMesh> &stock, const Ref<ArrayMesh> &detail) {
+    if (detail.is_null()) return false;
+    const AABB a = stock->get_aabb(), b = detail->get_aabb();
+    if (!b.is_finite() || (a.position - b.position).length() > 0.025f ||
+            (a.get_end() - b.get_end()).length() > 0.025f) return false;
+    bool painted = false;
+    for (int i = 0; i < detail->get_surface_count(); ++i) {
+        const auto format = detail->surface_get_format(i);
+        if (!(format & Mesh::ARRAY_FORMAT_NORMAL) || !(format & Mesh::ARRAY_FORMAT_TEX_UV)) return false;
+        Ref<BaseMaterial3D> mat = detail->surface_get_material(i);
+        if (mat.is_null()) return false;
+        Ref<Texture2D> base = mat->get_texture(BaseMaterial3D::TEXTURE_ALBEDO);
+        if (base.is_null()) {
+            // Glass can have a constant tint alongside the textured body.
+            if (mat->get_transparency() == BaseMaterial3D::TRANSPARENCY_DISABLED) return false;
+            continue;
+        }
+        const int size = base->get_width();
+        if ((size != 512 && size != 1024 && size != 2048 && size != 4096) || base->get_height() != size)
+            return false;
+        for (auto slot : {BaseMaterial3D::TEXTURE_NORMAL, BaseMaterial3D::TEXTURE_AMBIENT_OCCLUSION,
+                          BaseMaterial3D::TEXTURE_ROUGHNESS, BaseMaterial3D::TEXTURE_METALLIC}) {
+            const Ref<Texture2D> tex = mat->get_texture(slot);
+            if (tex.is_null() || tex->get_width() != size || tex->get_height() != size) return false;
+        }
+        const Ref<Texture2D> glow = mat->get_texture(BaseMaterial3D::TEXTURE_EMISSION);
+        if (glow.is_valid() && (glow->get_width() != size || glow->get_height() != size)) return false;
+        painted = true;
+    }
+    return painted;
+}
+
+// Resolve on first placement, including after damage. The cache belongs to
+// the map, so changing missions releases it and missing models cost one probe.
+Ref<ArrayMesh> scenery_mesh(const Ref<ArrayMesh> &stock) {
+    if (stock->has_meta("scenery_mesh")) return stock->get_meta("scenery_mesh");
+    if (!stock->has_meta("scenery_path")) return stock;
+    const String path = stock->get_meta("scenery_path");
+    stock->remove_meta("scenery_path");
+    const Ref<ArrayMesh> detail = tftd::load_glb_mesh(path, Transform3D());
+    if (!compatible_scenery(stock, detail)) return stock;
+    detail->set_meta("scenery_key", path.get_file().get_basename());
+    stock->set_meta("scenery_mesh", detail);
+    return detail;
 }
 
 bool painted_set(const std::string &part) {
@@ -316,6 +377,8 @@ void TftdMapNode::load_terrain_models() {
     _part_models.assign(_mcd_table.size(), Ref<ArrayMesh>());
     _part_lift.assign(_mcd_table.size(), 0.0f);
     const String dir = ProjectSettings::get_singleton()->globalize_path("res://../cache/terrain/models");
+    const String scenery_dir = dir.get_base_dir().path_join("scenery");
+    const bool use_scenery = OS::get_singleton()->get_environment("TFTD_SCENERY") != "stock";
     // Freighter models are isolated so its fittings never replace other maps' shared SEA/XBITS.
     // Keep using game data when the set is absent or comparing the same map in the viewer.
     const bool cargo = std::any_of(_mcd_names.begin(), _mcd_names.end(), [](const std::string &key) {
@@ -565,6 +628,12 @@ void TftdMapNode::load_terrain_models() {
             }
             mesh->surface_set_material(s, m);
         }
+        const auto &record = _mcd_table[i].rec;
+        if (use_scenery && !craft && !record.door && !record.ufo_door && !open_door[i] &&
+                !record.grav_lift && record.t_level == 0 && scenery_set(name)) {
+            const String path = scenery_dir.path_join(String(name.c_str()) + ".glb");
+            if (FileAccess::file_exists(path)) mesh->set_meta("scenery_path", path);
+        }
         _part_models[i] = mesh;
         _tile_shapes[i].modelled = true;
         // A flat part (a floor, a deck plate set in a wall's place) is one layer thick in the game, and units stand on
@@ -637,7 +706,7 @@ void TftdMapNode::place_chunk_models(int cx, int cy, int level) {
                 // Preserve the pool below the craft, but not the old shell or its inset grilles.
                 if (cell && !_part_models[part]->has_meta("base_pool")) continue;
                 auto *mi = memnew(MeshInstance3D);
-                Ref<ArrayMesh> placed = _part_models[part];
+                Ref<ArrayMesh> placed = scenery_mesh(_part_models[part]);
                 if (slot == 3 && placed->has_meta("drive_end") &&
                         (ty + 1 >= _map_data.rows || _map_data.at(tx, ty + 1, level).object != part)) {
                     placed = placed->get_meta("drive_end");
