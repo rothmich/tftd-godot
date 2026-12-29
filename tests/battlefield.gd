@@ -10,6 +10,27 @@ func _check(cond: bool, msg: String) -> void:
 		print("FAIL: ", msg)
 		_fails += 1
 
+# The turn signal precedes panic movement. Let pending actions finish before
+# tearing down the battle and give the audio driver time to release its voices.
+func _finish(main: Node) -> void:
+	var frames := 0
+	while main._panic_busy and frames < 900:
+		await process_frame
+		frames += 1
+	_check(not main._panic_busy, "panic resolution completed")
+	# Cancel an alien action interrupted by the last casualty. Its longest
+	# scripted reaction waits 2.65 seconds before checking the battle token.
+	main._ai.reset_memory()
+	await create_timer(3.0).timeout
+	for kind in ["AudioStreamPlayer3D", "AudioStreamPlayer"]:
+		for player in main.find_children("*", kind, true, false):
+			player.stop()
+	main.queue_free()
+	await process_frame
+	var deadline := Time.get_ticks_msec() + 120
+	while Time.get_ticks_msec() < deadline:
+		await process_frame
+
 func _idle(map: TftdMapNode) -> void:
 	var t := 0
 	while (map.any_unit_moving() or map.any_unit_dying()) and t < 1500:
@@ -60,6 +81,7 @@ func _initialize() -> void:
 	_check(map.get_map_cols() == 40 and map.get_map_rows() == 40, "40 x 40 tiles")
 	var first := _tiles(map)
 	var slowest := 0
+	var squad_starts := {}
 	for s in range(1, 13):
 		map.battle_seed = s
 		var t0 := Time.get_ticks_msec()
@@ -79,17 +101,44 @@ func _initialize() -> void:
 		await process_frame # the last battle is gone then
 		_check(_craft_hidden(map) == 0, "seed %d: the player sees all of his craft from the start" % s)
 
-		# Everybody can get at everybody, through doors.
+		# Every alien has at least one reachable standing position beside it.
+		# A large value here intentionally tests path connectivity, not the
+		# soldier's 120 TU walk budget. reachable_tiles_for clamps its budget
+		# to 2 * energy, so it cannot answer a whole-map connectivity question.
 		var soldier: TftdUnitNode = map.get_units()[0]
+		squad_starts[soldier.get_grid_pos()] = true
+		var energy: int = int(soldier.get_meta("energy", -1))
+		_check(energy > 0, "seed %d: spawned soldier has native energy metadata" % s)
 		var reach := {}
-		for t in map.reachable_tiles_for(soldier, 100000): reach[t] = true
-		var cut_off := 0
+		for tile in map.reachable_tiles_for(soldier, 100000): reach[tile] = true
+		var cut_off := []
+		var over_turn := []
+		var outside_blocked := map.path_cost_for(soldier, Vector3i(-1, -1, 0))
+		_check(outside_blocked < 0, "seed %d: out-of-bounds target is unreachable" % s)
 		for u in map.get_units():
-			if u.get_faction() == 1 and not reach.has(u.get_grid_pos()):
-				var near := false
-				for d in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 1, 0), Vector3i(0, -1, 0)]: near = near or reach.has(u.get_grid_pos() + d)
-				if not near: cut_off += 1
-		_check(cut_off == 0, "seed %d: %d aliens out of reach" % [s, cut_off])
+			if u.get_faction() != 1:
+				continue
+			var nearby_path := false
+			var cheapest := 2147483647
+			for d in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 1, 0), Vector3i(0, -1, 0)]:
+				var tu: int = map.path_cost_for(soldier, u.get_grid_pos() + d)
+				if tu >= 0:
+					nearby_path = true
+					if tu < cheapest:
+						cheapest = tu
+			if not nearby_path:
+				cut_off.append("%s blocked" % u.get_grid_pos())
+			else:
+				var in_walk_range := false
+				for d in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 1, 0), Vector3i(0, -1, 0)]:
+					in_walk_range = in_walk_range or reach.has(u.get_grid_pos() + d)
+				if cheapest > 2 * energy:
+					over_turn.append("%s %dTU (within_turn=%s)" % [u.get_grid_pos(), cheapest, in_walk_range])
+				if not in_walk_range and cheapest <= 2 * energy:
+					cut_off.append("%s missing from reach set despite %d TU path" % [u.get_grid_pos(), cheapest])
+		if not cut_off.is_empty() or not over_turn.is_empty():
+			print("path diagnostics seed=", s, " start=", soldier.get_grid_pos(), " blocked=", cut_off, " beyond one turn=", over_turn)
+		_check(cut_off.is_empty(), "seed %d: alien connectivity failure: %s" % [s, cut_off])
 
 		var door := _door(map)
 		_check(door.x >= 0, "seed %d: the Triton has a door" % s)
@@ -131,6 +180,14 @@ func _initialize() -> void:
 			main._ai.reset_memory()
 			if not others: _check(map.get_tile_parts_xyz(door).z == closed, "seed %d: closes behind him" % s)
 	print("slowest start ", slowest, " ms")
+	_check(squad_starts.size() > 1, "deployment seeds vary the first soldier's starting tile")
+	print("distinct soldier starts: ", squad_starts.size())
+
+	if OS.get_cmdline_user_args().has('--reachability-only'):
+		await _finish(main)
+		print('reachability deployments: 12 seeds, FAILS=', _fails)
+		quit(_fails)
+		return
 
 	# A battle: the squad walks toward the far side, the aliens play themselves.
 	map.battle_seed = 3
@@ -146,7 +203,7 @@ func _initialize() -> void:
 		if main._battle_over: break
 		main._on_end_turn_pressed()
 		var t := 0
-		while map.get_active_faction() != 0 and t < 4000 and not main._battle_over:
+		while (map.get_active_faction() != 0 or main._panic_busy) and t < 4000 and not main._battle_over:
 			await process_frame
 			t += 1
 		_check(t < 4000, "the alien turn ends")
@@ -156,5 +213,6 @@ func _initialize() -> void:
 			_check(not places.has(u.get_grid_pos()) and map.is_standable(u.get_grid_pos()), "after round %d: %s at %s" % [round, u.name, u.get_grid_pos()])
 			places[u.get_grid_pos()] = true
 	print("battle: round ", map.get_turn_number())
+	await _finish(main)
 	print("FAILS=", _fails)
 	quit(_fails)
