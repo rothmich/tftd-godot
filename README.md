@@ -16,6 +16,8 @@ An unofficial 3D remake of *X-COM: Terror from the Deep* in Godot 4.6 and C++20.
 
 If you move the original game, update the single line in `game\tftd-path.txt`. Keep separate beta saves for now. Save compatibility across releases is still being tested.
 
+The **Terrain** gallery also opens a local 3D model workshop when generated model banks are available. See the [model workshop guide](docs/model_workshop_viewer.md) for source selection, preview controls and the headless check.
+
 ## From first contact to recovery
 
 | Geoscape | Base management |

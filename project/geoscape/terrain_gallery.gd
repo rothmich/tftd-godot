@@ -194,9 +194,27 @@ func _ready() -> void:
 	button("+", step.bind(1))
 	button("Reset view",reset_view)
 	button("Menu",leave)
+	if _has_local_models():
+		button("3D Model Workshop", func(): get_tree().change_scene_to_file("res://geoscape/model_workshop_viewer.tscn"))
 	help.text = "  Drag to pan   •   Wheel to zoom"
 	bar.add_child(help)
 	select_family(1)
+
+static func _has_local_models() -> bool:
+	for bank in preload("res://geoscape/model_workshop_viewer.gd").BANKS:
+		var absolute := ProjectSettings.globalize_path(bank.path)
+		var dir := DirAccess.open(absolute)
+		if dir == null:
+			continue
+		dir.list_dir_begin()
+		var file := dir.get_next()
+		while not file.is_empty():
+			if not dir.current_is_dir() and file.to_lower().ends_with(".glb"):
+				dir.list_dir_end()
+				return true
+			file = dir.get_next()
+		dir.list_dir_end()
+	return false
 
 func button(title: String, action: Callable) -> void:
 	var b := Button.new()
